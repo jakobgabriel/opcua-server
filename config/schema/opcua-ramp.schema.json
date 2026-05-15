@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jakobgabriel/opcua-server/config/opcua-ramp.schema.json",
+  "title": "OPC UA Ramp Server runtime config",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host":        {"type": "string"},
+        "port":        {"type": "integer", "minimum": 1, "maximum": 65535},
+        "app_uri":     {"type": "string"},
+        "app_name":    {"type": "string"},
+        "product_uri": {"type": "string"}
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "policies": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "None",
+              "Basic128Rsa15",
+              "Basic256",
+              "Basic256Sha256",
+              "Aes128_Sha256_RsaOaep",
+              "Aes256_Sha256_RsaPss"
+            ]
+          }
+        },
+        "cert_file":           {"type": ["string", "null"]},
+        "key_file":            {"type": ["string", "null"]},
+        "trust_list_dir":      {"type": "string"},
+        "issuer_list_dir":     {"type": "string"},
+        "revocation_list_dir": {"type": "string"}
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "anonymous": {"type": "boolean"},
+        "x509":      {"type": "boolean"},
+        "username_password": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["user", "password"],
+            "properties": {
+              "user":     {"type": "string", "minLength": 1},
+              "password": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_sessions":        {"type": "integer", "minimum": 1},
+        "max_subscriptions":   {"type": "integer", "minimum": 1},
+        "max_secure_channels": {"type": "integer", "minimum": 1}
+      }
+    },
+    "discovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lds_url":          {"type": ["string", "null"]},
+        "mdns_enabled":     {"type": "boolean"},
+        "mdns_server_name": {"type": "string"}
+      }
+    },
+    "pubsub": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled":      {"type": "boolean"},
+        "transport":    {"enum": ["udp", "mqtt", "eth"]},
+        "broker_url":   {"type": "string"},
+        "publisher_id": {"type": "integer", "minimum": 1},
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "node_id"],
+            "properties": {
+              "name":        {"type": "string"},
+              "node_id":     {"type": "string"},
+              "interval_ms": {"type": "integer", "minimum": 1}
+            }
+          }
+        }
+      }
+    },
+    "historizing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled":             {"type": "boolean"},
+        "max_values_per_node": {"type": "integer", "minimum": 1}
+      }
+    },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}}
+    },
+    "demo": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "methods": {"type": "boolean"},
+        "events":  {"type": "boolean"}
+      }
+    },
+    "simulators": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "type"],
+        "properties": {
+          "name":        {"type": "string", "minLength": 1},
+          "type":        {"enum": ["sine", "ramp", "counter", "random", "constant"]},
+          "interval_ms": {"type": "integer", "minimum": 50},
+          "min":         {"type": "number"},
+          "max":         {"type": "number"},
+          "period_ms":   {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "nodeset_files": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "log": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level": {"enum": ["trace", "debug", "info", "warning", "warn", "error", "fatal"]}
+      }
+    }
+  }
+}

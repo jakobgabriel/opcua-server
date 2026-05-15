@@ -1,0 +1,6 @@
+services:
+  opcua-server:
+    volumes:
+      - ../config/default.json:/etc/opcua-ramp/config.json:ro
+      - opcua-pki:/var/lib/opcua-ramp/pki
+      - ../nodesets:/var/lib/opcua-ramp/nodesets:ro

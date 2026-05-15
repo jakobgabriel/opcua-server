@@ -1,0 +1,20 @@
+name: e2e
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: docker/setup-buildx-action@v3
+      - name: build image
+        run: docker build -t opcua-ramp:test -f docker/Dockerfile .
+      - name: run e2e
+        run: OPCUA_RAMP_IMAGE=opcua-ramp:test ci/e2e.sh

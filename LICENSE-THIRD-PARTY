@@ -1,0 +1,21 @@
+Third-party components bundled or linked at runtime:
+
+- open62541 (https://github.com/open62541/open62541)
+  License: MPL-2.0 with Static Linking Exception
+  Used as: shared library linked by opcua-ramp-server.
+
+- cJSON (https://github.com/DaveGamble/cJSON)
+  License: MIT
+  Used as: vendored single-file source under server/third_party/cjson/.
+
+- mbedTLS (https://github.com/Mbed-TLS/mbedtls)
+  License: Apache-2.0
+  Used as: shared library linked by opcua-ramp-server (via open62541).
+
+- Eclipse Mosquitto (https://mosquitto.org/)
+  License: EPL-2.0 / EDL-1.0
+  Used as: optional sidecar container for the pubsub-mqtt profile.
+
+- tini (https://github.com/krallin/tini)
+  License: MIT
+  Used as: PID 1 init in the runtime image.

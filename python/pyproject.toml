@@ -1,0 +1,48 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "opcua-ramp"
+version = "0.1.0"
+description = "Fast-ramp-up OPC UA server (open62541) driver — Python CLI launcher"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "Apache-2.0"}
+authors = [{name = "opcua-ramp contributors"}]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: Apache Software License",
+    "Topic :: System :: Hardware",
+]
+dependencies = [
+    "typer>=0.12",
+    "jsonschema>=4.20",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.5",
+    "asyncua>=1.0",
+]
+
+[project.scripts]
+opcua-ramp = "opcua_ramp.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opcua_ramp"]
+
+[tool.hatch.build.targets.wheel.shared-data]
+"src/opcua_ramp/templates" = "opcua_ramp/templates"
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501", "UP045", "UP007"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/opcua_ramp/cli.py" = ["B008"]

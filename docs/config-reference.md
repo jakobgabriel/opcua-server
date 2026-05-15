@@ -1,0 +1,104 @@
+# Runtime configuration reference
+
+The server reads a single JSON file. Path precedence:
+
+1. `--config PATH` CLI flag
+2. `$OPCUA_CONFIG` env var
+3. `/etc/opcua-ramp/config.json`
+
+JSON schema: [`config/schema/opcua-ramp.schema.json`](../config/schema/opcua-ramp.schema.json).
+
+## `endpoint`
+
+| Key           | Type   | Default                                             |
+|---------------|--------|-----------------------------------------------------|
+| `host`        | string | `"0.0.0.0"`                                         |
+| `port`        | int    | `4840`                                              |
+| `app_uri`     | string | `"urn:opcua-ramp:server"`                           |
+| `app_name`    | string | `"OPC UA Ramp Server"`                              |
+| `product_uri` | string | `"https://github.com/jakobgabriel/opcua-server"`    |
+
+## `security`
+
+```json
+{
+  "policies": ["None", "Basic256Sha256", "Aes128_Sha256_RsaOaep"],
+  "cert_file": "/var/lib/opcua-ramp/pki/own/server.der",
+  "key_file":  "/var/lib/opcua-ramp/pki/own/server.key.der",
+  "trust_list_dir":      "/var/lib/opcua-ramp/pki/trusted",
+  "issuer_list_dir":     "/var/lib/opcua-ramp/pki/issuer",
+  "revocation_list_dir": "/var/lib/opcua-ramp/pki/crl"
+}
+```
+
+Allowed policies: `None`, `Basic128Rsa15`, `Basic256`, `Basic256Sha256`,
+`Aes128_Sha256_RsaOaep`, `Aes256_Sha256_RsaPss`.
+
+If any policy other than `None` is requested but `cert_file` / `key_file`
+are absent, the container entrypoint auto-generates a self-signed cert
+(OpenSSL) with the configured `app_uri` as a SubjectAltName.
+
+## `auth`
+
+```json
+{
+  "anonymous": false,
+  "username_password": [
+    {"user": "admin", "password": "admin123"}
+  ],
+  "x509": false
+}
+```
+
+## `limits`
+
+```json
+{"max_sessions": 100, "max_subscriptions": 200, "max_secure_channels": 40}
+```
+
+## `discovery`
+
+```json
+{
+  "lds_url": null,
+  "mdns_enabled": true,
+  "mdns_server_name": "OPC UA Ramp Server"
+}
+```
+
+## `pubsub`
+
+```json
+{
+  "enabled": true,
+  "transport": "mqtt",
+  "broker_url": "opc.mqtt://mosquitto:1883",
+  "publisher_id": 2234,
+  "topics": [
+    {"name": "Sine", "node_id": "ns=2;s=Sine", "interval_ms": 500}
+  ]
+}
+```
+
+`transport` ∈ `udp`, `mqtt`, `eth`. NodeId strings use open62541's
+`UA_NodeId_parse` format.
+
+## `simulators`
+
+```json
+[
+  {"name": "Sine", "type": "sine", "interval_ms": 200,
+   "min": -1.0, "max": 1.0, "period_ms": 5000}
+]
+```
+
+`type` ∈ `sine`, `ramp`, `counter`, `random`, `constant`.
+
+## Other knobs
+
+- `historizing.enabled` — in-memory backend (max_values_per_node bounded).
+- `diagnostics.enabled` — `cfg->serverDiagnosticsEnabled`.
+- `demo.methods` / `demo.events` — toggles the `Add`, `Echo`, periodic event.
+- `nodeset_files` — array of paths to `nodeset2.xml` files loaded at startup
+  (requires `UA_ENABLE_NODESETLOADER` build flag — on by default).
+- `log.level` — `trace` / `debug` / `info` / `warning` / `error` / `fatal`.

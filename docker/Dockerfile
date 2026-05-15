@@ -1,0 +1,96 @@
+# syntax=docker/dockerfile:1.7
+ARG OPEN62541_TAG=v1.4.6
+ARG ALPINE_VERSION=3.20
+
+FROM alpine:${ALPINE_VERSION} AS builder
+ARG OPEN62541_TAG
+
+RUN apk add --no-cache \
+    build-base cmake ninja git python3 \
+    mbedtls-dev mbedtls-static openssl-dev \
+    avahi-dev mosquitto-dev libxml2-dev \
+    linux-headers
+
+WORKDIR /src
+RUN git clone --depth 1 --branch ${OPEN62541_TAG} https://github.com/open62541/open62541.git \
+ && cd open62541 \
+ && git submodule update --init --recursive
+
+WORKDIR /src/open62541/build
+RUN cmake .. -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/opt/open62541 \
+    -DBUILD_SHARED_LIBS=ON \
+    -DUA_NAMESPACE_ZERO=FULL \
+    -DUA_ENABLE_SUBSCRIPTIONS=ON \
+    -DUA_ENABLE_SUBSCRIPTIONS_EVENTS=ON \
+    -DUA_ENABLE_SUBSCRIPTIONS_ALARMS_CONDITIONS=ON \
+    -DUA_ENABLE_METHODCALLS=ON \
+    -DUA_ENABLE_HISTORIZING=ON \
+    -DUA_ENABLE_ENCRYPTION=MBEDTLS \
+    -DUA_ENABLE_PUBSUB=ON \
+    -DUA_ENABLE_PUBSUB_MQTT=ON \
+    -DUA_ENABLE_PUBSUB_ETH_UADP=ON \
+    -DUA_ENABLE_DISCOVERY=ON \
+    -DUA_ENABLE_DISCOVERY_MULTICAST=ON \
+    -DUA_ENABLE_JSON_ENCODING=ON \
+    -DUA_ENABLE_XML_ENCODING=ON \
+    -DUA_ENABLE_DIAGNOSTICS=ON \
+    -DUA_ENABLE_DA=ON \
+    -DUA_ENABLE_NODESETLOADER=ON \
+    -DUA_ENABLE_PARSING=ON \
+ && ninja \
+ && ninja install
+
+COPY server /src/server
+WORKDIR /src/server/build
+RUN cmake .. -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH=/opt/open62541 \
+    -DCMAKE_INSTALL_PREFIX=/opt \
+ && ninja \
+ && ninja install \
+ && strip /opt/bin/opcua-ramp-server /opt/bin/opcua-healthprobe
+
+FROM alpine:${ALPINE_VERSION} AS runtime
+
+RUN apk add --no-cache \
+    mbedtls openssl avahi-libs mosquitto-libs libxml2 \
+    netcat-openbsd jq ca-certificates tini bash
+
+RUN addgroup -S opcua \
+ && adduser -S -G opcua -H -h /var/lib/opcua-ramp opcua
+
+COPY --from=builder /opt/open62541/lib/libopen62541.so* /usr/local/lib/
+COPY --from=builder /opt/bin/opcua-ramp-server /usr/local/bin/opcua-ramp-server
+COPY --from=builder /opt/bin/opcua-healthprobe /usr/local/bin/opcua-healthprobe
+
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY docker/healthcheck.sh /usr/local/bin/healthcheck.sh
+COPY docker/generate-cert.sh /usr/local/bin/generate-cert.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/healthcheck.sh /usr/local/bin/generate-cert.sh \
+ && ldconfig /usr/local/lib 2>/dev/null || true
+
+COPY config/default.json /etc/opcua-ramp/config.json
+
+RUN mkdir -p \
+        /var/lib/opcua-ramp/pki/trusted \
+        /var/lib/opcua-ramp/pki/issuer \
+        /var/lib/opcua-ramp/pki/crl \
+        /var/lib/opcua-ramp/pki/own \
+        /var/lib/opcua-ramp/nodesets \
+ && chown -R opcua:opcua /var/lib/opcua-ramp /etc/opcua-ramp
+
+ENV OPCUA_CONFIG=/etc/opcua-ramp/config.json \
+    OPCUA_PORT=4840 \
+    LD_LIBRARY_PATH=/usr/local/lib
+
+EXPOSE 4840/tcp 4840/udp 5353/udp
+
+USER opcua:opcua
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+    CMD /usr/local/bin/healthcheck.sh
+
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/entrypoint.sh"]
+CMD ["/usr/local/bin/opcua-ramp-server"]
