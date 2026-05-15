@@ -33,8 +33,10 @@ opcua-ramp = "opcua_ramp.cli:app"
 [tool.hatch.build.targets.wheel]
 packages = ["src/opcua_ramp"]
 
-[tool.hatch.build.targets.wheel.shared-data]
-"src/opcua_ramp/templates" = "opcua_ramp/templates"
+[tool.hatch.build.targets.wheel.force-include]
+"src/opcua_ramp/templates/default.json" = "opcua_ramp/templates/default.json"
+"src/opcua_ramp/templates/secure.json" = "opcua_ramp/templates/secure.json"
+"src/opcua_ramp/templates/pubsub-mqtt.json" = "opcua_ramp/templates/pubsub-mqtt.json"
 
 [tool.ruff]
 line-length = 100
