@@ -3,13 +3,13 @@ requires = ["hatchling>=1.18"]
 build-backend = "hatchling.build"
 
 [project]
-name = "opcua-ramp"
+name = "opcua-server"
 version = "0.1.0"
 description = "Fast-ramp-up OPC UA server (open62541) driver — Python CLI launcher"
 readme = "README.md"
 requires-python = ">=3.9"
 license = {text = "Apache-2.0"}
-authors = [{name = "opcua-ramp contributors"}]
+authors = [{name = "opcua-server contributors"}]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: Apache Software License",
@@ -28,15 +28,15 @@ dev = [
 ]
 
 [project.scripts]
-opcua-ramp = "opcua_ramp.cli:app"
+opcua-server = "opcua_server.cli:app"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/opcua_ramp"]
+packages = ["src/opcua_server"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"src/opcua_ramp/templates/default.json" = "opcua_ramp/templates/default.json"
-"src/opcua_ramp/templates/secure.json" = "opcua_ramp/templates/secure.json"
-"src/opcua_ramp/templates/pubsub-mqtt.json" = "opcua_ramp/templates/pubsub-mqtt.json"
+"src/opcua_server/templates/default.json" = "opcua_server/templates/default.json"
+"src/opcua_server/templates/secure.json" = "opcua_server/templates/secure.json"
+"src/opcua_server/templates/pubsub-mqtt.json" = "opcua_server/templates/pubsub-mqtt.json"
 
 [tool.ruff]
 line-length = 100
@@ -47,4 +47,4 @@ select = ["E", "F", "W", "I", "UP", "B"]
 ignore = ["E501", "UP045", "UP007"]
 
 [tool.ruff.lint.per-file-ignores]
-"src/opcua_ramp/cli.py" = ["B008"]
+"src/opcua_server/cli.py" = ["B008"]

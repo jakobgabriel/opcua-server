@@ -16,7 +16,7 @@ PROFILES = ("default", "secure", "pubsub-mqtt")
 
 
 def _read_packaged(name: str) -> str:
-    pkg = resources.files("opcua_ramp.templates")
+    pkg = resources.files("opcua_server.templates")
     return (pkg / name).read_text(encoding="utf-8")
 
 

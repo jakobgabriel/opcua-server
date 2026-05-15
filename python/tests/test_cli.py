@@ -2,7 +2,7 @@ import json
 
 from typer.testing import CliRunner
 
-from opcua_ramp.cli import app
+from opcua_server.cli import app
 
 runner = CliRunner()
 
@@ -10,7 +10,7 @@ runner = CliRunner()
 def test_version_command():
     res = runner.invoke(app, ["version"])
     assert res.exit_code == 0
-    assert "opcua-ramp" in res.stdout
+    assert "opcua-server" in res.stdout
 
 
 def test_init_writes_valid_json(tmp_path):

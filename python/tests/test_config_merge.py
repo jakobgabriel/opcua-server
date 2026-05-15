@@ -1,4 +1,4 @@
-from opcua_ramp import config as cfg
+from opcua_server import config as cfg
 
 
 def test_load_default_template_has_demo_namespace():

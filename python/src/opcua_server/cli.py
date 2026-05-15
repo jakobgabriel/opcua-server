@@ -36,7 +36,7 @@ def _split_csv(value: Optional[str]) -> Optional[list[str]]:
 @app.command()
 def init(
     profile: str = typer.Option("default", help=f"One of: {', '.join(cfg_mod.PROFILES)}"),
-    out: Path = typer.Option(Path("opcua-ramp.json"), help="Output path"),
+    out: Path = typer.Option(Path("opcua-server.json"), help="Output path"),
 ) -> None:
     """Write a rendered config JSON to disk."""
     rendered = cfg_mod.render(profile)
@@ -65,8 +65,8 @@ def up(
     simulator: Optional[str] = typer.Option(None, help="CSV of simulator types: sine,ramp,counter,random"),
     nodeset: list[Path] = typer.Option(None, "--nodeset", help="Path to a nodeset2.xml; repeatable"),
     log_level: Optional[str] = typer.Option(None, "--log-level"),
-    image: str = typer.Option("opcua-ramp:latest", help="Docker image tag"),
-    name: str = typer.Option("opcua-ramp", help="Container name"),
+    image: str = typer.Option("opcua-server:latest", help="Docker image tag"),
+    name: str = typer.Option("opcua-server", help="Container name"),
     detach: bool = typer.Option(True, "--detach/--no-detach", "-d/-D"),
     config: Optional[Path] = typer.Option(None, "--config", help="Use this config file as-is (skip templating)"),
     compose: bool = typer.Option(False, "--compose", help="Use `docker compose` with the chosen profile"),
@@ -121,7 +121,7 @@ def up(
 
 @app.command()
 def down(
-    name: str = typer.Option("opcua-ramp"),
+    name: str = typer.Option("opcua-server"),
     compose: bool = typer.Option(False, "--compose"),
     profile: str = typer.Option("default"),
 ) -> None:
@@ -134,7 +134,7 @@ def down(
 
 @app.command()
 def logs(
-    name: str = typer.Option("opcua-ramp"),
+    name: str = typer.Option("opcua-server"),
     follow: bool = typer.Option(False, "-f", "--follow"),
 ) -> None:
     """Stream container logs."""
@@ -142,7 +142,7 @@ def logs(
 
 
 @app.command()
-def info(name: str = typer.Option("opcua-ramp")) -> None:
+def info(name: str = typer.Option("opcua-server")) -> None:
     """Print endpoint URL and healthcheck status."""
     health = dr.inspect_health(name)
     typer.echo(f"container : {name}")
@@ -152,7 +152,7 @@ def info(name: str = typer.Option("opcua-ramp")) -> None:
 
 @app.command()
 def version() -> None:
-    typer.echo(f"opcua-ramp {__version__}")
+    typer.echo(f"opcua-server {__version__}")
 
 
 if __name__ == "__main__":
