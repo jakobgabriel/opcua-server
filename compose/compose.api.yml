@@ -1,0 +1,37 @@
+# REST gateway overlay.
+#
+#   docker compose -f compose/docker-compose.yml -f compose/compose.api.yml up -d
+#
+# The server is started with config/api.json so the writable nodeset is loaded,
+# giving you nodes you can PUT values to (ns=1;i=2001 "Setpoint", etc.) that are
+# visible to both REST callers and OPC UA clients.
+#
+# Lifecycle endpoints (/admin/server/*) are disabled here because controlling
+# Docker would require mounting the host docker socket; manage the server via
+# compose instead.
+services:
+  opcua-server:
+    volumes:
+      - ../config/api.json:/etc/opcua-ramp/config.json:ro
+      - opcua-pki:/var/lib/opcua-ramp/pki
+      - ../nodesets:/var/lib/opcua-ramp/nodesets:ro
+
+  opcua-api:
+    image: ${OPCUA_API_IMAGE:-opcua-ramp-api:latest}
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    container_name: opcua-ramp-api
+    depends_on:
+      opcua-server:
+        condition: service_healthy
+    ports:
+      - "${OPCUA_API_PORT:-8000}:8000"
+    environment:
+      OPCUA_API_OPCUA_URL: opc.tcp://opcua-server:4840
+      OPCUA_API_KEYS: ${OPCUA_API_KEYS:-devkey}
+      OPCUA_API_ENABLE_LIFECYCLE: "false"
+    restart: unless-stopped
+
+volumes:
+  opcua-pki:

@@ -123,6 +123,27 @@ A single JSON file. Resolution order: `--config PATH` → `$OPCUA_CONFIG` →
 }
 ```
 
+## REST API (control via HTTP or OPC UA)
+
+An optional FastAPI gateway lets you drive the server over REST while it stays fully
+usable over OPC UA — both surfaces share the same address space. It runs as an `asyncua`
+client and proxies browse/read/write/call/subscribe.
+
+```bash
+pip install -e 'python[api]'
+OPCUA_API_OPCUA_URL=opc.tcp://localhost:4840 OPCUA_API_KEYS=devkey \
+  uvicorn opcua_server.api.app:app --port 8000      # docs at /docs
+
+# or the whole stack (server + gateway) in one shot:
+docker compose -f compose/docker-compose.yml -f compose/compose.api.yml up -d --build
+
+# write a value over REST, then any OPC UA client sees it
+curl -X PUT localhost:8000/api/v1/nodes/ns=1;i=2001/value \
+     -H 'X-API-Key: devkey' -H 'Content-Type: application/json' -d '{"value": 42.5}'
+```
+
+Full endpoint reference and the writable-node details are in [`docs/api.md`](docs/api.md).
+
 ## Repository layout
 
 | Path           | Role                                                          |

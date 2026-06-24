@@ -21,14 +21,27 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+api = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "asyncua>=1.0",
+    "pydantic-settings>=2.0",
+    "sse-starlette>=2.0",
+]
 dev = [
     "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "httpx>=0.27",
     "ruff>=0.5",
     "asyncua>=1.0",
+    "fastapi>=0.110",
+    "pydantic-settings>=2.0",
+    "sse-starlette>=2.0",
 ]
 
 [project.scripts]
 opcua-server = "opcua_server.cli:app"
+opcua-server-api = "opcua_server.api.__main__:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/opcua_server"]
@@ -37,6 +50,12 @@ packages = ["src/opcua_server"]
 "src/opcua_server/templates/default.json" = "opcua_server/templates/default.json"
 "src/opcua_server/templates/secure.json" = "opcua_server/templates/secure.json"
 "src/opcua_server/templates/pubsub-mqtt.json" = "opcua_server/templates/pubsub-mqtt.json"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+markers = [
+    "e2e: end-to-end tests that require Docker and a running server",
+]
 
 [tool.ruff]
 line-length = 100
@@ -48,3 +67,5 @@ ignore = ["E501", "UP045", "UP007"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/opcua_server/cli.py" = ["B008"]
+# FastAPI uses callables (Depends/Query/Body/Header) as argument defaults by design.
+"src/opcua_server/api/**/*.py" = ["B008"]

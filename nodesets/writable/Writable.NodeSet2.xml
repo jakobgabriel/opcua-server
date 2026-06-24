@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Writable variables for API/OPC-UA dual control.
+
+  Unlike the Demo simulator nodes (which are read-only and overwritten on every
+  tick), these variables are read/write and are NOT driven by any server-side
+  callback, so values written over REST (or by any OPC UA client) persist and are
+  immediately visible to everyone.
+
+  AccessLevel/UserAccessLevel = 3 == CurrentRead (1) | CurrentWrite (2). It is set
+  explicitly here rather than relying on the nodeset-loader defaults.
+
+  Mount into the container and reference it in config "nodeset_files", e.g.
+    -v "$(pwd)/nodesets/writable:/var/lib/opcua-ramp/nodesets/writable:ro"
+  with "nodeset_files": ["/var/lib/opcua-ramp/nodesets/writable/Writable.NodeSet2.xml"].
+-->
+<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
+  <NamespaceUris>
+    <Uri>urn:opcua-ramp:writable</Uri>
+  </NamespaceUris>
+  <Aliases>
+    <Alias Alias="Boolean">i=1</Alias>
+    <Alias Alias="Double">i=11</Alias>
+    <Alias Alias="String">i=12</Alias>
+    <Alias Alias="HasComponent">i=47</Alias>
+    <Alias Alias="HasTypeDefinition">i=40</Alias>
+    <Alias Alias="Organizes">i=35</Alias>
+    <Alias Alias="FolderType">i=61</Alias>
+    <Alias Alias="BaseDataVariableType">i=63</Alias>
+  </Aliases>
+
+  <UAObject NodeId="ns=1;i=2000" BrowseName="1:WritableVars">
+    <DisplayName>WritableVars</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">FolderType</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">i=85</Reference>
+    </References>
+  </UAObject>
+
+  <UAVariable NodeId="ns=1;i=2001" BrowseName="1:Setpoint" DataType="Double"
+              AccessLevel="3" UserAccessLevel="3">
+    <DisplayName>Setpoint</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">BaseDataVariableType</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=2000</Reference>
+    </References>
+    <Value>
+      <uax:Double>0.0</uax:Double>
+    </Value>
+  </UAVariable>
+
+  <UAVariable NodeId="ns=1;i=2002" BrowseName="1:Target" DataType="Double"
+              AccessLevel="3" UserAccessLevel="3">
+    <DisplayName>Target</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">BaseDataVariableType</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=2000</Reference>
+    </References>
+    <Value>
+      <uax:Double>0.0</uax:Double>
+    </Value>
+  </UAVariable>
+
+  <UAVariable NodeId="ns=1;i=2003" BrowseName="1:Enabled" DataType="Boolean"
+              AccessLevel="3" UserAccessLevel="3">
+    <DisplayName>Enabled</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">BaseDataVariableType</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=2000</Reference>
+    </References>
+    <Value>
+      <uax:Boolean>false</uax:Boolean>
+    </Value>
+  </UAVariable>
+
+  <UAVariable NodeId="ns=1;i=2004" BrowseName="1:Label" DataType="String"
+              AccessLevel="3" UserAccessLevel="3">
+    <DisplayName>Label</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">BaseDataVariableType</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=2000</Reference>
+    </References>
+    <Value>
+      <uax:String></uax:String>
+    </Value>
+  </UAVariable>
+</UANodeSet>

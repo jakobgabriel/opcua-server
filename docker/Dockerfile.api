@@ -1,0 +1,17 @@
+# REST gateway for the OPC UA Ramp Server.
+# Acts as an asyncua client to the server container and exposes a REST API.
+FROM python:3.12-slim
+
+WORKDIR /app
+
+# Install the Python package with the API extra.
+COPY python/ /app/python/
+RUN pip install --no-cache-dir "/app/python[api]"
+
+EXPOSE 8000
+
+# OPCUA_API_* env vars configure the upstream OPC UA URL, API keys, etc.
+ENV OPCUA_API_HOST=0.0.0.0 \
+    OPCUA_API_PORT=8000
+
+CMD ["opcua-server-api"]
