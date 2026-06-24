@@ -5,6 +5,7 @@
 #include "ramp_demo_methods.h"
 #include "ramp_demo_events.h"
 #include "ramp_simulators.h"
+#include "ramp_methods.h"
 #include "ramp_nodeset_loader.h"
 #include "ramp_pubsub.h"
 #include "ramp_historizing.h"
@@ -164,6 +165,9 @@ int main(int argc, char **argv) {
     ramp_nodeset_loader_load_all(server, cfg.nodeset_files, cfg.nodeset_files_count);
 
     ramp_simulators_start(server, ns_idx, &demo_folder, cfg.simulators, cfg.simulators_count);
+
+    if (cfg.methods_count > 0)
+        ramp_methods_add_all(server, ns_idx, &demo_folder, cfg.methods, cfg.methods_count);
 
     ramp_historizing_apply(server, &cfg.historizing);
     ramp_pubsub_apply(server, &cfg.pubsub);

@@ -144,6 +144,30 @@ curl -X PUT localhost:8000/api/v1/nodes/ns=1;i=2001/value \
 
 Full endpoint reference and the writable-node details are in [`docs/api.md`](docs/api.md).
 
+## Information models & config-driven methods
+
+Load any OPC UA information model — standard companion specs (DI, IA, Machinery, …) or your
+own types — by listing their `NodeSet2.xml` files in `nodeset_files`. The loader parses each
+file's `<RequiredModel>` header and **loads them in dependency order**, so you can list them
+in any order and the server boots correctly.
+
+```bash
+./nodesets/companion/fetch-companion-specs.sh          # DI + IA + Machinery
+# config/companion-example.json lists them scrambled; the server reorders them
+```
+
+Real OPC UA **methods** can be declared in config (no recompile) from built-in templates
+(`add`, `echo`, `write_node`, `set_constant`); they appear in the address space and are
+callable over OPC UA and the REST gateway:
+
+```jsonc
+"methods": [
+  {"name": "SetSetpoint", "type": "write_node", "target": "ns=3;i=2001", "data_type": "Double"}
+]
+```
+
+See [`docs/models-and-methods.md`](docs/models-and-methods.md).
+
 ## Repository layout
 
 | Path           | Role                                                          |

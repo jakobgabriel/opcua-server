@@ -93,6 +93,22 @@ typedef struct {
     int period_ms;
 } RampSimulator;
 
+typedef enum {
+    RAMP_METHOD_WRITE_NODE = 0,
+    RAMP_METHOD_SET_CONSTANT,
+    RAMP_METHOD_ECHO,
+    RAMP_METHOD_ADD
+} RampMethodType;
+
+typedef struct {
+    char          *name;
+    RampMethodType type;
+    char          *target;     /* node-id string, may be NULL */
+    char          *data_type;  /* "Double","String","Int32",... may be NULL */
+    double         value;      /* for set_constant */
+    char          *description;
+} RampMethod;
+
 typedef struct {
     char *level;
 } RampLog;
@@ -109,6 +125,8 @@ typedef struct {
     RampDemo demo;
     RampSimulator *simulators;
     size_t simulators_count;
+    RampMethod *methods;
+    size_t methods_count;
     char **nodeset_files;
     size_t nodeset_files_count;
     RampLog log;

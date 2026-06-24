@@ -12,6 +12,7 @@ endif()
 add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 
 find_package(open62541 1.4 REQUIRED CONFIG)
+find_package(LibXml2 REQUIRED)
 
 set(CJSON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/cjson)
 
@@ -29,13 +30,15 @@ set(SRV_SRC
     src/ramp_demo_events.c
     src/ramp_simulators.c
     src/ramp_nodeset_loader.c
+    src/ramp_nodeset_deps.c
+    src/ramp_methods.c
     src/ramp_pubsub.c
     src/ramp_historizing.c
 )
 
 add_executable(opcua-ramp-server ${SRV_SRC})
 target_include_directories(opcua-ramp-server PRIVATE include ${CJSON_DIR})
-target_link_libraries(opcua-ramp-server PRIVATE open62541::open62541 cjson_local m)
+target_link_libraries(opcua-ramp-server PRIVATE open62541::open62541 cjson_local m LibXml2::LibXml2)
 
 add_executable(opcua-healthprobe src/healthprobe.c)
 target_link_libraries(opcua-healthprobe PRIVATE open62541::open62541)

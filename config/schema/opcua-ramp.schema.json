@@ -139,6 +139,25 @@
         }
       }
     },
+    "methods": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "type"],
+        "properties": {
+          "name":        {"type": "string", "minLength": 1},
+          "type":        {"enum": ["write_node", "set_constant", "echo", "add"]},
+          "target":      {"type": "string"},
+          "data_type": {
+            "enum": ["Boolean", "SByte", "Byte", "Int16", "UInt16", "Int32",
+                     "UInt32", "Int64", "UInt64", "Float", "Double", "String"]
+          },
+          "value":       {"type": "number"},
+          "description": {"type": "string"}
+        }
+      }
+    },
     "nodeset_files": {
       "type": "array",
       "items": {"type": "string", "minLength": 1}

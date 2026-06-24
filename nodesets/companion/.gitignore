@@ -1,0 +1,3 @@
+# Companion-spec nodesets are fetched on demand, not vendored.
+*.xml
+!.gitignore

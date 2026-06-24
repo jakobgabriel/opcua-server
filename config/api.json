@@ -43,6 +43,13 @@
     {"name": "Counter", "type": "counter", "interval_ms": 1000, "min": 0.0, "max": 1.0e9, "period_ms": 0},
     {"name": "Random",  "type": "random",  "interval_ms": 500, "min": 0.0,  "max": 100.0,  "period_ms": 0}
   ],
+  "methods": [
+    {"name": "Add", "type": "add", "description": "Returns a + b"},
+    {"name": "SetSetpoint", "type": "write_node", "target": "ns=3;i=2001", "data_type": "Double",
+     "description": "Write the input value to the writable Setpoint node"},
+    {"name": "ResetSetpoint", "type": "set_constant", "target": "ns=3;i=2001", "data_type": "Double",
+     "value": 0.0, "description": "Reset the writable Setpoint to 0"}
+  ],
   "nodeset_files": ["/var/lib/opcua-ramp/nodesets/writable/Writable.NodeSet2.xml"],
   "log": {
     "level": "info"

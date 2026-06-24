@@ -1,0 +1,36 @@
+{
+  "endpoint": {
+    "host": "0.0.0.0",
+    "port": 4840,
+    "app_uri": "urn:opcua-ramp:server",
+    "app_name": "OPC UA Ramp Server (companion specs)",
+    "product_uri": "https://github.com/jakobgabriel/opcua-server"
+  },
+  "security": {
+    "policies": ["None"]
+  },
+  "auth": {
+    "anonymous": true,
+    "username_password": [],
+    "x509": false
+  },
+  "demo": {
+    "methods": true,
+    "events": true
+  },
+  "simulators": [
+    {"name": "Sine", "type": "sine", "interval_ms": 200, "min": -1.0, "max": 1.0, "period_ms": 5000}
+  ],
+  "methods": [
+    {"name": "Add",  "type": "add",  "description": "Returns a + b"},
+    {"name": "Greet", "type": "echo", "data_type": "String", "description": "Echo a string"}
+  ],
+  "nodeset_files": [
+    "/var/lib/opcua-ramp/nodesets/companion/Opc.Ua.Machinery.NodeSet2.xml",
+    "/var/lib/opcua-ramp/nodesets/companion/Opc.Ua.IA.NodeSet2.xml",
+    "/var/lib/opcua-ramp/nodesets/companion/Opc.Ua.Di.NodeSet2.xml"
+  ],
+  "log": {
+    "level": "info"
+  }
+}

@@ -53,6 +53,14 @@ static RampSimType parse_sim_type(const char *s) {
     return RAMP_SIM_CONSTANT;
 }
 
+static RampMethodType parse_method_type(const char *s) {
+    if (!s) return RAMP_METHOD_ECHO;
+    if (strcmp(s, "write_node") == 0) return RAMP_METHOD_WRITE_NODE;
+    if (strcmp(s, "set_constant") == 0) return RAMP_METHOD_SET_CONSTANT;
+    if (strcmp(s, "add") == 0) return RAMP_METHOD_ADD;
+    return RAMP_METHOD_ECHO;
+}
+
 void ramp_config_set_defaults(RampConfig *cfg) {
     memset(cfg, 0, sizeof(*cfg));
     cfg->endpoint.host = dup_or_null("0.0.0.0");
@@ -214,6 +222,27 @@ static void load_simulators(const cJSON *root, RampConfig *cfg) {
     cfg->simulators_count = i;
 }
 
+static void load_methods(const cJSON *root, RampConfig *cfg) {
+    const cJSON *methods = cJSON_GetObjectItemCaseSensitive(root, "methods");
+    if (!cJSON_IsArray(methods)) return;
+    cfg->methods_count = (size_t)cJSON_GetArraySize(methods);
+    cfg->methods = (RampMethod *)calloc(cfg->methods_count, sizeof(RampMethod));
+    size_t i = 0;
+    const cJSON *m;
+    cJSON_ArrayForEach(m, methods) {
+        if (!cJSON_IsObject(m)) continue;
+        cfg->methods[i].name = json_string_dup(m, "name", "Method");
+        const cJSON *t = cJSON_GetObjectItemCaseSensitive(m, "type");
+        cfg->methods[i].type = parse_method_type(cJSON_IsString(t) ? t->valuestring : "echo");
+        cfg->methods[i].target = json_string_dup_or_null(m, "target");
+        cfg->methods[i].data_type = json_string_dup_or_null(m, "data_type");
+        cfg->methods[i].value = json_double(m, "value", 0.0);
+        cfg->methods[i].description = json_string_dup_or_null(m, "description");
+        i++;
+    }
+    cfg->methods_count = i;
+}
+
 static void load_nodesets(const cJSON *root, RampConfig *cfg) {
     const cJSON *arr = cJSON_GetObjectItemCaseSensitive(root, "nodeset_files");
     if (!cJSON_IsArray(arr)) return;
@@ -294,6 +323,7 @@ int ramp_config_load(const char *path, RampConfig *out) {
     }
 
     load_simulators(root, out);
+    load_methods(root, out);
     load_nodesets(root, out);
 
     const cJSON *log = cJSON_GetObjectItemCaseSensitive(root, "log");
@@ -340,6 +370,14 @@ void ramp_config_free(RampConfig *cfg) {
 
     for (size_t i = 0; i < cfg->simulators_count; i++) free(cfg->simulators[i].name);
     free(cfg->simulators);
+
+    for (size_t i = 0; i < cfg->methods_count; i++) {
+        free(cfg->methods[i].name);
+        free(cfg->methods[i].target);
+        free(cfg->methods[i].data_type);
+        free(cfg->methods[i].description);
+    }
+    free(cfg->methods);
 
     for (size_t i = 0; i < cfg->nodeset_files_count; i++) free(cfg->nodeset_files[i]);
     free(cfg->nodeset_files);
