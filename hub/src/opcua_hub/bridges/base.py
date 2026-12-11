@@ -109,6 +109,7 @@ class Bridge:
         self.dropped = 0
         self.writes_forwarded = 0
         self.writes_rejected = 0
+        self.events_dropped = 0
         self.last_rescan: str | None = None
         self.warnings: deque[dict[str, Any]] = deque(maxlen=MAX_WARNINGS)
         self._task: asyncio.Task[None] | None = None
@@ -190,6 +191,7 @@ class Bridge:
             "dropped": self.dropped,
             "writes_forwarded": self.writes_forwarded,
             "writes_rejected": self.writes_rejected,
+            "events_dropped": self.events_dropped,
             "last_rescan": self.last_rescan,
             "warnings": list(self.warnings),
         }

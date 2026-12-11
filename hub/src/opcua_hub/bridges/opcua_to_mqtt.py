@@ -49,6 +49,7 @@ class OpcUaToMqtt(OpcUaSourceBridge):
         self._status_client: aiomqtt.Client | None = None
         self._set_subs: dict[str, int] = {}
         self._metas: dict[str, bytes] = {}
+        self._call_subs: dict[str, tuple[str, int]] = {}  # method key -> (topic, subscription)
 
     @classmethod
     def validate(cls, spec: dict[str, Any], hub: Any) -> None:
@@ -114,6 +115,8 @@ class OpcUaToMqtt(OpcUaSourceBridge):
     async def teardown(self) -> None:
         for key in list(self._set_subs):
             await self._unwatch_set(key)
+        for key in list(self._call_subs):
+            await self._unwatch_call(key)
         client = self._status_client
         if client is not None:
             # a clean stop: say so ourselves (a clean disconnect does not fire the will)
@@ -183,6 +186,73 @@ class OpcUaToMqtt(OpcUaSourceBridge):
 
     async def forward(self, item: Item, rec: ValueRecord) -> None:
         await self.publish(item.target, self._payload(rec), retain=self.target.get("retain", True))
+
+    # -- methods: <topic>/$call -> OPC UA Call -> response ------------------------------------------------------
+
+    async def methods_changed(self) -> None:
+        for key in [k for k in self._call_subs if k not in self.methods]:
+            await self._unwatch_call(key)
+        for key, node in self.methods.items():
+            if key in self._call_subs:
+                continue
+            topic = self.mapper.assign(f"$method:{key}", self.topic_for(node)).name
+            handle = await self.out.subscribe(f"{topic}/$call", {"format": "message", "qos": 1},
+                                              lambda _t, rec, k=key, tp=topic: self._on_call(k, tp, rec))
+            self._call_subs[key] = (topic, handle)
+            if self.method_allowed(key):
+                try:
+                    sig = await self.signature(key)
+                except Exception as exc:  # noqa: BLE001
+                    self.warn("method_failed", f"cannot read the signature of {key}: {exc}", key)
+                    continue
+                await self.publish(f"{topic}/$method", json.dumps(sig).encode(), retain=True)
+
+    async def _unwatch_call(self, key: str) -> None:
+        topic, handle = self._call_subs.pop(key)
+        with contextlib.suppress(Exception):
+            await self.out.unsubscribe(handle)
+        self.mapper.release(f"$method:{key}")
+        if self.method_allowed(key):
+            with contextlib.suppress(Exception):
+                await self.publish(f"{topic}/$method", b"", retain=True)
+
+    def _on_call(self, key: str, topic: str, rec: Any) -> None:
+        msg = getattr(rec, "value", None)
+        if not isinstance(msg, MqttMessage) or msg.retain:
+            return
+        self.spawn(self._do_call(key, topic, msg))
+
+    async def _do_call(self, key: str, topic: str, msg: MqttMessage) -> None:
+        try:
+            req = json.loads(msg.payload or b"{}")
+        except ValueError:
+            req = None
+        rid = req.get("id") if isinstance(req, dict) else None
+        if not isinstance(req, dict):
+            result: dict[str, Any] = {"status": "BadDecodingError", "outputs": {}, "output_list": []}
+        else:
+            result = await self.call_method(key, req.get("args"))
+        result = {"id": rid, **result}
+        payload = json.dumps(result).encode()
+        try:
+            if msg.response_topic:
+                props: dict[str, Any] = {"response_topic": None, "content_type": "application/json"}
+                if msg.correlation_data is not None:
+                    props["correlation_data"] = msg.correlation_data
+                await self.out.write(msg.response_topic, ValueRecord(payload),
+                                     {"format": "bytes", "qos": 1, "retain": False, "properties": props})
+            else:
+                await self.publish(f"{topic}/$call/result", payload, retain=False, qos=1)
+        except Exception as exc:  # noqa: BLE001
+            self.warn("forward_failed", f"result of {key}: {exc}", key)
+
+    # -- events: <prefix>/<notifier>/$events ---------------------------------------------------------------------
+
+    async def send_event(self, event: tuple[str, ValueRecord]) -> None:
+        name, rec = event
+        await self.out.write(f"{self.prefix}/{name}/$events", ValueRecord(json.dumps(rec.value).encode()),
+                             {"format": "bytes", "retain": False, "queue": False,
+                              "qos": self.event_options.get("qos", 1)})
 
     # -- write-back (/set) --------------------------------------------------------------------------------------
 

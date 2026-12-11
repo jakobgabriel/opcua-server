@@ -363,6 +363,11 @@
           "type": "integer",
           "minimum": 0,
           "default": 1000
+        },
+        "device": {
+          "type": "string",
+          "default": "Events",
+          "description": "opcua-to-sparkplug: the device carrying the Events/<notifier> metrics"
         }
       }
     },
