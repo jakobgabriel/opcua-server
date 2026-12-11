@@ -159,6 +159,20 @@ The hub refuses operations and routes a kind cannot serve
   accepted. On a connector that also has `base_url`, set `mode: "subscribe"`
   on webhook routes, otherwise they poll.
 
+## Throughput
+
+`ci/e2e_hub.py --throughput 30` publishes 1 000 values per second for 30 s
+(100 topics at 10 values/s). A wildcard route `broker1:e2e/load/+` → `tag:Load`
+carries them to 100 tags, and an OPC UA client subscribes to those tags'
+nodes. The check fails if any value is missing at the OPC UA client.
+
+| Run | Sent | Rate | Received over OPC UA | Route dropped |
+|---|---|---|---|---|
+| Native processes, 2026-12-11 (server, hub and Mosquitto on one Linux VM) | 30 000 | 1 000/s | 30 000 | 0 |
+
+The `hub-e2e` job in `.github/workflows/e2e.yml` runs the same check with
+Docker Compose.
+
 ## Writing a connector kind
 
 A kind is a subclass of `opcua_ramp_hub.connectors.base.Connector`. The

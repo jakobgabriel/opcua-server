@@ -1,0 +1,39 @@
+# Server + hub. Use together with docker-compose.yml:
+#   HUB_ADMIN_TOKEN=... HUB_OPCUA_PASSWORD=... \
+#   docker compose -f compose/docker-compose.yml -f compose/compose.hub.yml up -d
+# HUB_OPCUA_PASSWORD must match the "hub" user's password in config/hub.json.
+services:
+  opcua-server:
+    container_name: opcua-ramp-hub-server
+    volumes:
+      - ../config/hub.json:/etc/opcua-ramp/config.json:ro
+      - opcua-pki:/var/lib/opcua-ramp/pki
+      - ../nodesets:/var/lib/opcua-ramp/nodesets:ro
+    networks: [ramp]
+
+  hub:
+    image: ${OPCUA_RAMP_HUB_IMAGE:-opcua-ramp-hub:latest}
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.hub
+    container_name: opcua-ramp-hub
+    depends_on:
+      opcua-server:
+        condition: service_healthy
+    ports:
+      - "${HUB_PORT:-8080}:8080"
+    environment:
+      OPCUA_CONFIG: /etc/opcua-ramp/config.json
+      HUB_ADMIN_TOKEN: ${HUB_ADMIN_TOKEN:?set HUB_ADMIN_TOKEN to the API admin token}
+      HUB_OPCUA_PASSWORD: ${HUB_OPCUA_PASSWORD:-change-me-hub}
+    volumes:
+      - ../config/hub.json:/etc/opcua-ramp/config.json:ro
+      - hub-state:/var/lib/opcua-ramp/hub
+    networks: [ramp]
+    restart: unless-stopped
+
+networks:
+  ramp: {}
+
+volumes:
+  hub-state:

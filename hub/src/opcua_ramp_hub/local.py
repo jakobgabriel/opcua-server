@@ -158,6 +158,9 @@ class LocalServer:
         self._folders: set[str] = set()
         self._subscription = None
         self._handles: dict[str, int] = {}
+        #: Tags whose monitored item was just created: its first notification only reports
+        #: the node's current value (possibly the server's default), not a client write.
+        self._initial: set[str] = set()
         self._lock = asyncio.Lock()
         self._lost = asyncio.Event()
         self._ready = asyncio.Event()
@@ -185,6 +188,7 @@ class LocalServer:
         client, self.client = self.client, None
         self._subscription = None
         self._handles.clear()
+        self._initial.clear()
         if client is not None:
             with contextlib.suppress(Exception):
                 await client.disconnect()
@@ -362,6 +366,7 @@ class LocalServer:
         if tag.current.value is not None or tag.current.quality != Quality.GOOD:
             self._pending_writes[tag.name] = (tag, tag.current)
         if tag.access == "readwrite" and self._subscription is not None:
+            self._initial.add(tag.name)
             handle = await self._subscription.subscribe_data_change(
                 self.client.get_node(self._nid(tag.name)), queuesize=20, sampling_interval=0
             )
@@ -397,6 +402,7 @@ class LocalServer:
             log.warning("EngineeringUnits for %s: %s", tag.name, res[0].StatusCode.name)
 
     async def _remove_node(self, tag: Tag) -> None:
+        self._initial.discard(tag.name)
         handle = self._handles.pop(tag.name, None)
         if handle is not None and self._subscription is not None:
             with contextlib.suppress(Exception):
@@ -456,6 +462,8 @@ class LocalServer:
         for name, (tag, rec) in batch.items():
             if self.tags.find(name) is not tag:
                 continue
+            if rec.value is None:
+                continue  # OPC UA cannot write "no value" into a typed scalar; keep the node as is
             wv = ua.WriteValue()
             wv.NodeId = self._nid(name)
             wv.AttributeId = ua.AttributeIds.Value
@@ -486,6 +494,9 @@ class LocalServer:
         name = nodeid.Identifier if isinstance(nodeid.Identifier, str) else None
         tag = self.tags.find(name) if name else None
         if tag is None:
+            return
+        if name in self._initial:
+            self._initial.discard(name)
             return
         value = dv.Value.Value if dv.Value is not None else None
         echoes = self._echo.get(name)

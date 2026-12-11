@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import sys
 import tempfile
 from pathlib import Path
@@ -71,16 +72,29 @@ def up(
     config: Optional[Path] = typer.Option(None, "--config", help="Use this config file as-is (skip templating)"),
     compose: bool = typer.Option(False, "--compose", help="Use `docker compose` with the chosen profile"),
     build: bool = typer.Option(False, "--build", help="Build the image before running"),
+    hub: bool = typer.Option(False, "--hub", help="Also run the hub (REST API and connectors)"),
+    hub_port: int = typer.Option(8080, "--hub-port", help="Host port for the hub's REST API"),
+    hub_token: Optional[str] = typer.Option(
+        None, "--hub-token", envvar="HUB_ADMIN_TOKEN",
+        help="Admin token for the REST API (default: generated and printed)",
+    ),
+    hub_image: str = typer.Option("opcua-ramp-hub:latest", help="Docker image tag for the hub"),
 ) -> None:
-    """Render config, then run the OPC UA server."""
+    """Render config, then run the OPC UA server (and the hub with --hub)."""
     repo = _repo_root()
+    token = hub_token or secrets.token_urlsafe(24)
 
     if build:
         dr.build_image(repo, image)
+        if hub:
+            dr.build_image(repo, hub_image, repo / "docker" / "Dockerfile.hub")
 
     if compose:
-        dr.compose_up(repo, profile, detach=detach)
-        typer.echo(f"compose up (profile={profile}) — endpoint: opc.tcp://localhost:{port}")
+        env = {"HUB_ADMIN_TOKEN": token, "HUB_PORT": str(hub_port)} if hub else None
+        dr.compose_up(repo, profile, detach=detach, hub=hub, env=env)
+        typer.echo(f"compose up (profile={'hub' if hub else profile}) — endpoint: opc.tcp://localhost:{port}")
+        if hub:
+            _print_hub(hub_port, token, generated=hub_token is None)
         return
 
     if config is not None:
@@ -103,6 +117,18 @@ def up(
             log_level=log_level,
         )
 
+    network = None
+    hub_password = secrets.token_urlsafe(18)
+    if hub:
+        rendered = cfg_mod.add_hub(rendered, server_host=name, hub_password=hub_password)
+        errors = cfg_mod.validate(rendered)
+        if errors:
+            for e in errors:
+                typer.echo(f"ERROR: {e}", err=True)
+            raise typer.Exit(1)
+        network = f"{name}-net"
+        dr.ensure_network(network)
+
     tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8")
     json.dump(rendered, tmp, indent=2)
     tmp.flush()
@@ -114,9 +140,27 @@ def up(
         port=port,
         config_path=Path(tmp.name),
         nodeset_mounts=[Path(p).resolve() for p in (nodeset or [])],
-        detach=detach,
+        detach=detach or hub,
+        network=network,
     )
     typer.echo(f"started container '{name}' on opc.tcp://localhost:{port} (profile={profile})")
+    if hub:
+        dr.run_hub_container(
+            image=hub_image,
+            name=f"{name}-hub",
+            port=hub_port,
+            config_path=Path(tmp.name),
+            network=network,
+            env={"HUB_ADMIN_TOKEN": token, "HUB_OPCUA_PASSWORD": hub_password},
+            detach=detach,
+        )
+        _print_hub(hub_port, token, generated=hub_token is None)
+
+
+def _print_hub(port: int, token: str, generated: bool) -> None:
+    typer.echo(f"hub REST API on http://localhost:{port}/api/v1 (docs: /api/v1/docs)")
+    if generated:
+        typer.echo(f"admin token (generated, shown once): {token}")
 
 
 @app.command()
@@ -124,12 +168,17 @@ def down(
     name: str = typer.Option("opcua-server"),
     compose: bool = typer.Option(False, "--compose"),
     profile: str = typer.Option("default"),
+    hub: bool = typer.Option(False, "--hub", help="Also stop the hub"),
 ) -> None:
     """Stop the running server."""
     if compose:
-        dr.compose_down(_repo_root(), profile)
+        dr.compose_down(_repo_root(), profile, hub=hub)
         return
+    if hub:
+        dr.stop_container(f"{name}-hub")
     dr.stop_container(name)
+    if hub:
+        dr.remove_network(f"{name}-net")
 
 
 @app.command()

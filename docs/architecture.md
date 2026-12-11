@@ -33,10 +33,47 @@
                            |
                 opc.tcp://localhost:4840
                            |
-                           v
-                    asyncua / UaExpert /
-                    other OPC UA clients
+            +--------------+---------------+
+            |                              |
+            v                              | OPC UA client session, user role "hub"
+     asyncua / UaExpert /                  | (only it may add/delete nodes, and
+     other OPC UA clients                  |  only in urn:opcua-ramp:hub)
+                                           |
+   +---------------------------------------+---------+
+   |  Container: python:3.12-slim  (opcua-ramp-hub)  |
+   |                                                 |
+   |   REST API (FastAPI)  :8080 /api/v1             |
+   |     tags · connectors · routes · stream (SSE)   |
+   |                                                 |
+   |   tag registry  --projection-->  Objects/Hub/…  |
+   |   routing: source -> extract/scale/deadband/    |
+   |            min_interval -> target               |
+   |   connector runtime (state, backoff, queue)     |
+   |     opcua · mqtt · rest · plugins (entry points)|
+   +-----------+----------------+--------------------+
+               |                |
+        MQTT brokers     HTTP APIs, other OPC UA servers
 ```
+
+## The hub
+
+The hub is a separate process that drives the server as an ordinary OPC UA
+client, so the C server keeps no protocol code other than OPC UA. It logs in as
+a user with `role: "hub"`. The server's access control lets only that session
+add or delete nodes, and only in the namespace `urn:opcua-ramp:hub`.
+
+- **Tags** are the hub's variables. On every (re)connect the hub rebuilds
+  `Objects/Hub` from its registry. Values are written in batches, and a
+  subscription on writable tags reports OPC UA client writes back to the hub.
+- **Connectors** are instances of a kind (`opcua`, `mqtt`, `rest`, or one
+  registered under the entry point group `opcua_ramp_hub.connectors`). The
+  runtime gives every kind the same lifecycle, reconnect backoff,
+  re-subscription, counters and secret masking. See
+  [connectors.md](connectors.md).
+- **Routes** connect a connector address and a tag, in either direction. Each
+  route has its own bounded queue, so a slow target does not hold up the others.
+- **State:** objects created through the API are saved to `hub.state_file` when
+  `hub.persist` is true.
 
 ## Why C, not Python bindings?
 

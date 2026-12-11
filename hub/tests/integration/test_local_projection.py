@@ -172,3 +172,19 @@ async def test_history(hub):
         await local.flush()
     hist = await local.history(tags.get("H"), None, None, 100)
     assert [r.value for r in hist] == [1.0, 2.0, 3.0]
+
+
+async def test_tag_without_value_stays_without_value(hub, caplog):
+    tags, local, client, ns = hub
+    await tags.create({"name": "Empty", "datatype": "double"})
+    await asyncio.sleep(0.5)  # node creation, initial notification, a few flushes
+    assert tags.get("Empty").current.value is None
+    assert tags.get("Empty").current.quality == "uncertain"
+    assert "flush failed" not in caplog.text
+    # a real client write is still taken
+    await client.get_node(ua.NodeId("Empty", ns)).write_value(ua.DataValue(ua.Variant(2.5, ua.VariantType.Double)))
+
+    async def check():
+        assert tags.get("Empty").current.value == 2.5
+
+    await eventually(check)

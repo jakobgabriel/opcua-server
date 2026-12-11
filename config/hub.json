@@ -34,7 +34,9 @@
       "user": "hub",
       "password_env": "HUB_OPCUA_PASSWORD",
       "security_policy": "Basic256Sha256",
-      "security_mode": "SignAndEncrypt"
+      "security_mode": "SignAndEncrypt",
+      "client_cert": "/var/lib/opcua-ramp/hub/pki/server.der",
+      "client_key": "/var/lib/opcua-ramp/hub/pki/server.key.pem"
     },
     "auth": {
       "tokens": [

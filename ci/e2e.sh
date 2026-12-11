@@ -50,4 +50,10 @@ $PY examples/asyncua_subscribe.py "$ENDPOINT" 10
 echo "==> call methods"
 $PY examples/asyncua_call_method.py "$ENDPOINT"
 
+if [ "${E2E_HUB:-0}" = "1" ]; then
+    echo "==> hub e2e"
+    cleanup
+    ci/e2e-hub.sh
+fi
+
 echo "==> e2e PASS"

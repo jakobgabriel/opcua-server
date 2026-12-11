@@ -117,3 +117,40 @@ def render(
     if errors:
         raise ValueError("config validation failed:\n  - " + "\n  - ".join(errors))
     return cfg
+
+
+HUB_PKI = "/var/lib/opcua-ramp/hub/pki"
+
+
+def add_hub(cfg: dict[str, Any], *, server_host: str, hub_password_env: str = "HUB_OPCUA_PASSWORD",
+            token_env: str = "HUB_ADMIN_TOKEN", hub_password: str) -> dict[str, Any]:
+    """Add the ``hub`` user (role hub) and a ``hub`` section that reaches the server at ``server_host``.
+
+    Secrets stay out of the hub section: it reads them from ``hub_password_env`` and
+    ``token_env``. The server needs the hub password in its user list, so it is set there.
+    """
+    cfg = copy.deepcopy(cfg)
+    auth = cfg.setdefault("auth", {})
+    users = [u for u in auth.get("username_password", []) if u.get("user") != "hub"]
+    users.append({"user": "hub", "password": hub_password, "role": "hub"})
+    auth["username_password"] = users
+    secure = "Basic256Sha256" in cfg.get("security", {}).get("policies", ["None"])
+    server: dict[str, Any] = {
+        "endpoint": f"opc.tcp://{server_host}:4840",
+        "user": "hub",
+        "password_env": hub_password_env,
+        "security_policy": "Basic256Sha256" if secure else "None",
+        "security_mode": "SignAndEncrypt" if secure else "None",
+    }
+    if secure:
+        server["client_cert"] = f"{HUB_PKI}/server.der"
+        server["client_key"] = f"{HUB_PKI}/server.key.pem"
+    cfg["hub"] = {
+        "listen": "0.0.0.0:8080",
+        "server": server,
+        "auth": {"tokens": [{"name": "admin", "role": "admin", "token_env": token_env}]},
+        "persist": True,
+        "state_file": "/var/lib/opcua-ramp/hub/state.json",
+    }
+    cfg.setdefault("historizing", {"enabled": True, "max_values_per_node": 1000})
+    return cfg

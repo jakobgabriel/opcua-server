@@ -2,7 +2,9 @@
 
 A configurable, single-command OPC UA server built on
 [open62541](https://github.com/open62541/open62541). Packaged as a small
-multi-stage Alpine Docker image plus a Python CLI launcher.
+multi-stage Alpine Docker image plus a Python CLI launcher, with an optional
+**hub** that manages the server's address space over a REST API and connects
+it to MQTT brokers, HTTP APIs and other OPC UA servers.
 
 ```bash
 # One-shot demo (no Python needed)
@@ -11,8 +13,12 @@ docker compose -f compose/docker-compose.yml up -d
 
 # Or with the Python CLI
 pip install ./python
-opcua-ramp up
-opcua-ramp info
+opcua-server up
+opcua-server info
+
+# Server + hub (REST API on http://localhost:8080/api/v1)
+HUB_ADMIN_TOKEN=change-me docker compose -f compose/docker-compose.yml -f compose/compose.hub.yml up -d
+curl -s localhost:8080/readyz
 ```
 
 ## What you get
@@ -30,7 +36,11 @@ opcua-ramp info
 - **Profiles** — `default` (anonymous), `secure` (Basic256Sha256 + user/pass +
   auto-generated cert), `pubsub-mqtt` (Mosquitto sidecar, publishes Sine to
   `opcua/ramp/sine`).
-- **Python CLI** — `opcua-ramp init/up/down/logs/info/validate` with full
+- **Hub (REST API + connectors)** — create tags (OPC UA variables under
+  `Objects/Hub`), connectors (`opcua`, `mqtt`, `rest`, or your own) and routes
+  between them over HTTP. Values written by OPC UA clients flow back out. See
+  [`docs/rest-api.md`](docs/rest-api.md) and [`docs/connectors.md`](docs/connectors.md).
+- **Python CLI** — `opcua-server init/up/down/logs/info/validate` with full
   flag overrides; validates against a JSON Schema before launch.
 
 ## Feature matrix
@@ -49,6 +59,9 @@ opcua-ramp info
 | Custom nodeset2.xml loading   | yes      | `nodeset_files: ["..."]`                  |
 | Anonymous / user-pass / x509  | yes      | `auth.{anonymous,username_password,x509}` |
 | Configurable simulators       | yes      | `simulators: [...]`                       |
+| REST management API (hub)     | yes      | `hub` section, `compose.hub.yml`          |
+| Connectors: OPC UA, MQTT, REST| yes      | `POST /api/v1/connectors`                 |
+| Routes with transforms        | yes      | `POST /api/v1/routes`                     |
 
 ## Quickstart variants
 
@@ -80,20 +93,43 @@ mosquitto_sub -t 'opcua/ramp/#' -v
 ```bash
 pip install ./python
 
-opcua-ramp init --profile default --out my-config.json
-opcua-ramp up   --profile secure --users admin:admin123,operator:op2024
-opcua-ramp up   --port 14840 --simulator sine,ramp \
+opcua-server init --profile default --out my-config.json
+opcua-server up   --profile secure --users admin:admin123,operator:op2024
+opcua-server up   --port 14840 --simulator sine,ramp \
                 --nodeset nodesets/example/DemoExtensions.NodeSet2.xml
-opcua-ramp logs -f
-opcua-ramp info
-opcua-ramp down
+opcua-server logs -f
+opcua-server info
+opcua-server down
 
-opcua-ramp validate my-config.json
+opcua-server validate my-config.json
+
+# Server + hub; prints a generated admin token unless --hub-token is given
+opcua-server up --profile secure --hub --hub-port 8080
+opcua-server down --hub
 ```
 
 `up` flags compose on top of the chosen profile template; the final JSON is
 validated against `config/schema/opcua-ramp.schema.json` before the container
 starts.
+
+### Use the hub
+
+```bash
+export HUB=http://localhost:8080 AUTH="Authorization: Bearer $HUB_ADMIN_TOKEN"
+
+# a tag is an OPC UA variable (ns=urn:opcua-ramp:hub, Objects/Hub/Line1/Speed)
+curl -s -X POST $HUB/api/v1/tags -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"name": "Line1/Speed", "datatype": "double", "unit": "m/min"}'
+
+# an MQTT broker, and a route from a topic into the tag
+curl -s -X POST $HUB/api/v1/connectors -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"id": "broker1", "kind": "mqtt", "config": {"broker_url": "mqtt://mosquitto:1883"}}'
+curl -s -X POST $HUB/api/v1/routes -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"id": "speed-in", "source": "broker1:plant/line1/speed", "target": "tag:Line1/Speed"}'
+```
+
+The full API is in [`docs/rest-api.md`](docs/rest-api.md) and at
+`/api/v1/docs` on a running hub.
 
 ### Talk to it
 
@@ -133,6 +169,8 @@ A single JSON file. Resolution order: `--config PATH` → `$OPCUA_CONFIG` →
 | `config/`     | Default/secure/pubsub-mqtt JSON configs + JSON Schema         |
 | `nodesets/`   | Drop-in directory for user `nodeset2.xml` files               |
 | `python/`     | Typer CLI launcher package                                    |
+| `hub/`        | The hub: REST API, tag registry, connectors, routing (Python) |
+| `openspec/`   | Specifications and change proposals (OpenSpec)                |
 | `examples/`   | `asyncua` client scripts                                      |
 | `docs/`       | Architecture, config reference, security, PubSub              |
 | `ci/`         | End-to-end test driver                                        |
