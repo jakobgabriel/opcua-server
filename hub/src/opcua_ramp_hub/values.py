@@ -67,6 +67,10 @@ class ValueRecord:
     status_detail: str | None = None
     origin: str | None = None
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.quality, Quality):
+            self.quality = Quality(self.quality)
+
     def stamped(self) -> ValueRecord:
         """Return a copy with ``server_ts`` set to now and ``source_ts`` defaulted to it."""
         now = utcnow()

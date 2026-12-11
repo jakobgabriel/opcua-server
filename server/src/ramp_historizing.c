@@ -1,22 +1,67 @@
 #include "ramp_historizing.h"
+#include "ramp_hub_access.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #ifdef UA_ENABLE_HISTORIZING
 #include <open62541/plugin/historydata/history_data_backend_memory.h>
 #include <open62541/plugin/historydata/history_data_gathering_default.h>
 #include <open62541/plugin/historydata/history_database_default.h>
+
+static UA_HistoryDataGathering g_gathering;
+static UA_HistorizingNodeIdSettings g_settings;
+static UA_StatusCode (*g_prev_constructor)(UA_Server *, const UA_NodeId *, void *,
+                                           const UA_NodeId *, void **) = NULL;
+
+/* Variables created at runtime in the hub namespace with Historizing=true are
+ * registered for value-set gathering, so every write is kept in history. */
+static UA_StatusCode hub_history_constructor(UA_Server *server, const UA_NodeId *sessionId,
+                                             void *sessionContext, const UA_NodeId *nodeId,
+                                             void **nodeContext) {
+    if (g_prev_constructor) {
+        UA_StatusCode rc = g_prev_constructor(server, sessionId, sessionContext, nodeId, nodeContext);
+        if (rc != UA_STATUSCODE_GOOD) return rc;
+    }
+    size_t hub_ns = 0;
+    if (UA_Server_getNamespaceByName(server, UA_STRING(RAMP_HUB_NS_URI), &hub_ns) != UA_STATUSCODE_GOOD ||
+        nodeId->namespaceIndex != (UA_UInt16)hub_ns) {
+        return UA_STATUSCODE_GOOD;
+    }
+    UA_NodeClass nc = UA_NODECLASS_UNSPECIFIED;
+    if (UA_Server_readNodeClass(server, *nodeId, &nc) != UA_STATUSCODE_GOOD || nc != UA_NODECLASS_VARIABLE) {
+        return UA_STATUSCODE_GOOD;
+    }
+    UA_Boolean historizing = false;
+    if (UA_Server_readHistorizing(server, *nodeId, &historizing) != UA_STATUSCODE_GOOD || !historizing) {
+        return UA_STATUSCODE_GOOD;
+    }
+    UA_StatusCode rc = g_gathering.registerNodeId(server, g_gathering.context, nodeId, g_settings);
+    if (rc != UA_STATUSCODE_GOOD) {
+        fprintf(stderr, "ramp_historizing: cannot register hub node for history (0x%08x)\n", (unsigned)rc);
+    }
+    return UA_STATUSCODE_GOOD;
+}
 #endif
 
 int ramp_historizing_apply(UA_Server *server, const RampHistorizing *cfg) {
     if (!cfg || !cfg->enabled) return 0;
 #ifdef UA_ENABLE_HISTORIZING
     UA_ServerConfig *sc = UA_Server_getConfig(server);
-    UA_HistoryDataGathering gathering =
-        UA_HistoryDataGathering_Default(16);
-    sc->historyDatabase = UA_HistoryDatabase_default(gathering);
-    fprintf(stderr, "ramp_historizing: in-memory backend enabled (max %d values/node)\n",
-            cfg->max_values_per_node);
+    size_t max_values = cfg->max_values_per_node > 0 ? (size_t)cfg->max_values_per_node : 1000;
+
+    g_gathering = UA_HistoryDataGathering_Default(1024);
+    sc->historyDatabase = UA_HistoryDatabase_default(g_gathering);
+
+    memset(&g_settings, 0, sizeof(g_settings));
+    g_settings.historizingBackend = UA_HistoryDataBackend_Memory(16, max_values);
+    g_settings.maxHistoryDataResponseSize = max_values;
+    g_settings.historizingUpdateStrategy = UA_HISTORIZINGUPDATESTRATEGY_VALUESET;
+
+    g_prev_constructor = sc->nodeLifecycle.constructor;
+    sc->nodeLifecycle.constructor = hub_history_constructor;
+
+    fprintf(stderr, "ramp_historizing: in-memory backend enabled (max %zu values/node)\n", max_values);
     return 0;
 #else
     (void)server;

@@ -39,6 +39,9 @@ rest = "opcua_ramp_hub.connectors.rest:RestConnector"
 [tool.hatch.build.targets.wheel]
 packages = ["src/opcua_ramp_hub"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"../config/schema/opcua-ramp.schema.json" = "opcua_ramp_hub/opcua-ramp.schema.json"
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

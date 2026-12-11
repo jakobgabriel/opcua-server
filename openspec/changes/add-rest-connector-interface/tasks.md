@@ -8,23 +8,23 @@
 
 ## 2. Hub package scaffolding
 
-- [ ] 2.1 Create `hub/` package `opcua-ramp-hub` (pyproject, Python ≥ 3.11, deps FastAPI, uvicorn, pydantic, jsonschema, asyncua, aiomqtt, httpx; ruff + pytest config) and verify `pip install -e hub[dev]` and `pytest hub` (empty) succeed
-- [ ] 2.2 Add `hub` section to `config/schema/opcua-ramp.schema.json` and a hub config loader with env-var indirection for secrets; verify unit tests load `config/default.json` (no hub) and a new `config/hub.json` example
+- [x] 2.1 Create `hub/` package `opcua-ramp-hub` (pyproject, Python ≥ 3.11, deps FastAPI, uvicorn, pydantic, jsonschema, asyncua, aiomqtt, httpx; ruff + pytest config) and verify `pip install -e hub[dev]` and `pytest hub` (empty) succeed
+- [x] 2.2 Add `hub` section to `config/schema/opcua-ramp.schema.json` and a hub config loader with env-var indirection for secrets; verify unit tests load `config/default.json` (no hub) and a new `config/hub.json` example
 
 ## 3. Connector interface and runtime
 
-- [ ] 3.1 Implement `ValueRecord`, `Capability`, quality mapping helpers and the `Connector` ABC + `ConnectorContext` (design D3); verify unit tests for value/quality/timestamp defaults
-- [ ] 3.2 Implement the kind registry over entry-point group `opcua_ramp_hub.connectors`; verify a test-only dummy kind registered via entry point is discovered and an unknown kind raises `unknown_connector_kind`
-- [ ] 3.3 Implement instance validation (id pattern, JSON Schema with JSON-pointer errors) and secret masking/merge for `x-secret` fields; verify tests for `invalid_config`, `already_exists`, `"***"` on read and masked-value-keeps-secret
-- [ ] 3.4 Implement the runtime lifecycle state machine, backoff reconnection, permanent vs transient errors and counters; verify with the dummy connector that a transient failure goes `reconnecting`→`running` and a permanent one stays `failed`
-- [ ] 3.5 Write `docs/connectors.md` (contract, lifecycle, address syntax, how to ship a third-party kind); verify the dummy-kind example in the doc is the same code the test uses
+- [x] 3.1 Implement `ValueRecord`, `Capability`, quality mapping helpers and the `Connector` ABC + `ConnectorContext` (design D3); verify unit tests for value/quality/timestamp defaults
+- [x] 3.2 Implement the kind registry over entry-point group `opcua_ramp_hub.connectors`; verify a test-only dummy kind registered via entry point is discovered and an unknown kind raises `unknown_connector_kind`
+- [x] 3.3 Implement instance validation (id pattern, JSON Schema with JSON-pointer errors) and secret masking/merge for `x-secret` fields; verify tests for `invalid_config`, `already_exists`, `"***"` on read and masked-value-keeps-secret
+- [x] 3.4 Implement the runtime lifecycle state machine, backoff reconnection, permanent vs transient errors and counters; verify with the dummy connector that a transient failure goes `reconnecting`→`running` and a permanent one stays `failed`
+- [x] 3.5 Write `docs/connectors.md` (contract, lifecycle, address syntax, how to ship a third-party kind); verify the dummy-kind example in the doc is the same code the test uses
 
 ## 4. Tag registry and local OPC UA projection
 
-- [ ] 4.1 Implement tag model, name validation and datatype coercion; verify unit tests for `invalid_name`, numeric-string coercion and `type_mismatch`
-- [ ] 4.2 Implement the local-server session (hub user), namespace registration, folder/variable creation, deletion with empty-folder cleanup, and full re-sync at startup (D4); verify an integration test against the real server container that tags appear/disappear as nodes with correct DataType and EngineeringUnits
-- [ ] 4.3 Implement batched value writes (20 ms tick) and the write-detection subscription with echo suppression (D6); verify integration tests: REST-written value readable by asyncua within 100 ms, asyncua write updates the tag, `access: read` tag returns `BadUserAccessDenied` for non-hub clients
-- [ ] 4.4 Implement tag history passthrough when `historizing.enabled`; verify integration test returns 3 written values in order
+- [x] 4.1 Implement tag model, name validation and datatype coercion; verify unit tests for `invalid_name`, numeric-string coercion and `type_mismatch`
+- [x] 4.2 Implement the local-server session (hub user), namespace registration, folder/variable creation, deletion with empty-folder cleanup, and full re-sync at startup (D4); verify an integration test against the real server container that tags appear/disappear as nodes with correct DataType and EngineeringUnits
+- [x] 4.3 Implement batched value writes (20 ms tick) and the write-detection subscription with echo suppression (D6); verify integration tests: REST-written value readable by asyncua within 100 ms, asyncua write updates the tag, `access: read` tag returns `BadUserAccessDenied` for non-hub clients
+- [x] 4.4 Implement tag history passthrough when `historizing.enabled`; verify integration test returns 3 written values in order
 
 ## 5. Routing
 

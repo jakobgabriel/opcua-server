@@ -107,6 +107,60 @@
         }
       }
     },
+    "hub": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "REST API + connector hub (opcua-ramp-hub). Ignored by the C server.",
+      "properties": {
+        "enabled": {"type": "boolean", "default": true},
+        "listen":  {"type": "string", "pattern": "^[^:]*:[0-9]{1,5}$", "default": "0.0.0.0:8080"},
+        "docs_ui": {"type": "boolean", "default": true},
+        "server": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endpoint":        {"type": "string", "pattern": "^opc\\.tcp://"},
+            "user":            {"type": "string"},
+            "password":        {"type": "string"},
+            "password_env":    {"type": "string"},
+            "security_policy": {"enum": ["None", "Basic256Sha256", "Aes128_Sha256_RsaOaep", "Aes256_Sha256_RsaPss"]},
+            "security_mode":   {"enum": ["None", "Sign", "SignAndEncrypt"]},
+            "client_cert":     {"type": "string"},
+            "client_key":      {"type": "string"},
+            "application_uri": {"type": "string"},
+            "write_batch_ms":  {"type": "integer", "minimum": 1, "maximum": 1000}
+          }
+        },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allow_anonymous": {"type": "boolean", "default": false},
+            "tokens_file":     {"type": "string"},
+            "tokens": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "role"],
+                "properties": {
+                  "name":         {"type": "string"},
+                  "role":         {"enum": ["viewer", "operator", "admin"]},
+                  "token":        {"type": "string"},
+                  "token_env":    {"type": "string"},
+                  "token_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+                }
+              }
+            }
+          }
+        },
+        "persist":    {"type": "boolean", "default": false},
+        "state_file": {"type": "string"},
+        "connectors": {"type": "array", "items": {"type": "object", "required": ["id", "kind"]}},
+        "tags":       {"type": "array", "items": {"type": "object", "required": ["name", "datatype"]}},
+        "routes":     {"type": "array", "items": {"type": "object", "required": ["id", "source", "target"]}}
+      }
+    },
     "historizing": {
       "type": "object",
       "additionalProperties": false,
