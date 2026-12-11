@@ -169,6 +169,7 @@ nodes. The check fails if any value is missing at the OPC UA client.
 | Run | Sent | Rate | Received over OPC UA | Route dropped |
 |---|---|---|---|---|
 | Native processes, 2026-12-11 (server, hub and Mosquitto on one Linux VM) | 30 000 | 1 000/s | 30 000 | 0 |
+| Docker Compose (`ci/e2e-hub.sh`), 2026-12-11, same VM | 30 000 | 1 000/s | 30 000 | 0 |
 
 The `hub-e2e` job in `.github/workflows/e2e.yml` runs the same check with
 Docker Compose.

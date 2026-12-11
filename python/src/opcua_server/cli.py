@@ -133,6 +133,8 @@ def up(
     json.dump(rendered, tmp, indent=2)
     tmp.flush()
     tmp.close()
+    # The containers run as a non-root user; a mkstemp file (0600, owned by us) is unreadable there.
+    Path(tmp.name).chmod(0o644)
 
     dr.run_container(
         image=image,

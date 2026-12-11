@@ -48,9 +48,9 @@
 
 ## 8. Packaging, CLI and docs
 
-- [ ] 8.1 Add `docker/Dockerfile.hub` and `compose/compose.hub.yml` (hub depends on server health, internal network, hub user secret); verify `docker compose -f compose/docker-compose.yml -f compose/compose.hub.yml up` and `curl localhost:8080/readyz` returns 200
+- [x] 8.1 Add `docker/Dockerfile.hub` and `compose/compose.hub.yml` (hub depends on server health, internal network, hub user secret); verify `docker compose -f compose/docker-compose.yml -f compose/compose.hub.yml up` and `curl localhost:8080/readyz` returns 200
 - [x] 8.2 Add `opcua-ramp up --hub/--hub-port/--hub-token` to the Python CLI; verify `python/tests/test_cli.py` covers the new flags
-- [ ] 8.3 Update README feature matrix/quickstart and `docs/architecture.md` diagram; verify the README quickstart commands run as written
+- [x] 8.3 Update README feature matrix/quickstart and `docs/architecture.md` diagram; verify the README quickstart commands run as written
 
 ## 9. End-to-end verification
 

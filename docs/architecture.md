@@ -1,5 +1,7 @@
 # Architecture
 
+A compact version of this picture as Mermaid: [architecture.mmd](architecture.mmd).
+
 ```
                     +------------------+
    --port/--users   |  opcua-ramp CLI  |  (Python / Typer)

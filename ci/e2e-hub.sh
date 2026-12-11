@@ -22,7 +22,12 @@ cleanup() {
 trap cleanup EXIT
 
 echo "==> compose up (server + hub + mosquitto)"
-"${COMPOSE[@]}" up -d --build
+if [ "${E2E_BUILD:-1}" = "1" ]; then
+    "${COMPOSE[@]}" up -d --build
+else
+    # use prebuilt images ($OPCUA_RAMP_IMAGE, $OPCUA_RAMP_HUB_IMAGE)
+    "${COMPOSE[@]}" up -d --no-build
+fi
 
 echo "==> python deps"
 python3 -m venv .venv-e2e-hub >/dev/null

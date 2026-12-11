@@ -1,0 +1,42 @@
+flowchart LR
+  subgraph clients["Clients"]
+    ua["OPC UA clients<br/>(UaExpert, asyncua, SCADA)"]
+    http["REST / SSE clients<br/>(curl, apps, dashboards)"]
+  end
+
+  subgraph server["opcua-ramp-server (C, open62541)"]
+    demo["Demo, simulators,<br/>nodesets, methods, events"]
+    hubns["Objects/Hub<br/>ns = urn:opcua-ramp:hub"]
+    hist["History (in memory)"]
+  end
+
+  subgraph hub["opcua-ramp-hub (Python)"]
+    api["REST API /api/v1<br/>tags · connectors · routes · stream"]
+    tags["Tag registry"]
+    routes["Routing<br/>extract → scale → deadband → rate"]
+    rt["Connector runtime<br/>state · backoff · offline queue"]
+    subgraph kinds["Connector kinds"]
+      kopc["opcua (+ built-in local)"]
+      kmqtt["mqtt"]
+      krest["rest (+ webhooks)"]
+      kplug["plugins via entry points"]
+    end
+  end
+
+  ext_mqtt[("MQTT broker")]
+  ext_http[("HTTP APIs / MES")]
+  ext_ua[("Other OPC UA servers / PLCs")]
+
+  ua -- "opc.tcp :4840" --> server
+  http -- "HTTP :8080" --> api
+  api --> tags & routes & rt
+  tags -- "projection: nodes + batched writes<br/>(session role 'hub')" --> hubns
+  hubns -- "client writes" --> tags
+  routes <--> tags
+  routes <--> rt
+  rt --> kinds
+  kopc -- "local:…" --> demo
+  kopc --> ext_ua
+  kmqtt --> ext_mqtt
+  krest --> ext_http
+  hubns --- hist

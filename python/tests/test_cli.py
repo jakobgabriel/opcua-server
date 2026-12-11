@@ -88,3 +88,15 @@ def test_up_compose_with_hub(monkeypatch):
     assert res.exit_code == 0, res.stdout
     (_, kw), = calls["compose_up"]
     assert kw["hub"] is True and kw["env"]["HUB_ADMIN_TOKEN"] == "abc"
+
+
+def test_rendered_config_is_readable_by_container_user(monkeypatch):
+    calls = _capture(monkeypatch)
+    modes = []
+    from opcua_server import docker_runner as dr
+
+    monkeypatch.setattr(dr, "run_container", lambda **kw: modes.append(kw["config_path"].stat().st_mode & 0o777))
+    res = runner.invoke(app, ["up"])
+    assert res.exit_code == 0, res.stdout
+    assert modes == [0o644]
+    assert not calls["run_hub_container"]

@@ -17,6 +17,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.hub
     container_name: opcua-ramp-hub
+    init: true
     depends_on:
       opcua-server:
         condition: service_healthy
