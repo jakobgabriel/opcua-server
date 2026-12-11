@@ -207,10 +207,32 @@ Extra keys on a route (`qos`, `retain`, `format`, `method`, ...) are passed to
 the connector. `mode: "poll"` with `poll_interval_ms` reads the source on a timer
 instead of subscribing.
 
+## Bridges
+
+Bridges mirror whole parts of one protocol into another (see [bridges.md](bridges.md)).
+
+```sh
+curl -s -X POST $HUB/api/v1/bridges -H "$AUTH" -H 'Content-Type: application/json' -d '{
+  "id": "line1-uns", "type": "opcua-to-mqtt",
+  "source": {"connector": "local", "roots": ["nsu=urn:opcua-server:demo;s=Demo"]},
+  "target": {"connector": "broker1", "prefix": "acme/plant1/line1"}}'
+
+curl -s $HUB/api/v1/bridges/line1-uns -H "$AUTH"
+# {..., "state": "running", "items": 4, "forwarded": 812, "warnings": []}
+curl -s "$HUB/api/v1/bridges/line1-uns/items?limit=2&prefix=Demo/" -H "$AUTH"
+# {"items": [{"source": "Demo/Counter", "target": "acme/plant1/line1/Demo/Counter", ...}], "next_cursor": "..."}
+curl -s -X POST $HUB/api/v1/bridges/line1-uns/resync -H "$AUTH"   # 202: rescan now
+curl -s -X DELETE $HUB/api/v1/bridges/line1-uns -H "$AUTH"         # also deletes bridge-owned tags
+```
+
+`PUT` replaces a bridge (its type cannot change). Invalid definitions answer
+`422 invalid_bridge` with JSON pointers. Tags created by a bridge answer
+`409 managed_by_bridge` to `PUT`/`DELETE` on `/tags`.
+
 ## Live stream
 
-`GET /api/v1/stream` is a Server-Sent Events stream of `tag` (value changes) and
-`connector` (state changes) events. `?tags=Line1/*,Line2/Speed` filters tag
+`GET /api/v1/stream` is a Server-Sent Events stream of `tag` (value changes),
+`connector` (state changes) and `bridge` (state changes and warnings) events. `?tags=Line1/*,Line2/Speed` filters tag
 events.
 
 ```sh

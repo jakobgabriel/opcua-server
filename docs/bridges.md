@@ -1,0 +1,234 @@
+# Protocol bridges
+
+A **bridge** mirrors a whole part of one protocol into another and keeps it in sync: a folder of
+OPC UA variables as an MQTT topic tree, an MQTT topic tree as OPC UA nodes, Sparkplug B edge nodes
+as OPC UA nodes, or OPC UA variables as Sparkplug B metrics. Routes connect single values; a bridge
+discovers its items by itself and follows when items appear or go away.
+
+| Type | Source | Target | Items come from |
+|---|---|---|---|
+| `opcua-to-mqtt` | `opcua` connector (also `local`) | `mqtt` connector | Browsing below `roots` |
+| `mqtt-to-opcua` | `mqtt` connector | the hub's server (tags), or a remote `opcua` connector with `map` | Messages on `topics` (retained ones included) |
+| `sparkplug-to-opcua` | `sparkplug` connector, role `host`/`both` | the hub's server (tags) | NBIRTH/DBIRTH certificates |
+| `opcua-to-sparkplug` | `opcua` connector (also `local`) | `sparkplug` connector, role `edge`/`both` | Browsing below `roots` |
+
+Bridges are configured in `hub.bridges[]` of the config file or through the API
+(`/api/v1/bridges`, see [rest-api.md](rest-api.md)). Their connectors must exist first.
+
+## Concepts
+
+**Items.** Every bridged variable, topic or metric is an item with a *source name* and a *target
+name*. Source names are what `include`, `exclude` and `write_back.allow` globs match (`*` also
+matches across `/`):
+
+| Type | Source name |
+|---|---|
+| `opcua-to-mqtt`, `opcua-to-sparkplug` | Browse path including the root's BrowseName, e.g. `Demo/Sine` |
+| `mqtt-to-opcua` | The topic, e.g. `acme/plant1/l1/speed` |
+| `sparkplug-to-opcua` | `{group}/{node}[/{device}]/{metric}`, e.g. `G1/E1/D1/Motor/Speed` |
+
+`GET /api/v1/bridges/{id}/items` lists items (paginated, with `prefix`), with their target name,
+state, forwarded count, last value and metadata (`$meta`).
+
+**Discovery and removal.** Browsing bridges rescan every `options.rescan_interval_s` (default 300,
+0 = only on demand) and when the source reports a model change; a bridge reading the hub's own
+server (`local`) also rescans when tags are created or deleted. `POST /bridges/{id}/resync` forces a
+rescan. An item that disappears is first marked bad and removed after `options.remove_grace_s`
+(default 60); if it comes back within the grace period it is kept. MQTT topics cannot be listed, so
+`mqtt-to-opcua` keeps silent topics unless `options.expire_silent` is true. At most
+`options.max_items` (default 10000) items are bridged; further ones are counted in `items_skipped`
+and the bridge is `degraded` until there is room.
+
+**State and statistics.** `GET /bridges/{id}` shows `state` (`starting`, `running`, `degraded`,
+`stopped`, `failed`) with a `reason`, the counters `items`, `items_skipped`, `forwarded`, `dropped`,
+`writes_forwarded`, `writes_rejected`, the time of the last rescan, and the last 20 warnings
+(`max_items`, `name_collision`, `write_failed`, `write_rejected`, `forward_failed`, ...). State
+changes and warnings are also sent as `bridge` events on `GET /api/v1/stream`. A bridge is
+`degraded` while one of its connectors is not running.
+
+**Data path.** Each item has its own pipeline: `options.deadband` (`absolute` or `percent`) drops
+small changes of numeric values, and `options.min_interval_ms` limits the rate (the latest value
+wins). Values keep their quality and source timestamp end to end.
+
+## Name mapping
+
+A bridge expands its `target.name_template`, then cleans every segment for the target, then
+resolves collisions:
+
+| Target | Allowed in a segment | Replaced by `_` |
+|---|---|---|
+| MQTT topic | everything except | `+`, `#`, NUL |
+| Sparkplug id/metric | everything except | `/` inside a segment, `+`, `#` |
+| Tag (OPC UA node) | `A-Z a-z 0-9 _ -` | everything else |
+
+For tags the original names are kept as BrowseName/DisplayName (the tag's `display_path`), so
+`Line 1/Temp#1` becomes the tag `Line_1/Temp_1` and still shows as `Line 1` / `Temp#1` in OPC UA
+clients, and the Sparkplug metric `Node Control/Rebirth` becomes the node `Node_Control/Rebirth`
+in a folder shown as `Node Control`.
+
+When two items map to the same name, the one whose source name sorts first keeps it and the others
+get `_2`, `_3`, ... A `name_collision` warning names them. Suffixes are remembered in the hub state
+file, so an item keeps its name after a restart even if items show up in another order.
+
+Placeholders per type:
+
+| Type | Default template | Placeholders |
+|---|---|---|
+| `opcua-to-mqtt` | `{prefix}/{path}` | `prefix`, `path`, `root`, `rel` (path below the root), `name` (last segment) |
+| `mqtt-to-opcua` | `{root}/{topic}` | `root`, `topic` |
+| `sparkplug-to-opcua` | `{root}/{group}/{node}/{device}/{metric}` | `root`, `group`, `node`, `device` (empty for node metrics), `metric` |
+
+## Tag ownership
+
+Bridges into OPC UA create **bridge-owned tags** (`origin: bridge:<id>`). They cannot be changed or
+deleted through `/tags` (`409 managed_by_bridge`) and are not saved in the state file: the bridge
+recreates them. Deleting the bridge deletes its tags; replacing it (`PUT`) starts from scratch.
+Deleting a connector that a bridge uses is refused (`409 in_use`) unless `?cascade=true`.
+
+## Write-back
+
+`options.write_back` turns on writes in the reverse direction:
+
+```json
+{"write_back": {"enabled": true, "allow": ["*/Setpoint", "*/cmd/*"], "timeout_ms": 5000}}
+```
+
+Only items whose source name matches `allow` are writable; others stay read-only (for bridges into
+OPC UA their nodes have no write access, so clients get `BadUserAccessDenied`).
+
+**Into OPC UA, writes are asynchronous.** When an OPC UA client writes a bridge-owned node the
+server accepts the write at once (Good) and the bridge then delivers it: `mqtt-to-opcua` publishes
+to the topic (or `<topic>/set` with `topic_suffix: "/set"`) with retain off; `sparkplug-to-opcua`
+sends an NCMD/DCMD with the metric's name, alias and datatype. If delivery fails or is not
+confirmed within `timeout_ms` (broker down, edge node offline, ...) the node is **restored** to its
+last value from the source and a `write_failed` warning is recorded. Clients that need to know
+whether a command arrived should read the value back. Sparkplug commands are confirmations of
+*sending*: the actual value arrives later in DATA.
+
+**Out of OPC UA, writes are synchronous.** `opcua-to-mqtt` accepts `<topic>/set` (a JSON value, an
+envelope `{"value": ...}` or text) for allow-listed items, writes the node converted to its
+DataType, and answers on `<topic>/set/result` with `{"ok": true|false, "status": "<StatusCode>"}`.
+`opcua-to-sparkplug` writes DCMD/NCMD metrics of allow-listed, writable variables; others are
+counted in `writes_rejected`. `Node Control/Rebirth` is always honoured.
+
+## opcua-to-mqtt
+
+<!-- example: opcua-to-mqtt -->
+```json
+{
+  "id": "line1-uns",
+  "type": "opcua-to-mqtt",
+  "source": {
+    "connector": "plc1",
+    "roots": ["nsu=urn:opcua-server:demo;s=Demo"],
+    "max_depth": 5,
+    "exclude": ["*Random*"]
+  },
+  "target": {"connector": "broker1", "prefix": "acme/plant1/line1", "format": "json", "qos": 1, "retain": true},
+  "options": {"deadband": {"absolute": 0.01}, "write_back": {"enabled": true, "allow": ["Demo/Setpoint"]}}
+}
+```
+
+- Values are published on data change as `{"value", "quality", "timestamp"}` (plus `"status"` with
+  the StatusCode name when not good), or the bare value with `format: raw`.
+- With `options.metadata` (default true) `<topic>/$meta` holds, retained, `node_id`, `datatype`,
+  `access` and when present `unit`, `description`, `eu_range`, `value_rank`.
+- `<prefix>/$status` is `online` (retained) while the bridge runs. The bridge keeps an MQTT session
+  of its own whose last-will sets it to `offline`, so consumers notice a dead hub.
+
+## mqtt-to-opcua
+
+<!-- example: mqtt-to-opcua -->
+```json
+{
+  "id": "uns-in",
+  "type": "mqtt-to-opcua",
+  "source": {
+    "connector": "broker1",
+    "topics": ["acme/plant1/#", {"filter": "vendor/+/telemetry", "extract": "/data/value"}],
+    "exclude": ["acme/plant1/debug/#"],
+    "format": "auto",
+    "types": {"*/count": "uint32"}
+  },
+  "target": {"root": "UNS"},
+  "options": {"stale_after_s": 30, "write_back": {"enabled": true, "allow": ["*/cmd/*"]}}
+}
+```
+
+- Every matching topic becomes the tag `UNS/<topic levels>`. Topics ending in `/$meta`, `/$status`,
+  `/set`, `/set/result` are ignored unless a filter names that level.
+- Payloads: `json` (a value or an envelope with `value`/`quality`/`timestamp`), `raw` (text), or
+  `auto` (JSON if it parses, else text). `extract` is a JSON pointer into the payload.
+- The datatype is the first `types` glob that matches, else inferred from the first value (bool,
+  int64, double, string, json). It is fixed afterwards: later values that do not convert are
+  dropped and counted.
+- With `stale_after_s`, a silent topic's node shows `UncertainLastUsableValue` until the next message.
+
+To write into existing nodes of another OPC UA server instead of creating tags, name an `opcua`
+connector and map topics to NodeIds:
+
+<!-- example: mqtt-to-opcua-map -->
+```json
+{
+  "id": "setpoints-to-plc",
+  "type": "mqtt-to-opcua",
+  "source": {"connector": "broker1", "topics": ["acme/plant1/l1/setpoint"]},
+  "target": {"connector": "plc1", "map": {"acme/plant1/l1/setpoint": "ns=3;s=Line1.Setpoint"}}
+}
+```
+
+## sparkplug-to-opcua
+
+<!-- example: sparkplug-to-opcua -->
+```json
+{
+  "id": "edges",
+  "type": "sparkplug-to-opcua",
+  "source": {"connector": "spb", "include": ["Plant1/*"]},
+  "target": {"root": "Sparkplug"},
+  "options": {"include_control": true, "write_back": {"enabled": true, "allow": ["*/Setpoint"]}}
+}
+```
+
+- Items come from BIRTH certificates only. Metric names with `/` become folders.
+  `Node Control/*` and `Device Control/*` are left out unless `include_control`.
+- DataTypes follow the [Sparkplug mapping](sparkplug.md#datatype-mapping). Properties: `engUnit` (name set
+  by `options.eng_unit_property`) → EngineeringUnits, `engLow`/`engHigh` → EURange, `description` →
+  Description, `readOnly` → read-only node. Others appear under `$meta` of the items.
+- DATA updates values with the metric timestamp as SourceTimestamp. Historical metrics go into the
+  node's history only (needs `historizing` on the server). NDEATH/DDEATH set the nodes to
+  `UncertainLastUsableValue`; a new BIRTH restores them and re-syncs definitions (metrics missing
+  from it follow the removal grace period).
+- Each edge node and device folder has `_Online` (Boolean) and `_LastBirth` (DateTime).
+- With `include_control`, writing `true` to `.../Node_Control/Rebirth` requests a rebirth.
+
+## opcua-to-sparkplug
+
+<!-- example: opcua-to-sparkplug -->
+```json
+{
+  "id": "lines-to-scada",
+  "type": "opcua-to-sparkplug",
+  "source": {"connector": "local", "roots": ["nsu=urn:opcua-server:hub;s=folder:Line1",
+                                             "nsu=urn:opcua-server:hub;s=folder:Line2"]},
+  "target": {"connector": "spb", "devices": "per_root"},
+  "options": {"batch_ms": 100, "write_back": {"enabled": true, "allow": ["Line1/Setpoint"]}}
+}
+```
+
+- `devices`: `per_root` (one device per root, named by its BrowseName), `{"per_folder": n}` (the
+  folder at depth `n` below the root is the device), or a list `[{"device_id", "include": [globs]}]`.
+  Variables that match no device become node metrics.
+- Metric names are the browse path below the device; aliases are assigned once and kept in the hub
+  state, so they survive restarts. Datatypes are the inverse of the Sparkplug mapping; structures
+  are sent as String JSON (with a `lossy_type` warning). Properties `engUnit`, `engLow`/`engHigh`,
+  `description` and `readOnly` come from the node.
+- Values are reported by exception, batched per device for `batch_ms`, by alias. Bad → property
+  `Quality = 0`, uncertain → 500, good again → 192.
+- While the source connector is down every device is dead (DDEATH); it is born again on recovery.
+  A rescan that adds or removes variables republishes the device's DBIRTH.
+
+## Methods and events
+
+Bridges that read OPC UA can also expose methods and forward events, see `options.methods` and
+`options.events` in [config-reference.md](config-reference.md) and the sections below.

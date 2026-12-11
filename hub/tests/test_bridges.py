@@ -407,3 +407,21 @@ def test_write_back_payload_follows_item_style():
     assert encode_like(True, "json") == b"true"
     assert encode_like("on", "raw") == b"on"
     assert b'"value": 5' in encode_like(5, "envelope")
+
+
+# -- docs/bridges.md examples validate (task 1.6) -----------------------------------------------------------
+
+def test_docs_examples_validate():
+    import json
+    import re
+    from pathlib import Path
+
+    from opcua_hub.bridges.manager import bridge_schema
+    from opcua_hub.schema_util import validate
+
+    text = (Path(__file__).resolve().parents[2] / "docs" / "bridges.md").read_text(encoding="utf-8")
+    examples = re.findall(r"<!-- example: ([\w-]+) -->\s*```json\n(.*?)```", text, re.S)
+    assert {n for n, _ in examples} >= {"opcua-to-mqtt", "mqtt-to-opcua", "mqtt-to-opcua-map",
+                                        "sparkplug-to-opcua", "opcua-to-sparkplug"}
+    for name, body in examples:
+        assert validate(json.loads(body), bridge_schema()) == [], name
