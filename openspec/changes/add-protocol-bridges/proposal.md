@@ -42,6 +42,10 @@ other way.
   mapping), and replace the "`sparkplug_b` reserved" note in the MQTT spec with a pointer to the
   `sparkplug` kind.
 
+- Add **method and event bridging** (`bridges/methods`, `bridges/events`) on top of the `call` and
+  `events:` connector operations from `add-opcua-feature-parity`, and **hub-implemented methods**
+  in the C server (`server/hub-methods`), which needs open62541 async method calls.
+
 No existing behaviour changes. Not **BREAKING**.
 
 ## Capabilities
@@ -54,6 +58,11 @@ No existing behaviour changes. Not **BREAKING**.
 - `bridges/mqtt-to-opcua`: Mapping MQTT topics to OPC UA nodes and datatypes.
 - `bridges/sparkplug-to-opcua`: Consuming Sparkplug B as a host application into OPC UA.
 - `bridges/opcua-to-sparkplug`: Publishing OPC UA variables as a Sparkplug B edge node.
+- `bridges/methods`: OPC UA method calls over MQTT (request/response with correlation) and
+  Sparkplug (command metrics), and OPC UA methods backed by MQTT commands or Sparkplug rebirth.
+- `bridges/events`: OPC UA events and alarms forwarded to MQTT topics and Sparkplug metrics.
+- `server/hub-methods`: The C server hands calls of hub-created methods to the hub (async calls
+  announced as events, completed by the hub, with timeouts).
 - `connectors/sparkplug`: Sparkplug B 3.0 session handling (topics, protobuf payloads,
   birth/death, aliases, sequence numbers, STATE, rebirth).
 

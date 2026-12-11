@@ -49,10 +49,18 @@ route pipeline, management API).
 - [ ] 7.2 Implement report-by-exception with batching, quality property mapping, DDEATH/DBIRTH on source connector loss/recovery, DBIRTH on structure change; verify e2e for each scenario
 - [ ] 7.3 Implement DCMD/NCMD → OPC UA writes with allow-list and rejection counting; verify e2e for allowed and rejected commands
 
-## 8. End-to-end and docs
+## 8. Methods and events
 
-- [ ] 8.1 Add an e2e round trip to `ci/e2e.sh`: OPC UA (local demo) → Sparkplug edge → Sparkplug host bridge → OPC UA nodes → MQTT bridge → Mosquitto, asserting value and quality arrive within 1 s; verify the CI workflow passes
-- [ ] 8.2 Add `examples/bridges/` config files for all four directions and update README feature matrix; verify each example config validates and starts in the e2e job
+- [ ] 8.1 Build the server with `UA_MULTITHREADING=100`; implement `server/hub-methods` (async hub methods, `Hub/_Calls` events, `Complete`, timeout, `BadServerNotConnected`); verify with an asyncua test client acting as hub and as caller
+- [ ] 8.2 Implement MQTT request/response for OPC UA methods (allow-list, MQTT 5 correlation, 3.1.1 result topic, `$method` signature, concurrency limit); verify e2e with MQTT 5 and 3.1.1 clients against the demo `Add` method
+- [ ] 8.3 Implement Sparkplug command metrics for methods (`In/*`, `Execute`, `CallId`, `Out/*`, `Status`, `Busy`); verify e2e with a scripted Sparkplug host, including execute-while-busy
+- [ ] 8.4 Implement MQTT `commands` and Sparkplug `Rebirth()` as hub methods; verify e2e: an OPC UA call produces the request and returns the ack, rebirth sends the NCMD
+- [ ] 8.5 Implement event forwarding to MQTT and Sparkplug with `events_dropped`; verify e2e including a broker outage
+
+## 9. End-to-end and docs
+
+- [ ] 9.1 Add an e2e round trip to `ci/e2e.sh`: OPC UA (local demo) → Sparkplug edge → Sparkplug host bridge → OPC UA nodes → MQTT bridge → Mosquitto, asserting value and quality arrive within 1 s; verify the CI workflow passes
+- [ ] 9.2 Add `examples/bridges/` config files for all four directions and update README feature matrix; verify each example config validates and starts in the e2e job
 
 ## Workflow follow-up
 

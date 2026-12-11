@@ -21,8 +21,8 @@
 - Sparkplug B 2.2 (pre-STATE-JSON) host behaviour; File metrics; Sparkplug *Templates* as
   OPC UA ObjectTypes (they map to `json` for now).
 - Synchronous OPC UA write-through (failing the client's Write when delivery fails).
-- MQTT 5 request/response or shared subscriptions; OPC UA PubSub-based bridging (native PubSub
-  already exists in the C server).
+- MQTT 5 shared subscriptions; OPC UA PubSub-based bridging (native PubSub already exists in the
+  C server). (MQTT 5 request/response *is* used, for method calls; see D-M1.)
 
 ## Decisions
 
@@ -117,3 +117,37 @@ removing `hub.bridges` entries; bridge-owned tags are dropped with them.
   template `{enterprise}/{site}/{area}/{line}/{path}`)? Template-only today; a preset is
   additive.
 - Should Sparkplug Templates later map to OPC UA ObjectTypes instead of `json`? Additive.
+
+### D-M1. Method calls: request/response on MQTT, command metrics on Sparkplug
+- **MQTT** has request/response in version 5 (Response Topic, Correlation Data), so OPC UA methods
+  map onto it directly. MQTT 3.1.1 clients get a fixed result topic and an `id` echoed from the
+  request (`bridges/methods`).
+- **Sparkplug B** has no request/response: a host can only write metrics (NCMD/DCMD) and read births
+  and data. Methods therefore become a group of metrics: `In/*`, `Execute`, `CallId`, `Out/*`,
+  `Status` and `Busy`. That is the command pattern Ignition and other hosts already handle as
+  ordinary writable tags.
+  - *Alternative:* Sparkplug Templates, one template instance per call. Rejected because common hosts
+    write template members one by one, never as a whole instance, so the call's arguments would not
+    arrive together.
+- `CallId` lets a host match a result to its command. `Busy` and `max_concurrent` keep a SCADA
+  screen from queuing unbounded calls.
+
+### D-M2. Methods implemented by the hub need the server's help (`server/hub-methods`)
+- **Problem:** the hub creates nodes on the C server as a client. A Method node created through
+  AddNodes has no callback, so calling it does nothing useful.
+- **Mechanism:**
+  - The server marks methods in the hub namespace as hub-implemented, holds each call as an
+    asynchronous operation, and announces it as an event on `Hub/_Calls`.
+  - The hub already subscribes to events (`add-opcua-feature-parity`). It runs the command over
+    MQTT or Sparkplug and answers through `Hub/_Calls/Complete`.
+- **Build requirement:** asynchronous method calls in open62541 1.4 need `UA_MULTITHREADING >= 100`
+  (`UA_Server_setMethodNodeAsync` and `UA_Server_setAsyncOperationResult`). The server build gains
+  that flag. Without it, the server answers hub methods with `BadNotImplemented`.
+- **Alternative:** the hub runs its own OPC UA server for these methods. Rejected because clients
+  would see two servers and two address spaces.
+
+### D-E1. Events are values on the way out
+- Events leave the hub through the same `events:<NodeId>` subscription that routes use.
+- On MQTT they are non-retained messages on `$events` topics.
+- On Sparkplug, which has no event type, they are a String metric holding JSON. Its timestamp is the
+  event time, so the host's history keeps the order.
