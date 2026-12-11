@@ -6,7 +6,7 @@ Source: [architecture.mmd](architecture.mmd) (Mermaid).
 
 ```
                     +------------------+
-   --port/--users   |  opcua-ramp CLI  |  (Python / Typer)
+   --port/--users   |  opcua-server CLI  |  (Python / Typer)
    --simulator ...  | python/...       |
                     +---------+--------+
                               | renders + validates JSON
@@ -21,16 +21,16 @@ Source: [architecture.mmd](architecture.mmd) (Mermaid).
    |                                                 |
    |   /usr/local/bin/entrypoint.sh                  |
    |     -> optional cert auto-gen (openssl)         |
-   |     -> exec opcua-ramp-server                   |
+   |     -> exec opcua-server                   |
    |                                                 |
-   |   opcua-ramp-server (C, links open62541 v1.4.6) |
-   |     - ramp_config.c   parses JSON via cJSON     |
-   |     - ramp_security.c Security + AccessControl  |
-   |     - ramp_demo_*.c   Demo nodes/methods/events |
-   |     - ramp_simulators.c repeated callbacks      |
-   |     - ramp_nodeset_loader.c  user XML at runtime|
-   |     - ramp_pubsub.c   UDP/MQTT/Ethernet         |
-   |     - ramp_historizing.c in-memory history      |
+   |   opcua-server (C, links open62541 v1.4.6) |
+   |     - srv_config.c   parses JSON via cJSON     |
+   |     - srv_security.c Security + AccessControl  |
+   |     - srv_demo_*.c   Demo nodes/methods/events |
+   |     - srv_simulators.c repeated callbacks      |
+   |     - srv_nodeset_loader.c  user XML at runtime|
+   |     - srv_pubsub.c   UDP/MQTT/Ethernet         |
+   |     - srv_historizing.c in-memory history      |
    |                                                 |
    |   opcua-healthprobe (small UA_Client → 4840)    |
    +-----------------------+-------------------------+
@@ -41,10 +41,10 @@ Source: [architecture.mmd](architecture.mmd) (Mermaid).
             |                              |
             v                              | OPC UA client session, user role "hub"
      asyncua / UaExpert /                  | (only it may add/delete nodes, and
-     other OPC UA clients                  |  only in urn:opcua-ramp:hub)
+     other OPC UA clients                  |  only in urn:opcua-server:hub)
                                            |
    +---------------------------------------+---------+
-   |  Container: python:3.12-slim  (opcua-ramp-hub)  |
+   |  Container: python:3.12-slim  (opcua-hub)  |
    |                                                 |
    |   REST API (FastAPI)  :8080 /api/v1             |
    |     tags · connectors · routes · stream (SSE)   |
@@ -64,13 +64,13 @@ Source: [architecture.mmd](architecture.mmd) (Mermaid).
 The hub is a separate process that drives the server as an ordinary OPC UA
 client, so the C server keeps no protocol code other than OPC UA. It logs in as
 a user with `role: "hub"`. The server's access control lets only that session
-add or delete nodes, and only in the namespace `urn:opcua-ramp:hub`.
+add or delete nodes, and only in the namespace `urn:opcua-server:hub`.
 
 - **Tags** are the hub's variables. On every (re)connect the hub rebuilds
   `Objects/Hub` from its registry. Values are written in batches, and a
   subscription on writable tags reports OPC UA client writes back to the hub.
 - **Connectors** are instances of a kind (`opcua`, `mqtt`, `rest`, or one
-  registered under the entry point group `opcua_ramp_hub.connectors`). The
+  registered under the entry point group `opcua_hub.connectors`). The
   runtime gives every kind the same lifecycle, reconnect backoff,
   re-subscription, counters and secret masking. See
   [connectors.md](connectors.md).

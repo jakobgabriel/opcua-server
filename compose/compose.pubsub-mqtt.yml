@@ -1,7 +1,7 @@
 services:
   mosquitto:
     image: eclipse-mosquitto:2
-    container_name: opcua-ramp-mosquitto
+    container_name: opcua-server-mosquitto
     ports:
       - "1883:1883"
     command: ["mosquitto", "-c", "/mosquitto-no-auth.conf"]
@@ -11,14 +11,14 @@ services:
     restart: unless-stopped
 
   opcua-server:
-    container_name: opcua-ramp-pubsub
+    container_name: opcua-server-pubsub
     depends_on:
       mosquitto:
         condition: service_started
     volumes:
-      - ../config/pubsub-mqtt.json:/etc/opcua-ramp/config.json:ro
-      - opcua-pki:/var/lib/opcua-ramp/pki
-      - ../nodesets:/var/lib/opcua-ramp/nodesets:ro
+      - ../config/pubsub-mqtt.json:/etc/opcua-server/config.json:ro
+      - opcua-pki:/var/lib/opcua-server/pki
+      - ../nodesets:/var/lib/opcua-server/nodesets:ro
 
 configs:
   mosquitto_conf:

@@ -8,11 +8,11 @@ import pytest
 import uvicorn
 from openapi_spec_validator import validate
 
-from opcua_ramp_hub.api.app import create_app
-from opcua_ramp_hub.config import ApiToken, HubConfig, hash_token
-from opcua_ramp_hub.connectors.registry import KindRegistry
-from opcua_ramp_hub.errors import HubError
-from opcua_ramp_hub.hub import Hub
+from opcua_hub.api.app import create_app
+from opcua_hub.config import ApiToken, HubConfig, hash_token
+from opcua_hub.connectors.registry import KindRegistry
+from opcua_hub.errors import HubError
+from opcua_hub.hub import Hub
 
 from .integration.conftest import free_port
 from .memory_kind import MemoryConnector
@@ -249,8 +249,8 @@ async def test_sse_stream_emits_tag_events():
                 assert resp.headers["content-type"].startswith("text/event-stream")
                 lines = resp.aiter_lines()
                 assert (await anext(lines)).startswith(": connected")
-                hub.tags.write("Other", __import__("opcua_ramp_hub.values", fromlist=["ValueRecord"]).ValueRecord(1.0))
-                hub.tags.write("Line1/Speed", __import__("opcua_ramp_hub.values", fromlist=["ValueRecord"]).ValueRecord(2.0))
+                hub.tags.write("Other", __import__("opcua_hub.values", fromlist=["ValueRecord"]).ValueRecord(1.0))
+                hub.tags.write("Line1/Speed", __import__("opcua_hub.values", fromlist=["ValueRecord"]).ValueRecord(2.0))
                 async for line in lines:
                     if line.startswith("data:"):
                         events.append(json.loads(line[5:]))

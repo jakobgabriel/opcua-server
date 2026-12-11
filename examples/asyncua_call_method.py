@@ -13,7 +13,7 @@ from asyncua import Client, ua
 
 async def main(url: str) -> int:
     async with Client(url=url) as client:
-        ns_idx = await client.get_namespace_index("urn:opcua-ramp:demo")
+        ns_idx = await client.get_namespace_index("urn:opcua-server:demo")
         demo = await client.nodes.objects.get_child([f"{ns_idx}:Demo"])
         add_node = await demo.get_child(f"{ns_idx}:Add")
         echo_node = await demo.get_child(f"{ns_idx}:Echo")
@@ -24,10 +24,10 @@ async def main(url: str) -> int:
         print(f"Add(2, 3) = {result}")
         assert result == 5.0, f"expected 5.0, got {result}"
 
-        msg = ua.Variant("hello opcua-ramp", ua.VariantType.String)
+        msg = ua.Variant("hello opcua-server", ua.VariantType.String)
         result = await demo.call_method(echo_node, msg)
-        print(f"Echo('hello opcua-ramp') = {result!r}")
-        assert result == "hello opcua-ramp"
+        print(f"Echo('hello opcua-server') = {result!r}")
+        assert result == "hello opcua-server"
     return 0
 
 

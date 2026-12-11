@@ -132,7 +132,7 @@ The hub refuses operations and routes a kind cannot serve
 - History: `GET /connectors/{id}/history` works for any node whose
   `Historizing` is set.
 - The built-in connector `local` points at the hub's own server
-  (`hub.server`), for example `local:nsu=urn:opcua-ramp:demo;s=Sine`. It
+  (`hub.server`), for example `local:nsu=urn:opcua-server:demo;s=Sine`. It
   cannot be changed or deleted.
 
 ### `mqtt`
@@ -151,7 +151,7 @@ The hub refuses operations and routes a kind cannot serve
 - While the broker is unreachable, writes are queued. Up to `max_queue` are
   kept; beyond that the oldest are dropped and counted (`queued` and `dropped`
   in `/status`).
-- The default `client_id` is `opcua-ramp-hub-<connector id>`, which stays the
+- The default `client_id` is `opcua-hub-<connector id>`, which stays the
   same across restarts.
 
 ### `rest`
@@ -190,7 +190,7 @@ Docker Compose.
 
 ## Writing a connector kind
 
-A kind is a subclass of `opcua_ramp_hub.connectors.base.Connector`. The
+A kind is a subclass of `opcua_hub.connectors.base.Connector`. The
 runtime owns the lifecycle, reconnection, statistics and secret masking, so a
 kind only connects, disconnects, validates addresses and moves data.
 
@@ -201,14 +201,14 @@ this exact code block from this file.
 ```python
 from typing import Any
 
-from opcua_ramp_hub.connectors.base import (
+from opcua_hub.connectors.base import (
     CallbackSubscription,
     Connector,
     PermanentError,
     TransientError,
     invalid_address,
 )
-from opcua_ramp_hub.values import Capability, Quality, ValueRecord
+from opcua_hub.values import Capability, Quality, ValueRecord
 
 
 class MemoryConnector(Connector):
@@ -268,11 +268,11 @@ class MemoryConnector(Connector):
         self.ctx.connection_lost("connection dropped")
 ```
 
-Register the class under the entry-point group `opcua_ramp_hub.connectors`
+Register the class under the entry-point group `opcua_hub.connectors`
 in your package and install it next to the hub:
 
 ```toml
-[project.entry-points."opcua_ramp_hub.connectors"]
+[project.entry-points."opcua_hub.connectors"]
 memory = "my_package.memory:MemoryConnector"
 ```
 

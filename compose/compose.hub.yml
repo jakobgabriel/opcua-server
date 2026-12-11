@@ -4,19 +4,19 @@
 # HUB_OPCUA_PASSWORD must match the "hub" user's password in config/hub.json.
 services:
   opcua-server:
-    container_name: opcua-ramp-hub-server
+    container_name: opcua-hub-server
     volumes:
-      - ../config/hub.json:/etc/opcua-ramp/config.json:ro
-      - opcua-pki:/var/lib/opcua-ramp/pki
-      - ../nodesets:/var/lib/opcua-ramp/nodesets:ro
-    networks: [ramp]
+      - ../config/hub.json:/etc/opcua-server/config.json:ro
+      - opcua-pki:/var/lib/opcua-server/pki
+      - ../nodesets:/var/lib/opcua-server/nodesets:ro
+    networks: [opcua]
 
   hub:
-    image: ${OPCUA_RAMP_HUB_IMAGE:-opcua-ramp-hub:latest}
+    image: ${OPCUA_HUB_IMAGE:-opcua-hub:latest}
     build:
       context: ..
       dockerfile: docker/Dockerfile.hub
-    container_name: opcua-ramp-hub
+    container_name: opcua-hub
     init: true
     depends_on:
       opcua-server:
@@ -24,17 +24,17 @@ services:
     ports:
       - "${HUB_PORT:-8080}:8080"
     environment:
-      OPCUA_CONFIG: /etc/opcua-ramp/config.json
+      OPCUA_CONFIG: /etc/opcua-server/config.json
       HUB_ADMIN_TOKEN: ${HUB_ADMIN_TOKEN:?set HUB_ADMIN_TOKEN to the API admin token}
       HUB_OPCUA_PASSWORD: ${HUB_OPCUA_PASSWORD:-change-me-hub}
     volumes:
-      - ../config/hub.json:/etc/opcua-ramp/config.json:ro
-      - hub-state:/var/lib/opcua-ramp/hub
-    networks: [ramp]
+      - ../config/hub.json:/etc/opcua-server/config.json:ro
+      - hub-state:/var/lib/opcua-server/hub
+    networks: [opcua]
     restart: unless-stopped
 
 networks:
-  ramp: {}
+  opcua: {}
 
 volumes:
   hub-state:

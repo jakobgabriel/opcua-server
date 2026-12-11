@@ -66,13 +66,13 @@ None — no specs exist yet in `openspec/specs/`.
 
 - **New component**: `hub/` (Python package + container entrypoint) for the REST API, tag
   registry, routing and connectors; talks to the C server as an OPC UA client.
-- **C server** (`server/src/ramp_security.c`, `ramp_config.c`): a user with role `hub` may
+- **C server** (`server/src/srv_security.c`, `srv_config.c`): a user with role `hub` may
   add/delete nodes in the hub namespace; node management is refused for everyone else.
-- **Config**: new optional top-level `hub` section in `config/schema/opcua-ramp.schema.json`
+- **Config**: new optional top-level `hub` section in `config/schema/opcua-server.schema.json`
   and the Python validator; existing files stay valid.
 - **Packaging**: new `docker/Dockerfile.hub` and `compose/compose.hub.yml`; new port `8080`
   (HTTP). The existing image and `docker-compose.yml` are unchanged.
-- **CLI**: `opcua-ramp` gains flags to enable the hub and set its port and API token.
+- **CLI**: `opcua-server` gains flags to enable the hub and set its port and API token.
 - **Dependencies** (hub only, Python ≥ 3.11): an ASGI web framework, `asyncua`, an asyncio
   MQTT client, an async HTTP client.
 - **Docs**: new `docs/rest-api.md` and `docs/connectors.md`; README feature matrix and

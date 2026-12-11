@@ -4,12 +4,12 @@ import asyncio
 
 import pytest
 
-from opcua_ramp_hub.connectors.registry import KindRegistry
-from opcua_ramp_hub.connectors.runtime import ConnectorManager, State
-from opcua_ramp_hub.errors import HubError
-from opcua_ramp_hub.routing import RouteManager
-from opcua_ramp_hub.tags import TagRegistry
-from opcua_ramp_hub.values import Capability, ValueRecord
+from opcua_hub.connectors.registry import KindRegistry
+from opcua_hub.connectors.runtime import ConnectorManager, State
+from opcua_hub.errors import HubError
+from opcua_hub.routing import RouteManager
+from opcua_hub.tags import TagRegistry
+from opcua_hub.values import Capability, ValueRecord
 
 from .memory_kind import MemoryConnector
 

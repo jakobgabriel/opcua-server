@@ -10,12 +10,12 @@ import aiomqtt
 import httpx
 import pytest
 
-from opcua_ramp_hub.api.app import create_app
-from opcua_ramp_hub.config import HubConfig
-from opcua_ramp_hub.connectors.mqtt import MqttConnector
-from opcua_ramp_hub.connectors.registry import KindRegistry
-from opcua_ramp_hub.hub import Hub
-from opcua_ramp_hub.values import parse_ts
+from opcua_hub.api.app import create_app
+from opcua_hub.config import HubConfig
+from opcua_hub.connectors.mqtt import MqttConnector
+from opcua_hub.connectors.registry import KindRegistry
+from opcua_hub.hub import Hub
+from opcua_hub.values import parse_ts
 
 from .conftest import Broker
 

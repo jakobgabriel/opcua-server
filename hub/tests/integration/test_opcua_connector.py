@@ -8,11 +8,11 @@ import subprocess
 import httpx
 import pytest
 
-from opcua_ramp_hub.api.app import create_app
-from opcua_ramp_hub.config import HubConfig, ServerConn
-from opcua_ramp_hub.connectors.opcua import OpcUaConnector
-from opcua_ramp_hub.connectors.registry import KindRegistry
-from opcua_ramp_hub.hub import Hub
+from opcua_hub.api.app import create_app
+from opcua_hub.config import HubConfig, ServerConn
+from opcua_hub.connectors.opcua import OpcUaConnector
+from opcua_hub.connectors.registry import KindRegistry
+from opcua_hub.hub import Hub
 
 from .conftest import (
     HUB_PASSWORD,
@@ -26,7 +26,7 @@ from .conftest import (
 
 pytestmark = pytest.mark.integration
 
-SINE = "nsu=urn:opcua-ramp:demo;s=Sine"
+SINE = "nsu=urn:opcua-server:demo;s=Sine"
 
 
 def hub_for(info, historizing=True) -> Hub:
@@ -104,7 +104,7 @@ async def test_secure_connection_browse_and_write(api):
     items = (await c.get("/api/v1/connectors/plc1/browse")).json()["items"]
     names = {i["name"]: i for i in items}
     assert {"Server", "Demo", "Hub"} <= set(names)
-    assert names["Demo"]["address"] == "nsu=urn:opcua-ramp:demo;s=Demo"
+    assert names["Demo"]["address"] == "nsu=urn:opcua-server:demo;s=Demo"
     demo = (await c.get("/api/v1/connectors/plc1/browse", params={"node": names["Demo"]["address"]})).json()
     sine = next(i for i in demo["items"] if i["name"] == "Sine")
     assert sine["node_class"] == "Variable" and sine["datatype"] == "Double" and sine["address"] == SINE
@@ -113,14 +113,14 @@ async def test_secure_connection_browse_and_write(api):
     await c.post("/api/v1/tags", json={"name": "Setpoint", "datatype": "int32"})
     await asyncio.sleep(0.3)
     r = await c.post("/api/v1/connectors/plc1/write",
-                     json={"address": "nsu=urn:opcua-ramp:hub;s=Setpoint", "value": "42"})
+                     json={"address": "nsu=urn:opcua-server:hub;s=Setpoint", "value": "42"})
     assert r.json() == {"ok": True}
     for _ in range(50):
         if hub.tags.get("Setpoint").current.value == 42:
             break
         await asyncio.sleep(0.1)
     assert hub.tags.get("Setpoint").current.value == 42
-    r = await c.post("/api/v1/connectors/plc1/write", json={"address": "nsu=urn:opcua-ramp:hub;s=Setpoint",
+    r = await c.post("/api/v1/connectors/plc1/write", json={"address": "nsu=urn:opcua-server:hub;s=Setpoint",
                                                             "value": "abc"})
     assert r.status_code == 422 and r.json()["code"] == "type_mismatch"
     r = await c.post("/api/v1/connectors/plc1/write", json={"address": SINE, "value": 1})

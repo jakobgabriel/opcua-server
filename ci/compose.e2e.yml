@@ -2,14 +2,14 @@
 services:
   mosquitto:
     image: eclipse-mosquitto:2
-    container_name: opcua-ramp-e2e-mosquitto
+    container_name: opcua-server-e2e-mosquitto
     command: ["mosquitto", "-c", "/mosquitto-no-auth.conf"]
     ports:
       - "1883:1883"
     configs:
       - source: mosquitto_conf
         target: /mosquitto-no-auth.conf
-    networks: [ramp]
+    networks: [opcua]
 
 configs:
   mosquitto_conf:

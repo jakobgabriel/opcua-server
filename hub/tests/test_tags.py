@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from opcua_ramp_hub.errors import HubError
-from opcua_ramp_hub.tags import TagRegistry, coerce, paginate
-from opcua_ramp_hub.values import ValueRecord
+from opcua_hub.errors import HubError
+from opcua_hub.tags import TagRegistry, coerce, paginate
+from opcua_hub.values import ValueRecord
 
 
 async def test_create_tag_starts_uncertain_null():

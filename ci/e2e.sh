@@ -4,8 +4,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
 
-IMAGE="${OPCUA_RAMP_IMAGE:-opcua-ramp:test}"
-CONTAINER="${OPCUA_RAMP_CONTAINER:-opcua-ramp-e2e}"
+IMAGE="${OPCUA_SERVER_IMAGE:-opcua-server:test}"
+CONTAINER="${OPCUA_SERVER_CONTAINER:-opcua-server-e2e}"
 PORT="${OPCUA_PORT:-4840}"
 ENDPOINT="opc.tcp://localhost:${PORT}"
 

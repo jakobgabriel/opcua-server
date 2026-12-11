@@ -1,19 +1,19 @@
 services:
   opcua-server:
-    image: ${OPCUA_RAMP_IMAGE:-opcua-ramp:latest}
+    image: ${OPCUA_SERVER_IMAGE:-opcua-server:latest}
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    container_name: opcua-ramp
+    container_name: opcua-server
     ports:
       - "${OPCUA_PORT:-4840}:4840"
     environment:
-      OPCUA_CONFIG: /etc/opcua-ramp/config.json
+      OPCUA_CONFIG: /etc/opcua-server/config.json
       OPCUA_PORT: "4840"
     volumes:
-      - ../config/default.json:/etc/opcua-ramp/config.json:ro
-      - opcua-pki:/var/lib/opcua-ramp/pki
-      - ../nodesets:/var/lib/opcua-ramp/nodesets:ro
+      - ../config/default.json:/etc/opcua-server/config.json:ro
+      - opcua-pki:/var/lib/opcua-server/pki
+      - ../nodesets:/var/lib/opcua-server/nodesets:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "/usr/local/bin/healthcheck.sh"]

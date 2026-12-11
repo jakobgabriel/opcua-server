@@ -2,8 +2,8 @@
   "endpoint": {
     "host": "0.0.0.0",
     "port": 4840,
-    "app_uri": "urn:opcua-ramp:server",
-    "app_name": "OPC UA Ramp Server (Secure)",
+    "app_uri": "urn:opcua-server:server",
+    "app_name": "OPC UA Server (Secure)",
     "product_uri": "https://github.com/jakobgabriel/opcua-server"
   },
   "security": {"policies": ["None", "Basic256Sha256", "Aes128_Sha256_RsaOaep"]},
@@ -13,7 +13,7 @@
     "x509": false
   },
   "limits": {"max_sessions": 100, "max_subscriptions": 200, "max_secure_channels": 40},
-  "discovery": {"mdns_enabled": true, "mdns_server_name": "OPC UA Ramp Server (Secure)"},
+  "discovery": {"mdns_enabled": true, "mdns_server_name": "OPC UA Server (Secure)"},
   "pubsub": {"enabled": false},
   "historizing": {"enabled": false, "max_values_per_node": 1000},
   "diagnostics": {"enabled": true},

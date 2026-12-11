@@ -2,8 +2,8 @@
   "endpoint": {
     "host": "0.0.0.0",
     "port": 4840,
-    "app_uri": "urn:opcua-ramp:server",
-    "app_name": "OPC UA Ramp Server (Hub)",
+    "app_uri": "urn:opcua-server:server",
+    "app_name": "OPC UA Server (Hub)",
     "product_uri": "https://github.com/jakobgabriel/opcua-server"
   },
   "security": {
@@ -35,8 +35,8 @@
       "password_env": "HUB_OPCUA_PASSWORD",
       "security_policy": "Basic256Sha256",
       "security_mode": "SignAndEncrypt",
-      "client_cert": "/var/lib/opcua-ramp/hub/pki/server.der",
-      "client_key": "/var/lib/opcua-ramp/hub/pki/server.key.pem"
+      "client_cert": "/var/lib/opcua-server/hub/pki/server.der",
+      "client_key": "/var/lib/opcua-server/hub/pki/server.key.pem"
     },
     "auth": {
       "tokens": [
@@ -44,7 +44,7 @@
       ]
     },
     "persist": true,
-    "state_file": "/var/lib/opcua-ramp/hub/state.json",
+    "state_file": "/var/lib/opcua-server/hub/state.json",
     "connectors": [],
     "tags": [
       {"name": "Line1/Speed", "datatype": "double", "unit": "m/min", "description": "Example tag"}

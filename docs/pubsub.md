@@ -11,7 +11,7 @@ docker compose -f compose/docker-compose.yml \
                -f compose/compose.pubsub-mqtt.yml \
                up -d
 
-mosquitto_sub -h localhost -t 'opcua/ramp/#' -v
+mosquitto_sub -h localhost -t 'opcua/server/#' -v
 ```
 
 Routing is controlled by `pubsub.topics[]` in the config:

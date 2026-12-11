@@ -9,28 +9,28 @@ COPY hub /src/hub
 RUN pip wheel --no-cache-dir --wheel-dir /wheels /src/hub
 
 FROM python:${PYTHON_VERSION}-slim AS runtime
-# No OS packages: the client certificate is generated in Python (opcua_ramp_hub.certs).
+# No OS packages: the client certificate is generated in Python (opcua_hub.certs).
 COPY --from=build /wheels /wheels
 RUN pip install --no-cache-dir /wheels/*.whl && rm -rf /wheels
 
-RUN groupadd --system opcua && useradd --system --gid opcua --home-dir /var/lib/opcua-ramp opcua \
- && mkdir -p /var/lib/opcua-ramp/hub/pki /etc/opcua-ramp \
- && chown -R opcua:opcua /var/lib/opcua-ramp
+RUN groupadd --system opcua && useradd --system --gid opcua --home-dir /var/lib/opcua-server opcua \
+ && mkdir -p /var/lib/opcua-server/hub/pki /etc/opcua-server \
+ && chown -R opcua:opcua /var/lib/opcua-server
 
 COPY docker/hub-entrypoint.sh /usr/local/bin/hub-entrypoint.sh
-COPY config/hub.json /etc/opcua-ramp/config.json
+COPY config/hub.json /etc/opcua-server/config.json
 RUN chmod +x /usr/local/bin/hub-entrypoint.sh
 
-ENV OPCUA_CONFIG=/etc/opcua-ramp/config.json \
-    HUB_PKI_DIR=/var/lib/opcua-ramp/hub/pki \
+ENV OPCUA_CONFIG=/etc/opcua-server/config.json \
+    HUB_PKI_DIR=/var/lib/opcua-server/hub/pki \
     PYTHONUNBUFFERED=1
 
 EXPOSE 8080/tcp
 USER opcua:opcua
-VOLUME ["/var/lib/opcua-ramp/hub"]
+VOLUME ["/var/lib/opcua-server/hub"]
 
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request,sys; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)" || exit 1
 
 ENTRYPOINT ["/usr/local/bin/hub-entrypoint.sh"]
-CMD ["opcua-ramp-hub"]
+CMD ["opcua-hub"]

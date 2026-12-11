@@ -9,15 +9,15 @@ import httpx
 import pytest
 import uvicorn
 
-from opcua_ramp_hub.api.app import create_app
+from opcua_hub.api.app import create_app
 
 from .conftest import free_port, start_server, stop
 from .test_opcua_connector import hub_for, wait_state
 
 pytestmark = pytest.mark.integration
 
-DEMO = "nsu=urn:opcua-ramp:demo;s="
-EVENT_MSG = "Periodic demo event from OPC UA Ramp"
+DEMO = "nsu=urn:opcua-server:demo;s="
+EVENT_MSG = "Periodic demo event from OPC UA Server"
 
 
 @pytest.fixture
@@ -79,7 +79,7 @@ async def test_history_through_connector(api):
         await c.put("/api/v1/tags/Line1/Speed/value", json={"value": v})
         await asyncio.sleep(0.15)
     r = await c.get("/api/v1/connectors/local/history",
-                    params={"address": "nsu=urn:opcua-ramp:hub;s=Line1/Speed"})
+                    params={"address": "nsu=urn:opcua-server:hub;s=Line1/Speed"})
     assert [i["value"] for i in r.json()["items"]] == [1.0, 2.0, 3.0]
     r = await c.get("/api/v1/connectors/local/history", params={"address": DEMO + "Sine"})
     assert r.status_code == 409 and r.json()["code"] == "history_unavailable"

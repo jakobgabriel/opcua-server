@@ -9,10 +9,10 @@ import pytest
 from asyncua import Client, ua
 from asyncua.ua.uaerrors import BadUserAccessDenied
 
-from opcua_ramp_hub.config import ServerConn
-from opcua_ramp_hub.local import LocalServer
-from opcua_ramp_hub.tags import TagRegistry
-from opcua_ramp_hub.values import ValueRecord
+from opcua_hub.config import ServerConn
+from opcua_hub.local import LocalServer
+from opcua_hub.tags import TagRegistry
+from opcua_hub.values import ValueRecord
 
 from .conftest import HUB_PASSWORD, HUB_USER
 
@@ -36,7 +36,7 @@ async def hub(opcua_server):
     await local.wait_ready()
     client = Client(opcua_server.url, timeout=5)
     await client.connect()
-    ns = await client.get_namespace_index("urn:opcua-ramp:hub")
+    ns = await client.get_namespace_index("urn:opcua-server:hub")
     yield tags, local, client, ns
     await client.disconnect()
     await local.stop()

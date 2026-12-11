@@ -19,7 +19,7 @@ jobs:
           context: .
           file: docker/Dockerfile
           platforms: linux/amd64
-          tags: opcua-ramp:ci
+          tags: opcua-server:ci
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max

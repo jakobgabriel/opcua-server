@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from opcua_ramp_hub.connectors.base import DeliveryError
-from opcua_ramp_hub.connectors.mqtt import check_topic, decode, encode, wildcard_parts
-from opcua_ramp_hub.values import ValueRecord, parse_ts
+from opcua_hub.connectors.base import DeliveryError
+from opcua_hub.connectors.mqtt import check_topic, decode, encode, wildcard_parts
+from opcua_hub.values import ValueRecord, parse_ts
 
 
 @pytest.mark.parametrize("topic,wild,ok", [

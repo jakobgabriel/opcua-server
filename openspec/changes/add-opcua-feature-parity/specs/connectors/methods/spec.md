@@ -22,7 +22,7 @@ A connector kind MAY declare capability `call` and implement `call(method, objec
 The `opcua` kind SHALL declare `call`. When `object` is omitted it SHALL use the node that references the method by `HasComponent`. It SHALL read the method's `InputArguments` and coerce each JSON argument to the declared data type and value rank; arguments MAY be given by position or by argument name. The response SHALL be `{"outputs": {<name>: value}, "output_list": [..], "status": "Good"}`.
 
 #### Scenario: Add on the local server
-- **WHEN** an operator posts `{"method": "nsu=urn:opcua-ramp:demo;s=Add", "args": {"a": 2, "b": "3.5"}}` to `/api/v1/connectors/local/call`
+- **WHEN** an operator posts `{"method": "nsu=urn:opcua-server:demo;s=Add", "args": {"a": 2, "b": "3.5"}}` to `/api/v1/connectors/local/call`
 - **THEN** the response is 200 with `outputs.sum` equal to 5.5
 
 #### Scenario: Positional string argument

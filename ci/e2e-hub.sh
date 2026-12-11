@@ -8,7 +8,7 @@ cd "$REPO_ROOT"
 
 export HUB_ADMIN_TOKEN="${HUB_ADMIN_TOKEN:-e2e-$(date +%s)}"
 export HUB_OPCUA_PASSWORD="${HUB_OPCUA_PASSWORD:-change-me-hub}"
-COMPOSE=(docker compose -p opcua-ramp-e2e -f compose/docker-compose.yml -f compose/compose.hub.yml -f ci/compose.e2e.yml)
+COMPOSE=(docker compose -p opcua-server-e2e -f compose/docker-compose.yml -f compose/compose.hub.yml -f ci/compose.e2e.yml)
 
 cleanup() {
     status=$?
@@ -25,7 +25,7 @@ echo "==> compose up (server + hub + mosquitto)"
 if [ "${E2E_BUILD:-1}" = "1" ]; then
     "${COMPOSE[@]}" up -d --build
 else
-    # use prebuilt images ($OPCUA_RAMP_IMAGE, $OPCUA_RAMP_HUB_IMAGE)
+    # use prebuilt images ($OPCUA_SERVER_IMAGE, $OPCUA_HUB_IMAGE)
     "${COMPOSE[@]}" up -d --no-build
 fi
 

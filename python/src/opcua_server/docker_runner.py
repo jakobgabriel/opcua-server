@@ -48,12 +48,12 @@ def run_container(
         "run",
         "--name", name,
         "-p", f"{port}:4840",
-        "-v", f"{config_path}:/etc/opcua-ramp/config.json:ro",
+        "-v", f"{config_path}:/etc/opcua-server/config.json:ro",
     ]
     if network:
         cmd += ["--network", network]
     for src in nodeset_mounts:
-        cmd += ["-v", f"{src}:/var/lib/opcua-ramp/nodesets/{Path(src).name}:ro"]
+        cmd += ["-v", f"{src}:/var/lib/opcua-server/nodesets/{Path(src).name}:ro"]
     for src, dst in extra_volumes:
         cmd += ["-v", f"{src}:{dst}"]
     if detach:
@@ -86,8 +86,8 @@ def run_hub_container(
         "--name", name,
         "--network", network,
         "-p", f"{port}:8080",
-        "-v", f"{config_path}:/etc/opcua-ramp/config.json:ro",
-        "-v", f"{name}-state:/var/lib/opcua-ramp/hub",
+        "-v", f"{config_path}:/etc/opcua-server/config.json:ro",
+        "-v", f"{name}-state:/var/lib/opcua-server/hub",
     ]
     for k in sorted(env):
         cmd += ["-e", k]  # value comes from this process's environment, not the command line

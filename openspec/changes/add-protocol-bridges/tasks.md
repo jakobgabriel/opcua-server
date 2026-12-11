@@ -5,7 +5,7 @@ route pipeline, management API).
 
 ## 1. Bridge framework
 
-- [ ] 1.1 Implement the bridge model, config loading from `hub.bridges[]`, schema in `config/schema/opcua-ramp.schema.json`, and validation (`invalid_bridge`, connector kind/role checks); verify unit tests for each bridge type's valid and invalid configs
+- [ ] 1.1 Implement the bridge model, config loading from `hub.bridges[]`, schema in `config/schema/opcua-server.schema.json`, and validation (`invalid_bridge`, connector kind/role checks); verify unit tests for each bridge type's valid and invalid configs
 - [ ] 1.2 Implement the shared name mapper (templates, per-target sanitising, deterministic collision suffixes, `display_path`); verify unit tests for the `Line 1/Temp#1` and `Node Control/Rebirth` scenarios and suffix stability across restarts
 - [ ] 1.3 Implement the bridge runtime: selector/pipeline lifecycle, `max_items`, rescan + `resync`, removal grace, status/statistics, warnings ring and SSE `bridge` events; verify with a dummy selector that add/remove/limit scenarios behave as specified
 - [ ] 1.4 Implement tag ownership (`origin: bridge:<id>`, `managed_by_bridge`, cascade delete) and the asynchronous write-back engine (allow-list → tag access, timeout, restore + `write_failed`); verify unit tests with a dummy target that fails delivery

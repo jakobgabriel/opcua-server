@@ -1,12 +1,12 @@
 #!/bin/sh
 set -eu
 
-CONFIG="${OPCUA_CONFIG:-/etc/opcua-ramp/config.json}"
-PKI_OWN="/var/lib/opcua-ramp/pki/own"
+CONFIG="${OPCUA_CONFIG:-/etc/opcua-server/config.json}"
+PKI_OWN="/var/lib/opcua-server/pki/own"
 
 if [ ! -f "$CONFIG" ]; then
-    echo "entrypoint: config $CONFIG not found, falling back to /etc/opcua-ramp/config.json" >&2
-    CONFIG="/etc/opcua-ramp/config.json"
+    echo "entrypoint: config $CONFIG not found, falling back to /etc/opcua-server/config.json" >&2
+    CONFIG="/etc/opcua-server/config.json"
     export OPCUA_CONFIG="$CONFIG"
 fi
 
@@ -21,8 +21,8 @@ if command -v jq >/dev/null 2>&1; then
     if [ "$NEEDS_CERT" = "true" ] && [ -z "$HAS_CERT_FILE" ]; then
         if [ ! -s "$PKI_OWN/server.der" ] || [ ! -s "$PKI_OWN/server.key.der" ]; then
             echo "entrypoint: secure policy enabled without cert; auto-generating self-signed certificate" >&2
-            APP_URI=$(jq -r '.endpoint.app_uri // "urn:opcua-ramp:server"' "$CONFIG")
-            APP_NAME=$(jq -r '.endpoint.app_name // "OPC UA Ramp Server"' "$CONFIG")
+            APP_URI=$(jq -r '.endpoint.app_uri // "urn:opcua-server:server"' "$CONFIG")
+            APP_NAME=$(jq -r '.endpoint.app_name // "OPC UA Server"' "$CONFIG")
             mkdir -p "$PKI_OWN"
             /usr/local/bin/generate-cert.sh "$APP_URI" "$APP_NAME" "$PKI_OWN"
         fi

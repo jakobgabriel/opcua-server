@@ -12,7 +12,7 @@ A connector kind MAY declare capability `events`. For the `opcua` kind, the sour
 
 #### Scenario: Server events routed into a tag
 - **WHEN** a route has source `local:events:i=2253` and target `tag:Events/Server`
-- **THEN** within one event period the tag `Events/Server` (datatype `json`) holds an object with `Message` "Periodic demo event from OPC UA Ramp" and `Severity` 200
+- **THEN** within one event period the tag `Events/Server` (datatype `json`) holds an object with `Message` "Periodic demo event from OPC UA Server" and `Severity` 200
 
 #### Scenario: Severity filter
 - **WHEN** the same route sets `min_severity: 500`

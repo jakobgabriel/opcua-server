@@ -9,12 +9,12 @@ from asyncua.ua.uaerrors import BadUserAccessDenied
 from .conftest import HUB_PASSWORD, HUB_USER, OPERATOR_PASSWORD, OPERATOR_USER, start_server, stop
 
 pytestmark = pytest.mark.integration
-HUB_NS = "urn:opcua-ramp:hub"
+HUB_NS = "urn:opcua-server:hub"
 
 
 async def connect(info, user=None, password=None) -> Client:
     c = Client(info.url, timeout=5)
-    c.application_uri = "urn:opcua-ramp:hub"
+    c.application_uri = "urn:opcua-server:hub"
     if user:
         c.set_user(user)
         c.set_password(password)
@@ -75,7 +75,7 @@ async def test_hub_user_adds_and_deletes_in_hub_namespace_only(opcua_server):
     c = await connect(opcua_server, HUB_USER, HUB_PASSWORD)
     try:
         ns = await c.get_namespace_index(HUB_NS)
-        demo_ns = await c.get_namespace_index("urn:opcua-ramp:demo")
+        demo_ns = await c.get_namespace_index("urn:opcua-server:demo")
         assert (await add(c, var_item(ns, "Speed"))).is_good()
         assert (await add(c, var_item(demo_ns, "Intruder"))).value == ua.StatusCodes.BadUserAccessDenied
 
@@ -118,7 +118,7 @@ async def test_escape_hatch_restores_library_default(tmp_path):
     try:
         c = await connect(info)
         try:
-            ns = await c.get_namespace_index("urn:opcua-ramp:demo")
+            ns = await c.get_namespace_index("urn:opcua-server:demo")
             assert (await add(c, var_item(ns, "Anything"))).is_good()
         finally:
             await c.disconnect()

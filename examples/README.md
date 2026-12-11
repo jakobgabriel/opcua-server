@@ -1,7 +1,7 @@
 # asyncua client examples
 
 `asyncua` is a pure-Python OPC UA *client* library — these examples exercise
-the open62541-based ramp-up server. Install with `pip install asyncua`.
+the open62541-based OPC UA server. Install with `pip install asyncua`.
 
 | Script | What it does |
 |---|---|
@@ -11,7 +11,7 @@ the open62541-based ramp-up server. Install with `pip install asyncua`.
 | `asyncua_secure_userpass.py` | Connects with Basic256Sha256 + user/pass against the `secure` profile. |
 
 ```bash
-opcua-ramp up
+opcua-server up
 python examples/asyncua_browse_read.py
 python examples/asyncua_subscribe.py
 python examples/asyncua_call_method.py

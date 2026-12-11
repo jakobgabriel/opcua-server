@@ -28,8 +28,8 @@ def load_template(profile: str) -> dict[str, Any]:
 
 def load_schema() -> dict[str, Any]:
     candidates = [
-        Path(__file__).resolve().parents[3] / "config" / "schema" / "opcua-ramp.schema.json",
-        Path("/etc/opcua-ramp/schema/opcua-ramp.schema.json"),
+        Path(__file__).resolve().parents[3] / "config" / "schema" / "opcua-server.schema.json",
+        Path("/etc/opcua-server/schema/opcua-server.schema.json"),
     ]
     for c in candidates:
         if c.exists():
@@ -119,7 +119,7 @@ def render(
     return cfg
 
 
-HUB_PKI = "/var/lib/opcua-ramp/hub/pki"
+HUB_PKI = "/var/lib/opcua-server/hub/pki"
 
 
 def add_hub(cfg: dict[str, Any], *, server_host: str, hub_password_env: str = "HUB_OPCUA_PASSWORD",
@@ -150,7 +150,7 @@ def add_hub(cfg: dict[str, Any], *, server_host: str, hub_password_env: str = "H
         "server": server,
         "auth": {"tokens": [{"name": "admin", "role": "admin", "token_env": token_env}]},
         "persist": True,
-        "state_file": "/var/lib/opcua-ramp/hub/state.json",
+        "state_file": "/var/lib/opcua-server/hub/state.json",
     }
     cfg.setdefault("historizing", {"enabled": True, "max_values_per_node": 1000})
     return cfg

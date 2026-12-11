@@ -3,11 +3,11 @@
 ## Defaults
 
 The shipped `config/default.json` enables **anonymous** access with
-`SecurityPolicy.None`. This is intended for the "30-second ramp-up" demo —
+`SecurityPolicy.None`. This is intended for the "30-second start-up" demo —
 **do not run this on a network you don't trust.**
 
 For anything beyond local experimentation use `config/secure.json` or
-`opcua-ramp up --profile secure`.
+`opcua-server up --profile secure`.
 
 ## Certificate auto-generation
 
@@ -19,7 +19,7 @@ certificate (10-year validity) with:
 - `subjectAltName: URI=<endpoint.app_uri>` (required by OPC UA clients)
 - `subjectAltName: DNS=localhost`, the container hostname, and `IP=127.0.0.1`
 
-The generated files land in `/var/lib/opcua-ramp/pki/own/`:
+The generated files land in `/var/lib/opcua-server/pki/own/`:
 
 ```
 server.der       server.pem
@@ -29,13 +29,13 @@ server.key.der   server.key.pem
 Copy the PEM to your client trust store, e.g.:
 
 ```bash
-docker cp opcua-ramp-secure:/var/lib/opcua-ramp/pki/own/server.pem ./server.pem
+docker cp opcua-server-secure:/var/lib/opcua-server/pki/own/server.pem ./server.pem
 ```
 
 ## PKI directory layout
 
 ```
-/var/lib/opcua-ramp/pki/
+/var/lib/opcua-server/pki/
 ├── own/           Server cert + key
 ├── trusted/       Client certs explicitly trusted
 ├── issuer/        Issuer certs (intermediate CAs)
@@ -46,7 +46,7 @@ Mount your own PKI in compose:
 
 ```yaml
 volumes:
-  - ./my-pki:/var/lib/opcua-ramp/pki
+  - ./my-pki:/var/lib/opcua-server/pki
 ```
 
 ## Authentication
@@ -60,7 +60,7 @@ cert that lives in the `trusted/` directory).
 OPC UA clients can ask a server to add or delete nodes (AddNodes,
 DeleteNodes, AddReferences, DeleteReferences). The server allows this only
 for users with `"role": "hub"`, and only inside the hub namespace
-`urn:opcua-ramp:hub`. Every other session gets `BadUserAccessDenied`.
+`urn:opcua-server:hub`. Every other session gets `BadUserAccessDenied`.
 
 ```json
 "auth": {

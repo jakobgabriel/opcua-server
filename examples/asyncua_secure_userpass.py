@@ -1,7 +1,7 @@
 """Connect with Basic256Sha256 + username/password.
 
 The server's self-signed cert (PEM) must be reachable as ./server.pem (copy it
-from the named docker volume:  docker cp opcua-ramp-secure:/var/lib/opcua-ramp/pki/own/server.pem .).
+from the named docker volume:  docker cp opcua-server-secure:/var/lib/opcua-server/pki/own/server.pem .).
 
 Usage:
     python asyncua_secure_userpass.py [opc.tcp://localhost:4840] [user] [password]

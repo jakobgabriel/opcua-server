@@ -43,5 +43,5 @@ For a subscribe-mode route the connector SHALL create a monitored item with the 
 The hub SHALL offer a built-in connector with id `local` of kind `opcua` bound to the local server, so routes and direct reads can address any existing local node (demo nodes, simulators, loaded nodesets) as `local:<NodeId>`.
 
 #### Scenario: Read a simulator
-- **WHEN** a client posts `{"addresses": ["nsu=urn:opcua-ramp:demo;s=Sine"]}` to `/api/v1/connectors/local/read`
+- **WHEN** a client posts `{"addresses": ["nsu=urn:opcua-server:demo;s=Sine"]}` to `/api/v1/connectors/local/read`
 - **THEN** it receives the current simulator value with quality `good`

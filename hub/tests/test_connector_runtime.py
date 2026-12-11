@@ -5,12 +5,12 @@ from importlib.metadata import EntryPoint
 
 import pytest
 
-from opcua_ramp_hub.connectors import registry as registry_mod
-from opcua_ramp_hub.connectors.registry import KindRegistry
-from opcua_ramp_hub.connectors.runtime import ConnectorManager, State
-from opcua_ramp_hub.errors import HubError
-from opcua_ramp_hub.events import EventBus
-from opcua_ramp_hub.values import Quality, ValueRecord, parse_ts
+from opcua_hub.connectors import registry as registry_mod
+from opcua_hub.connectors.registry import KindRegistry
+from opcua_hub.connectors.runtime import ConnectorManager, State
+from opcua_hub.errors import HubError
+from opcua_hub.events import EventBus
+from opcua_hub.values import Quality, ValueRecord, parse_ts
 
 from .memory_kind import MemoryConnector
 
@@ -182,7 +182,7 @@ async def test_state_changes_are_published(kinds):
 
 
 def test_builtin_kinds_load_from_entry_points():
-    from opcua_ramp_hub.connectors.registry import KindRegistry
+    from opcua_hub.connectors.registry import KindRegistry
 
     reg = KindRegistry()
     reg.load_entry_points()

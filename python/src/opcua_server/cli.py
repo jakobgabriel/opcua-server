@@ -78,7 +78,7 @@ def up(
         None, "--hub-token", envvar="HUB_ADMIN_TOKEN",
         help="Admin token for the REST API (default: generated and printed)",
     ),
-    hub_image: str = typer.Option("opcua-ramp-hub:latest", help="Docker image tag for the hub"),
+    hub_image: str = typer.Option("opcua-hub:latest", help="Docker image tag for the hub"),
 ) -> None:
     """Render config, then run the OPC UA server (and the hub with --hub)."""
     repo = _repo_root()

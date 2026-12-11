@@ -13,7 +13,7 @@ from asyncua import Client
 
 async def main(url: str) -> int:
     async with Client(url=url) as client:
-        ns_idx = await client.get_namespace_index("urn:opcua-ramp:demo")
+        ns_idx = await client.get_namespace_index("urn:opcua-server:demo")
         demo = await client.nodes.objects.get_child([f"{ns_idx}:Demo"])
         print(f"connected to {url} (demo namespace index={ns_idx})")
 

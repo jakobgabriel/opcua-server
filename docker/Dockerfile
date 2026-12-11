@@ -50,7 +50,7 @@ RUN cmake .. -G Ninja \
     -DCMAKE_INSTALL_PREFIX=/opt \
  && ninja \
  && ninja install \
- && strip /opt/bin/opcua-ramp-server /opt/bin/opcua-healthprobe
+ && strip /opt/bin/opcua-server /opt/bin/opcua-healthprobe
 
 FROM alpine:${ALPINE_VERSION} AS runtime
 
@@ -59,10 +59,10 @@ RUN apk add --no-cache \
     netcat-openbsd jq ca-certificates tini bash
 
 RUN addgroup -S opcua \
- && adduser -S -G opcua -H -h /var/lib/opcua-ramp opcua
+ && adduser -S -G opcua -H -h /var/lib/opcua-server opcua
 
 COPY --from=builder /opt/open62541/lib/libopen62541.so* /usr/local/lib/
-COPY --from=builder /opt/bin/opcua-ramp-server /usr/local/bin/opcua-ramp-server
+COPY --from=builder /opt/bin/opcua-server /usr/local/bin/opcua-server
 COPY --from=builder /opt/bin/opcua-healthprobe /usr/local/bin/opcua-healthprobe
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -71,17 +71,17 @@ COPY docker/generate-cert.sh /usr/local/bin/generate-cert.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/healthcheck.sh /usr/local/bin/generate-cert.sh \
  && ldconfig /usr/local/lib 2>/dev/null || true
 
-COPY config/default.json /etc/opcua-ramp/config.json
+COPY config/default.json /etc/opcua-server/config.json
 
 RUN mkdir -p \
-        /var/lib/opcua-ramp/pki/trusted \
-        /var/lib/opcua-ramp/pki/issuer \
-        /var/lib/opcua-ramp/pki/crl \
-        /var/lib/opcua-ramp/pki/own \
-        /var/lib/opcua-ramp/nodesets \
- && chown -R opcua:opcua /var/lib/opcua-ramp /etc/opcua-ramp
+        /var/lib/opcua-server/pki/trusted \
+        /var/lib/opcua-server/pki/issuer \
+        /var/lib/opcua-server/pki/crl \
+        /var/lib/opcua-server/pki/own \
+        /var/lib/opcua-server/nodesets \
+ && chown -R opcua:opcua /var/lib/opcua-server /etc/opcua-server
 
-ENV OPCUA_CONFIG=/etc/opcua-ramp/config.json \
+ENV OPCUA_CONFIG=/etc/opcua-server/config.json \
     OPCUA_PORT=4840 \
     LD_LIBRARY_PATH=/usr/local/lib
 
@@ -93,4 +93,4 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
     CMD /usr/local/bin/healthcheck.sh
 
 ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/entrypoint.sh"]
-CMD ["/usr/local/bin/opcua-ramp-server"]
+CMD ["/usr/local/bin/opcua-server"]

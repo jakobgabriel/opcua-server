@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(opcua_ramp_server C)
+project(opcua_server C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -21,25 +21,25 @@ set_property(TARGET cjson_local PROPERTY POSITION_INDEPENDENT_CODE ON)
 
 set(SRV_SRC
     src/main.c
-    src/ramp_config.c
-    src/ramp_log.c
-    src/ramp_security.c
-    src/ramp_hub_access.c
-    src/ramp_demo_nodes.c
-    src/ramp_demo_methods.c
-    src/ramp_demo_events.c
-    src/ramp_simulators.c
-    src/ramp_nodeset_loader.c
-    src/ramp_pubsub.c
-    src/ramp_historizing.c
+    src/srv_config.c
+    src/srv_log.c
+    src/srv_security.c
+    src/srv_hub_access.c
+    src/srv_demo_nodes.c
+    src/srv_demo_methods.c
+    src/srv_demo_events.c
+    src/srv_simulators.c
+    src/srv_nodeset_loader.c
+    src/srv_pubsub.c
+    src/srv_historizing.c
 )
 
-add_executable(opcua-ramp-server ${SRV_SRC})
-target_include_directories(opcua-ramp-server PRIVATE include ${CJSON_DIR})
-target_link_libraries(opcua-ramp-server PRIVATE open62541::open62541 cjson_local m)
+add_executable(opcua-server ${SRV_SRC})
+target_include_directories(opcua-server PRIVATE include ${CJSON_DIR})
+target_link_libraries(opcua-server PRIVATE open62541::open62541 cjson_local m)
 
 add_executable(opcua-healthprobe src/healthprobe.c)
 target_link_libraries(opcua-healthprobe PRIVATE open62541::open62541)
 
-install(TARGETS opcua-ramp-server opcua-healthprobe
+install(TARGETS opcua-server opcua-healthprobe
         RUNTIME DESTINATION bin)

@@ -80,7 +80,7 @@ because its capabilities are not archived yet.
   and `sparkplug` connector; `opcua` connector gains recursive browse with filters and
   model-change detection.
 - **API**: new `/api/v1/bridges` endpoints and SSE `bridge` events; OpenAPI updated.
-- **Config**: `hub.bridges[]` in `config/schema/opcua-ramp.schema.json`.
+- **Config**: `hub.bridges[]` in `config/schema/opcua-server.schema.json`.
 - **Dependencies** (hub): `protobuf` runtime with the Eclipse Tahu Sparkplug B `.proto`
   (EPL-2.0, vendored as generated code; `LICENSE-THIRD-PARTY` updated).
 - **Docs**: new `docs/bridges.md` and `docs/sparkplug.md`; examples in `examples/`.

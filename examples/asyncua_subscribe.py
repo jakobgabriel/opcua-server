@@ -26,7 +26,7 @@ class Handler:
 
 async def main(url: str, count: int) -> int:
     async with Client(url=url) as client:
-        ns_idx = await client.get_namespace_index("urn:opcua-ramp:demo")
+        ns_idx = await client.get_namespace_index("urn:opcua-server:demo")
         sine = await client.nodes.objects.get_child([f"{ns_idx}:Demo", f"{ns_idx}:Sine"])
 
         handler = Handler(count)

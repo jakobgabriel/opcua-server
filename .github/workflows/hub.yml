@@ -31,6 +31,6 @@ jobs:
         run: pip install -e ".[dev]"
       - name: lint
         run: ruff check src/ tests/
-      # Tests that need the server binary skip themselves (set OPCUA_RAMP_SERVER_BIN to run them).
+      # Tests that need the server binary skip themselves (set OPCUA_SERVER_BIN to run them).
       - name: test
         run: pytest -q -rs

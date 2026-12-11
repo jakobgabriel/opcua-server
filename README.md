@@ -1,4 +1,4 @@
-# opcua-ramp — fast-ramp-up OPC UA server (open62541)
+# opcua-server — fast-start OPC UA server (open62541)
 
 A configurable, single-command OPC UA server built on
 [open62541](https://github.com/open62541/open62541). Packaged as a small
@@ -25,7 +25,7 @@ curl -s localhost:8080/readyz
 
 - **Server** — single C binary linking open62541 v1.4.6 (mbedTLS, all major
   `UA_ENABLE_*` flags ON).
-- **Configurable at ramp-up** — one JSON file controls endpoint, security
+- **Configurable at start-up** — one JSON file controls endpoint, security
   policies, auth modes, session limits, simulators, PubSub, historizing,
   discovery, custom nodesets, and log level.
 - **Demo content out of the box** — `Demo/Sine`, `Demo/Ramp`,
@@ -35,7 +35,7 @@ curl -s localhost:8080/readyz
   reference it in config, server loads it at startup.
 - **Profiles** — `default` (anonymous), `secure` (Basic256Sha256 + user/pass +
   auto-generated cert), `pubsub-mqtt` (Mosquitto sidecar, publishes Sine to
-  `opcua/ramp/sine`).
+  `opcua/server/sine`).
 - **Hub (REST API + connectors)** — create tags (OPC UA variables under
   `Objects/Hub`), connectors (`opcua`, `mqtt`, `rest`, or your own) and routes
   between them over HTTP. Values written by OPC UA clients flow back out. See
@@ -68,24 +68,24 @@ curl -s localhost:8080/readyz
 ### Just Docker (no Python)
 
 ```bash
-docker build -t opcua-ramp -f docker/Dockerfile .
+docker build -t opcua-server -f docker/Dockerfile .
 
 # Open demo on 4840
-docker run --rm -p 4840:4840 opcua-ramp
+docker run --rm -p 4840:4840 opcua-server
 
 # Custom port
-docker run --rm -p 14840:4840 -e OPCUA_PORT=4840 opcua-ramp
+docker run --rm -p 14840:4840 -e OPCUA_PORT=4840 opcua-server
 
 # Use the secure profile by mounting a different config
 docker run --rm -p 4840:4840 \
-  -v "$PWD/config/secure.json:/etc/opcua-ramp/config.json:ro" \
-  -v opcua-pki:/var/lib/opcua-ramp/pki \
-  opcua-ramp
+  -v "$PWD/config/secure.json:/etc/opcua-server/config.json:ro" \
+  -v opcua-pki:/var/lib/opcua-server/pki \
+  opcua-server
 
 # PubSub + Mosquitto
 docker compose -f compose/docker-compose.yml \
                -f compose/compose.pubsub-mqtt.yml up -d
-mosquitto_sub -t 'opcua/ramp/#' -v
+mosquitto_sub -t 'opcua/server/#' -v
 ```
 
 ### Python CLI
@@ -109,7 +109,7 @@ opcua-server down --hub
 ```
 
 `up` flags compose on top of the chosen profile template; the final JSON is
-validated against `config/schema/opcua-ramp.schema.json` before the container
+validated against `config/schema/opcua-server.schema.json` before the container
 starts.
 
 ### Use the hub
@@ -117,7 +117,7 @@ starts.
 ```bash
 export HUB=http://localhost:8080 AUTH="Authorization: Bearer $HUB_ADMIN_TOKEN"
 
-# a tag is an OPC UA variable (ns=urn:opcua-ramp:hub, Objects/Hub/Line1/Speed)
+# a tag is an OPC UA variable (ns=urn:opcua-server:hub, Objects/Hub/Line1/Speed)
 curl -s -X POST $HUB/api/v1/tags -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"name": "Line1/Speed", "datatype": "double", "unit": "m/min"}'
 
@@ -144,18 +144,18 @@ python examples/asyncua_call_method.py     # Add(2,3), Echo("...")
 ## Configuration
 
 A single JSON file. Resolution order: `--config PATH` → `$OPCUA_CONFIG` →
-`/etc/opcua-ramp/config.json`. Full key reference in
+`/etc/opcua-server/config.json`. Full key reference in
 [`docs/config-reference.md`](docs/config-reference.md).
 
 ```jsonc
 {
-  "endpoint": {"port": 4840, "app_uri": "urn:opcua-ramp:server"},
+  "endpoint": {"port": 4840, "app_uri": "urn:opcua-server:server"},
   "security": {"policies": ["Basic256Sha256"]},
   "auth":     {"anonymous": false, "username_password": [{"user": "admin", "password": "..."}]},
   "pubsub":   {"enabled": true, "transport": "mqtt", "broker_url": "opc.mqtt://mosquitto:1883",
                "topics": [{"name": "Sine", "node_id": "ns=2;s=Sine", "interval_ms": 500}]},
   "simulators": [{"name": "Sine", "type": "sine", "interval_ms": 200, "min": -1, "max": 1, "period_ms": 5000}],
-  "nodeset_files": ["/var/lib/opcua-ramp/nodesets/DemoExtensions.NodeSet2.xml"]
+  "nodeset_files": ["/var/lib/opcua-server/nodesets/DemoExtensions.NodeSet2.xml"]
 }
 ```
 
@@ -185,10 +185,10 @@ in-process bindings.
 # Native build (requires open62541 v1.4 installed via cmake --install)
 cmake -S server -B server/build -G Ninja
 cmake --build server/build
-./server/build/opcua-ramp-server --config config/default.json
+./server/build/opcua-server --config config/default.json
 
 # Image build
-docker build -t opcua-ramp -f docker/Dockerfile .
+docker build -t opcua-server -f docker/Dockerfile .
 ```
 
 ## License

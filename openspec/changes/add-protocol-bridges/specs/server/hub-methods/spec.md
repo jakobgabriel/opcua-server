@@ -9,7 +9,7 @@ result to the calling client.
 ## ADDED Requirements
 
 ### Requirement: Hub method nodes
-The hub session SHALL be able to add Method nodes with `InputArguments`/`OutputArguments` properties under objects in `urn:opcua-ramp:hub`. The server SHALL treat every such method as hub-implemented: a call SHALL be held asynchronously and offered to the hub, and SHALL NOT block other server work.
+The hub session SHALL be able to add Method nodes with `InputArguments`/`OutputArguments` properties under objects in `urn:opcua-server:hub`. The server SHALL treat every such method as hub-implemented: a call SHALL be held asynchronously and offered to the hub, and SHALL NOT block other server work.
 
 #### Scenario: Hub creates a method
 - **WHEN** the hub adds method `Start` with one Double input under `Hub/Line1/Mixer`

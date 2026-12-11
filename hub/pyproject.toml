@@ -3,9 +3,9 @@ requires = ["hatchling>=1.18"]
 build-backend = "hatchling.build"
 
 [project]
-name = "opcua-ramp-hub"
+name = "opcua-hub"
 version = "0.1.0"
-description = "REST control plane and protocol connectors (OPC UA, MQTT, REST) for the opcua-ramp server"
+description = "REST control plane and protocol connectors (OPC UA, MQTT, REST) for the opcua-server server"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "Apache-2.0"}
@@ -29,24 +29,24 @@ dev = [
 ]
 
 [project.scripts]
-opcua-ramp-hub = "opcua_ramp_hub.__main__:main"
+opcua-hub = "opcua_hub.__main__:main"
 
-[project.entry-points."opcua_ramp_hub.connectors"]
-opcua = "opcua_ramp_hub.connectors.opcua:OpcUaConnector"
-mqtt = "opcua_ramp_hub.connectors.mqtt:MqttConnector"
-rest = "opcua_ramp_hub.connectors.rest:RestConnector"
+[project.entry-points."opcua_hub.connectors"]
+opcua = "opcua_hub.connectors.opcua:OpcUaConnector"
+mqtt = "opcua_hub.connectors.mqtt:MqttConnector"
+rest = "opcua_hub.connectors.rest:RestConnector"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/opcua_ramp_hub"]
+packages = ["src/opcua_hub"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"../config/schema/opcua-ramp.schema.json" = "opcua_ramp_hub/opcua-ramp.schema.json"
+"../config/schema/opcua-server.schema.json" = "opcua_hub/opcua-server.schema.json"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-markers = ["integration: needs the opcua-ramp-server binary and/or mosquitto"]
+markers = ["integration: needs the opcua-server binary and/or mosquitto"]
 
 [tool.ruff]
 line-length = 100

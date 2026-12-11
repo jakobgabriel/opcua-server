@@ -25,7 +25,7 @@ import aiomqtt
 import httpx
 from asyncua import Client, ua
 
-HUB_NS = "urn:opcua-ramp:hub"
+HUB_NS = "urn:opcua-server:hub"
 
 
 def step(msg: str) -> None:

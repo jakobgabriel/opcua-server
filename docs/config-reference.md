@@ -4,9 +4,9 @@ The server reads a single JSON file. Path precedence:
 
 1. `--config PATH` CLI flag
 2. `$OPCUA_CONFIG` env var
-3. `/etc/opcua-ramp/config.json`
+3. `/etc/opcua-server/config.json`
 
-JSON schema: [`config/schema/opcua-ramp.schema.json`](../config/schema/opcua-ramp.schema.json).
+JSON schema: [`config/schema/opcua-server.schema.json`](../config/schema/opcua-server.schema.json).
 
 ## `endpoint`
 
@@ -14,8 +14,8 @@ JSON schema: [`config/schema/opcua-ramp.schema.json`](../config/schema/opcua-ram
 |---------------|--------|-----------------------------------------------------|
 | `host`        | string | `"0.0.0.0"`                                         |
 | `port`        | int    | `4840`                                              |
-| `app_uri`     | string | `"urn:opcua-ramp:server"`                           |
-| `app_name`    | string | `"OPC UA Ramp Server"`                              |
+| `app_uri`     | string | `"urn:opcua-server:server"`                           |
+| `app_name`    | string | `"OPC UA Server"`                              |
 | `product_uri` | string | `"https://github.com/jakobgabriel/opcua-server"`    |
 
 ## `security`
@@ -23,11 +23,11 @@ JSON schema: [`config/schema/opcua-ramp.schema.json`](../config/schema/opcua-ram
 ```json
 {
   "policies": ["None", "Basic256Sha256", "Aes128_Sha256_RsaOaep"],
-  "cert_file": "/var/lib/opcua-ramp/pki/own/server.der",
-  "key_file":  "/var/lib/opcua-ramp/pki/own/server.key.der",
-  "trust_list_dir":      "/var/lib/opcua-ramp/pki/trusted",
-  "issuer_list_dir":     "/var/lib/opcua-ramp/pki/issuer",
-  "revocation_list_dir": "/var/lib/opcua-ramp/pki/crl"
+  "cert_file": "/var/lib/opcua-server/pki/own/server.der",
+  "key_file":  "/var/lib/opcua-server/pki/own/server.key.der",
+  "trust_list_dir":      "/var/lib/opcua-server/pki/trusted",
+  "issuer_list_dir":     "/var/lib/opcua-server/pki/issuer",
+  "revocation_list_dir": "/var/lib/opcua-server/pki/crl"
 }
 ```
 
@@ -54,12 +54,12 @@ are absent, the container entrypoint auto-generates a self-signed cert
 
 | Key                                 | Type   | Default | Meaning |
 |-------------------------------------|--------|---------|---------|
-| `username_password[].role`          | `"hub"` | unset  | Lets this user add/delete nodes in the hub namespace `urn:opcua-ramp:hub` (used by the hub service). |
+| `username_password[].role`          | `"hub"` | unset  | Lets this user add/delete nodes in the hub namespace `urn:opcua-server:hub` (used by the hub service). |
 | `allow_node_management_all`         | bool   | `false` | `true` restores the library default: every session may call AddNodes/DeleteNodes/AddReferences/DeleteReferences anywhere. |
 
 Without `allow_node_management_all`, node management is refused with
 `BadUserAccessDenied` for every session except `role: hub` users, and those
-only inside `urn:opcua-ramp:hub`. See [security](security.md#node-management).
+only inside `urn:opcua-server:hub`. See [security](security.md#node-management).
 
 ## `limits`
 
@@ -73,7 +73,7 @@ only inside `urn:opcua-ramp:hub`. See [security](security.md#node-management).
 {
   "lds_url": null,
   "mdns_enabled": true,
-  "mdns_server_name": "OPC UA Ramp Server"
+  "mdns_server_name": "OPC UA Server"
 }
 ```
 

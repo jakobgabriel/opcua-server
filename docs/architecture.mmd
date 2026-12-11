@@ -4,13 +4,13 @@ flowchart LR
     http["REST / SSE clients<br/>(curl, apps, dashboards)"]
   end
 
-  subgraph server["opcua-ramp-server (C, open62541)"]
+  subgraph server["opcua-server (C, open62541)"]
     demo["Demo, simulators,<br/>nodesets, methods, events"]
-    hubns["Objects/Hub<br/>ns = urn:opcua-ramp:hub"]
+    hubns["Objects/Hub<br/>ns = urn:opcua-server:hub"]
     hist["History (in memory)"]
   end
 
-  subgraph hub["opcua-ramp-hub (Python)"]
+  subgraph hub["opcua-hub (Python)"]
     api["REST API /api/v1<br/>tags · connectors · routes · stream"]
     tags["Tag registry"]
     routes["Routing<br/>extract → scale → deadband → rate"]

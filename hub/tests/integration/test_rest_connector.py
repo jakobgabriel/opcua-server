@@ -9,11 +9,11 @@ import pytest
 import uvicorn
 from fastapi import FastAPI, Request, Response
 
-from opcua_ramp_hub.api.app import create_app
-from opcua_ramp_hub.config import HubConfig
-from opcua_ramp_hub.connectors.registry import KindRegistry
-from opcua_ramp_hub.connectors.rest import RestConnector, parse_address
-from opcua_ramp_hub.hub import Hub
+from opcua_hub.api.app import create_app
+from opcua_hub.config import HubConfig
+from opcua_hub.connectors.registry import KindRegistry
+from opcua_hub.connectors.rest import RestConnector, parse_address
+from opcua_hub.hub import Hub
 
 from .conftest import free_port
 

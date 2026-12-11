@@ -1,6 +1,6 @@
-"""Fixtures that run the real opcua-ramp-server binary (and mosquitto when needed).
+"""Fixtures that run the real opcua-server binary (and mosquitto when needed).
 
-Set OPCUA_RAMP_SERVER_BIN to the built server (default: /opt/build/server/opcua-ramp-server).
+Set OPCUA_SERVER_BIN to the built server (default: /opt/build/server/opcua-server).
 Tests are skipped when the binary is not available.
 """
 
@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[3]
-SERVER_BIN = os.environ.get("OPCUA_RAMP_SERVER_BIN", "/opt/build/server/opcua-ramp-server")
+SERVER_BIN = os.environ.get("OPCUA_SERVER_BIN", "/opt/build/server/opcua-server")
 HUB_USER, HUB_PASSWORD = "hub", "hub-secret"
 OPERATOR_USER, OPERATOR_PASSWORD = "operator", "operator"
 
@@ -65,7 +65,7 @@ class ServerInfo:
 
 def server_config(port: int, cert: Path, key: Path, **overrides) -> dict:
     cfg = {
-        "endpoint": {"host": "127.0.0.1", "port": port, "app_uri": "urn:opcua-ramp:server"},
+        "endpoint": {"host": "127.0.0.1", "port": port, "app_uri": "urn:opcua-server:server"},
         "security": {"policies": ["None", "Basic256Sha256"], "cert_file": str(cert), "key_file": str(key)},
         "auth": {
             "anonymous": True,
@@ -90,9 +90,9 @@ def start_server(tmp: Path, **overrides) -> ServerInfo:
     if not os.path.exists(SERVER_BIN):
         pytest.skip(f"server binary not found at {SERVER_BIN}")
     port = free_port()
-    cert, _ = gen_cert(tmp / "pki-server", "urn:opcua-ramp:server", "test server")
+    cert, _ = gen_cert(tmp / "pki-server", "urn:opcua-server:server", "test server")
     key = tmp / "pki-server" / "server.key.der"
-    ccert, ckey = gen_cert(tmp / "pki-client", "urn:opcua-ramp:hub", "test hub")
+    ccert, ckey = gen_cert(tmp / "pki-client", "urn:opcua-server:hub", "test hub")
     cfg_path = tmp / "server.json"
     cfg_path.write_text(json.dumps(server_config(port, cert, key, **overrides)))
     log = open(tmp / "server.log", "wb")  # noqa: SIM115

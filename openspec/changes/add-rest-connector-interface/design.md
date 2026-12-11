@@ -4,11 +4,11 @@
 
 - The server is a C binary on open62541 v1.4.6 (`server/src/*.c`, ~1.3 k LoC). Its address space
   is built once at startup from one JSON file parsed with cJSON; unknown top-level keys are
-  ignored by the parser, while `config/schema/opcua-ramp.schema.json` (used by the Python CLI)
+  ignored by the parser, while `config/schema/opcua-server.schema.json` (used by the Python CLI)
   has `additionalProperties: false`.
-- Access control is `UA_AccessControl_default` (`ramp_security.c`), which lets **every**
+- Access control is `UA_AccessControl_default` (`srv_security.c`), which lets **every**
   authenticated session add and delete nodes. The new hub user makes that matter.
-- Demo variables live in namespace `urn:opcua-ramp:demo` (`ns=2` today) and are read-only.
+- Demo variables live in namespace `urn:opcua-server:demo` (`ns=2` today) and are read-only.
 - Python is already in the repo (CLI, `asyncua` in examples/tests); the image is Alpine.
 - Requirements: see `specs/` (management-api, tag-registry, connectors/*, routing).
 
@@ -40,7 +40,7 @@
                            ├ mqtt  ──► brokers
                            └ rest  ──► HTTP APIs / ◄── webhooks
                                          ▼
-                        opcua-ramp-server (C) ──opc.tcp──► OPC UA clients
+                        opcua-server (C) ──opc.tcp──► OPC UA clients
 ```
 
 The hub exposes tags by calling OPC UA `AddNodes`/`DeleteNodes`/`Write` on the local server
@@ -64,7 +64,7 @@ Schema so they can be shipped in the OpenAPI document), `asyncua` for both the l
 and the `opcua` connector, `aiomqtt` (paho-mqtt 2, MQTT 3.1.1 and 5) for `mqtt`, `httpx` for
 `rest`. Python ≥ 3.11 for the hub (`asyncio.TaskGroup`, `ExceptionGroup`). The existing CLI
 package keeps Python ≥ 3.9 and stays dependency-light; the hub is a separate package in
-`hub/` (`opcua-ramp-hub`).
+`hub/` (`opcua-hub`).
 
 ### D3. Connector contract as an abstract base class plus entry points
 
@@ -88,7 +88,7 @@ class Connector(ABC):
 pushed data, a state reporter and a backoff helper. The **runtime** (not each connector) owns
 the lifecycle state machine, reconnection loop, counters and secret masking, so connectors stay
 small and behave identically. Kinds are found through the Python entry-point group
-`opcua_ramp_hub.connectors`; the three built-in kinds register the same way, so external
+`opcua_hub.connectors`; the three built-in kinds register the same way, so external
 packages are first-class.
 
 *Alternative:* per-kind subprocesses speaking a JSON-RPC protocol (language-neutral plugins).
@@ -97,11 +97,11 @@ More isolation, much more machinery; deferred. The ABC can be wrapped by such an
 ### D4. Tags are hub-owned; OPC UA nodes are a projection
 The tag registry is authoritative for tag metadata and last value; the OPC UA node mirrors it.
 On hub start, the hub deletes and re-creates everything under its namespace
-(`urn:opcua-ramp:hub`) from config + state file, so the two can never drift after a restart.
+(`urn:opcua-server:hub`) from config + state file, so the two can never drift after a restart.
 Nodes use string NodeIds equal to the tag name and folders per path segment.
 
 ### D5. Server-side change: role-restricted node management
-`ramp_security.c` wraps the default access-control callbacks: `allowAddNode`,
+`srv_security.c` wraps the default access-control callbacks: `allowAddNode`,
 `allowAddReference`, `allowDeleteNode`, `allowDeleteReference` succeed only for the session
 whose user is `hub.server_user` (configured in the server config as a normal user entry flagged
 `"role": "hub"`), and only for nodes in the hub namespace. All other sessions lose node
@@ -129,7 +129,7 @@ ignores it):
   "listen": "0.0.0.0:8080",
   "server": {"endpoint": "opc.tcp://opcua-server:4840", "user": "hub", "password_env": "HUB_OPCUA_PASSWORD"},
   "auth": {"tokens_file": "/run/secrets/hub-tokens.json", "allow_anonymous": false},
-  "persist": true, "state_file": "/var/lib/opcua-ramp/hub/state.json",
+  "persist": true, "state_file": "/var/lib/opcua-server/hub/state.json",
   "connectors": [...], "tags": [...], "routes": [...]
 }
 ```
@@ -144,7 +144,7 @@ Writes to the state file are atomic (temp file + rename) and debounced (1 s).
 `compose/compose.hub.yml`, depending on the server's healthcheck; the plain
 `docker-compose.yml` is unchanged. A second container keeps one process per container (no
 supervisor), lets the hub be restarted/upgraded independently and keeps the C image small.
-The CLI gets `opcua-ramp up --hub [--hub-port 8080]` that adds the overlay file.
+The CLI gets `opcua-server up --hub [--hub-port 8080]` that adds the overlay file.
 
 *Alternative:* one image with both processes under `s6`/`tini` — easier `docker run`, but
 couples restarts and doubles the image. Rejected for now.

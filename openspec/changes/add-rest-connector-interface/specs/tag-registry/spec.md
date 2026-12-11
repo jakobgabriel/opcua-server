@@ -81,5 +81,5 @@ The OPC UA server SHALL allow AddNodes, DeleteNodes, AddReferences and DeleteRef
 - **THEN** the call fails with `BadUserAccessDenied`
 
 #### Scenario: Hub user limited to its namespace
-- **WHEN** the hub session calls DeleteNodes on a demo node in `urn:opcua-ramp:demo`
+- **WHEN** the hub session calls DeleteNodes on a demo node in `urn:opcua-server:demo`
 - **THEN** the call fails with `BadUserAccessDenied`

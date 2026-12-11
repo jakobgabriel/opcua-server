@@ -1,6 +1,6 @@
 # REST API
 
-The hub (`opcua-ramp-hub`) serves a JSON API on port 8080 under `/api/v1`. The
+The hub (`opcua-hub`) serves a JSON API on port 8080 under `/api/v1`. The
 OpenAPI 3.1 document is at `/api/v1/openapi.json`, and an interactive UI is at
 `/api/v1/docs` (turn it off with `hub.docs_ui: false`). Every connector kind adds
 its config schema to the document as `ConnectorConfig_<kind>`.
@@ -94,7 +94,7 @@ curl -s -X PUT $HUB/api/v1/tags/Line1/Speed -H "$AUTH" -H 'Content-Type: applica
 curl -s -X DELETE $HUB/api/v1/tags/Line1/Speed -H "$AUTH"
 ```
 
-Each tag is a variable under `Objects/Hub` in namespace `urn:opcua-ramp:hub` on
+Each tag is a variable under `Objects/Hub` in namespace `urn:opcua-server:hub` on
 the OPC UA server. Writes from OPC UA clients show up as tag writes, and
 `access: read` tags refuse client writes with `BadUserAccessDenied`.
 
@@ -113,7 +113,7 @@ curl -s $HUB/api/v1/connectors/broker1/status -H "$AUTH"
 
 # one-off read, write and browse on the connector's own addresses
 curl -s -X POST $HUB/api/v1/connectors/local/read -H "$AUTH" -H 'Content-Type: application/json' \
-  -d '{"addresses": ["nsu=urn:opcua-ramp:demo;s=Sine"]}'
+  -d '{"addresses": ["nsu=urn:opcua-server:demo;s=Sine"]}'
 curl -s -X POST $HUB/api/v1/connectors/broker1/write -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"address": "plant/line1/cmd", "value": "start"}'
 curl -s "$HUB/api/v1/connectors/local/browse?address=i=85" -H "$AUTH"
@@ -148,25 +148,25 @@ Security, users, PubSub and discovery are server configuration
 
 ```sh
 # what does Add take?
-curl -s "$HUB/api/v1/connectors/local/node?address=nsu=urn:opcua-ramp:demo;s=Add" -H "$AUTH"
+curl -s "$HUB/api/v1/connectors/local/node?address=nsu=urn:opcua-server:demo;s=Add" -H "$AUTH"
 # {"node_class":"Method","input_arguments":[{"name":"a","datatype":"Double",...},{"name":"b",...}],...}
 
 # call it: arguments by name (or by position: "args": [2, 3.5]); the object defaults to the method's parent
 curl -s -X POST $HUB/api/v1/connectors/local/call -H "$AUTH" -H 'Content-Type: application/json' \
-  -d '{"method": "nsu=urn:opcua-ramp:demo;s=Add", "args": {"a": 2, "b": 3.5}}'
+  -d '{"method": "nsu=urn:opcua-server:demo;s=Add", "args": {"a": 2, "b": 3.5}}'
 # {"outputs":{"sum":5.5},"output_list":[5.5],"status":"Good"}
 
 # events of the Server object as a stream ...
 curl -sN "$HUB/api/v1/connectors/local/events?node=i=2253" -H "$AUTH"
 # event: opcua-event
-# data: {"EventId": "...", "Message": "Periodic demo event from OPC UA Ramp", "Severity": 200, ...}
+# data: {"EventId": "...", "Message": "Periodic demo event from OPC UA Server", "Severity": 200, ...}
 
 # ... or routed into a json tag (and from there anywhere, e.g. MQTT)
 curl -s -X POST $HUB/api/v1/routes -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"id": "server-events", "source": "local:events:i=2253", "target": "tag:Events/Server", "min_severity": 100}'
 
 # history of any historized node
-curl -s "$HUB/api/v1/connectors/local/history?address=nsu=urn:opcua-ramp:hub;s=Line1/Speed&limit=100" -H "$AUTH"
+curl -s "$HUB/api/v1/connectors/local/history?address=nsu=urn:opcua-server:hub;s=Line1/Speed&limit=100" -H "$AUTH"
 ```
 
 Calling a method needs the `operator` role; the other operations need `viewer`.

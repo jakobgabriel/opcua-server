@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from opcua_ramp_hub import config
-from opcua_ramp_hub.errors import HubError
+from opcua_hub import config
+from opcua_hub.errors import HubError
 
 REPO = Path(__file__).resolve().parents[2]
 

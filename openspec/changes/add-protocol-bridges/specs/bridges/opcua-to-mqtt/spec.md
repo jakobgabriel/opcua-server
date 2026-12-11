@@ -11,7 +11,7 @@ topic tree, e.g. to feed a Unified Namespace.
 The source SHALL name an `opcua` connector (including `local`), one or more `roots` (NodeId or `nsu=` form), `max_depth` (default 10), and optional `include`/`exclude` glob patterns on the browse path relative to the root. Only Variable nodes SHALL become items; Objects and Folders SHALL only form the path.
 
 #### Scenario: Folder with filter
-- **WHEN** root is `nsu=urn:opcua-ramp:demo;s=Demo` with `exclude: ["*Random*"]`
+- **WHEN** root is `nsu=urn:opcua-server:demo;s=Demo` with `exclude: ["*Random*"]`
 - **THEN** items exist for Sine, Ramp and Counter but not Random
 
 ### Requirement: Topic mapping
