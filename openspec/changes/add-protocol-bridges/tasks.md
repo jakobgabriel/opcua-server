@@ -31,11 +31,11 @@ route pipeline, management API).
 
 ## 5. Sparkplug B connector
 
-- [ ] 5.1 Vendor generated `sparkplug_b_pb2` from Eclipse Tahu's `.proto`, add `protobuf` dependency and EPL-2.0 entry in `LICENSE-THIRD-PARTY`; verify encode/decode round-trip tests for every datatype, arrays, DataSet and Template
-- [ ] 5.2 Implement connector config, topic namespace parsing/building and the datatype + quality mapping tables; verify unit tests for `invalid_config`, topic parsing and each mapping row
-- [ ] 5.3 Implement the host role: subscriptions, STATE publish + will, per-node state (bdSeq, seq, aliases), reorder buffer, stale marking, rate-limited rebirth; verify tests with a scripted edge simulator for alias resolution, old-bdSeq NDEATH, seq gap → single rebirth
-- [ ] 5.4 Implement the edge role: NDEATH will with bdSeq, primary-host wait, NBIRTH/DBIRTH ordering, seq handling, rebirth on NCMD, persisted aliases, `both` role with two sessions; verify tests with a scripted host for each scenario
-- [ ] 5.5 Write `docs/sparkplug.md` (roles, mapping tables, interop notes); verify mapping tables in the doc are generated from the code tables
+- [x] 5.1 Vendor generated `sparkplug_b_pb2` from Eclipse Tahu's `.proto`, add `protobuf` dependency and EPL-2.0 entry in `LICENSE-THIRD-PARTY`; verify encode/decode round-trip tests for every datatype, arrays, DataSet and Template
+- [x] 5.2 Implement connector config, topic namespace parsing/building and the datatype + quality mapping tables; verify unit tests for `invalid_config`, topic parsing and each mapping row
+- [x] 5.3 Implement the host role: subscriptions, STATE publish + will, per-node state (bdSeq, seq, aliases), reorder buffer, stale marking, rate-limited rebirth; verify tests with a scripted edge simulator for alias resolution, old-bdSeq NDEATH, seq gap → single rebirth
+- [x] 5.4 Implement the edge role: NDEATH will with bdSeq, primary-host wait, NBIRTH/DBIRTH ordering, seq handling, rebirth on NCMD, persisted aliases, `both` role with two sessions; verify tests with a scripted host for each scenario
+- [x] 5.5 Write `docs/sparkplug.md` (roles, mapping tables, interop notes); verify mapping tables in the doc are generated from the code tables
 
 ## 6. Sparkplug → OPC UA bridge
 

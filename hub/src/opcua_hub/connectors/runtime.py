@@ -9,6 +9,7 @@ import logging
 import random
 import re
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -102,6 +103,9 @@ class ConnectorInstance:
     _subs: dict[int, _SubSpec] = field(default_factory=dict)
     _events: EventBus | None = None
     _degraded_reason: str | None = None
+    #: Persistent per-connector state (see ``ConnectorContext.store``), shared with the manager.
+    store: dict[str, Any] = field(default_factory=dict)
+    _store_changed: Callable[[], None] | None = None
     #: Writes held while reconnecting, for kinds with ``offline_queue_key``.
     _outbox: deque[tuple[str, ValueRecord, dict[str, Any]]] | None = None
 
@@ -229,6 +233,8 @@ class ConnectorInstance:
                 logger=self._logger(),
                 connection_lost=self._on_lost,
                 set_degraded=self._on_degraded,
+                store=self.store,
+                store_changed=self._store_changed or (lambda: None),
             )
             conn = self.kind_cls(self.id, copy.deepcopy(self.config), ctx)
             try:
@@ -433,6 +439,14 @@ class ConnectorManager:
         self.kinds = kinds
         self.events = events
         self._items: dict[str, ConnectorInstance] = {}
+        #: Persistent state of every connector, by id (saved in the hub state file).
+        self.stores: dict[str, dict[str, Any]] = {}
+        #: Called when a connector changed its persistent state.
+        self.store_changed: Callable[[], None] = lambda: None
+
+    def _attach_store(self, inst: ConnectorInstance) -> None:
+        inst.store = self.stores.setdefault(inst.id, {})
+        inst._store_changed = lambda: self.store_changed()
 
     def __contains__(self, cid: str) -> bool:
         return cid in self._items
@@ -483,6 +497,7 @@ class ConnectorManager:
             origin=origin,
             _events=self.events,
         )
+        self._attach_store(inst)
         self._items[inst.id] = inst
         if start and inst.enabled:
             inst.start()
@@ -525,9 +540,12 @@ class ConnectorManager:
         inst = self.get(cid)
         await inst.stop()
         del self._items[cid]
+        if self.stores.pop(cid, None):
+            self.store_changed()
 
     def add_builtin(self, inst: ConnectorInstance) -> None:
         inst._events = self.events
+        self._attach_store(inst)
         self._items[inst.id] = inst
 
     async def start_all(self) -> None:

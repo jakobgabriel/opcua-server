@@ -129,6 +129,10 @@ class ConnectorContext:
     connection_lost: Callable[[BaseException | str], None]
     #: Call to flag a partial failure (``degraded``) or clear it (``None``).
     set_degraded: Callable[[str | None], None]
+    #: Small JSON-compatible state that survives hub restarts (kept in the hub state file).
+    store: dict[str, Any] = field(default_factory=dict)
+    #: Call after changing ``store`` so the hub saves it.
+    store_changed: Callable[[], None] = lambda: None
 
 
 class Connector(ABC):

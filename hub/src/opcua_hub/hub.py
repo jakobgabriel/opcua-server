@@ -50,6 +50,8 @@ class Hub:
             # config objects that also appear in the state file were edited through the API
             self._edited[kind] = {s.get(key) for s in state[kind]} & declared
 
+        self.connectors.stores.update({k: dict(v) for k, v in (state["extra"].get("connector_state") or {}).items()})
+        self.connectors.store_changed = self.store.changed
         if self.local:
             self.local.start()
         self._add_builtin_local()
@@ -117,7 +119,7 @@ class Hub:
             "tags": [t.spec() for t in self.tags.all() if keep("tags", t.name, t.origin)],
             "routes": [{**r.spec, "enabled": r.enabled} for r in self.routes.all() if keep("routes", r.id, r.origin)],
             "deleted": {k: sorted(v) for k, v in self._deleted.items()},
-            "extra": {},
+            "extra": {"connector_state": {k: v for k, v in self.connectors.stores.items() if v}},
         }
 
     def _changed(self, kind: str, key: str, origin: str) -> None:

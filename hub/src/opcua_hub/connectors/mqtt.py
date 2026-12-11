@@ -111,6 +111,101 @@ def encode(rec: ValueRecord, fmt: str) -> bytes:
     }).encode()
 
 
+#: Broker settings shared by the ``mqtt`` and ``sparkplug`` kinds.
+BROKER_PROPERTIES: dict[str, Any] = {
+    "broker_url": {"type": "string", "pattern": "^mqtts?://[^/:]+(:[0-9]{1,5})?/?$",
+                   "examples": ["mqtt://mosquitto:1883"]},
+    "client_id": {"type": "string", "maxLength": 128,
+                  "description": "Default: opcua-hub-<connector id>"},
+    "username": {"type": "string"},
+    "password": {"type": "string", "x-secret": True},
+    "tls": {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "ca_file": {"type": "string"},
+            "client_cert": {"type": "string"},
+            "client_key": {"type": "string"},
+            "insecure_skip_verify": {"type": "boolean", "default": False},
+        },
+    },
+    "keepalive_s": {"type": "integer", "minimum": 1, "maximum": 65535, "default": 30},
+    "connect_timeout_s": {"type": "number", "minimum": 0.1, "default": 10},
+}
+
+
+def check_broker_config(config: dict[str, Any]) -> list[dict[str, str]]:
+    tls = config.get("tls") or {}
+    if bool(tls.get("client_cert")) != bool(tls.get("client_key")):
+        return [{"pointer": "/tls/client_cert", "message": "client_cert and client_key go together"}]
+    return []
+
+
+def broker_endpoint(config: dict[str, Any]) -> tuple[str, int, bool]:
+    u = urlsplit(config["broker_url"])
+    secure = u.scheme == "mqtts"
+    return u.hostname or "localhost", u.port or (8883 if secure else 1883), secure
+
+
+def tls_context(config: dict[str, Any]) -> ssl.SSLContext:
+    tls = config.get("tls") or {}
+    ctx = ssl.create_default_context(cafile=tls.get("ca_file"))
+    if tls.get("client_cert"):
+        ctx.load_cert_chain(tls["client_cert"], tls["client_key"])
+    if tls.get("insecure_skip_verify"):
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+async def open_client(config: dict[str, Any], identifier: str, *, v5: bool,
+                      will: aiomqtt.Will | None = None, clean: bool = True) -> aiomqtt.Client:
+    """Connect an aiomqtt client with the shared broker settings.
+
+    Raises :class:`PermanentError` when the configuration cannot work and
+    :class:`TransientError` when the broker is unreachable.
+    """
+    host, port, secure = broker_endpoint(config)
+    kwargs: dict[str, Any] = {"clean_start": clean} if v5 else {"clean_session": clean}
+    try:
+        ctx = tls_context(config) if secure else None
+    except (OSError, ssl.SSLError) as exc:
+        raise PermanentError(f"TLS setup failed: {exc}") from exc
+    client = aiomqtt.Client(
+        host, port,
+        username=config.get("username"),
+        password=config.get("password"),
+        identifier=identifier,
+        protocol=aiomqtt.ProtocolVersion.V5 if v5 else aiomqtt.ProtocolVersion.V311,
+        will=will,
+        keepalive=config.get("keepalive_s", 30),
+        timeout=config.get("connect_timeout_s", 10),
+        tls_context=ctx,
+        tls_insecure=bool((config.get("tls") or {}).get("insecure_skip_verify")) if secure else None,
+        **kwargs,
+    )
+    try:
+        await client.__aenter__()
+    except aiomqtt.MqttCodeError as exc:
+        msg = str(exc)
+        if any(r in msg.lower() for r in PERMANENT_REASONS):
+            raise PermanentError(f"broker refused the connection: {msg}") from exc
+        raise TransientError(f"cannot connect to {host}:{port}: {msg}") from exc
+    except aiomqtt.MqttError as exc:
+        if "certificate" in str(exc).lower():
+            raise PermanentError(f"TLS: {exc}") from exc
+        raise TransientError(f"cannot connect to {host}:{port}: {exc}") from exc
+    except ssl.SSLCertVerificationError as exc:
+        raise PermanentError(f"TLS: {exc}") from exc
+    return client
+
+
+async def close_client(client: aiomqtt.Client | None) -> None:
+    if client is not None:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(client.__aexit__(None, None, None), 5)
+
+
 @dataclass
 class _Sub:
     pattern: str
@@ -129,24 +224,8 @@ class MqttConnector(Connector):
         "additionalProperties": False,
         "required": ["broker_url"],
         "properties": {
-            "broker_url": {"type": "string", "pattern": "^mqtts?://[^/:]+(:[0-9]{1,5})?/?$",
-                           "examples": ["mqtt://mosquitto:1883"]},
+            **BROKER_PROPERTIES,
             "protocol_version": {"enum": ["3.1.1", "5"], "default": "5"},
-            "client_id": {"type": "string", "maxLength": 128,
-                          "description": "Default: opcua-hub-<connector id>"},
-            "username": {"type": "string"},
-            "password": {"type": "string", "x-secret": True},
-            "tls": {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {
-                    "ca_file": {"type": "string"},
-                    "client_cert": {"type": "string"},
-                    "client_key": {"type": "string"},
-                    "insecure_skip_verify": {"type": "boolean", "default": False},
-                },
-            },
-            "keepalive_s": {"type": "integer", "minimum": 1, "maximum": 65535, "default": 30},
             "clean_start": {"type": "boolean", "default": True},
             "default_qos": {"type": "integer", "enum": [0, 1, 2], "default": 1},
             "max_queue": {"type": "integer", "minimum": 0, "default": 10000,
@@ -162,16 +241,12 @@ class MqttConnector(Connector):
                     "retain": {"type": "boolean", "default": False},
                 },
             },
-            "connect_timeout_s": {"type": "number", "minimum": 0.1, "default": 10},
         },
     }
 
     @classmethod
     def check_config(cls, config: dict[str, Any]) -> list[dict[str, str]]:
-        errs = []
-        tls = config.get("tls") or {}
-        if bool(tls.get("client_cert")) != bool(tls.get("client_key")):
-            errs.append({"pointer": "/tls/client_cert", "message": "client_cert and client_key go together"})
+        errs = check_broker_config(config)
         lw = config.get("last_will")
         if lw and (why := check_topic(lw["topic"], wildcards=False)):
             errs.append({"pointer": "/last_will/topic", "message": why})
@@ -187,63 +262,14 @@ class MqttConnector(Connector):
 
     # -- lifecycle --------------------------------------------------------------
 
-    def _endpoint(self) -> tuple[str, int, bool]:
-        u = urlsplit(self.config["broker_url"])
-        secure = u.scheme == "mqtts"
-        return u.hostname or "localhost", u.port or (8883 if secure else 1883), secure
-
-    def _tls_context(self) -> ssl.SSLContext:
-        tls = self.config.get("tls") or {}
-        ctx = ssl.create_default_context(cafile=tls.get("ca_file"))
-        if tls.get("client_cert"):
-            ctx.load_cert_chain(tls["client_cert"], tls["client_key"])
-        if tls.get("insecure_skip_verify"):
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-        return ctx
-
     async def start(self) -> None:
         cfg = self.config
-        host, port, secure = self._endpoint()
-        v5 = cfg.get("protocol_version", "5") == "5"
         will = None
         if lw := cfg.get("last_will"):
             will = aiomqtt.Will(lw["topic"], lw["payload"], lw.get("qos", 1), lw.get("retain", False))
-        kwargs: dict[str, Any] = {}
-        if v5:
-            kwargs["clean_start"] = cfg.get("clean_start", True)
-        else:
-            kwargs["clean_session"] = cfg.get("clean_start", True)
-        try:
-            tls_context = self._tls_context() if secure else None
-        except (OSError, ssl.SSLError) as exc:
-            raise PermanentError(f"TLS setup failed: {exc}") from exc
-        client = aiomqtt.Client(
-            host, port,
-            username=cfg.get("username"),
-            password=cfg.get("password"),
-            identifier=cfg.get("client_id") or f"opcua-hub-{self.id}",
-            protocol=aiomqtt.ProtocolVersion.V5 if v5 else aiomqtt.ProtocolVersion.V311,
-            will=will,
-            keepalive=cfg.get("keepalive_s", 30),
-            timeout=cfg.get("connect_timeout_s", 10),
-            tls_context=tls_context,
-            tls_insecure=bool((cfg.get("tls") or {}).get("insecure_skip_verify")) if secure else None,
-            **kwargs,
-        )
-        try:
-            await client.__aenter__()
-        except aiomqtt.MqttCodeError as exc:
-            msg = str(exc)
-            if any(r in msg.lower() for r in PERMANENT_REASONS):
-                raise PermanentError(f"broker refused the connection: {msg}") from exc
-            raise TransientError(f"cannot connect to {host}:{port}: {msg}") from exc
-        except aiomqtt.MqttError as exc:
-            if "certificate" in str(exc).lower():
-                raise PermanentError(f"TLS: {exc}") from exc
-            raise TransientError(f"cannot connect to {host}:{port}: {exc}") from exc
-        except ssl.SSLCertVerificationError as exc:
-            raise PermanentError(f"TLS: {exc}") from exc
+        client = await open_client(cfg, cfg.get("client_id") or f"opcua-hub-{self.id}",
+                                   v5=cfg.get("protocol_version", "5") == "5", will=will,
+                                   clean=cfg.get("clean_start", True))
         self.client = client
         self._reader = asyncio.create_task(self._read_loop(), name=f"mqtt-read:{self.id}")
 
@@ -281,9 +307,7 @@ class MqttConnector(Connector):
             with contextlib.suppress(BaseException):
                 await self._reader
         client, self.client = self.client, None
-        if client is not None:
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(client.__aexit__(None, None, None), 5)
+        await close_client(client)
 
     # -- addressing ------------------------------------------------------------
 
