@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 from ..connectors.sparkplug import codec
 from ..connectors.sparkplug.host import EdgeNodeState, HostMetric
 from ..errors import HubError
+from ..local import MethodFailed
 from ..values import Quality, ValueRecord
 from .base import Bridge, Item, check_template
 from .naming import expand, selected
@@ -106,6 +107,7 @@ class SparkplugToOpcUa(Bridge):
 
     async def teardown(self) -> None:
         self._detach()
+        self._status.clear()  # Rebirth() methods go with the bridge; recreated from the BIRTHs on start
 
     async def connectors_changed(self, ok: bool) -> None:
         if ok:
@@ -251,6 +253,22 @@ class SparkplugToOpcUa(Bridge):
             await self.ensure_tag(mapped.name, spec)
             names.append(mapped.name)
         self._status[scope] = (names[0], names[1])
+        group, node, _ = scope
+        await self.add_hub_method(
+            names[0].rpartition("/")[0], "Rebirth", lambda _values: self._rebirth(group, node),
+            description=f"Sends an NCMD Node Control/Rebirth to edge node {group}/{node}")
+
+    async def _rebirth(self, group: str, node: str) -> list[Any]:
+        host = self._host
+        if host is None:
+            raise MethodFailed("BadNotConnected", "the sparkplug connector is not running")
+        try:
+            await host.command(group, node, None, codec.REBIRTH_METRIC, True)
+        except HubError as exc:
+            raise MethodFailed("BadNotConnected", exc.message) from None
+        except Exception as exc:  # noqa: BLE001
+            raise MethodFailed("BadCommunicationError", str(exc)) from None
+        return []
 
     def _set_online(self, scope: Scope, online: bool, last_birth: Any = None) -> None:
         names = self._status.get(scope)

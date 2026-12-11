@@ -25,6 +25,7 @@ set(SRV_SRC
     src/srv_log.c
     src/srv_security.c
     src/srv_hub_access.c
+    src/srv_hub_methods.c
     src/srv_demo_nodes.c
     src/srv_demo_methods.c
     src/srv_demo_events.c

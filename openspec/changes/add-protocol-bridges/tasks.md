@@ -51,11 +51,11 @@ route pipeline, management API).
 
 ## 8. Methods and events
 
-- [ ] 8.1 Build the server with `UA_MULTITHREADING=100`; implement `server/hub-methods` (async hub methods, `Hub/_Calls` events, `Complete`, timeout, `BadServerNotConnected`); verify with an asyncua test client acting as hub and as caller
-- [ ] 8.2 Implement MQTT request/response for OPC UA methods (allow-list, MQTT 5 correlation, 3.1.1 result topic, `$method` signature, concurrency limit); verify e2e with MQTT 5 and 3.1.1 clients against the demo `Add` method
-- [ ] 8.3 Implement Sparkplug command metrics for methods (`In/*`, `Execute`, `CallId`, `Out/*`, `Status`, `Busy`); verify e2e with a scripted Sparkplug host, including execute-while-busy
-- [ ] 8.4 Implement MQTT `commands` and Sparkplug `Rebirth()` as hub methods; verify e2e: an OPC UA call produces the request and returns the ack, rebirth sends the NCMD
-- [ ] 8.5 Implement event forwarding to MQTT and Sparkplug with `events_dropped`; verify e2e including a broker outage
+- [x] 8.1 Build the server with `UA_MULTITHREADING=100`; implement `server/hub-methods` (async hub methods, `Hub/_Calls` events, `Complete`, timeout, `BadServerNotConnected`); verify with an asyncua test client acting as hub and as caller
+- [x] 8.2 Implement MQTT request/response for OPC UA methods (allow-list, MQTT 5 correlation, 3.1.1 result topic, `$method` signature, concurrency limit); verify e2e with MQTT 5 and 3.1.1 clients against the demo `Add` method
+- [x] 8.3 Implement Sparkplug command metrics for methods (`In/*`, `Execute`, `CallId`, `Out/*`, `Status`, `Busy`); verify e2e with a scripted Sparkplug host, including execute-while-busy
+- [x] 8.4 Implement MQTT `commands` and Sparkplug `Rebirth()` as hub methods; verify e2e: an OPC UA call produces the request and returns the ack, rebirth sends the NCMD
+- [x] 8.5 Implement event forwarding to MQTT and Sparkplug with `events_dropped`; verify e2e including a broker outage
 
 ## 9. End-to-end and docs
 

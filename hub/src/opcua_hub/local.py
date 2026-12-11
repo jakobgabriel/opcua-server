@@ -16,6 +16,8 @@ import json
 import logging
 import uuid
 from collections import deque
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -29,6 +31,9 @@ from .values import Quality, ValueRecord
 log = logging.getLogger(__name__)
 
 ROOT_FOLDER = "folder:"
+CALLS_NODE = "_Calls"
+COMPLETE_NODE = "_Calls/Complete"
+CALL_EVENT_TYPE = "HubMethodCallEventType"
 ORIGIN_OPCUA_CLIENT = "opcua-client"
 
 VARIANT_TYPES: dict[str, ua.VariantType] = {
@@ -129,6 +134,51 @@ def _ts(d: datetime | None) -> datetime | None:
     return d if d.tzinfo else d.replace(tzinfo=UTC)
 
 
+class MethodFailed(Exception):
+    """Raised by a hub-method handler: the call returns ``status`` (an OPC UA status code name)."""
+
+    def __init__(self, status: str, message: str = ""):
+        super().__init__(message or status)
+        self.status = status
+
+
+@dataclass
+class HubMethod:
+    """A method the hub implements on the local server (spec server/hub-methods).
+
+    ``folder`` is a tag folder path ("" is ``Objects/Hub``). ``inputs``/``outputs`` are
+    ``(name, datatype)`` pairs using hub datatypes. ``handler`` gets the converted input
+    values and returns the output values, or raises :class:`MethodFailed`.
+    """
+
+    folder: str
+    name: str
+    handler: Callable[[list[Any]], Awaitable[list[Any]]]
+    inputs: list[tuple[str, str]] = field(default_factory=list)
+    outputs: list[tuple[str, str]] = field(default_factory=list)
+    description: str = ""
+    owner: str = ""
+
+    @property
+    def key(self) -> str:
+        return f"{self.folder}/{self.name}" if self.folder else self.name
+
+    @property
+    def node_id(self) -> str:
+        return f"method:{self.key}"
+
+
+class _CallHandler:
+    def __init__(self, owner: LocalServer):
+        self.owner = owner
+
+    def event_notification(self, event) -> None:  # asyncua callback
+        self.owner._on_call(event)
+
+    def status_change_notification(self, status) -> None:  # pragma: no cover
+        log.warning("hub-method subscription status change: %s", status)
+
+
 class _Handler:
     def __init__(self, owner: LocalServer):
         self.owner = owner
@@ -161,6 +211,11 @@ class LocalServer:
         #: Tags whose monitored item was just created: its first notification only reports
         #: the node's current value (possibly the server's default), not a client write.
         self._initial: set[str] = set()
+        self._methods: dict[str, HubMethod] = {}
+        self._calls_sub = None
+        self._call_tasks: set[asyncio.Task[None]] = set()
+        #: Whether the server offers hub methods (Hub/_Calls exists).
+        self.methods_supported = False
         self._lock = asyncio.Lock()
         self._lost = asyncio.Event()
         self._ready = asyncio.Event()
@@ -187,6 +242,8 @@ class LocalServer:
         self._ready.clear()
         client, self.client = self.client, None
         self._subscription = None
+        self._calls_sub = None
+        self.methods_supported = False
         self._handles.clear()
         self._initial.clear()
         if client is not None:
@@ -252,6 +309,9 @@ class LocalServer:
         await self._ensure_folder("")
         for tag in self.tags.all():
             await self._create_node(tag)
+        await self._subscribe_calls()
+        for m in list(self._methods.values()):
+            await self._create_method(m)
 
     async def _delete_namespace_tree(self) -> None:
         root = self.client.get_node(self._nid(ROOT_FOLDER))
@@ -261,13 +321,16 @@ class LocalServer:
             return
         order: list[ua.NodeId] = []
 
+        keep = {self._nid(ROOT_FOLDER), self._nid(CALLS_NODE)}  # created by the server
+
         async def walk(node) -> None:
             for child in await node.get_children(refs=ua.ObjectIds.HierarchicalReferences):
-                if child.nodeid.NamespaceIndex == self.ns:
+                if child.nodeid.NamespaceIndex == self.ns and child.nodeid not in keep:
                     await walk(child)
             order.append(node.nodeid)
 
         await walk(root)
+        order = [n for n in order if n not in keep]
         for i in range(0, len(order), 500):
             await self._delete_ids(order[i:i + 500])
 
@@ -421,11 +484,154 @@ class LocalServer:
         path = tag.name.rpartition("/")[0]
         while path:
             remaining = [t for t in self.tags.all() if t.name.startswith(path + "/") and t.name != tag.name]
-            if remaining:
+            if remaining or any(m.folder == path or m.folder.startswith(path + "/") for m in self._methods.values()):
                 break
             await self._delete_ids([self._nid(ROOT_FOLDER + path)])
             self._folders.discard(path)
             path = path.rpartition("/")[0]
+
+    # -- hub methods (server/hub-methods) ------------------------------------------
+
+    async def add_method(self, method: HubMethod) -> None:
+        """Register a hub-implemented method; it is (re)created on every connect."""
+        old = self._methods.get(method.key)
+        self._methods[method.key] = method
+        if not self.connected:
+            return
+        async with self._lock:
+            if old is not None:
+                await self._delete_method(old)
+            await self._create_method(method)
+
+    async def remove_method(self, key: str) -> None:
+        m = self._methods.pop(key, None)
+        if m is None or not self.connected:
+            return
+        async with self._lock:
+            await self._delete_method(m)
+
+    def methods(self, owner: str | None = None) -> list[HubMethod]:
+        return [m for m in self._methods.values() if owner is None or m.owner == owner]
+
+    def _arguments(self, args: list[tuple[str, str]]) -> ua.Variant:
+        out = []
+        for name, dt in args:
+            a = ua.Argument()
+            a.Name = name
+            a.DataType = ua.NodeId(VARIANT_TYPES[base_type(dt)].value)
+            a.ValueRank = 1 if dt.endswith("[]") else -1
+            a.ArrayDimensions = [0] if dt.endswith("[]") else []
+            a.Description = ua.LocalizedText("")
+            out.append(a)
+        return ua.Variant(out, ua.VariantType.ExtensionObject)
+
+    async def _create_method(self, m: HubMethod) -> None:
+        parent = await self._ensure_folder(m.folder) if m.folder else self._nid(ROOT_FOLDER)
+        attrs = ua.MethodAttributes()
+        attrs.DisplayName = ua.LocalizedText(m.name)
+        attrs.Description = ua.LocalizedText(m.description)
+        attrs.Executable = True
+        attrs.UserExecutable = True
+        attrs.SpecifiedAttributes = (ua.NodeAttributesMask.DisplayName | ua.NodeAttributesMask.Description
+                                     | ua.NodeAttributesMask.Executable | ua.NodeAttributesMask.UserExecutable)
+        item = ua.AddNodesItem()
+        item.RequestedNewNodeId = self._nid(m.node_id)
+        item.BrowseName = ua.QualifiedName(m.name, self.ns)
+        item.NodeClass = ua.NodeClass.Method
+        item.ParentNodeId = parent
+        item.ReferenceTypeId = ua.NodeId(ua.ObjectIds.HasComponent)
+        item.NodeAttributes = attrs
+        items = [item]
+        for prop, args in (("InputArguments", m.inputs), ("OutputArguments", m.outputs)):
+            if not args:
+                continue
+            va = ua.VariableAttributes()
+            va.DisplayName = ua.LocalizedText(prop)
+            va.DataType = ua.NodeId(ua.ObjectIds.Argument)
+            va.ValueRank = 1
+            va.ArrayDimensions = [len(args)]
+            va.Value = self._arguments(args)
+            va.AccessLevel = va.UserAccessLevel = ua.AccessLevel.CurrentRead.mask
+            va.SpecifiedAttributes = (ua.NodeAttributesMask.DisplayName | ua.NodeAttributesMask.DataType
+                                      | ua.NodeAttributesMask.ValueRank | ua.NodeAttributesMask.ArrayDimensions
+                                      | ua.NodeAttributesMask.Value | ua.NodeAttributesMask.AccessLevel
+                                      | ua.NodeAttributesMask.UserAccessLevel)
+            p = ua.AddNodesItem()
+            p.RequestedNewNodeId = self._nid(f"{m.node_id}#{prop}")
+            p.BrowseName = ua.QualifiedName(prop, 0)
+            p.NodeClass = ua.NodeClass.Variable
+            p.ParentNodeId = self._nid(m.node_id)
+            p.ReferenceTypeId = ua.NodeId(ua.ObjectIds.HasProperty)
+            p.TypeDefinition = ua.NodeId(ua.ObjectIds.PropertyType)
+            p.NodeAttributes = va
+            items.append(p)
+        res = await self.client.uaclient.add_nodes(items)
+        for r in res:
+            if not r.StatusCode.is_good() and r.StatusCode.value != ua.StatusCodes.BadNodeIdExists:
+                log.warning("hub method %s: %s", m.key, r.StatusCode.name)
+
+    async def _delete_method(self, m: HubMethod) -> None:
+        await self._delete_ids([self._nid(f"{m.node_id}#InputArguments"), self._nid(f"{m.node_id}#OutputArguments"),
+                                self._nid(m.node_id)])
+
+    async def _subscribe_calls(self) -> None:
+        calls = self.client.get_node(self._nid(CALLS_NODE))
+        try:
+            await calls.read_browse_name()
+        except ua.UaError:
+            log.warning("the local server has no Hub/_Calls: hub methods are unavailable")
+            return
+        self._calls_sub = await self.client.create_subscription(50, _CallHandler(self))
+        await self._calls_sub.subscribe_events(calls, self.client.get_node(self._nid(CALL_EVENT_TYPE)))
+        self.methods_supported = True
+
+    def _on_call(self, event: Any) -> None:
+        task = asyncio.get_running_loop().create_task(self._handle_call(event))
+        self._call_tasks.add(task)
+        task.add_done_callback(self._call_tasks.discard)
+
+    async def _handle_call(self, event: Any) -> None:
+        call_id = getattr(event, "CallId", None)
+        method_id = getattr(event, "MethodId", None)
+        raw = getattr(event, "InputArguments", None) or []
+        m = None
+        if isinstance(method_id, ua.NodeId) and method_id.NamespaceIndex == self.ns and isinstance(method_id.Identifier, str):
+            m = self._methods.get(method_id.Identifier.removeprefix("method:"))
+        status, outputs = "Good", []
+        try:
+            if m is None:
+                raise MethodFailed("BadMethodInvalid")
+            args = [a.Value if isinstance(a, ua.Variant) else a for a in raw]
+            if len(args) < len(m.inputs):
+                raise MethodFailed("BadArgumentsMissing")
+            if len(args) > len(m.inputs):
+                raise MethodFailed("BadTooManyArguments")
+            try:
+                values = [from_ua(v, dt) for v, (_, dt) in zip(args, m.inputs, strict=True)]
+            except Exception as exc:  # noqa: BLE001
+                raise MethodFailed("BadTypeMismatch", str(exc)) from exc
+            result = await m.handler(values)
+            outputs = [to_variant(v, dt) for v, (_, dt) in zip(result or [], m.outputs, strict=False)]
+        except MethodFailed as exc:
+            status = exc.status
+        except Exception as exc:  # noqa: BLE001
+            log.warning("hub method %s failed: %s", m.key if m else method_id, exc)
+            status = "BadInternalError"
+        await self._complete(call_id, status, outputs)
+
+    async def _complete(self, call_id: Any, status: str, outputs: list[ua.Variant]) -> None:
+        if self.client is None or not isinstance(call_id, str):
+            return
+        code = getattr(ua.StatusCodes, status, ua.StatusCodes.BadInternalError)
+        try:
+            await self.client.get_node(self._nid(CALLS_NODE)).call_method(
+                self._nid(COMPLETE_NODE),
+                ua.Variant(call_id, ua.VariantType.String),
+                ua.Variant(ua.StatusCode(code), ua.VariantType.StatusCode),
+                ua.Variant(outputs, ua.VariantType.Variant),
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.info("completing hub call %s: %s", call_id, exc)
 
     # -- TagListener -------------------------------------------------------------
 

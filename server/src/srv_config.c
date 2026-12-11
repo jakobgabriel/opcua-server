@@ -87,6 +87,7 @@ void srv_config_set_defaults(SrvConfig *cfg) {
     cfg->historizing.max_values_per_node = 1000;
 
     cfg->diagnostics.enabled = true;
+    cfg->hub_method_timeout_ms = 15000;
     cfg->demo.methods = true;
     cfg->demo.events = true;
 
@@ -294,6 +295,11 @@ int srv_config_load(const char *path, SrvConfig *out) {
     if (cJSON_IsObject(demo)) {
         out->demo.methods = json_bool(demo, "methods", out->demo.methods);
         out->demo.events = json_bool(demo, "events", out->demo.events);
+    }
+
+    const cJSON *hubc = cJSON_GetObjectItemCaseSensitive(root, "hub");
+    if (cJSON_IsObject(hubc)) {
+        out->hub_method_timeout_ms = json_int(hubc, "method_timeout_ms", out->hub_method_timeout_ms);
     }
 
     load_simulators(root, out);

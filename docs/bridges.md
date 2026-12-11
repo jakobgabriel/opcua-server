@@ -230,5 +230,98 @@ connector and map topics to NodeIds:
 
 ## Methods and events
 
-Bridges that read OPC UA can also expose methods and forward events, see `options.methods` and
-`options.events` in [config-reference.md](config-reference.md) and the sections below.
+### OPC UA methods over MQTT (`opcua-to-mqtt`)
+
+<!-- example: opcua-to-mqtt-methods -->
+```json
+{
+  "id": "plant-methods",
+  "type": "opcua-to-mqtt",
+  "source": {"connector": "plc1", "roots": ["ns=3;s=Line1"]},
+  "target": {"connector": "broker1", "prefix": "acme/plant1"},
+  "options": {
+    "methods": {"allow": ["Line1/Mixer/*"], "timeout_ms": 10000, "max_concurrent": 4},
+    "events": {"notifiers": ["i=2253"]}
+  }
+}
+```
+
+- No method is exposed unless `methods.allow` (browse-path globs) matches it. For each allowed
+  method the bridge publishes the retained signature `<topic>/$method`
+  (`{"inputs": [{"name", "datatype"}], "outputs": [...]}`).
+- Call by publishing `{"id": 7, "args": {"a": 1, "b": 2}}` (or `"args": [1, 2]`) to `<topic>/$call`.
+  - MQTT 5: the reply goes to the request's Response Topic with its Correlation Data.
+  - MQTT 3.1.1: the reply goes to `<topic>/$call/result` and echoes `id`.
+  - Reply: `{"id": 7, "status": "Good", "outputs": {"sum": 3}, "output_list": [3]}`, or a `Bad…`
+    status such as
+    `BadNotSupported` (not allow-listed), `BadTooManyOperations` (over `max_concurrent`),
+    `BadTimeout` or `BadTypeMismatch`.
+- Events of the `events.notifiers` are published, not retained, to
+  `<prefix>/<notifier BrowseName>/$events` as a JSON object of the event fields: `EventId`,
+  `EventType`, `SourceNode`, `SourceName`, `Time`, `ReceiveTime`, `Message`, `Severity`, or the
+  browse paths listed in `events.fields`. `events.min_severity` filters by `Severity`.
+  When the broker is down, events wait in a bounded queue. Overflow is counted in the bridge
+  status as `events_dropped`.
+
+### OPC UA methods as Sparkplug commands (`opcua-to-sparkplug`)
+
+<!-- example: opcua-to-sparkplug-methods -->
+```json
+{
+  "id": "plant-sp-methods",
+  "type": "opcua-to-sparkplug",
+  "source": {"connector": "plc1", "roots": ["ns=3;s=Line1"]},
+  "target": {"connector": "edge1"},
+  "options": {
+    "methods": {"allow": ["Line1/Mixer/Start"]},
+    "events": {"notifiers": ["i=2253"], "device": "Events"}
+  }
+}
+```
+
+- Sparkplug B has no request/response, so each allowed method becomes metrics of its device:
+  `Methods/<name>/In/<arg>`, `Execute`, `CallId`, `Out/<arg>`, `Status` and `Busy`.
+- A host writes the `In/*` metrics and `CallId`, then sets `Execute` to true. The result arrives
+  as DDATA of `Out/*` and `Status` with the same `CallId`.
+- `Execute` while `Busy` is true is refused with `Status = BadTooManyOperations`.
+- Events become String metrics `Events/<notifier>` (the JSON field object as above) of the device named by
+  `events.device` (default `Events`). A device of their own keeps event bursts out of value DDATA.
+
+### MQTT and Sparkplug commands as OPC UA methods
+
+`mqtt-to-opcua` and `sparkplug-to-opcua` create methods on the local server that the hub
+implements. See [hub methods](config-reference.md#hub-methods) for how the server hands calls to
+the hub.
+
+<!-- example: mqtt-to-opcua-commands -->
+```json
+{
+  "id": "mixer-commands",
+  "type": "mqtt-to-opcua",
+  "source": {"connector": "broker1", "topics": ["line1/state/#"]},
+  "target": {"root": "MQTT"},
+  "options": {
+    "commands": [
+      {"name": "Line1/Mixer/Start",
+       "inputs": [{"name": "speed", "datatype": "double"}],
+       "outputs": [{"name": "accepted", "datatype": "bool"}],
+       "request_topic": "line1/mixer/cmd/start",
+       "response_topic": "line1/mixer/cmd/start/ack",
+       "timeout_ms": 5000},
+      {"name": "Line1/Mixer/Stop", "request_topic": "line1/mixer/cmd/stop"}
+    ]
+  }
+}
+```
+
+- Each command is a method `<root>/<name>`, here `Objects/Hub/MQTT/Line1/Mixer/Start(speed)`.
+- A call publishes `{"id": <n>, "args": {"speed": 120}}` to `request_topic`.
+- With a `response_topic`, the call waits for `{"id": <n>, "status": "Good", "outputs": {...}}`
+  (`outputs` may also be a list). A `Bad…` status is returned to the OPC UA client as is. Without
+  an answer within `timeout_ms`, the call returns `BadTimeout`.
+- Without a `response_topic`, the call returns Good once the request is published.
+- `sparkplug-to-opcua` gives each edge node and device object a `Rebirth()` method. It sends an
+  NCMD with `Node Control/Rebirth = true` to the edge node, which is the device's edge node for
+  a device object.
+- The methods exist while the bridge runs. While the hub is not connected to the server, calls
+  return `BadServerNotConnected`.

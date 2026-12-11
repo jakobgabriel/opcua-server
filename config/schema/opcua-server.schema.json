@@ -110,9 +110,11 @@
     "hub": {
       "type": "object",
       "additionalProperties": false,
-      "description": "REST API + connector hub (opcua-hub). Ignored by the C server.",
+      "description": "REST API + connector hub (opcua-hub). The C server reads only method_timeout_ms.",
       "properties": {
         "enabled": {"type": "boolean", "default": true},
+        "method_timeout_ms": {"type": "integer", "minimum": 100, "maximum": 600000, "default": 15000,
+                              "description": "C server: how long a call of a hub-implemented method waits for the hub before it returns BadTimeout."},
         "listen":  {"type": "string", "pattern": "^[^:]*:[0-9]{1,5}$", "default": "0.0.0.0:8080"},
         "docs_ui": {"type": "boolean", "default": true},
         "server": {

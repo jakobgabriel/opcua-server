@@ -9,6 +9,7 @@
 #include "srv_nodeset_loader.h"
 #include "srv_pubsub.h"
 #include "srv_historizing.h"
+#include "srv_hub_methods.h"
 
 #include <open62541/server.h>
 #include <open62541/server_config_default.h>
@@ -162,6 +163,9 @@ int main(int argc, char **argv) {
     /* Registered right after the demo namespace so its index is stable;
      * the hub service creates its nodes here. */
     UA_Server_addNamespace(server, SRV_HUB_NS_URI);
+    if (srv_hub_methods_install(server, cfg.hub_method_timeout_ms) != UA_STATUSCODE_GOOD) {
+        fprintf(stderr, "hub methods setup failed\n");
+    }
 
     if (cfg.demo.methods) srv_demo_methods_add(server, ns_idx, &demo_folder);
     if (cfg.demo.events) srv_demo_events_start(server);

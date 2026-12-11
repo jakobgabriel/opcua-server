@@ -1,4 +1,5 @@
 #include "srv_hub_access.h"
+#include "srv_hub_methods.h"
 
 #include <open62541/plugin/accesscontrol.h>
 #include <open62541/types.h>
@@ -99,6 +100,10 @@ static bool session_is_hub(UA_Server *server, const UA_NodeId *sessionId) {
     return false;
 }
 
+bool srv_session_is_hub(UA_Server *server, const UA_NodeId *sessionId) {
+    return session_is_hub(server, sessionId);
+}
+
 static bool in_hub_ns(UA_Server *server, UA_UInt16 ns) {
     size_t idx = 0;
     if (UA_Server_getNamespaceByName(server, UA_STRING(SRV_HUB_NS_URI), &idx) != UA_STATUSCODE_GOOD) {
@@ -117,6 +122,8 @@ static UA_Boolean hub_allowAddNode(UA_Server *server, UA_AccessControl *ac,
     }
     if (!session_is_hub(server, sessionId)) return false;
     if (!in_hub_ns(server, item->requestedNewNodeId.nodeId.namespaceIndex)) return false;
+
+    if (item->nodeClass == UA_NODECLASS_METHOD) srv_hub_methods_method_added(&item->requestedNewNodeId.nodeId);
 
     /* Remember variables requested as read-only for other users. */
     if (item->nodeClass == UA_NODECLASS_VARIABLE &&

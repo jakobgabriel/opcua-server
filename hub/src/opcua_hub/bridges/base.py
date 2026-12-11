@@ -118,6 +118,7 @@ class Bridge:
         self._queue: asyncio.Queue[tuple[Item, ValueRecord]] | None = None
         self._held: dict[str, asyncio.TimerHandle] = {}
         self._last_sent: dict[str, tuple[float, Any]] = {}
+        self._hub_methods: set[str] = set()
 
     # -- config helpers ---------------------------------------------------------------------
 
@@ -263,7 +264,31 @@ class Bridge:
         self._queue = None
         with contextlib.suppress(Exception):
             await self.teardown()
+        await self.remove_hub_methods()
         self._set_state(BridgeState.STOPPED)
+
+    # -- hub methods (server/hub-methods) -------------------------------------------------------------
+
+    async def add_hub_method(self, folder: str, name: str, handler: Any, inputs: list[tuple[str, str]] | None = None,
+                             outputs: list[tuple[str, str]] | None = None, description: str = "") -> bool:
+        """Create a method on the local server that runs ``handler``; removed when the bridge stops."""
+        local = getattr(self.hub, "local", None)
+        if local is None:
+            return False
+        from ..local import HubMethod
+
+        m = HubMethod(folder, name, handler, list(inputs or []), list(outputs or []), description, self.origin_tag)
+        await local.add_method(m)
+        self._hub_methods.add(m.key)
+        return True
+
+    async def remove_hub_methods(self) -> None:
+        local = getattr(self.hub, "local", None)
+        keys, self._hub_methods = self._hub_methods, set()
+        for key in keys:
+            if local is not None:
+                with contextlib.suppress(Exception):
+                    await local.remove_method(key)
 
     async def destroy(self) -> None:
         """Stop and remove everything the bridge created (its tags, for bridges into OPC UA)."""

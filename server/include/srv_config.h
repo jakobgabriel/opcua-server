@@ -109,6 +109,7 @@ typedef struct {
     SrvHistorizing historizing;
     SrvDiagnostics diagnostics;
     SrvDemo demo;
+    int hub_method_timeout_ms; /* hub.method_timeout_ms: pending hub method calls answer BadTimeout after it */
     SrvSimulator *simulators;
     size_t simulators_count;
     char **nodeset_files;

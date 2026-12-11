@@ -141,6 +141,17 @@ async def test_sparkplug_to_opcua(env):
         await rb.write_value(ua.DataValue(ua.Variant(True, ua.VariantType.Boolean)))
         await until(lambda: len(e1.rebirth_requests()) == 1, what="rebirth NCMD")
 
+        # 8.4 Rebirth() hub methods on the edge node and device objects
+        for n, path in ((2, ROOT), (3, f"{ROOT}/D1")):
+            obj = client.get_node(ua.NodeId(f"folder:{path}", ns))
+            for _ in range(50):
+                try:
+                    assert await obj.call_method(ua.NodeId(f"method:{path}/Rebirth", ns)) is None
+                    break
+                except ua.UaStatusCodeError:
+                    await asyncio.sleep(0.1)
+            await until(lambda n=n: len(e1.rebirth_requests()) == n, what=f"Rebirth() NCMD {n}")
+
         # DDEATH: device nodes go stale, _Online false
         await e1.send("DDEATH", [], "D1")
         await until(lambda: hub.tags.get(f"{ROOT}/D1/_Online").current.value is False, what="_Online")

@@ -21,6 +21,7 @@ from typing import Any, ClassVar
 
 from ..connectors.mqtt import MqttMessage, check_topic, wildcard_parts
 from ..errors import HubError
+from ..local import MethodFailed
 from ..tags import coerce, infer_datatype
 from ..values import Quality, ValueRecord, json_pointer, parse_ts, utcnow
 from .base import Bridge, Item, check_template, invalid_bridge
@@ -99,7 +100,8 @@ class MqttToOpcUa(Bridge):
         self.scans = bool(self.options.get("expire_silent"))  # type: ignore[misc]
         self._subs: list[int] = []
         self._seen: dict[str, float] = {}  # topic -> monotonic time of the last message
-        self._pending: dict[str, asyncio.Future[Any]] = {}
+        self._pending: dict[tuple[str, Any], asyncio.Future[Any]] = {}  # (response topic, id) -> reply
+        self._cmd_seq = 0
 
     # -- config ------------------------------------------------------------------------------------
 
@@ -133,6 +135,20 @@ class MqttToOpcUa(Bridge):
                     raise invalid_bridge(exc.message, f"/target/map/{topic.replace('~', '~0').replace('/', '~1')}") from None
         elif tgt.get("map"):
             raise invalid_bridge("target.map needs target.connector", "/target/connector")
+        seen: set[str] = set()
+        for i, cmd in enumerate((spec.get("options") or {}).get("commands") or []):
+            ptr = f"/options/commands/{i}"
+            if not cmd["name"] or any(not s for s in cmd["name"].split("/")):
+                raise invalid_bridge("a command name is a path such as Line1/Mixer/Start", f"{ptr}/name")
+            if cmd["name"] in seen:
+                raise invalid_bridge(f"command {cmd['name']} is defined twice", f"{ptr}/name")
+            seen.add(cmd["name"])
+            for key in ("request_topic", "response_topic"):
+                if cmd.get(key) and (why := check_topic(cmd[key], wildcards=False)):
+                    raise invalid_bridge(f"{key} {cmd[key]!r}: {why}", f"{ptr}/{key}")
+            names = [a["name"] for a in cmd.get("inputs") or []]
+            if len(set(names)) != len(names):
+                raise invalid_bridge("input names must be unique", f"{ptr}/inputs")
 
     @property
     def source_inst(self):
@@ -171,12 +187,83 @@ class MqttToOpcUa(Bridge):
             self._subs.append(await inst.subscribe(flt, {"format": "message"}, self._on_message))
         if self.options.get("stale_after_s"):
             self.spawn(self._stale_loop())
+        await self._setup_commands()
 
     async def teardown(self) -> None:
         for h in self._subs:
             with contextlib.suppress(Exception):
                 await self.source_inst.unsubscribe(h)
         self._subs.clear()
+
+    # -- commands: OPC UA methods that publish an MQTT request (bridges/methods) ---------------------------
+
+    async def _setup_commands(self) -> None:
+        commands = self.options.get("commands") or []
+        inst = self.source_inst
+        for topic in sorted({c["response_topic"] for c in commands if c.get("response_topic")}):
+            self._subs.append(await inst.subscribe(topic, {"format": "message"}, self._on_reply))
+        root = self.target.get("root", "MQTT")
+        for cmd in commands:
+            folder, _, name = f"{root}/{cmd['name']}".rpartition("/")
+            if not await self.add_hub_method(
+                    folder, name, lambda values, c=cmd: self._command(c, values),
+                    [(a["name"], a["datatype"]) for a in cmd.get("inputs") or []],
+                    [(a["name"], a["datatype"]) for a in cmd.get("outputs") or []],
+                    cmd.get("description") or f"Publishes a request to MQTT topic {cmd['request_topic']}"):
+                self.warn("no_local_server", "commands need the local OPC UA server", cmd["name"])
+
+    def _on_reply(self, topic: str, rec: Any) -> None:
+        msg = getattr(rec, "value", None)
+        if not isinstance(msg, MqttMessage) or not msg.payload:
+            return
+        try:
+            doc = json.loads(msg.payload)
+        except ValueError:
+            return
+        if isinstance(doc, dict) and (fut := self._pending.get((topic, doc.get("id")))) and not fut.done():
+            fut.set_result(doc)
+
+    async def _command(self, cmd: dict[str, Any], values: list[Any]) -> list[Any]:
+        self._cmd_seq += 1
+        call_id = self._cmd_seq
+        inputs = cmd.get("inputs") or []
+        payload = json.dumps({"id": call_id, "args": {a["name"]: v for a, v in zip(inputs, values, strict=True)}},
+                             default=lambda o: o.isoformat() if hasattr(o, "isoformat") else str(o))
+        reply_topic = cmd.get("response_topic")
+        fut: asyncio.Future[Any] | None = None
+        if reply_topic:
+            fut = asyncio.get_running_loop().create_future()
+            self._pending[(reply_topic, call_id)] = fut
+        try:
+            try:
+                await self.source_inst.write(cmd["request_topic"], ValueRecord(payload.encode()),
+                                             {"format": "bytes", "retain": False, "qos": cmd.get("qos", 1),
+                                              "queue": False})
+            except HubError as exc:
+                raise MethodFailed("BadNotConnected", exc.message) from None
+            if fut is None:
+                return []
+            try:
+                doc = await asyncio.wait_for(fut, cmd.get("timeout_ms", 10000) / 1000)
+            except TimeoutError:
+                raise MethodFailed("BadTimeout") from None
+        finally:
+            if reply_topic:
+                self._pending.pop((reply_topic, call_id), None)
+        status = doc.get("status", "Good")
+        if status != "Good":
+            raise MethodFailed(status if isinstance(status, str) and status.startswith(("Bad", "Uncertain"))
+                               else "BadUnexpectedError")
+        outs = doc.get("outputs")
+        spec = cmd.get("outputs") or []
+        if isinstance(outs, dict):
+            outs = [outs.get(a["name"]) for a in spec]
+        elif not isinstance(outs, list):
+            outs = []
+        try:
+            return [coerce(v, a["datatype"]) if v is not None else None for a, v in zip(spec, outs, strict=False)]
+        except HubError:
+            raise MethodFailed("BadTypeMismatch", "the response outputs do not fit the declared datatypes") from None
 
     def _on_message(self, topic: str, rec: Any) -> None:
         msg = getattr(rec, "value", None)

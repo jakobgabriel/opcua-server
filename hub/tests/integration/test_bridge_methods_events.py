@@ -219,3 +219,89 @@ async def test_sparkplug_methods_and_events(env):
         ev = events()[0]
         doc = json.loads(ev.value)
         assert {"Message", "Severity", "Time"} <= set(doc) and ev.timestamp is not None
+
+
+# -- 8.4 MQTT commands as hub methods -------------------------------------------------------------------
+
+CMDS = {"id": "cmds", "type": "mqtt-to-opcua",
+        "source": {"connector": "mq", "topics": ["line1/state/#"]},
+        "target": {"root": "MQTT"},
+        "options": {"commands": [
+            {"name": "Line1/Mixer/Start", "inputs": [{"name": "speed", "datatype": "double"}],
+             "outputs": [{"name": "accepted", "datatype": "bool"}, {"name": "rpm", "datatype": "int32"}],
+             "request_topic": "line1/mixer/cmd/start", "response_topic": "line1/mixer/cmd/start/ack"},
+            {"name": "Line1/Mixer/Stop", "request_topic": "line1/mixer/cmd/stop"},
+            {"name": "Line1/Mixer/Slow", "request_topic": "line1/mixer/cmd/slow",
+             "response_topic": "line1/mixer/cmd/slow/ack", "timeout_ms": 300},
+        ]}}
+
+
+async def test_mqtt_commands_as_opcua_methods(env):
+    from asyncua import Client, ua
+
+    hub, c, broker, info = env
+    port = int(broker.url.rsplit(":", 1)[1])
+    seen: list[tuple[str, dict]] = []
+
+    async def responder():
+        async with aiomqtt.Client("127.0.0.1", port) as m:
+            await m.subscribe("line1/mixer/cmd/#")
+            async for msg in m.messages:
+                topic, doc = str(msg.topic), json.loads(msg.payload)
+                seen.append((topic, doc))
+                if topic == "line1/mixer/cmd/start":
+                    speed = doc["args"]["speed"]
+                    reply = ({"id": doc["id"], "status": "Good", "outputs": {"accepted": True, "rpm": int(speed) * 10}}
+                             if speed >= 0 else {"id": doc["id"], "status": "BadOutOfRange"})
+                    await m.publish("line1/mixer/cmd/start/ack", json.dumps({"id": 999, "status": "Good"}))
+                    await m.publish("line1/mixer/cmd/start/ack", json.dumps(reply))
+
+    task = asyncio.create_task(responder())
+    client = Client(info.url, timeout=5)
+    await client.connect()
+    try:
+        await asyncio.sleep(0.3)
+        r = await c.post("/api/v1/bridges", json=CMDS)
+        assert r.status_code == 201, r.text
+        ns = await client.get_namespace_index("urn:opcua-server:hub")
+        obj = client.get_node(ua.NodeId("folder:MQTT/Line1/Mixer", ns))
+
+        async def call(name, *args):
+            return await obj.call_method(ua.NodeId(f"method:MQTT/Line1/Mixer/{name}", ns), *args)
+
+        for _ in range(50):
+            try:
+                out = await call("Start", ua.Variant(12.0, ua.VariantType.Double))
+                break
+            except ua.UaStatusCodeError as exc:
+                if exc.code != ua.StatusCodes.BadNodeIdUnknown and exc.code != ua.StatusCodes.BadMethodInvalid:
+                    raise
+                await asyncio.sleep(0.1)
+        assert out == [True, 120]
+        start = [d for t, d in seen if t == "line1/mixer/cmd/start"]
+        assert start[0] == {"id": start[0]["id"], "args": {"speed": 12.0}}
+        args = await client.get_node(ua.NodeId("method:MQTT/Line1/Mixer/Start#InputArguments", ns)).read_value()
+        assert [a.Name for a in args] == ["speed"]
+
+        with pytest.raises(ua.UaStatusCodeError) as err:
+            await call("Start", ua.Variant(-1.0, ua.VariantType.Double))
+        assert err.value.code == ua.StatusCodes.BadOutOfRange
+
+        # no response topic: Good once published
+        assert await call("Stop") is None
+        await until(lambda: any(t == "line1/mixer/cmd/stop" for t, _ in seen), what="stop request")
+
+        # nobody answers: BadTimeout after the command's timeout
+        with pytest.raises(ua.UaStatusCodeError) as err:
+            await call("Slow")
+        assert err.value.code == ua.StatusCodes.BadTimeout
+
+        # stopping the bridge removes its methods
+        r = await c.delete("/api/v1/bridges/cmds")
+        assert r.status_code == 204, r.text
+        await until(lambda: not hub.local.methods(), what="methods removed")
+        with pytest.raises(ua.UaStatusCodeError):
+            await call("Stop")
+    finally:
+        task.cancel()
+        await client.disconnect()
