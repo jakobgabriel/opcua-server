@@ -8,7 +8,7 @@ and makes every tag visible as a variable node on the local OPC UA server.
 ## ADDED Requirements
 
 ### Requirement: Tags have a fixed schema
-A tag SHALL have `name` (unique, path-like, segments `[A-Za-z0-9_-]+` joined by `/`, max 255 chars), `datatype` (`bool`, `int32`, `int64`, `uint32`, `uint64`, `float`, `double`, `string`, `datetime`, `json`), `access` (`read` or `readwrite`, default `readwrite`), optional `unit` and `description`, and current value record (`value`, `quality`, `source_ts`, `server_ts`).
+A tag SHALL have `name` (unique, path-like, segments `[A-Za-z0-9_-]+` joined by `/`, max 255 chars), a `datatype`, `access` (`read` or `readwrite`, default `readwrite`), optional `unit`, `description` and `display_path` (original names per path segment, used for OPC UA BrowseName/DisplayName), and a current value record (`value`, `quality`, `source_ts`, `server_ts`).
 
 #### Scenario: Create tag
 - **WHEN** a client posts `{"name": "Line1/Speed", "datatype": "double", "unit": "m/min"}` to `/api/v1/tags`
@@ -17,6 +17,21 @@ A tag SHALL have `name` (unique, path-like, segments `[A-Za-z0-9_-]+` joined by 
 #### Scenario: Bad name
 - **WHEN** a client creates a tag named `Line1//Speed`
 - **THEN** the request fails with HTTP 422 and error code `invalid_name`
+
+#### Scenario: Original names kept for display
+- **WHEN** a tag `Line_1/Temp` is created with `display_path: ["Line 1", "Temp"]`
+- **THEN** its OPC UA folder has BrowseName and DisplayName `Line 1` while the NodeId uses `Line_1/Temp`
+
+### Requirement: Supported datatypes
+Tag `datatype` SHALL be one of `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `float`, `double`, `string`, `datetime`, `guid`, `bytes` (base64 in JSON) or `json`, or an array of one of these written `<type>[]`. Each SHALL map to the matching OPC UA built-in DataType (`json` to String).
+
+#### Scenario: Array tag
+- **WHEN** a tag is created with datatype `int16[]` and written `[1, 2, 3]`
+- **THEN** its OPC UA node has DataType Int16, ValueRank 1 and value `[1, 2, 3]`
+
+#### Scenario: Unknown datatype
+- **WHEN** a tag is created with datatype `decimal`
+- **THEN** the request fails with HTTP 422 and code `invalid_datatype`
 
 ### Requirement: Writes are coerced to the tag datatype
 A write to a tag SHALL convert the given value to the tag's datatype when the conversion is lossless or a documented numeric conversion (string-to-number parsing, int-to-float, float-to-int only if integral). Otherwise the write SHALL be rejected and the stored value left unchanged.

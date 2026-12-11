@@ -26,7 +26,7 @@ The address part SHALL be an MQTT topic. Source addresses MAY contain `+` and `#
 - **THEN** creation fails with error code `invalid_address`
 
 ### Requirement: Payload formats
-The connector SHALL support payload `format` per route: `json` (default; a bare JSON value, or an object from which `value`, `quality` and `timestamp` keys are taken when present), `raw` (UTF-8 string), and `sparkplug_b` declared as reserved for a later change. On publish with `json`, it SHALL send `{"value": …, "quality": …, "timestamp": …}`.
+The connector SHALL support payload `format` per route: `json` (default; a bare JSON value, or an object from which `value`, `quality` and `timestamp` keys are taken when present), `raw` (UTF-8 string). Sparkplug B is handled by the separate `sparkplug` connector kind, not by this one. On publish with `json`, it SHALL send `{"value": …, "quality": …, "timestamp": …}`.
 
 #### Scenario: Envelope payload
 - **WHEN** a message `{"value": 7, "quality": "good", "timestamp": "2026-12-11T10:00:00Z"}` arrives on a routed topic
