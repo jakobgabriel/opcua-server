@@ -8,6 +8,7 @@ import copy
 import logging
 import random
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -76,6 +77,8 @@ class Counters:
     values_in: int = 0
     values_out: int = 0
     errors: int = 0
+    #: Outgoing values dropped because the offline queue was full.
+    dropped: int = 0
 
 
 @dataclass
@@ -98,6 +101,8 @@ class ConnectorInstance:
     _subs: dict[int, _SubSpec] = field(default_factory=dict)
     _events: EventBus | None = None
     _degraded_reason: str | None = None
+    #: Writes held while reconnecting, for kinds with ``offline_queue_key``.
+    _outbox: deque[tuple[str, ValueRecord, dict[str, Any]]] | None = None
 
     # -- description -----------------------------------------------------------
 
@@ -133,6 +138,8 @@ class ConnectorInstance:
             "values_in": self.counters.values_in,
             "values_out": self.counters.values_out,
             "errors": self.counters.errors,
+            "dropped": self.counters.dropped,
+            "queued": len(self._outbox) if self._outbox else 0,
         }
 
     # -- state -----------------------------------------------------------------
@@ -248,6 +255,7 @@ class ConnectorInstance:
             delays = self._delays()
             await self._resubscribe()
             self._set_state(State.DEGRADED if self._degraded_reason else State.RUNNING)
+            await self._flush_outbox()
             await self._lost.wait()
             first = False
             self._set_state(State.RECONNECTING)
@@ -338,8 +346,32 @@ class ConnectorInstance:
         self.counters.values_in += len(recs)
         return [r.stamped() if r.server_ts is None else r for r in recs]
 
+    def _queue_limit(self) -> int:
+        key = self.kind_cls.offline_queue_key
+        if not key:
+            return 0
+        return int(self.config.get(key, self.kind_cls.offline_queue_default))
+
+    async def _flush_outbox(self) -> None:
+        while self._outbox and self.connector is not None and self.state in ACTIVE_STATES:
+            address, value, options = self._outbox.popleft()
+            try:
+                await self.connector.write(address, value, options)
+                self.counters.values_out += 1
+            except Exception as exc:  # noqa: BLE001
+                self.counters.errors += 1
+                self._record_error(f"queued write to {address}: {exc}")
+
     async def write(self, address: str, value: ValueRecord, options: dict[str, Any] | None = None) -> None:
         self._require(Capability.WRITE, Capability.PUBLISH)
+        limit = self._queue_limit()
+        if limit and self.state == State.RECONNECTING:
+            if self._outbox is None or self._outbox.maxlen != limit:
+                self._outbox = deque(self._outbox or (), maxlen=limit)
+            if len(self._outbox) == limit:
+                self.counters.dropped += 1
+            self._outbox.append((address, value, options or {}))
+            return
         conn = self._active()
         try:
             await conn.write(address, value, options or {})

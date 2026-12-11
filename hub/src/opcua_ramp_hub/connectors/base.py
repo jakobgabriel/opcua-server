@@ -130,6 +130,11 @@ class Connector(ABC):
     config_schema: ClassVar[dict[str, Any]] = {"type": "object"}
     #: Human-readable address syntax, shown by ``GET /connector-kinds``.
     address_syntax: ClassVar[str] = ""
+    #: Config key holding the size of the queue for writes made while the
+    #: connector is ``reconnecting`` (``None``: such writes fail with 503).
+    #: Beyond the limit the oldest queued value is dropped and counted.
+    offline_queue_key: ClassVar[str | None] = None
+    offline_queue_default: ClassVar[int] = 10000
 
     def __init__(self, connector_id: str, config: dict[str, Any], ctx: ConnectorContext):
         self.id = connector_id

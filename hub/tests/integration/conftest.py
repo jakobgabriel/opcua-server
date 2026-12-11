@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import pwd
 import shutil
 import socket
 import subprocess
@@ -119,15 +120,44 @@ def opcua_server(tmp_path):
     stop(info.proc)
 
 
+class Broker:
+    """A mosquitto process that tests can stop and start again on the same port."""
+
+    def __init__(self, tmp: Path, tls: dict[str, Path] | None = None):
+        self.exe = shutil.which("mosquitto") or "/usr/sbin/mosquitto"
+        if not os.path.exists(self.exe):
+            pytest.skip("mosquitto not installed")
+        self.port = free_port()
+        self.conf = tmp / f"mosquitto-{self.port}.conf"
+        # Run as the current user: when started as root, mosquitto would switch to a
+        # "mosquitto" user that cannot read pytest's private temp dir.
+        lines = [f"user {pwd.getpwuid(os.getuid()).pw_name}", f"listener {self.port} 127.0.0.1",
+                 "allow_anonymous true"]
+        if tls:
+            lines += [f"cafile {tls['ca']}", f"certfile {tls['cert']}", f"keyfile {tls['key']}"]
+        self.conf.write_text("\n".join(lines) + "\n")
+        self.url = f"{'mqtts' if tls else 'mqtt'}://127.0.0.1:{self.port}"
+        self.proc: subprocess.Popen | None = None
+
+    def start(self) -> None:
+        self.proc = subprocess.Popen([self.exe, "-c", str(self.conf)],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        wait_port(self.port)
+
+    def stop(self) -> None:
+        if self.proc:
+            stop(self.proc)
+            self.proc = None
+
+
 @pytest.fixture
-def mosquitto(tmp_path):
-    exe = shutil.which("mosquitto") or "/usr/sbin/mosquitto"
-    if not os.path.exists(exe):
-        pytest.skip("mosquitto not installed")
-    port = free_port()
-    conf = tmp_path / "mosquitto.conf"
-    conf.write_text(f"listener {port} 127.0.0.1\nallow_anonymous true\n")
-    proc = subprocess.Popen([exe, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    wait_port(port)
-    yield f"mqtt://127.0.0.1:{port}"
-    stop(proc)
+def broker(tmp_path):
+    b = Broker(tmp_path)
+    b.start()
+    yield b
+    b.stop()
+
+
+@pytest.fixture
+def mosquitto(broker):
+    yield broker.url
