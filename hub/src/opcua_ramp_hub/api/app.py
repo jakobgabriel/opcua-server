@@ -23,9 +23,10 @@ from ..connectors.registry import full_config_schema
 from ..errors import HubError
 from ..hub import Hub
 from ..tags import paginate
-from ..values import ValueRecord, parse_ts
+from ..values import Capability, ValueRecord, parse_ts
 from .models import (
     BatchIn,
+    CallIn,
     ConnectorIn,
     ConnectorPatch,
     ConnectorReplace,
@@ -228,6 +229,72 @@ def create_app(hub: Hub, manage_lifecycle: bool = True) -> FastAPI:
         inst.validate_address(body.address, "target")
         await inst.write(body.address, _record(body), body.options)
         return {"ok": True}
+
+    @app.post(f"{PREFIX}/connectors/{{cid}}/call", tags=["connectors"], dependencies=[operator])
+    async def call(cid: str, body: CallIn) -> dict[str, Any]:
+        """Invoke a method (capability ``call``); ``args`` by position or by argument name."""
+        inst = hub.connectors.get(cid)
+        inst.validate_address(body.method, "target")
+        if body.object:
+            inst.validate_address(body.object, "target")
+        opts = {"timeout_ms": body.timeout_ms} if body.timeout_ms else {}
+        return (await inst.call(body.method, body.object, body.args, opts)).to_json()
+
+    @app.get(f"{PREFIX}/connectors/{{cid}}/node", tags=["connectors"], dependencies=[viewer])
+    async def describe(cid: str, address: str) -> dict[str, Any]:
+        """Attributes of one node; for methods also the input and output arguments."""
+        inst = hub.connectors.get(cid)
+        inst.validate_address(address, "source")
+        return await inst.describe(address)
+
+    @app.get(f"{PREFIX}/connectors/{{cid}}/history", tags=["connectors"], dependencies=[viewer])
+    async def connector_history(cid: str, address: str, from_: str | None = Query(None, alias="from"),
+                                to: str | None = None, limit: int = Query(1000, ge=1, le=10000)) -> dict[str, Any]:
+        """Raw history of any node the connector reaches (capability ``history``)."""
+        inst = hub.connectors.get(cid)
+        inst.validate_address(address, "source")
+        start, end = parse_ts(from_), parse_ts(to)
+        if (from_ and start is None) or (to and end is None):
+            raise HubError("invalid_request", "from/to must be RFC 3339", 422)
+        recs = await inst.history(address, start, end, limit)
+        return {"address": address, "items": [r.to_json() for r in recs]}
+
+    @app.get(f"{PREFIX}/connectors/{{cid}}/events", tags=["connectors"], dependencies=[viewer],
+             response_class=StreamingResponse, responses={200: {"content": {"text/event-stream": {}}}})
+    async def connector_events(request: Request, cid: str, node: str = "i=2253", min_severity: int = 0,
+                               heartbeat_s: float = 15.0) -> StreamingResponse:
+        """Server-Sent Events (``event: opcua-event``) for the events of ``node`` (default: the Server object)."""
+        inst = hub.connectors.get(cid)
+        if not inst.has(Capability.EVENTS):
+            raise HubError("capability_not_supported",
+                           f"connector '{cid}' (kind {inst.kind}) does not support events", 409)
+        address = f"events:{node}"
+        inst.validate_address(address, "source")
+        q: asyncio.Queue[ValueRecord] = asyncio.Queue(maxsize=1000)
+
+        def sink(_addr: str, rec: Any) -> None:
+            if isinstance(rec, ValueRecord) and not q.full():
+                q.put_nowait(rec)
+
+        key = await inst.subscribe(address, {"min_severity": min_severity}, sink)
+
+        async def gen() -> AsyncIterator[bytes]:
+            try:
+                yield b": connected\n\n"
+                while True:
+                    try:
+                        rec = await asyncio.wait_for(q.get(), timeout=heartbeat_s)
+                    except TimeoutError:
+                        if await request.is_disconnected():
+                            return
+                        yield b": keep-alive\n\n"
+                        continue
+                    yield f"event: opcua-event\ndata: {json.dumps(rec.value)}\n\n".encode()
+            finally:
+                await inst.unsubscribe(key)
+
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @app.post(f"{PREFIX}/connectors/{{cid}}/inbound/{{path:path}}", tags=["connectors"], status_code=202)
     async def inbound(cid: str, path: str, request: Request) -> dict[str, Any]:

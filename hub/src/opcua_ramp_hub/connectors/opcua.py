@@ -12,7 +12,8 @@ import base64
 import contextlib
 import hashlib
 import uuid
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ from .base import (
     AddressRole,
     BrowseItem,
     CallbackSubscription,
+    CallResult,
     Connector,
     PermanentError,
     Sink,
@@ -141,12 +143,33 @@ def split_nsu(address: str) -> tuple[str, str]:
     return uri, rest
 
 
+EVENTS_PREFIX = "events:"
+DEFAULT_EVENT_FIELDS = ("EventId", "EventType", "SourceNode", "SourceName", "Time", "ReceiveTime",
+                        "Message", "Severity")
+ACCESS_BITS = (("read", 0), ("write", 1), ("history_read", 2), ("history_write", 3))
+
+
+@dataclass
+class _EventSub:
+    address: str
+    sink: Sink
+    fields: list[str]
+    min_severity: int
+
+
+def _access(mask: int | None) -> list[str]:
+    return [] if mask is None else [name for name, bit in ACCESS_BITS if mask & (1 << bit)]
+
+
 class _Handler:
     def __init__(self, owner: OpcUaConnector):
         self.owner = owner
 
     def datachange_notification(self, node, val, data) -> None:  # asyncua callback
         self.owner._on_change(data.monitored_item.ClientHandle, data.monitored_item.Value)
+
+    def event_notification(self, event) -> None:  # asyncua callback
+        self.owner._on_event(event)
 
     def status_change_notification(self, status) -> None:
         self.owner.ctx.connection_lost(f"subscription status changed: {status}")
@@ -155,8 +178,10 @@ class _Handler:
 class OpcUaConnector(Connector):
     kind = "opcua"
     title = "OPC UA client"
-    capabilities = frozenset({Capability.READ, Capability.WRITE, Capability.SUBSCRIBE, Capability.BROWSE})
-    address_syntax = "NodeId: ns=<n>;i=|s=|g=|b=<id>, or nsu=<namespace uri>;s=<id> (recommended)"
+    capabilities = frozenset({Capability.READ, Capability.WRITE, Capability.SUBSCRIBE, Capability.BROWSE,
+                              Capability.CALL, Capability.EVENTS, Capability.HISTORY})
+    address_syntax = ("NodeId: ns=<n>;i=|s=|g=|b=<id>, or nsu=<namespace uri>;s=<id> (recommended); "
+                      "events:<NodeId> as a source subscribes to the node's events")
     config_schema = {
         "type": "object",
         "additionalProperties": False,
@@ -188,6 +213,7 @@ class OpcUaConnector(Connector):
             "session_timeout_ms": {"type": "integer", "minimum": 1000, "default": 60000},
             "publishing_interval_ms": {"type": "integer", "minimum": 10, "default": 500},
             "request_timeout_ms": {"type": "integer", "minimum": 100, "default": 10000},
+            "call_timeout_ms": {"type": "integer", "minimum": 100, "default": 10000},
         },
     }
 
@@ -215,6 +241,8 @@ class OpcUaConnector(Connector):
         self._watch: asyncio.Task | None = None
         self._sub = None
         self._handles: dict[int, tuple[str, Sink]] = {}
+        self._events: dict[int, _EventSub] = {}  # server handle -> event subscription
+        self._dtypes: dict[str, ua.VariantType] = {}
         self._next_handle = 1
         self._types: dict[str, ua.VariantType] = {}
 
@@ -310,6 +338,10 @@ class OpcUaConnector(Connector):
     # -- addressing ------------------------------------------------------------
 
     def validate_address(self, address: str, role: AddressRole) -> None:
+        if address.startswith(EVENTS_PREFIX):
+            if role != "source":
+                raise invalid_address(address, "events: addresses can only be route sources")
+            address = address[len(EVENTS_PREFIX):]
         try:
             if address.startswith("nsu="):
                 _, rest = split_nsu(address)
@@ -404,6 +436,8 @@ class OpcUaConnector(Connector):
             raise RuntimeError(f"write to {address} failed: {code.name}")
 
     async def subscribe(self, address: str, options: dict[str, Any], sink: Sink) -> Subscription:
+        if address.startswith(EVENTS_PREFIX):
+            return await self._subscribe_events(address, options, sink)
         self._client()
         nid = self.node_id(address)
         handle = self._next_handle
@@ -494,6 +528,241 @@ class OpcUaConnector(Connector):
                     item.datatype = (ua.ObjectIdNames.get(dt.Identifier) if dt.NamespaceIndex == 0
                                      else self.stable_address(dt))
         return items
+
+
+    # -- events -------------------------------------------------------------------
+
+    async def _subscribe_events(self, address: str, options: dict[str, Any], sink: Sink) -> Subscription:
+        self._client()
+        nid = self.node_id(address[len(EVENTS_PREFIX):])
+        fields = list(options.get("fields") or DEFAULT_EVENT_FIELDS)
+        if not all(isinstance(f, str) and f for f in fields):
+            raise invalid_address(address, "fields must be a list of event field names")
+        if "Time" not in fields:
+            fields.append("Time")
+        ef = ua.EventFilter()
+        for name in fields:
+            op = ua.SimpleAttributeOperand()
+            op.TypeDefinitionId = ua.NodeId(ua.ObjectIds.BaseEventType)
+            op.BrowsePath = [ua.QualifiedName(part, 0) for part in name.split("/")]
+            op.AttributeId = ua.AttributeIds.Value
+            ef.SelectClauses.append(op)
+        handle = self._next_handle
+        self._next_handle += 1
+        rv = ua.ReadValueId()
+        rv.NodeId = nid
+        rv.AttributeId = ua.AttributeIds.EventNotifier
+        mparams = ua.MonitoringParameters()
+        mparams.ClientHandle = handle
+        mparams.SamplingInterval = 0
+        mparams.QueueSize = int(options.get("queue_size", 100))
+        mparams.DiscardOldest = True
+        mparams.Filter = ef
+        req = ua.MonitoredItemCreateRequest()
+        req.ItemToMonitor = rv
+        req.MonitoringMode = ua.MonitoringMode.Reporting
+        req.RequestedParameters = mparams
+        (res,) = await self._sub.create_monitored_items([req])
+        if isinstance(res, ua.StatusCode):
+            res.check()
+        server_handle = res
+        self._events[server_handle] = _EventSub(address, sink, fields, int(options.get("min_severity", 0)))
+        sub = self._sub
+
+        async def close() -> None:
+            self._events.pop(server_handle, None)
+            if self.client is not None:
+                with contextlib.suppress(Exception):
+                    await sub.unsubscribe(server_handle)
+
+        return CallbackSubscription(close)
+
+    def _on_event(self, event: Any) -> None:
+        es = self._events.get(getattr(event, "server_handle", None))
+        if es is None:
+            return
+        values = {name: jsonable(getattr(event, name.replace("/", "_"), None)) for name in es.fields}
+        sev = values.get("Severity")
+        if es.min_severity and (not isinstance(sev, int) or sev < es.min_severity):
+            return
+        ts = getattr(event, "Time", None)
+        es.sink(es.address, ValueRecord(values, Quality.GOOD,
+                                        source_ts=_aware(ts) if isinstance(ts, datetime) else None))
+
+    # -- methods ------------------------------------------------------------------
+
+    async def _datatype_variant(self, dt: ua.NodeId) -> ua.VariantType | None:
+        """The builtin type a data type is encoded as (walking up HasSubtype), or None for structures."""
+        key = dt.to_string()
+        if key in self._dtypes:
+            return self._dtypes[key]
+        cur, vt = dt, None
+        for _ in range(8):
+            if cur.NamespaceIndex == 0 and isinstance(cur.Identifier, int):
+                if cur.Identifier == ua.ObjectIds.Enumeration:
+                    vt = ua.VariantType.Int32
+                    break
+                if cur.Identifier == ua.ObjectIds.Structure:
+                    break
+                if 1 <= cur.Identifier <= 25:
+                    vt = ua.VariantType(cur.Identifier)
+                    break
+            parents = await self._client().get_node(cur).get_references(
+                refs=ua.ObjectIds.HasSubtype, direction=ua.BrowseDirection.Inverse)
+            if not parents:
+                break
+            cur = parents[0].NodeId
+        self._dtypes[key] = vt
+        return vt
+
+    async def _arguments(self, method: ua.NodeId, prop: str) -> list[ua.Argument]:
+        try:
+            node = await self._client().get_node(method).get_child([f"0:{prop}"])
+        except ua.UaStatusCodeError:
+            return []
+        return list(await node.read_value() or [])
+
+    async def _parent(self, method: ua.NodeId) -> ua.NodeId:
+        refs = await self._client().get_node(method).get_references(
+            refs=ua.ObjectIds.HasComponent, direction=ua.BrowseDirection.Inverse)
+        if not refs:
+            raise HubError("invalid_arguments", "the method has no parent object; give \"object\"", 422,
+                           [{"pointer": "/object", "message": "required for this method"}])
+        return refs[0].NodeId
+
+    def _type_name(self, dt: ua.NodeId) -> str:
+        if dt.NamespaceIndex == 0 and isinstance(dt.Identifier, int):
+            return ua.ObjectIdNames.get(dt.Identifier, dt.to_string())
+        return self.stable_address(dt)
+
+    async def call(self, method: str, obj: str | None, args: list[Any] | dict[str, Any],
+                   options: dict[str, Any]) -> CallResult:
+        c = self._client()
+        try:
+            mid = self.node_id(method)
+            oid = self.node_id(obj) if obj else await self._parent(mid)
+        except ua.UaStatusCodeError:
+            raise HubError("not_found", f"unknown node in {method!r}/{obj!r}", 404) from None
+        inputs = await self._arguments(mid, "InputArguments")
+        outputs = await self._arguments(mid, "OutputArguments")
+        names = [a.Name for a in inputs]
+        if isinstance(args, dict):
+            unknown = sorted(set(args) - set(names))
+            missing = [n for n in names if n not in args]
+            if unknown or missing:
+                errs = [{"pointer": f"/args/{n}", "message": "unknown argument"} for n in unknown]
+                errs += [{"pointer": f"/args/{n}", "message": "missing argument"} for n in missing]
+                raise HubError("invalid_arguments", f"{method} takes ({', '.join(names)})", 422, errs)
+            ordered = [args[n] for n in names]
+        else:
+            if len(args) != len(inputs):
+                raise HubError("invalid_arguments",
+                               f"{method} takes {len(inputs)} argument(s) ({', '.join(names)}), got {len(args)}",
+                               422, [{"pointer": "/args", "message": f"expected {len(inputs)} arguments"}])
+            ordered = list(args)
+        variants = []
+        for i, (arg, value) in enumerate(zip(inputs, ordered, strict=True)):
+            pointer = f"/args/{arg.Name if isinstance(args, dict) else i}"
+            vt = await self._datatype_variant(arg.DataType)
+            if vt is None:
+                raise HubError("invalid_arguments", f"argument {arg.Name}: structured types are not supported yet",
+                               422, [{"pointer": pointer, "message": "structured type"}])
+            is_array = arg.ValueRank is not None and arg.ValueRank >= 1
+            if is_array and not isinstance(value, list):
+                raise HubError("type_mismatch", f"argument {arg.Name} must be an array", 422,
+                               [{"pointer": pointer, "message": "expected an array"}])
+            try:
+                raw = _to_ua(value, vt)
+            except ValueError as exc:
+                raise HubError("type_mismatch", f"argument {arg.Name}: {exc}", 422,
+                               [{"pointer": pointer, "message": str(exc)}]) from None
+            variants.append(ua.Variant(raw, vt, is_array=is_array))
+        req = ua.CallMethodRequest()
+        req.ObjectId = oid
+        req.MethodId = mid
+        req.InputArguments = variants
+        timeout = options.get("timeout_ms", self.config.get("call_timeout_ms", 10000)) / 1000
+        try:
+            (res,) = await asyncio.wait_for(c.uaclient.call([req]), timeout)
+        except TimeoutError:
+            raise HubError("method_timeout", f"{method} did not return within {timeout:g}s", 504) from None
+        code = res.StatusCode
+        if not code.is_good():
+            if code.value == ua.StatusCodes.BadUserAccessDenied:
+                raise HubError("forbidden", f"the server refused the call: {code.name}", 403)
+            detail = [{"pointer": f"/args/{i}", "message": r.name}
+                      for i, r in enumerate(res.InputArgumentResults or []) if not r.is_good()]
+            raise HubError("method_failed", f"{method} failed: {code.name}", 502, detail)
+        values = [jsonable(v.Value) for v in (res.OutputArguments or [])]
+        return CallResult(values, [a.Name for a in outputs][: len(values)], code.name or "Good")
+
+    # -- history and node details ---------------------------------------------------
+
+    async def history(self, address: str, start: datetime | None, end: datetime | None,
+                      limit: int) -> list[ValueRecord]:
+        node = self._client().get_node(self.node_id(address))
+        start = start or datetime(1970, 1, 1, tzinfo=UTC)
+        end = end or (datetime.now(UTC) + timedelta(days=1))
+        try:
+            values = await node.read_raw_history(start, end, numvalues=limit)
+        except ua.UaStatusCodeError as exc:
+            raise HubError("history_unavailable", f"no history for {address}: {exc.code.name if hasattr(exc.code, 'name') else exc}",
+                           409) from None
+        out = [self._record(dv) for dv in values if dv.Value is not None and dv.Value.Value is not None]
+        out.sort(key=lambda r: r.source_ts or datetime.min.replace(tzinfo=UTC))
+        return out
+
+    async def describe(self, address: str) -> dict[str, Any]:
+        c = self._client()
+        try:
+            nid = self.node_id(address)
+        except ua.UaStatusCodeError:
+            raise HubError("not_found", f"unknown namespace in {address}", 404) from None
+        attrs = [ua.AttributeIds.NodeClass, ua.AttributeIds.BrowseName, ua.AttributeIds.DisplayName,
+                 ua.AttributeIds.Description, ua.AttributeIds.DataType, ua.AttributeIds.ValueRank,
+                 ua.AttributeIds.AccessLevel, ua.AttributeIds.UserAccessLevel, ua.AttributeIds.Historizing,
+                 ua.AttributeIds.Executable, ua.AttributeIds.UserExecutable]
+        params = ua.ReadParameters()
+        for a in attrs:
+            rv = ua.ReadValueId()
+            rv.NodeId = nid
+            rv.AttributeId = a
+            params.NodesToRead.append(rv)
+        dvs = await c.uaclient.read(params)
+        got = {a: (dv.Value.Value if dv.StatusCode.is_good() and dv.Value is not None else None)
+               for a, dv in zip(attrs, dvs, strict=True)}
+        if got[ua.AttributeIds.NodeClass] is None:
+            raise HubError("not_found", f"node {address} does not exist", 404)
+        nc = ua.NodeClass(got[ua.AttributeIds.NodeClass]).name
+        bn = got[ua.AttributeIds.BrowseName]
+        out: dict[str, Any] = {
+            "address": self.stable_address(nid),
+            "node_id": nid.to_string(),
+            "node_class": nc,
+            "browse_name": bn.Name if bn else None,
+            "display_name": jsonable(got[ua.AttributeIds.DisplayName]),
+            "description": jsonable(got[ua.AttributeIds.Description]) or None,
+        }
+        if nc in ("Variable", "VariableType"):
+            dt = got[ua.AttributeIds.DataType]
+            out.update({
+                "datatype": self._type_name(dt) if dt is not None else None,
+                "value_rank": got[ua.AttributeIds.ValueRank],
+                "access": _access(got[ua.AttributeIds.AccessLevel]),
+                "user_access": _access(got[ua.AttributeIds.UserAccessLevel]),
+                "historizing": bool(got[ua.AttributeIds.Historizing]),
+            })
+        if nc == "Method":
+            def args(lst: list[ua.Argument]) -> list[dict[str, Any]]:
+                return [{"name": a.Name, "datatype": self._type_name(a.DataType), "value_rank": a.ValueRank,
+                         "description": jsonable(a.Description) or None} for a in lst]
+
+            out.update({
+                "executable": bool(got[ua.AttributeIds.UserExecutable]),
+                "input_arguments": args(await self._arguments(nid, "InputArguments")),
+                "output_arguments": args(await self._arguments(nid, "OutputArguments")),
+            })
+        return out
 
 
 def _aware(d: datetime | None) -> datetime | None:

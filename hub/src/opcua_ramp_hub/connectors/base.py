@@ -20,6 +20,7 @@ import logging
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, ClassVar, Literal
 
 from ..errors import HubError
@@ -53,6 +54,20 @@ class PermanentError(ConnectorError):
 
 def invalid_address(address: str, reason: str) -> HubError:
     return HubError("invalid_address", f"invalid address '{address}': {reason}", 422)
+
+
+@dataclass
+class CallResult:
+    """Outputs of a method call, in declaration order."""
+
+    outputs: list[Any]
+    names: list[str] = field(default_factory=list)
+    status: str = "Good"
+
+    def to_json(self) -> dict[str, Any]:
+        names = self.names or [f"out{i}" for i in range(len(self.outputs))]
+        return {"outputs": dict(zip(names, self.outputs, strict=False)), "output_list": self.outputs,
+                "status": self.status}
 
 
 @dataclass
@@ -196,4 +211,18 @@ class Connector(ABC):
         raise NotImplementedError
 
     async def handle_inbound(self, path: str, body: Any, headers: dict[str, str]) -> None:
+        raise NotImplementedError
+
+    async def call(self, method: str, obj: str | None, args: list[Any] | dict[str, Any],
+                   options: dict[str, Any]) -> CallResult:
+        """Invoke a method (capability ``call``)."""
+        raise NotImplementedError
+
+    async def history(self, address: str, start: datetime | None, end: datetime | None,
+                      limit: int) -> list[ValueRecord]:
+        """Raw historical values in timestamp order (capability ``history``)."""
+        raise NotImplementedError
+
+    async def describe(self, address: str) -> dict[str, Any]:
+        """Attributes of one node (needs capability ``browse``)."""
         raise NotImplementedError

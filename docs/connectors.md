@@ -86,6 +86,9 @@ first colon belongs to the kind:
 | `publish`   | Send values (MQTT publish)                           |
 | `browse`    | List children (`GET /connectors/{id}/browse`)        |
 | `inbound`   | Receive pushed data through the hub (webhooks)       |
+| `call`      | Invoke methods (`POST /connectors/{id}/call`)        |
+| `events`    | Event subscriptions (`events:` sources, `GET /events`) |
+| `history`   | Historical reads (`GET /connectors/{id}/history`)    |
 
 The hub refuses operations and routes a kind cannot serve
 (`capability_not_supported`).
@@ -117,6 +120,17 @@ The hub refuses operations and routes a kind cannot serve
 - Subscribe routes become monitored items. `sampling_interval_ms` and
   `queue_size` on the route are passed to the server. An `absolute` deadband on
   a route without `extract`/`scale` is pushed down as a DataChangeFilter.
+- Methods: `POST /connectors/{id}/call` reads the method's `InputArguments`
+  and converts the JSON values to those types. Enumerations are sent as
+  Int32; structured arguments are not supported yet. Acknowledging alarms is
+  a method call, too: `Acknowledge` on the condition, with `object` set to the
+  condition.
+- Events: `events:<NodeId>` as a route source delivers one JSON object per
+  event. The route can set `fields`, a list of event field names (default:
+  EventId, EventType, SourceNode, SourceName, Time, ReceiveTime, Message,
+  Severity), and `min_severity`.
+- History: `GET /connectors/{id}/history` works for any node whose
+  `Historizing` is set.
 - The built-in connector `local` points at the hub's own server
   (`hub.server`), for example `local:nsu=urn:opcua-ramp:demo;s=Sine`. It
   cannot be changed or deleted.

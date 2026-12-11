@@ -82,6 +82,16 @@ class WriteIn(ValueIn):
     options: dict[str, Any] = Field(default_factory=dict)
 
 
+class CallIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    method: str = Field(examples=["nsu=urn:opcua-ramp:demo;s=Add"])
+    object: str | None = Field(None, description="Object the method is called on; default: its parent")
+    args: list[Any] | dict[str, Any] = Field(default_factory=list,
+                                             description="By position, or by argument name",
+                                             examples=[{"a": 2, "b": 3.5}])
+    timeout_ms: int | None = Field(None, ge=100, le=600000)
+
+
 class RouteIn(BaseModel):
     """A route. Keys not listed here (``qos``, ``retain``, ``format``, ``body``...) go to the connector."""
 

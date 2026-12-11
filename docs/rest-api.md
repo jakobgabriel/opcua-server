@@ -58,6 +58,8 @@ Validation errors list each problem with a JSON pointer into the request:
 | `capability_not_supported` | 409 | the connector kind cannot do that (e.g. browse) |
 | `connector_unavailable` | 503 | the connector is not running |
 | `connector_error` | 502 | the remote system returned an error |
+| `method_failed` / `method_timeout` | 502 / 504 | a method call failed or timed out |
+| `history_unavailable` | 409 | the node keeps no history |
 
 ## Lists
 
@@ -124,6 +126,56 @@ curl -s -X DELETE "$HUB/api/v1/connectors/broker1?cascade=true" -H "$AUTH"
 ```
 
 See [connectors.md](connectors.md) for the address syntax of each kind.
+
+## OPC UA features through a connector
+
+The `opcua` kind, including the built-in `local` connector for the hub's own
+server, makes every data-plane feature of an OPC UA server available over HTTP:
+
+| OPC UA feature | REST |
+|---|---|
+| Browse | `GET /connectors/{id}/browse?node=` |
+| Node attributes and method signatures | `GET /connectors/{id}/node?address=` |
+| Read / write | `POST /connectors/{id}/read`, `POST /connectors/{id}/write` |
+| Subscriptions (monitored items) | routes with source `<id>:<NodeId>` |
+| Method calls | `POST /connectors/{id}/call` |
+| Events and alarms | routes with source `<id>:events:<NodeId>`, `GET /connectors/{id}/events` (SSE) |
+| History | `GET /connectors/{id}/history?address=&from=&to=` |
+| Diagnostics, ServerStatus, nodesets | browse and read; structures come back as JSON objects |
+
+Security, users, PubSub and discovery are server configuration
+([config-reference.md](config-reference.md)), not API calls.
+
+```sh
+# what does Add take?
+curl -s "$HUB/api/v1/connectors/local/node?address=nsu=urn:opcua-ramp:demo;s=Add" -H "$AUTH"
+# {"node_class":"Method","input_arguments":[{"name":"a","datatype":"Double",...},{"name":"b",...}],...}
+
+# call it: arguments by name (or by position: "args": [2, 3.5]); the object defaults to the method's parent
+curl -s -X POST $HUB/api/v1/connectors/local/call -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"method": "nsu=urn:opcua-ramp:demo;s=Add", "args": {"a": 2, "b": 3.5}}'
+# {"outputs":{"sum":5.5},"output_list":[5.5],"status":"Good"}
+
+# events of the Server object as a stream ...
+curl -sN "$HUB/api/v1/connectors/local/events?node=i=2253" -H "$AUTH"
+# event: opcua-event
+# data: {"EventId": "...", "Message": "Periodic demo event from OPC UA Ramp", "Severity": 200, ...}
+
+# ... or routed into a json tag (and from there anywhere, e.g. MQTT)
+curl -s -X POST $HUB/api/v1/routes -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"id": "server-events", "source": "local:events:i=2253", "target": "tag:Events/Server", "min_severity": 100}'
+
+# history of any historized node
+curl -s "$HUB/api/v1/connectors/local/history?address=nsu=urn:opcua-ramp:hub;s=Line1/Speed&limit=100" -H "$AUTH"
+```
+
+Calling a method needs the `operator` role; the other operations need `viewer`.
+Error codes for calls:
+- `invalid_arguments` (422): wrong count, unknown or missing names, or a structured type.
+- `type_mismatch` (422): the value does not fit; the response points to the argument.
+- `method_failed` (502): the server returned a Bad status, which the response names.
+- `forbidden` (403): the server refused access.
+- `method_timeout` (504): no answer within `timeout_ms`.
 
 ## Routes
 

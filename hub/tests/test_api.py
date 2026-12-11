@@ -319,3 +319,17 @@ async def test_openapi_is_valid_31_and_has_kind_schemas(api):
     for p in ("/api/v1/tags", "/api/v1/tags/values", "/api/v1/connectors/{cid}/read", "/api/v1/routes/{rid}",
               "/api/v1/stream", "/api/v1/connector-kinds", "/readyz", "/healthz"):
         assert p in paths, p
+
+
+async def test_call_needs_capability_and_operator(api):
+    _, app = api
+    async with client(app) as c:
+        await c.post("/api/v1/connectors", json={"id": "plc1", "kind": "memory"})
+        await wait_running(c, "plc1")
+        body = {"method": "m", "args": []}
+        r = await c.post("/api/v1/connectors/plc1/call", json=body)
+        assert r.status_code == 409 and r.json()["code"] == "capability_not_supported"
+        assert (await c.get("/api/v1/connectors/plc1/history", params={"address": "a"})).status_code == 409
+        assert (await c.get("/api/v1/connectors/plc1/events")).status_code == 409
+    async with client(app, "viewer") as c:
+        assert (await c.post("/api/v1/connectors/plc1/call", json=body)).status_code == 403

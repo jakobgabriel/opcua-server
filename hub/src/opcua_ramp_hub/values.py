@@ -21,6 +21,9 @@ class Capability(StrEnum):
     PUBLISH = "publish"
     BROWSE = "browse"
     INBOUND = "inbound"
+    CALL = "call"
+    EVENTS = "events"
+    HISTORY = "history"
 
 
 def utcnow() -> datetime:

@@ -21,6 +21,7 @@ from ..values import Capability, ValueRecord, format_ts, utcnow
 from .base import (
     AddressRole,
     BrowseItem,
+    CallResult,
     Connector,
     ConnectorContext,
     DeliveryError,
@@ -394,6 +395,30 @@ class ConnectorInstance:
         except Exception as exc:  # noqa: BLE001
             self.counters.errors += 1
             raise HubError("connector_error", f"browse failed: {exc}", 502) from exc
+
+    async def _op(self, what: str, coro: Any) -> Any:
+        try:
+            return await coro
+        except HubError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self.counters.errors += 1
+            self._record_error(f"{what}: {exc}")
+            raise HubError("connector_error", f"{what} failed: {exc}", 502) from exc
+
+    async def call(self, method: str, obj: str | None, args: list[Any] | dict[str, Any],
+                   options: dict[str, Any] | None = None) -> CallResult:
+        self._require(Capability.CALL)
+        return await self._op("call", self._active().call(method, obj, args, options or {}))
+
+    async def history(self, address: str, start: datetime | None, end: datetime | None,
+                      limit: int) -> list[ValueRecord]:
+        self._require(Capability.HISTORY)
+        return await self._op("history", self._active().history(address, start, end, limit))
+
+    async def describe(self, address: str) -> dict[str, Any]:
+        self._require(Capability.BROWSE)
+        return await self._op("describe", self._active().describe(address))
 
     async def inbound(self, path: str, body: Any, headers: dict[str, str]) -> None:
         self._require(Capability.INBOUND)
