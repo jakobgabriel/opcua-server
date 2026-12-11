@@ -325,7 +325,7 @@ class LocalServer:
         parent = self._nid(ROOT_FOLDER + parent_path)
 
         rw = ua.AccessLevel.CurrentRead.mask | ua.AccessLevel.CurrentWrite.mask
-        hist = ua.AccessLevel.HistoryRead.mask if self.historizing else 0
+        hist = (ua.AccessLevel.HistoryRead.mask | ua.AccessLevel.HistoryWrite.mask) if self.historizing else 0
         attrs = ua.VariableAttributes()
         attrs.DisplayName = ua.LocalizedText(display[-1])
         attrs.Description = ua.LocalizedText(tag.description or "")
@@ -363,6 +363,9 @@ class LocalServer:
             raise HubError("opcua_error", f"cannot create node for tag {tag.name}: {code.name}", 502)
         if tag.unit:
             await self._add_engineering_units(tag)
+        if tag.eu_range:
+            await self._add_property(tag, "EURange", ua.ObjectIds.Range,
+                                     ua.Variant(ua.Range(tag.eu_range["low"], tag.eu_range["high"])))
         if tag.current.value is not None or tag.current.quality != Quality.GOOD:
             self._pending_writes[tag.name] = (tag, tag.current)
         if tag.access == "readwrite" and self._subscription is not None:
@@ -378,20 +381,23 @@ class LocalServer:
         eu.Description = ua.LocalizedText(tag.unit)
         eu.NamespaceUri = "http://www.opcfoundation.org/UA/units/un/cefact"
         eu.UnitId = -1
+        await self._add_property(tag, "EngineeringUnits", ua.ObjectIds.EUInformation, ua.Variant(eu))
+
+    async def _add_property(self, tag: Tag, name: str, datatype: int, value: ua.Variant) -> None:
         attrs = ua.VariableAttributes()
-        attrs.DisplayName = ua.LocalizedText("EngineeringUnits")
-        attrs.DataType = ua.NodeId(ua.ObjectIds.EUInformation)
+        attrs.DisplayName = ua.LocalizedText(name)
+        attrs.DataType = ua.NodeId(datatype)
         attrs.ValueRank = -1
         attrs.AccessLevel = ua.AccessLevel.CurrentRead.mask
         attrs.UserAccessLevel = ua.AccessLevel.CurrentRead.mask
-        attrs.Value = ua.Variant(eu)
+        attrs.Value = value
         attrs.SpecifiedAttributes = (
             ua.NodeAttributesMask.DisplayName | ua.NodeAttributesMask.DataType | ua.NodeAttributesMask.ValueRank
             | ua.NodeAttributesMask.AccessLevel | ua.NodeAttributesMask.UserAccessLevel | ua.NodeAttributesMask.Value
         )
         item = ua.AddNodesItem()
-        item.RequestedNewNodeId = self._nid(f"{tag.name}#EngineeringUnits")
-        item.BrowseName = ua.QualifiedName("EngineeringUnits", 0)
+        item.RequestedNewNodeId = self._nid(f"{tag.name}#{name}")
+        item.BrowseName = ua.QualifiedName(name, 0)
         item.NodeClass = ua.NodeClass.Variable
         item.ParentNodeId = self._nid(tag.name)
         item.ReferenceTypeId = ua.NodeId(ua.ObjectIds.HasProperty)
@@ -399,7 +405,7 @@ class LocalServer:
         item.NodeAttributes = attrs
         res = await self.client.uaclient.add_nodes([item])
         if not res[0].StatusCode.is_good():
-            log.warning("EngineeringUnits for %s: %s", tag.name, res[0].StatusCode.name)
+            log.warning("%s for %s: %s", name, tag.name, res[0].StatusCode.name)
 
     async def _remove_node(self, tag: Tag) -> None:
         self._initial.discard(tag.name)
@@ -409,7 +415,7 @@ class LocalServer:
                 await self._subscription.unsubscribe(handle)
         self._pending_writes.pop(tag.name, None)
         self._echo.pop(tag.name, None)
-        ids = [self._nid(f"{tag.name}#EngineeringUnits"), self._nid(tag.name)]
+        ids = [self._nid(f"{tag.name}#EngineeringUnits"), self._nid(f"{tag.name}#EURange"), self._nid(tag.name)]
         await self._delete_ids(ids)
         # remove folders left empty
         path = tag.name.rpartition("/")[0]
@@ -520,6 +526,24 @@ class LocalServer:
             log.warning("OPC UA client wrote incompatible value to %s: %s", name, exc.message)
 
     # -- history -----------------------------------------------------------------
+
+    async def history_insert(self, tag: Tag, records: list[ValueRecord]) -> None:
+        """Insert past values (e.g. Sparkplug historical metrics) into the node's history."""
+        if not self.historizing:
+            raise HubError("history_disabled", "historizing is not enabled on the server", 409)
+        if not self.connected or self.client is None:
+            raise HubError("server_unavailable", "not connected to the local OPC UA server", 503)
+        values = []
+        for rec in records:
+            dv = ua.DataValue(to_variant(rec.value, tag.datatype), StatusCode=status_for(rec),
+                              SourceTimestamp=rec.source_ts, ServerTimestamp=rec.server_ts or rec.source_ts)
+            values.append(dv)
+        details = ua.UpdateDataDetails(NodeId=self._nid(tag.name),
+                                       PerformInsertReplace=ua.PerformUpdateType.Update, UpdateValues=values)
+        params = ua.HistoryUpdateParameters(HistoryUpdateDetails=[details])
+        (res,) = await self.client.uaclient.history_update(params)
+        if not res.StatusCode.is_good():
+            raise HubError("opcua_error", f"history insert for {tag.name}: {res.StatusCode.name}", 502)
 
     async def history(self, tag: Tag, start: datetime | None, end: datetime | None, limit: int) -> list[ValueRecord]:
         if not self.historizing:

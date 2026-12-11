@@ -158,7 +158,8 @@
         "state_file": {"type": "string"},
         "connectors": {"type": "array", "items": {"type": "object", "required": ["id", "kind"]}},
         "tags":       {"type": "array", "items": {"type": "object", "required": ["name", "datatype"]}},
-        "routes":     {"type": "array", "items": {"type": "object", "required": ["id", "source", "target"]}}
+        "routes":     {"type": "array", "items": {"type": "object", "required": ["id", "source", "target"]}},
+        "bridges":    {"type": "array", "items": {"$ref": "#/$defs/bridge"}, "description": "Bridges mirror whole namespaces between OPC UA, MQTT and Sparkplug B (docs/bridges.md)"}
       }
     },
     "historizing": {
@@ -208,6 +209,731 @@
       "properties": {
         "level": {"enum": ["trace", "debug", "info", "warning", "warn", "error", "fatal"]}
       }
+    }
+  },
+  "$defs": {
+    "bridge_write_back": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Glob patterns on the item's source name; '*' matches across '/'"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 5000
+        },
+        "topic_suffix": {
+          "enum": [
+            "",
+            "/set"
+          ],
+          "default": "",
+          "description": "mqtt-to-opcua: publish writes to <topic><suffix>"
+        }
+      }
+    },
+    "bridge_browse_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connector",
+        "roots"
+      ],
+      "properties": {
+        "connector": {
+          "type": "string",
+          "description": "An opcua connector (e.g. 'local')"
+        },
+        "roots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "description": "NodeIds or nsu= addresses to browse from"
+        },
+        "max_depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64,
+          "default": 10
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "max_nodes_per_browse": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "default": 1000
+        }
+      }
+    },
+    "bridge_deadband": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "absolute": {
+          "type": "number",
+          "minimum": 0
+        },
+        "percent": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "bridge_methods": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Browse-path globs of methods to expose (default none)"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10000
+        },
+        "max_concurrent": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 4
+        }
+      }
+    },
+    "bridge_events": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "notifiers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "NodeIds of event notifiers (e.g. i=2253 for Server)"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "min_severity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "default": 0
+        },
+        "qos": {
+          "type": "integer",
+          "enum": [
+            0,
+            1,
+            2
+          ],
+          "default": 1
+        },
+        "max_queue": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 1000
+        }
+      }
+    },
+    "bridge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "source"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9\\-_]{0,62}$"
+        },
+        "type": {
+          "enum": [
+            "opcua-to-mqtt",
+            "mqtt-to-opcua",
+            "sparkplug-to-opcua",
+            "opcua-to-sparkplug"
+          ]
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "description": {
+          "type": "string"
+        },
+        "source": {
+          "type": "object"
+        },
+        "target": {
+          "type": "object"
+        },
+        "options": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "opcua-to-mqtt"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source": {
+                "$ref": "#/$defs/bridge_browse_source"
+              },
+              "target": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "connector": {
+                    "type": "string",
+                    "description": "An mqtt connector"
+                  },
+                  "prefix": {
+                    "type": "string",
+                    "default": "opcua"
+                  },
+                  "name_template": {
+                    "type": "string",
+                    "default": "{prefix}/{path}"
+                  },
+                  "format": {
+                    "enum": [
+                      "json",
+                      "raw"
+                    ],
+                    "default": "json"
+                  },
+                  "qos": {
+                    "type": "integer",
+                    "enum": [
+                      0,
+                      1,
+                      2
+                    ],
+                    "default": 1
+                  },
+                  "retain": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                },
+                "required": [
+                  "connector"
+                ]
+              },
+              "options": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "rescan_interval_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 300
+                  },
+                  "remove_grace_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 60
+                  },
+                  "max_items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 10000
+                  },
+                  "write_back": {
+                    "$ref": "#/$defs/bridge_write_back"
+                  },
+                  "sampling_interval_ms": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 0
+                  },
+                  "deadband": {
+                    "$ref": "#/$defs/bridge_deadband"
+                  },
+                  "min_interval_ms": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "methods": {
+                    "$ref": "#/$defs/bridge_methods"
+                  },
+                  "events": {
+                    "$ref": "#/$defs/bridge_events"
+                  },
+                  "metadata": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "mqtt-to-opcua"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "connector": {
+                    "type": "string",
+                    "description": "An mqtt connector"
+                  },
+                  "topics": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "filter": {
+                              "type": "string"
+                            },
+                            "extract": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "filter"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "exclude": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "format": {
+                    "enum": [
+                      "auto",
+                      "json",
+                      "raw"
+                    ],
+                    "default": "auto"
+                  },
+                  "types": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "pattern": "^(bool|u?int(8|16|32|64)|float|double|string|datetime|guid|bytes|json)(\\[\\])?$"
+                    },
+                    "description": "Topic glob -> datatype"
+                  }
+                },
+                "required": [
+                  "connector",
+                  "topics"
+                ]
+              },
+              "target": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "root": {
+                    "type": "string",
+                    "default": "MQTT"
+                  },
+                  "name_template": {
+                    "type": "string",
+                    "default": "{root}/{topic}"
+                  },
+                  "connector": {
+                    "type": "string",
+                    "description": "Optional remote opcua connector to write into (with map)"
+                  },
+                  "map": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "Topic -> NodeId (with connector)"
+                  }
+                }
+              },
+              "options": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "rescan_interval_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 300
+                  },
+                  "remove_grace_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 60
+                  },
+                  "max_items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 10000
+                  },
+                  "write_back": {
+                    "$ref": "#/$defs/bridge_write_back"
+                  },
+                  "expire_silent": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "stale_after_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "commands": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "description": "Method path under the bridge root, e.g. Line1/Mixer/Start"
+                        },
+                        "inputs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "datatype": {
+                                "type": "string",
+                                "pattern": "^(bool|u?int(8|16|32|64)|float|double|string|datetime|guid|bytes|json)(\\[\\])?$"
+                              },
+                              "description": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "datatype"
+                            ]
+                          }
+                        },
+                        "outputs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "datatype": {
+                                "type": "string",
+                                "pattern": "^(bool|u?int(8|16|32|64)|float|double|string|datetime|guid|bytes|json)(\\[\\])?$"
+                              },
+                              "description": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "datatype"
+                            ]
+                          }
+                        },
+                        "request_topic": {
+                          "type": "string"
+                        },
+                        "response_topic": {
+                          "type": "string"
+                        },
+                        "timeout_ms": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "default": 10000
+                        },
+                        "qos": {
+                          "type": "integer",
+                          "enum": [
+                            0,
+                            1,
+                            2
+                          ],
+                          "default": 1
+                        },
+                        "description": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "request_topic"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "sparkplug-to-opcua"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "connector": {
+                    "type": "string",
+                    "description": "A sparkplug connector with role host or both"
+                  },
+                  "include": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "exclude": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "connector"
+                ]
+              },
+              "target": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "root": {
+                    "type": "string",
+                    "default": "Sparkplug"
+                  },
+                  "name_template": {
+                    "type": "string",
+                    "default": "{root}/{group}/{node}/{device}/{metric}"
+                  }
+                }
+              },
+              "options": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "rescan_interval_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 300
+                  },
+                  "remove_grace_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 60
+                  },
+                  "max_items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 10000
+                  },
+                  "write_back": {
+                    "$ref": "#/$defs/bridge_write_back"
+                  },
+                  "include_control": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "eng_unit_property": {
+                    "type": "string",
+                    "default": "engUnit"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "opcua-to-sparkplug"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source": {
+                "$ref": "#/$defs/bridge_browse_source"
+              },
+              "target": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "connector": {
+                    "type": "string",
+                    "description": "A sparkplug connector with role edge or both"
+                  },
+                  "devices": {
+                    "oneOf": [
+                      {
+                        "const": "per_root"
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "per_folder": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "required": [
+                          "per_folder"
+                        ]
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "device_id": {
+                              "type": "string"
+                            },
+                            "include": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "device_id",
+                            "include"
+                          ]
+                        }
+                      }
+                    ],
+                    "default": "per_root"
+                  }
+                },
+                "required": [
+                  "connector"
+                ]
+              },
+              "options": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "rescan_interval_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 300
+                  },
+                  "remove_grace_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 60
+                  },
+                  "max_items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 10000
+                  },
+                  "write_back": {
+                    "$ref": "#/$defs/bridge_write_back"
+                  },
+                  "sampling_interval_ms": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 0
+                  },
+                  "deadband": {
+                    "$ref": "#/$defs/bridge_deadband"
+                  },
+                  "min_interval_ms": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "methods": {
+                    "$ref": "#/$defs/bridge_methods"
+                  },
+                  "events": {
+                    "$ref": "#/$defs/bridge_events"
+                  },
+                  "batch_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 100
+                  },
+                  "eng_unit_property": {
+                    "type": "string",
+                    "default": "engUnit"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

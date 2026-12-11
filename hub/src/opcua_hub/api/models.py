@@ -9,6 +9,14 @@ from pydantic import BaseModel, ConfigDict, Field
 Quality = Literal["good", "uncertain", "bad"]
 
 
+class EURange(BaseModel):
+    """Engineering range of a value (the OPC UA EURange property)."""
+
+    model_config = ConfigDict(extra="forbid")
+    low: float
+    high: float
+
+
 class TagIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(description="Path-like name: segments of [A-Za-z0-9_-] joined by '/'", examples=["Line1/Speed"])
@@ -18,6 +26,7 @@ class TagIn(BaseModel):
     unit: str | None = None
     description: str | None = None
     display_path: list[str] | None = Field(None, description="Original names per segment for OPC UA display")
+    eu_range: EURange | None = None
     value: Any = Field(None, description="Optional initial value")
 
 
@@ -28,6 +37,7 @@ class TagUpdate(BaseModel):
     unit: str | None = None
     description: str | None = None
     display_path: list[str] | None = None
+    eu_range: EURange | None = None
 
 
 class ValueIn(BaseModel):

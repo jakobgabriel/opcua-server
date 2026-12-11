@@ -433,7 +433,8 @@ class OpcUaConnector(Connector):
         params.NodesToWrite.append(wv)
         (code,) = await c.uaclient.write(params)
         if not code.is_good():
-            raise RuntimeError(f"write to {address} failed: {code.name}")
+            raise HubError("connector_error", f"write failed: write to {address} failed: {code.name}", 502,
+                           extra={"status": code.name})
 
     async def subscribe(self, address: str, options: dict[str, Any], sink: Sink) -> Subscription:
         if address.startswith(EVENTS_PREFIX):

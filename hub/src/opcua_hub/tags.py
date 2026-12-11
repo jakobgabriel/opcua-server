@@ -174,6 +174,7 @@ class Tag:
     unit: str | None = None
     description: str | None = None
     display_path: list[str] | None = None
+    eu_range: dict[str, float] | None = None  # {"low": .., "high": ..} -> EURange property
     origin: str = "api"
     current: ValueRecord = field(default_factory=lambda: ValueRecord(None, Quality.UNCERTAIN))
     created: datetime = field(default_factory=utcnow)
@@ -186,6 +187,7 @@ class Tag:
             "unit": self.unit,
             "description": self.description,
             "display_path": self.display_path,
+            "eu_range": self.eu_range,
             "origin": self.origin,
         }
 
@@ -255,8 +257,17 @@ class TagRegistry:
         ):
             raise HubError("invalid_config", "display_path needs one non-empty name per segment", 422,
                            [{"pointer": "/display_path", "message": "one entry per name segment"}])
+        eur = spec.get("eu_range")
+        if eur is not None and not (
+            isinstance(eur, dict) and set(eur) == {"low", "high"}
+            and all(isinstance(eur[k], (int, float)) and not isinstance(eur[k], bool) for k in eur)
+        ):
+            raise HubError("invalid_config", "eu_range is {\"low\": number, \"high\": number}", 422,
+                           [{"pointer": "/eu_range", "message": "needs numeric low and high"}])
         return Tag(name=name, datatype=dt, access=access, unit=spec.get("unit"),
-                   description=spec.get("description"), display_path=dp, origin=origin)
+                   description=spec.get("description"), display_path=dp,
+                   eu_range={"low": float(eur["low"]), "high": float(eur["high"])} if eur else None,
+                   origin=origin)
 
     async def create(self, spec: dict[str, Any], origin: str = "api") -> Tag:
         tag = self.build(spec, origin)

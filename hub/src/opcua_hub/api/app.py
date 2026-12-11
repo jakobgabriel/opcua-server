@@ -11,13 +11,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, Query, Request
+from fastapi import Body, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .. import __version__
+from ..bridges.manager import bridge_schema
 from ..config import hash_token
 from ..connectors.registry import full_config_schema
 from ..errors import HubError
@@ -399,13 +400,52 @@ def create_app(hub: Hub, manage_lifecycle: bool = True) -> FastAPI:
         await hub.delete_route(rid)
         return Response(status_code=204)
 
+    # -- bridges ----------------------------------------------------------------------------------
+
+    bridge_body = Body(..., description="A bridge definition (schema `Bridge` in components)",
+                       examples=[{"id": "uns-out", "type": "opcua-to-mqtt",
+                                  "source": {"connector": "local", "roots": ["nsu=urn:opcua-server:demo;s=Demo"]},
+                                  "target": {"connector": "broker1", "prefix": "acme/plant1"}}])
+
+    @app.get(f"{PREFIX}/bridges", tags=["bridges"], dependencies=[viewer])
+    async def list_bridges(limit: int = 100, cursor: str | None = None, prefix: str | None = None) -> dict[str, Any]:
+        keys, nxt = paginate([b.id for b in hub.bridges.all()], limit, cursor, prefix)
+        return {"items": [hub.bridges.get(k).to_json() for k in keys], "next_cursor": nxt}
+
+    @app.post(f"{PREFIX}/bridges", tags=["bridges"], status_code=201, dependencies=[admin])
+    async def create_bridge(body: dict[str, Any] = bridge_body) -> dict[str, Any]:
+        return (await hub.create_bridge(body)).to_json()
+
+    @app.get(f"{PREFIX}/bridges/{{bid}}", tags=["bridges"], dependencies=[viewer])
+    async def get_bridge(bid: str) -> dict[str, Any]:
+        return hub.bridges.get(bid).to_json()
+
+    @app.put(f"{PREFIX}/bridges/{{bid}}", tags=["bridges"], dependencies=[admin])
+    async def replace_bridge(bid: str, body: dict[str, Any] = bridge_body) -> dict[str, Any]:
+        return (await hub.replace_bridge(bid, body)).to_json()
+
+    @app.delete(f"{PREFIX}/bridges/{{bid}}", tags=["bridges"], status_code=204, dependencies=[admin])
+    async def delete_bridge(bid: str) -> Response:
+        await hub.delete_bridge(bid)
+        return Response(status_code=204)
+
+    @app.post(f"{PREFIX}/bridges/{{bid}}/resync", tags=["bridges"], status_code=202, dependencies=[operator])
+    async def resync_bridge(bid: str) -> dict[str, Any]:
+        return (await hub.bridges.resync(bid)).status()
+
+    @app.get(f"{PREFIX}/bridges/{{bid}}/items", tags=["bridges"], dependencies=[viewer])
+    async def bridge_items(bid: str, limit: int = 100, cursor: str | None = None,
+                           prefix: str | None = None) -> dict[str, Any]:
+        return hub.bridges.items(bid, limit, cursor, prefix)
+
     # -- stream -----------------------------------------------------------------------------------
 
     @app.get(f"{PREFIX}/stream", tags=["stream"], dependencies=[viewer],
              response_class=StreamingResponse,
              responses={200: {"content": {"text/event-stream": {}}}})
     async def stream(request: Request, tags: str | None = None, heartbeat_s: float = 15.0) -> StreamingResponse:
-        """Server-Sent Events: ``tag`` events for value changes, ``connector`` events for state changes.
+        """Server-Sent Events: ``tag`` events for value changes, ``connector`` and ``bridge`` events for
+        state changes (a ``bridge`` event with a ``warning`` key reports e.g. ``write_failed``).
 
         ``tags`` is a comma-separated list of names; a trailing ``*`` matches a prefix.
         """
@@ -448,6 +488,10 @@ def create_app(hub: Hub, manage_lifecycle: bool = True) -> FastAPI:
         schemas = comps.setdefault("schemas", {})
         for kind in hub.kinds.all():
             schemas[f"ConnectorConfig_{kind.kind}"] = full_config_schema(kind)
+        bs = bridge_schema()
+        for name, sub in bs["$defs"].items():
+            schemas[name] = json.loads(json.dumps(sub).replace('"#/$defs/', '"#/components/schemas/'))
+        schemas["Bridge"] = {"$ref": "#/components/schemas/bridge"}
         comps.setdefault("securitySchemes", {})["bearer"] = {"type": "http", "scheme": "bearer"}
         doc["security"] = [{"bearer": []}]
         app.openapi_schema = doc

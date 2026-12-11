@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from .bridges.manager import BridgeManager
 from .config import HubConfig
 from .connectors.registry import KindRegistry
 from .connectors.runtime import ACTIVE_STATES, ConnectorInstance, ConnectorManager
@@ -32,6 +33,7 @@ class Hub:
         self.connectors = ConnectorManager(kinds, self.events)
         self.tags = TagRegistry()
         self.routes = RouteManager(self.tags, self.connectors)
+        self.bridges = BridgeManager(self)
         self.local = LocalServer(cfg.server, self.tags, historizing=cfg.historizing) if connect_local else None
         self.store = StateStore(cfg.state_file, cfg.persist, self.snapshot)
         self._edited: dict[str, set[str]] = {k: set() for k in KINDS}
@@ -42,7 +44,8 @@ class Hub:
 
     async def start(self) -> None:
         state = load_state(self.cfg.state_file if self.cfg.persist else None)
-        config_items = {"tags": self.cfg.tags, "connectors": self.cfg.connectors, "routes": self.cfg.routes}
+        config_items = {"tags": self.cfg.tags, "connectors": self.cfg.connectors, "routes": self.cfg.routes,
+                        "bridges": self.cfg.bridges}
         for kind in KINDS:
             key = "name" if kind == "tags" else "id"
             self._deleted[kind] = set(state["deleted"][kind])
@@ -52,6 +55,8 @@ class Hub:
 
         self.connectors.stores.update({k: dict(v) for k, v in (state["extra"].get("connector_state") or {}).items()})
         self.connectors.store_changed = self.store.changed
+        self.bridges.stores.update({k: dict(v) for k, v in (state["extra"].get("bridge_state") or {}).items()})
+        self.bridges.store_changed = self.store.changed
         if self.local:
             self.local.start()
         self._add_builtin_local()
@@ -59,8 +64,9 @@ class Hub:
             "tags": lambda s, o: self.tags.create(s, origin=o),
             "connectors": lambda s, o: self.connectors.create(s, origin=o),
             "routes": lambda s, o: self.routes.create(s, origin=o),
+            "bridges": lambda s, o: self.bridges.create(s, origin=o),
         }
-        for kind in ("tags", "connectors", "routes"):  # routes need both of the others
+        for kind in ("tags", "connectors", "routes", "bridges"):  # routes and bridges need connectors
             key = "name" if kind == "tags" else "id"
             for spec, origin in merge(config_items[kind], state[kind], state["deleted"][kind], key):
                 try:
@@ -94,6 +100,7 @@ class Hub:
 
     async def stop(self) -> None:
         await self.store.flush()
+        await self.bridges.stop_all()
         await self.routes.stop_all()
         await self.connectors.stop_all()
         if self.local:
@@ -118,8 +125,10 @@ class Hub:
             ],
             "tags": [t.spec() for t in self.tags.all() if keep("tags", t.name, t.origin)],
             "routes": [{**r.spec, "enabled": r.enabled} for r in self.routes.all() if keep("routes", r.id, r.origin)],
+            "bridges": [{**b.spec, "enabled": b.enabled} for b in self.bridges.all() if keep("bridges", b.id, b.origin)],
             "deleted": {k: sorted(v) for k, v in self._deleted.items()},
-            "extra": {"connector_state": {k: v for k, v in self.connectors.stores.items() if v}},
+            "extra": {"connector_state": {k: v for k, v in self.connectors.stores.items() if v},
+                      "bridge_state": {k: v for k, v in self.bridges.stores.items() if any(v.values())}},
         }
 
     def _changed(self, kind: str, key: str, origin: str) -> None:
@@ -175,9 +184,12 @@ class Hub:
         inst = self.connectors.get(cid)
         self._check_deletable("connectors", inst.origin, f"connector '{cid}'")
         users = self.routes.using_connector(cid)
-        if users and not cascade:
-            raise HubError("in_use", f"connector '{cid}' is used by routes", 409,
-                           extra={"routes": [r.id for r in users]})
+        bridges = self.bridges.using_connector(cid)
+        if (users or bridges) and not cascade:
+            raise HubError("in_use", f"connector '{cid}' is used by routes or bridges", 409,
+                           extra={"routes": [r.id for r in users], "bridges": [b.id for b in bridges]})
+        for b in bridges:
+            await self.delete_bridge(b.id, force=True)
         for r in users:
             await self.delete_route(r.id, force=True)
         await self.connectors.delete(cid)
@@ -226,6 +238,25 @@ class Hub:
         await self.routes.delete(rid)
         self._record_delete("routes", rid, route.origin)
 
+    # -- bridges ----------------------------------------------------------------------------
+
+    async def create_bridge(self, spec: dict[str, Any]):
+        bridge = await self.bridges.create(spec, origin="api")
+        self.store.changed()
+        return bridge
+
+    async def replace_bridge(self, bid: str, spec: dict[str, Any]):
+        bridge = await self.bridges.replace(bid, spec)
+        self._changed("bridges", bid, bridge.origin)
+        return bridge
+
+    async def delete_bridge(self, bid: str, force: bool = False) -> None:
+        bridge = self.bridges.get(bid)
+        if not force:
+            self._check_deletable("bridges", bridge.origin, f"bridge '{bid}'")
+        await self.bridges.delete(bid)
+        self._record_delete("bridges", bid, bridge.origin)
+
     # -- health -----------------------------------------------------------------------------
 
     def readiness(self) -> tuple[bool, list[dict[str, Any]]]:
@@ -236,4 +267,7 @@ class Hub:
             if c.enabled and c.state not in ACTIVE_STATES:
                 failing.append({"component": f"connector:{c.id}", "state": c.state.value,
                                 "error": (c.last_error or {}).get("message")})
+        for b in self.bridges.all():
+            if b.enabled and b.state.value == "failed":
+                failing.append({"component": f"bridge:{b.id}", "state": "failed", "error": b.reason})
         return not failing, failing

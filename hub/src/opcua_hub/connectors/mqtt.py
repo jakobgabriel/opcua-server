@@ -13,7 +13,7 @@ import asyncio
 import contextlib
 import json
 import ssl
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -21,7 +21,7 @@ import aiomqtt
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.properties import Properties
 
-from ..values import Capability, ValueRecord, format_ts, record_from_json
+from ..values import Capability, Quality, ValueRecord, format_ts, record_from_json
 from .base import (
     AddressRole,
     CallbackSubscription,
@@ -35,6 +35,20 @@ from .base import (
 )
 
 FORMATS = ("json", "raw")
+#: Internal formats for bridges: ``message`` delivers :class:`MqttMessage` values,
+#: ``bytes`` publishes ``bytes`` values as they are (with optional MQTT 5 properties).
+INTERNAL_FORMATS = ("message", "bytes")
+
+
+@dataclass
+class MqttMessage:
+    """A received message as bridges see it (format ``message``)."""
+
+    payload: bytes
+    retain: bool = False
+    response_topic: str | None = None
+    correlation_data: bytes | None = None
+    user_properties: dict[str, str] = field(default_factory=dict)
 #: CONNACK reasons that mean the configuration is wrong rather than the broker unreachable.
 PERMANENT_REASONS = ("not authorized", "bad user name or password", "client identifier not valid",
                      "unsupported protocol version", "banned")
@@ -104,11 +118,14 @@ def encode(rec: ValueRecord, fmt: str) -> bytes:
     if fmt == "raw":
         v = rec.value
         return (v if isinstance(v, str) else json.dumps(v)).encode()
-    return json.dumps({
+    doc = {
         "value": rec.value,
         "quality": str(rec.quality),
         "timestamp": format_ts(rec.source_ts or rec.server_ts),
-    }).encode()
+    }
+    if rec.quality != Quality.GOOD and rec.status_detail:
+        doc["status"] = rec.status_detail
+    return json.dumps(doc).encode()
 
 
 #: Broker settings shared by the ``mqtt`` and ``sparkplug`` kinds.
@@ -206,6 +223,17 @@ async def close_client(client: aiomqtt.Client | None) -> None:
             await asyncio.wait_for(client.__aexit__(None, None, None), 5)
 
 
+def _message(payload: bytes, msg: Any) -> MqttMessage:
+    out = MqttMessage(payload, bool(getattr(msg, "retain", False)))
+    props = getattr(msg, "properties", None)
+    if props is not None:
+        out.response_topic = getattr(props, "ResponseTopic", None) or None
+        cd = getattr(props, "CorrelationData", None)
+        out.correlation_data = bytes(cd) if cd is not None else None
+        out.user_properties = dict(getattr(props, "UserProperty", None) or [])
+    return out
+
+
 @dataclass
 class _Sub:
     pattern: str
@@ -277,7 +305,7 @@ class MqttConnector(Connector):
         assert self.client is not None
         try:
             async for msg in self.client.messages:
-                self._dispatch(str(msg.topic), msg.payload)
+                self._dispatch(str(msg.topic), msg.payload, msg)
         except aiomqtt.MqttError as exc:
             self.ctx.connection_lost(f"broker connection lost: {exc}")
         except asyncio.CancelledError:
@@ -285,7 +313,7 @@ class MqttConnector(Connector):
         except Exception as exc:  # noqa: BLE001
             self.ctx.connection_lost(exc)
 
-    def _dispatch(self, topic: str, payload: Any) -> None:
+    def _dispatch(self, topic: str, payload: Any, msg: Any = None) -> None:
         if isinstance(payload, str):
             payload = payload.encode()
         elif payload is None:
@@ -294,6 +322,9 @@ class MqttConnector(Connector):
             payload = str(payload).encode()
         for sub in list(self._subs.values()):
             if not self.matches(sub.pattern, topic):
+                continue
+            if sub.fmt == "message":
+                sub.sink(topic, ValueRecord(_message(bytes(payload), msg)).stamped())
                 continue
             try:
                 rec: ValueRecord | DeliveryError = decode(bytes(payload), sub.fmt)
@@ -338,7 +369,7 @@ class MqttConnector(Connector):
     @staticmethod
     def _format(options: dict[str, Any]) -> str:
         fmt = options.get("format", "json")
-        if fmt not in FORMATS:
+        if fmt not in FORMATS + INTERNAL_FORMATS:
             raise ValueError(f"format must be one of {', '.join(FORMATS)}")
         return fmt
 
@@ -371,11 +402,27 @@ class MqttConnector(Connector):
 
     async def write(self, address: str, value: ValueRecord, options: dict[str, Any]) -> None:
         client = self._client()
-        payload = encode(value, self._format(options))
+        fmt = self._format(options)
+        if fmt == "bytes":
+            v = value.value
+            payload = v if isinstance(v, (bytes, bytearray)) else str(v).encode()
+        else:
+            payload = encode(value, fmt)
         qos = int(options.get("qos", self.config.get("default_qos", 1)))
         props = None
-        if self.config.get("protocol_version", "5") == "5" and options.get("format", "json") == "json":
+        v5 = self.config.get("protocol_version", "5") == "5"
+        if v5 and fmt == "json":
             props = Properties(PacketTypes.PUBLISH)
             props.ContentType = "application/json"
+        if v5 and (extra := options.get("properties")):
+            props = props or Properties(PacketTypes.PUBLISH)
+            if extra.get("content_type"):
+                props.ContentType = extra["content_type"]
+            if extra.get("response_topic"):
+                props.ResponseTopic = extra["response_topic"]
+            if extra.get("correlation_data") is not None:
+                props.CorrelationData = extra["correlation_data"]
+            for k, val in (extra.get("user_properties") or {}).items():
+                props.UserProperty = (k, val)
         await client.publish(address, payload, qos=qos, retain=bool(options.get("retain", False)),
                              properties=props)

@@ -73,6 +73,7 @@ class HubConfig:
     connectors: list[dict[str, Any]] = field(default_factory=list)
     tags: list[dict[str, Any]] = field(default_factory=list)
     routes: list[dict[str, Any]] = field(default_factory=list)
+    bridges: list[dict[str, Any]] = field(default_factory=list)
     #: ``historizing.enabled`` of the server section (tag history needs it).
     historizing: bool = False
     #: The raw file, kept so persisted changes can be written next to it.
@@ -154,6 +155,7 @@ def parse(doc: dict[str, Any], source_path: str | None = None) -> HubConfig:
         connectors=list(hub.get("connectors") or []),
         tags=list(hub.get("tags") or []),
         routes=list(hub.get("routes") or []),
+        bridges=list(hub.get("bridges") or []),
         historizing=bool((doc.get("historizing") or {}).get("enabled", False)),
         source_path=source_path,
     )

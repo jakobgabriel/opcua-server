@@ -19,7 +19,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-KINDS = ("connectors", "tags", "routes")
+KINDS = ("connectors", "tags", "routes", "bridges")
 
 
 def empty_state() -> dict[str, Any]:

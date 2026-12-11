@@ -184,6 +184,10 @@ static UA_Byte hub_getUserAccessLevel(UA_Server *server, UA_AccessControl *ac,
     if (nodeId && ro_contains(nodeId) && !session_is_hub(server, sessionId)) {
         level &= (UA_Byte)~(UA_ACCESSLEVELMASK_WRITE | UA_ACCESSLEVELMASK_HISTORYWRITE);
     }
+    /* Only the hub inserts history (e.g. Sparkplug historical metrics) into its nodes. */
+    if (nodeId && in_hub_ns(server, nodeId->namespaceIndex) && !session_is_hub(server, sessionId)) {
+        level &= (UA_Byte)~UA_ACCESSLEVELMASK_HISTORYWRITE;
+    }
     return level;
 }
 
