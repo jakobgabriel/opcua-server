@@ -21,7 +21,7 @@ import aiomqtt
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.properties import Properties
 
-from ..values import Capability, Quality, ValueRecord, format_ts, parse_ts
+from ..values import Capability, ValueRecord, format_ts, record_from_json
 from .base import (
     AddressRole,
     CallbackSubscription,
@@ -94,16 +94,10 @@ def decode(payload: bytes, fmt: str) -> ValueRecord:
         doc = json.loads(payload)
     except (ValueError, UnicodeDecodeError):
         raise DeliveryError(f"payload is not JSON: {payload[:40]!r}") from None
-    if isinstance(doc, dict) and "value" in doc:
-        quality = doc.get("quality", Quality.GOOD)
-        if quality not in Quality.__members__.values():
-            raise DeliveryError(f"unknown quality {quality!r}")
-        ts = doc.get("timestamp")
-        source_ts = parse_ts(ts) if ts is not None else None
-        if ts is not None and source_ts is None:
-            raise DeliveryError(f"timestamp {ts!r} is not RFC 3339 or epoch")
-        return ValueRecord(doc["value"], quality, source_ts=source_ts)
-    return ValueRecord(doc)
+    try:
+        return record_from_json(doc)
+    except ValueError as exc:
+        raise DeliveryError(str(exc)) from None
 
 
 def encode(rec: ValueRecord, fmt: str) -> bytes:

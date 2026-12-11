@@ -179,3 +179,14 @@ async def test_state_changes_are_published(kinds):
         states.append(q.get_nowait()["data"]["state"])
     assert states == ["starting", "running"]
     await m.stop_all()
+
+
+def test_builtin_kinds_load_from_entry_points():
+    from opcua_ramp_hub.connectors.registry import KindRegistry
+
+    reg = KindRegistry()
+    reg.load_entry_points()
+    assert {"opcua", "mqtt", "rest"} <= {k.kind for k in reg.all()}
+    for kind in ("opcua", "mqtt", "rest"):
+        desc = reg.describe(reg.get(kind))
+        assert desc["config_schema"]["type"] == "object" and desc["address_syntax"]

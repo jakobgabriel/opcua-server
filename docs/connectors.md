@@ -90,6 +90,75 @@ first colon belongs to the kind:
 The hub refuses operations and routes a kind cannot serve
 (`capability_not_supported`).
 
+## Built-in kinds
+
+`GET /api/v1/connector-kinds` returns the full config schema of each kind.
+
+### `opcua`
+
+```json
+{"id": "plc1", "kind": "opcua", "config": {
+  "endpoint_url": "opc.tcp://plc1:4840",
+  "security_policy": "Basic256Sha256", "security_mode": "SignAndEncrypt",
+  "auth": {"type": "username", "username": "hub", "password": "..."},
+  "client_certificate": "/certs/hub.der", "client_private_key": "/certs/hub.key.pem",
+  "trusted_server_certs": ["/certs/trusted/"]}}
+```
+
+- With a security policy other than `None`, the server certificate must be in
+  `trusted_server_certs` (files or directories), or `trust_server_cert` must be
+  `true`. Otherwise the connector goes to `failed` and `last_error` names the
+  certificate's SHA-256 fingerprint.
+- `auth.type` is `anonymous`, `username` or `certificate`. Certificate auth uses
+  the client certificate as the user identity.
+- Use `nsu=<namespace uri>;…` addresses. The index is looked up again after
+  every connect, so the address keeps working when the server renumbers its
+  namespaces. Browse returns addresses in this form.
+- Subscribe routes become monitored items. `sampling_interval_ms` and
+  `queue_size` on the route are passed to the server. An `absolute` deadband on
+  a route without `extract`/`scale` is pushed down as a DataChangeFilter.
+- The built-in connector `local` points at the hub's own server
+  (`hub.server`), for example `local:nsu=urn:opcua-ramp:demo;s=Sine`. It
+  cannot be changed or deleted.
+
+### `mqtt`
+
+```json
+{"id": "broker1", "kind": "mqtt", "config": {
+  "broker_url": "mqtts://broker:8883", "protocol_version": "5",
+  "username": "hub", "password": "...", "tls": {"ca_file": "/certs/ca.crt"},
+  "default_qos": 1, "max_queue": 10000}}
+```
+
+- Per route: `format` (`json` or `raw`), `qos`, and `retain`.
+- `json` accepts a bare value or an envelope
+  `{"value": …, "quality": …, "timestamp": …}` and publishes the envelope. A
+  payload that does not parse is dropped and recorded on the route.
+- While the broker is unreachable, writes are queued. Up to `max_queue` are
+  kept; beyond that the oldest are dropped and counted (`queued` and `dropped`
+  in `/status`).
+- The default `client_id` is `opcua-ramp-hub-<connector id>`, which stays the
+  same across restarts.
+
+### `rest`
+
+```json
+{"id": "mes", "kind": "rest", "config": {
+  "base_url": "https://mes.example.com", "auth": {"type": "bearer", "token": "..."},
+  "retries": 2, "inbound": true, "inbound_token": "..."}}
+```
+
+- **Sources:** `GET <path>#<pointer>` routes are polled every `poll_interval_ms`.
+  A non-2xx response, or a pointer that matches nothing, gives a `bad` value.
+- **Targets:** each write sends the value record as JSON, or only the value
+  when the route sets `body: "value"`. 5xx, 408, 429 and network errors are
+  retried `retries` times with backoff; other 4xx responses are not retried.
+- **Webhooks:** with `inbound: true`, `POST /api/v1/connectors/mes/inbound/scrap`
+  feeds routes whose source is `mes:/scrap`. The request needs
+  `X-Hub-Token: <inbound_token>`; without an `inbound_token` any caller is
+  accepted. On a connector that also has `base_url`, set `mode: "subscribe"`
+  on webhook routes, otherwise they poll.
+
 ## Writing a connector kind
 
 A kind is a subclass of `opcua_ramp_hub.connectors.base.Connector`. The

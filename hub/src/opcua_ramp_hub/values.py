@@ -92,3 +92,40 @@ class ValueRecord:
         if self.status_detail:
             out["status_detail"] = self.status_detail
         return out
+
+
+def json_pointer(doc: Any, pointer: str) -> Any:
+    """Resolve an RFC 6901 pointer; raises ``KeyError`` when it does not exist."""
+    if pointer in ("", "/"):
+        return doc
+    if not pointer.startswith("/"):
+        raise KeyError(pointer)
+    cur = doc
+    for part in pointer[1:].split("/"):
+        part = part.replace("~1", "/").replace("~0", "~")
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
+            cur = cur[int(part)]
+        else:
+            raise KeyError(pointer)
+    return cur
+
+
+def record_from_json(doc: Any) -> ValueRecord:
+    """A received JSON document as a value.
+
+    An object with a ``value`` key is an envelope: its ``quality`` and
+    ``timestamp`` keys are used when present. Anything else is the value itself.
+    Raises ``ValueError`` for an unknown quality or an unreadable timestamp.
+    """
+    if isinstance(doc, dict) and "value" in doc:
+        quality = doc.get("quality", Quality.GOOD)
+        if quality not in Quality.__members__.values():
+            raise ValueError(f"unknown quality {quality!r}")
+        ts = doc.get("timestamp")
+        source_ts = parse_ts(ts) if ts is not None else None
+        if ts is not None and source_ts is None:
+            raise ValueError(f"timestamp {ts!r} is not RFC 3339 or epoch")
+        return ValueRecord(doc["value"], quality, source_ts=source_ts)
+    return ValueRecord(doc)

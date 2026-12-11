@@ -29,7 +29,7 @@ For a target address the connector SHALL send the value record as JSON (or only 
 - **THEN** the write succeeds and the route's `forwarded` count increases by one
 
 ### Requirement: Inbound webhook
-When `inbound` is enabled the hub SHALL accept `POST /api/v1/connectors/{id}/inbound/<path>` with a JSON body, authenticated by `inbound_token` (header `X-Hub-Token`) instead of an API token, and SHALL feed it to routes whose source is `<id>:<path>`.
+When `inbound` is enabled the hub SHALL accept `POST /api/v1/connectors/{id}/inbound/<path>` with a JSON body, authenticated by `inbound_token` (header `X-Hub-Token`) instead of an API token, and SHALL feed it to routes whose source is `<id>:<path>`. Routes from a connector that also has `base_url` poll by default and SHALL set `mode: subscribe` to take webhooks.
 
 #### Scenario: Webhook updates tag
 - **WHEN** a client posts `{"value": 3}` to `/api/v1/connectors/mes/inbound/scrap` with the right token and a route maps `mes:/scrap` to `tag:Line1/Scrap`

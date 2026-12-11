@@ -20,7 +20,7 @@ from .connectors.base import DeliveryError
 from .connectors.runtime import ConnectorInstance, ConnectorManager
 from .errors import HubError, already_exists, not_found
 from .tags import Tag, TagRegistry, infer_datatype, validate_name
-from .values import Capability, Quality, ValueRecord, format_ts, utcnow
+from .values import Capability, Quality, ValueRecord, format_ts, json_pointer, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -66,23 +66,6 @@ _SEG_BAD = re.compile(r"[^A-Za-z0-9_-]")
 
 def sanitize_segment(seg: str) -> str:
     return _SEG_BAD.sub("_", seg) or "_"
-
-
-def json_pointer(doc: Any, pointer: str) -> Any:
-    if pointer in ("", "/"):
-        return doc
-    if not pointer.startswith("/"):
-        raise KeyError(pointer)
-    cur = doc
-    for part in pointer[1:].split("/"):
-        part = part.replace("~1", "/").replace("~0", "~")
-        if isinstance(cur, dict) and part in cur:
-            cur = cur[part]
-        elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
-            cur = cur[int(part)]
-        else:
-            raise KeyError(pointer)
-    return cur
 
 
 class _Drop(Exception):
@@ -183,7 +166,11 @@ class RouteManager:
             inst.validate_address(src.address, "source")
             can_sub = inst.has(Capability.SUBSCRIBE) or inst.has(Capability.INBOUND)
             can_poll = inst.has(Capability.READ)
-            mode = spec.get("mode") or ("subscribe" if can_sub else "poll" if can_poll else None)
+            # Prefer real subscriptions, then polling; webhook-only (inbound) sources come last,
+            # so a rest connector with both base_url and inbound polls unless mode is "subscribe".
+            default = ("subscribe" if inst.has(Capability.SUBSCRIBE) else "poll" if can_poll
+                       else "subscribe" if can_sub else None)
+            mode = spec.get("mode") or default
             if mode not in ("subscribe", "poll"):
                 raise HubError("capability_not_supported",
                                f"connector '{inst.id}' can neither subscribe nor be polled", 422)
