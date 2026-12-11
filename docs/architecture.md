@@ -1,6 +1,8 @@
 # Architecture
 
-A compact version of this picture as Mermaid: [architecture.mmd](architecture.mmd).
+![Architecture](architecture.png)
+
+Source: [architecture.mmd](architecture.mmd) (Mermaid).
 
 ```
                     +------------------+
