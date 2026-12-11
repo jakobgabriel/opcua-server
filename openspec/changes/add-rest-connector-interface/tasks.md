@@ -2,9 +2,9 @@
 
 ## 1. Server: role-restricted node management (C)
 
-- [ ] 1.1 Add optional `role` to `auth.username_password[]` entries and `auth.allow_node_management_all` to `ramp_config.c`/`ramp_config.h` and `config/schema/opcua-ramp.schema.json`; verify existing `config/*.json` still validate with `opcua-ramp validate`
-- [ ] 1.2 Wrap `allowAddNode`/`allowAddReference`/`allowDeleteNode`/`allowDeleteReference` in `ramp_security.c` to allow only `role: hub` sessions inside `urn:opcua-ramp:hub`; verify with an asyncua test in `ci/` that anonymous AddNodes gets `BadUserAccessDenied` and the hub user succeeds
-- [ ] 1.3 Document the restriction and escape hatch in `docs/security.md` and `docs/config-reference.md`; verify the documented config snippet passes schema validation
+- [x] 1.1 Add optional `role` to `auth.username_password[]` entries and `auth.allow_node_management_all` to `ramp_config.c`/`ramp_config.h` and `config/schema/opcua-ramp.schema.json`; verify existing `config/*.json` still validate with `opcua-ramp validate`
+- [x] 1.2 Wrap `allowAddNode`/`allowAddReference`/`allowDeleteNode`/`allowDeleteReference` in `ramp_security.c` to allow only `role: hub` sessions inside `urn:opcua-ramp:hub`; verify with an asyncua test in `ci/` that anonymous AddNodes gets `BadUserAccessDenied` and the hub user succeeds
+- [x] 1.3 Document the restriction and escape hatch in `docs/security.md` and `docs/config-reference.md`; verify the documented config snippet passes schema validation
 
 ## 2. Hub package scaffolding
 
@@ -23,7 +23,7 @@
 
 - [ ] 4.1 Implement tag model, name validation and datatype coercion; verify unit tests for `invalid_name`, numeric-string coercion and `type_mismatch`
 - [ ] 4.2 Implement the local-server session (hub user), namespace registration, folder/variable creation, deletion with empty-folder cleanup, and full re-sync at startup (D4); verify an integration test against the real server container that tags appear/disappear as nodes with correct DataType and EngineeringUnits
-- [ ] 4.3 Implement batched value writes (20 ms tick) and the write-detection subscription with echo suppression (D6); verify integration tests: REST-written value readable by asyncua within 100 ms, asyncua write updates the tag, `access: read` tag returns `BadNotWritable`
+- [ ] 4.3 Implement batched value writes (20 ms tick) and the write-detection subscription with echo suppression (D6); verify integration tests: REST-written value readable by asyncua within 100 ms, asyncua write updates the tag, `access: read` tag returns `BadUserAccessDenied` for non-hub clients
 - [ ] 4.4 Implement tag history passthrough when `historizing.enabled`; verify integration test returns 3 written values in order
 
 ## 5. Routing

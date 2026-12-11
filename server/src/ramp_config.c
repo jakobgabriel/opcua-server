@@ -129,6 +129,8 @@ static void load_auth(const cJSON *root, RampConfig *cfg) {
     if (!cJSON_IsObject(auth)) return;
     cfg->auth.anonymous = json_bool(auth, "anonymous", cfg->auth.anonymous);
     cfg->auth.x509 = json_bool(auth, "x509", cfg->auth.x509);
+    cfg->auth.allow_node_management_all =
+        json_bool(auth, "allow_node_management_all", cfg->auth.allow_node_management_all);
 
     const cJSON *users = cJSON_GetObjectItemCaseSensitive(auth, "username_password");
     if (cJSON_IsArray(users)) {
@@ -140,6 +142,7 @@ static void load_auth(const cJSON *root, RampConfig *cfg) {
             if (cJSON_IsObject(u)) {
                 cfg->auth.users[i].user = json_string_dup(u, "user", "");
                 cfg->auth.users[i].password = json_string_dup(u, "password", "");
+                cfg->auth.users[i].role = json_string_dup_or_null(u, "role");
                 i++;
             }
         }
@@ -324,6 +327,7 @@ void ramp_config_free(RampConfig *cfg) {
     for (size_t i = 0; i < cfg->auth.users_count; i++) {
         free(cfg->auth.users[i].user);
         free(cfg->auth.users[i].password);
+        free(cfg->auth.users[i].role);
     }
     free(cfg->auth.users);
 

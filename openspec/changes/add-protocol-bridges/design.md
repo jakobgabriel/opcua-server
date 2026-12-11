@@ -77,7 +77,7 @@ fires (origin `opcua-client`) → bridge checks the allow-list → publishes (MQ
 → awaits PUBACK within `timeout_ms`. On failure the bridge writes the last source value back
 to the tag (origin `bridge`, so it is not re-forwarded) and records `write_failed`.
 For nodes not on the allow-list the tag's `access` is `read`, so the server rejects the write
-synchronously with `BadNotWritable` — the common "write-back off" case is therefore strict.
+synchronously with `BadUserAccessDenied` — the common "write-back off" case is therefore strict.
 
 *Alternative:* a synchronous write hook in the C server calling the hub (IPC with a timeout).
 Gives true Write results but blocks the server's event loop on the network; deferred until

@@ -54,3 +54,34 @@ volumes:
 `auth.username_password` provides an in-memory user table. `auth.x509`
 enables certificate-based identity tokens (clients authenticate with a
 cert that lives in the `trusted/` directory).
+
+## Node management
+
+OPC UA clients can ask a server to add or delete nodes (AddNodes,
+DeleteNodes, AddReferences, DeleteReferences). The server allows this only
+for users with `"role": "hub"`, and only inside the hub namespace
+`urn:opcua-ramp:hub`. Every other session gets `BadUserAccessDenied`.
+
+```json
+"auth": {
+  "anonymous": true,
+  "username_password": [
+    {"user": "hub", "password": "change-me", "role": "hub"}
+  ]
+}
+```
+
+The hub user's password travels inside the user identity token. Unless the
+server has a secure policy (`Basic256Sha256` or better) that the token can be
+encrypted with, the password crosses the network unprotected, so configure
+one whenever a hub user exists, and let the hub connect with
+`SignAndEncrypt`.
+
+Variables the hub creates with `UserAccessLevel = CurrentRead` are read-only
+for every other session (`BadUserAccessDenied` on write), while the hub can
+still update them.
+
+**Behaviour change.** Earlier versions let *any* authenticated session add
+or delete nodes anywhere (the open62541 default). If you relied on that, set
+`"auth": {"allow_node_management_all": true}`; the server logs a warning at
+startup.

@@ -24,6 +24,7 @@ set(SRV_SRC
     src/ramp_config.c
     src/ramp_log.c
     src/ramp_security.c
+    src/ramp_hub_access.c
     src/ramp_demo_nodes.c
     src/ramp_demo_methods.c
     src/ramp_demo_events.c

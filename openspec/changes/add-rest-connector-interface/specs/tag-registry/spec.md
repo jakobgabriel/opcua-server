@@ -56,7 +56,7 @@ For each tag the local OPC UA server SHALL hold a variable node with NodeId `ns=
 - **THEN** the node is removed from the OPC UA address space and empty parent folders created for it are removed too
 
 ### Requirement: OPC UA client writes reach the tag registry
-When a tag's `access` is `readwrite`, a write from an OPC UA client to its node SHALL update the tag and trigger routes that use the tag as a source. When `access` is `read`, the node SHALL be read-only for OPC UA clients.
+When a tag's `access` is `readwrite`, a write from an OPC UA client to its node SHALL update the tag and trigger routes that use the tag as a source. When `access` is `read`, OPC UA clients other than the hub SHALL NOT be able to write the node (UserAccessLevel without CurrentWrite), while the hub can still update it.
 
 #### Scenario: OPC UA write triggers route
 - **WHEN** an OPC UA client writes `true` to node `ns=<hub-ns>;s=Line1/Start` and a route publishes `Line1/Start` to MQTT
@@ -64,7 +64,7 @@ When a tag's `access` is `readwrite`, a write from an OPC UA client to its node 
 
 #### Scenario: Read-only tag
 - **WHEN** an OPC UA client writes to a tag node whose `access` is `read`
-- **THEN** the write fails with `BadNotWritable` and the tag is unchanged
+- **THEN** the write fails with `BadUserAccessDenied` and the tag is unchanged
 
 ### Requirement: Tag history is kept when historizing is on
 When the server's `historizing.enabled` is true, every tag value change SHALL be historized on its OPC UA node and SHALL be retrievable through `GET /api/v1/tags/{name}/history?from=&to=&limit=`.

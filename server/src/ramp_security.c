@@ -1,4 +1,5 @@
 #include "ramp_security.h"
+#include "ramp_hub_access.h"
 
 #include <open62541/server.h>
 #include <open62541/server_config_default.h>
@@ -148,7 +149,7 @@ int ramp_security_apply(UA_Server *server,
         fprintf(stderr, "ramp_security: addAllEndpoints failed: 0x%08x\n", (unsigned)rc);
     }
 
-    if (install_access_control(cfg, auth) != 0) {
+    if (install_access_control(cfg, auth) != 0 || ramp_hub_access_install(cfg, auth) != 0) {
         fprintf(stderr, "ramp_security: access control setup failed\n");
         UA_ByteString_clear(&cm.cert);
         UA_ByteString_clear(&cm.key);

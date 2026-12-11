@@ -26,6 +26,7 @@ typedef struct {
 typedef struct {
     char *user;
     char *password;
+    char *role;              /* NULL or "hub" */
 } RampUser;
 
 typedef struct {
@@ -33,6 +34,7 @@ typedef struct {
     RampUser *users;
     size_t users_count;
     bool x509;
+    bool allow_node_management_all;
 } RampAuth;
 
 typedef struct {

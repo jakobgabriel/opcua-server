@@ -52,7 +52,7 @@ A bridge SHALL forward values only from source to target unless `options.write_b
 
 #### Scenario: Write-back disabled by default
 - **WHEN** an OPC UA client writes to a node created by an `mqtt-to-opcua` bridge without write-back
-- **THEN** the write fails with `BadNotWritable` and nothing is published
+- **THEN** the write fails with `BadUserAccessDenied` and nothing is published
 
 #### Scenario: Allowed write-back
 - **WHEN** write-back is enabled with `allow: ["line1/cmd/*"]` and an OPC UA client writes the node mapped from `line1/cmd/start`

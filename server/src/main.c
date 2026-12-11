@@ -1,6 +1,7 @@
 #include "ramp_config.h"
 #include "ramp_log.h"
 #include "ramp_security.h"
+#include "ramp_hub_access.h"
 #include "ramp_demo_nodes.h"
 #include "ramp_demo_methods.h"
 #include "ramp_demo_events.h"
@@ -157,6 +158,10 @@ int main(int argc, char **argv) {
     if (ramp_demo_nodes_init(server, &ns_idx, &demo_folder) != UA_STATUSCODE_GOOD) {
         fprintf(stderr, "demo nodes init failed\n");
     }
+
+    /* Registered right after the demo namespace so its index is stable;
+     * the hub service creates its nodes here. */
+    UA_Server_addNamespace(server, RAMP_HUB_NS_URI);
 
     if (cfg.demo.methods) ramp_demo_methods_add(server, ns_idx, &demo_folder);
     if (cfg.demo.events) ramp_demo_events_start(server);

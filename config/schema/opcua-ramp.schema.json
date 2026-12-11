@@ -47,6 +47,10 @@
       "properties": {
         "anonymous": {"type": "boolean"},
         "x509":      {"type": "boolean"},
+        "allow_node_management_all": {
+          "type": "boolean",
+          "description": "Let every session add/delete nodes (library default). Default false: only users with role 'hub', and only inside urn:opcua-ramp:hub."
+        },
         "username_password": {
           "type": "array",
           "items": {
@@ -55,7 +59,8 @@
             "required": ["user", "password"],
             "properties": {
               "user":     {"type": "string", "minLength": 1},
-              "password": {"type": "string"}
+              "password": {"type": "string"},
+              "role":     {"enum": ["hub"], "description": "'hub' lets this user manage nodes in urn:opcua-ramp:hub."}
             }
           }
         }

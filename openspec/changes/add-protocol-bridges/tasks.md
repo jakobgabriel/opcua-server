@@ -27,7 +27,7 @@ route pipeline, management API).
 - [ ] 4.1 Implement the MQTT selector (filters, excludes, retained discovery, reserved suffixes) and node mapping into bridge-owned tags; verify e2e: messages on `acme/plant1/#` become nodes under `UNS/...` readable via asyncua
 - [ ] 4.2 Implement payload decoding (`auto`/`json`/`raw`, `extract`), `types` map and inference, drop-on-incompatible, staleness; verify unit tests for each scenario and an e2e stale check
 - [ ] 4.3 Implement the explicit `map` mode into existing nodes of a remote `opcua` connector; verify integration test writing into a second server container
-- [ ] 4.4 Wire asynchronous write-back to MQTT publish; verify e2e: allowed OPC UA write publishes, non-allowed write gets `BadNotWritable`, broker-down write restores the node and records `write_failed`
+- [ ] 4.4 Wire asynchronous write-back to MQTT publish; verify e2e: allowed OPC UA write publishes, non-allowed write gets `BadUserAccessDenied`, broker-down write restores the node and records `write_failed`
 
 ## 5. Sparkplug B connector
 

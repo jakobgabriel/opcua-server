@@ -44,11 +44,22 @@ are absent, the container entrypoint auto-generates a self-signed cert
 {
   "anonymous": false,
   "username_password": [
-    {"user": "admin", "password": "admin123"}
+    {"user": "admin", "password": "admin123"},
+    {"user": "hub",   "password": "change-me", "role": "hub"}
   ],
-  "x509": false
+  "x509": false,
+  "allow_node_management_all": false
 }
 ```
+
+| Key                                 | Type   | Default | Meaning |
+|-------------------------------------|--------|---------|---------|
+| `username_password[].role`          | `"hub"` | unset  | Lets this user add/delete nodes in the hub namespace `urn:opcua-ramp:hub` (used by the hub service). |
+| `allow_node_management_all`         | bool   | `false` | `true` restores the library default: every session may call AddNodes/DeleteNodes/AddReferences/DeleteReferences anywhere. |
+
+Without `allow_node_management_all`, node management is refused with
+`BadUserAccessDenied` for every session except `role: hub` users, and those
+only inside `urn:opcua-ramp:hub`. See [security](security.md#node-management).
 
 ## `limits`
 

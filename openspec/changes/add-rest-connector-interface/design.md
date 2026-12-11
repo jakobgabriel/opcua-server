@@ -105,8 +105,12 @@ Nodes use string NodeIds equal to the tag name and folders per path segment.
 `allowAddReference`, `allowDeleteNode`, `allowDeleteReference` succeed only for the session
 whose user is `hub.server_user` (configured in the server config as a normal user entry flagged
 `"role": "hub"`), and only for nodes in the hub namespace. All other sessions lose node
-management — this also closes today's "anyone can add nodes" gap. Tag nodes with
-`access: read` get `AccessLevel = CurrentRead`, so open62541 itself enforces `BadNotWritable`.
+management — this also closes today's "anyone can add nodes" gap. Tag nodes always get
+`AccessLevel = CurrentRead|CurrentWrite` (so the hub can update them); for `access: read` the
+hub requests `UserAccessLevel = CurrentRead` in AddNodes. The server records those NodeIds
+and its `getUserAccessLevel` hook drops CurrentWrite for every non-hub session, so clients get
+`BadUserAccessDenied`. (`BadNotWritable` would need a read-only AccessLevel, which would also
+block the hub.)
 
 ### D6. Detecting OPC UA client writes and echo suppression
 The hub subscribes (sampling 0 / exception-based) to all `readwrite` tag nodes. Each value the
