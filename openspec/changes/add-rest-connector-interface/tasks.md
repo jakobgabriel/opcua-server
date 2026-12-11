@@ -42,7 +42,7 @@
 
 ## 7. Connectors: opcua, mqtt, rest
 
-- [ ] 7.1 Implement `opcua` connector (config/security/auth, NodeId and `nsu=` addresses, read/write, monitored items with deadband, browse, re-subscribe after reconnect) and the built-in `local` connector; verify integration tests against the server container, including restart recovery and reading `nsu=urn:opcua-ramp:demo;s=Sine`
+- [x] 7.1 Implement `opcua` connector (config/security/auth, NodeId and `nsu=` addresses, read/write, monitored items with deadband, browse, re-subscribe after reconnect) and the built-in `local` connector; verify integration tests against the server container, including restart recovery and reading `nsu=urn:opcua-ramp:demo;s=Sine`
 - [ ] 7.2 Implement `mqtt` connector (MQTT 3.1.1/5, TLS, wildcards + `tag_template`, json/raw formats, qos/retain, bounded offline queue); verify integration tests against Mosquitto for fan-in, envelope payloads, retained publish and broker restart
 - [ ] 7.3 Implement `rest` connector (base_url/auth/TLS, `METHOD path#pointer` addresses, polling, outbound writes with retries, inbound webhook with `X-Hub-Token`); verify tests with a local test HTTP server for poll+pointer, 503-retry and webhook 202/401
 

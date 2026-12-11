@@ -79,6 +79,8 @@ class Hub:
             "security_mode": s.security_mode,
             "auth": {"type": "username", "username": s.user, "password": s.password} if s.user else {"type": "anonymous"},
             "application_uri": s.application_uri,
+            # The same server the projection talks to, named in the hub's own config.
+            "trust_server_cert": True,
         }
         if s.client_cert and s.client_key:
             config["client_certificate"] = s.client_cert

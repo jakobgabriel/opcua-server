@@ -266,8 +266,13 @@ class RouteManager:
             return
         inst = self.connectors.get(route.source.connector)
         if route.mode == "subscribe":
+            options = route.options
+            if route.spec.get("deadband") and not (route.spec.get("extract") or route.spec.get("scale")):
+                # The deadband applies to the raw source value: the connector may push it down
+                # (e.g. as an OPC UA DataChangeFilter). The router applies it again either way.
+                options = {**options, "deadband": route.spec["deadband"]}
             route._sub_key = await inst.subscribe(
-                route.source.address, route.options, lambda addr, rec: self._feed(route, addr, rec)
+                route.source.address, options, lambda addr, rec: self._feed(route, addr, rec)
             )
         else:
             route._tasks.append(asyncio.create_task(self._poller(route, inst), name=f"poll:{route.id}"))
