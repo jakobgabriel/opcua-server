@@ -1,0 +1,7 @@
+{
+  "id": "line1-to-sparkplug",
+  "type": "opcua-to-sparkplug",
+  "source": {"connector": "local", "roots": ["nsu=urn:opcua-server:hub;s=folder:Line1"]},
+  "target": {"connector": "spb-edge", "devices": "per_root"},
+  "options": {"batch_ms": 50, "write_back": {"enabled": true, "allow": ["Line1/Setpoint"]}}
+}

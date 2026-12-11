@@ -89,6 +89,8 @@ class Hub:
             "application_uri": s.application_uri,
             # The same server the projection talks to, named in the hub's own config.
             "trust_server_cert": True,
+            # Same host: a short interval keeps bridge chains through the local server fast.
+            "publishing_interval_ms": 100,
         }
         if s.client_cert and s.client_key:
             config["client_certificate"] = s.client_cert

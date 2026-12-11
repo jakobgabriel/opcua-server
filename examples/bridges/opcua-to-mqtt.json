@@ -1,0 +1,7 @@
+{
+  "id": "sparkplug-to-uns",
+  "type": "opcua-to-mqtt",
+  "source": {"connector": "local", "roots": ["nsu=urn:opcua-server:hub;s=folder:Sparkplug/Plant1"]},
+  "target": {"connector": "broker1", "prefix": "uns", "format": "json", "retain": true},
+  "options": {"metadata": true}
+}

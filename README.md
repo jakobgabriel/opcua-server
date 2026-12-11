@@ -62,6 +62,13 @@ curl -s localhost:8080/readyz
 | REST management API (hub)     | yes      | `hub` section, `compose.hub.yml`          |
 | Connectors: OPC UA, MQTT, REST| yes      | `POST /api/v1/connectors`                 |
 | Routes with transforms        | yes      | `POST /api/v1/routes`                     |
+| Connector: Sparkplug B (host/edge) | yes | `POST /api/v1/connectors` (`kind: sparkplug`) |
+| Bridge: OPC UA → MQTT         | yes      | `POST /api/v1/bridges` (`opcua-to-mqtt`)  |
+| Bridge: MQTT → OPC UA         | yes      | `POST /api/v1/bridges` (`mqtt-to-opcua`)  |
+| Bridge: Sparkplug B → OPC UA  | yes      | `POST /api/v1/bridges` (`sparkplug-to-opcua`) |
+| Bridge: OPC UA → Sparkplug B  | yes      | `POST /api/v1/bridges` (`opcua-to-sparkplug`) |
+| Methods and events over bridges | yes    | bridge `options.methods` / `options.events` / `options.commands` |
+| Methods implemented by the hub | yes     | `hub.method_timeout_ms`                   |
 
 ## Quickstart variants
 

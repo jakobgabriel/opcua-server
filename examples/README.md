@@ -16,3 +16,6 @@ python examples/asyncua_browse_read.py
 python examples/asyncua_subscribe.py
 python examples/asyncua_call_method.py
 ```
+
+Bridge configs for all four directions (OPC UA ↔ MQTT, OPC UA ↔ Sparkplug B) are in
+[`bridges/`](bridges/README.md).

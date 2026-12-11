@@ -425,3 +425,18 @@ def test_docs_examples_validate():
                                         "sparkplug-to-opcua", "opcua-to-sparkplug"}
     for name, body in examples:
         assert validate(json.loads(body), bridge_schema()) == [], name
+
+
+def test_example_bridge_configs_validate():
+    """examples/bridges/*.json (task 9.2): one per direction, each valid; ci/e2e_hub.py starts them."""
+    import json
+    from pathlib import Path
+
+    from opcua_hub.bridges.manager import bridge_schema
+    from opcua_hub.schema_util import validate
+
+    files = sorted((Path(__file__).resolve().parents[2] / "examples" / "bridges").glob("*.json"))
+    specs = [json.loads(f.read_text(encoding="utf-8")) for f in files]
+    assert {s["type"] for s in specs} == {"opcua-to-mqtt", "mqtt-to-opcua", "sparkplug-to-opcua", "opcua-to-sparkplug"}
+    for f, spec in zip(files, specs, strict=True):
+        assert validate(spec, bridge_schema()) == [], f.name

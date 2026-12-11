@@ -133,7 +133,8 @@ The hub refuses operations and routes a kind cannot serve
   `Historizing` is set.
 - The built-in connector `local` points at the hub's own server
   (`hub.server`), for example `local:nsu=urn:opcua-server:demo;s=Sine`. It
-  cannot be changed or deleted.
+  cannot be changed or deleted. It uses a 100 ms publishing interval, so that bridge chains
+  through the local server stay fast.
 
 ### `mqtt`
 

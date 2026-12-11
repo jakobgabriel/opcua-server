@@ -5,7 +5,11 @@
 2. An MQTT connector and two routes are created through the REST API.
 3. A value published to MQTT is read back over OPC UA.
 4. A value written over OPC UA is published to MQTT.
-5. With --throughput SECONDS: 1000 tag changes/s from MQTT reach an OPC UA
+5. Bridge round trip with the configs in examples/bridges/: a tag under Objects/Hub/Line1 ->
+   Sparkplug edge (opcua-to-sparkplug) -> Sparkplug host (sparkplug-to-opcua) -> OPC UA nodes ->
+   MQTT (opcua-to-mqtt) -> the broker. Value and quality must arrive within 1 s. The fourth
+   example (mqtt-to-opcua with a command) is started and checked too.
+6. With --throughput SECONDS: 1000 tag changes/s from MQTT reach an OPC UA
    subscription with nothing lost.
 
 Usage:
@@ -20,12 +24,15 @@ import asyncio
 import json
 import sys
 import time
+from pathlib import Path
 
 import aiomqtt
 import httpx
 from asyncua import Client, ua
 
 HUB_NS = "urn:opcua-server:hub"
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "bridges"
+ROUND_TRIP_LIMIT_S = 1.0
 
 
 def step(msg: str) -> None:
@@ -112,6 +119,105 @@ async def basic(args, api: httpx.AsyncClient, ua_client: Client, ns: int) -> Non
                     break
 
 
+async def wait_bridge(api: httpx.AsyncClient, bid: str, timeout: float = 30) -> dict:
+    deadline = time.monotonic() + timeout
+    st: dict = {}
+    while time.monotonic() < deadline:
+        st = (await api.get(f"/api/v1/bridges/{bid}")).json()
+        if st.get("state") == "running":
+            return st
+        await asyncio.sleep(0.2)
+    raise SystemExit(f"FAIL: bridge {bid} is {st.get('state')}: {st.get('reason')}")
+
+
+def example(name: str) -> dict:
+    return json.loads((EXAMPLES / f"{name}.json").read_text())
+
+
+async def bridges(args, api: httpx.AsyncClient, ua_client: Client, ns: int) -> None:
+    step("bridges: Sparkplug connectors and the examples/bridges configs")
+    for spec in ({"id": "spb-edge", "kind": "sparkplug",
+                  "config": {"broker_url": args.broker_url_for_hub, "role": "edge",
+                             "group_id": "Plant1", "edge_node_id": "Hub"}},
+                 {"id": "spb-host", "kind": "sparkplug",
+                  "config": {"broker_url": args.broker_url_for_hub, "role": "host", "host_id": "e2e"}}):
+        ok(await api.post("/api/v1/connectors", json=spec), 201)
+        await wait_running(api, spec["id"])
+    for name in ("Speed", "Setpoint"):  # config/hub.json already defines Line1/Speed
+        ok(await api.post("/api/v1/tags", json={"name": f"Line1/{name}", "datatype": "double",
+                                                "access": "readwrite", "value": 1.0}), 201, 409)
+    for name in ("sparkplug-to-opcua", "opcua-to-sparkplug", "opcua-to-mqtt", "mqtt-to-opcua"):
+        spec = example(name)
+        if name == "opcua-to-mqtt":
+            # its root (Objects/Hub/Sparkplug/Plant1) appears once the DBIRTH has arrived
+            async def births():
+                return (await api.get("/api/v1/tags/Sparkplug/Plant1/Hub/Line1/Speed")).status_code == 200
+            await until(births, 15, "the Sparkplug/Plant1 nodes from the DBIRTH")
+        ok(await api.post("/api/v1/bridges", json=spec), 201)
+        await wait_bridge(api, spec["id"])
+        print(f"    {name}: {spec['id']} running")
+
+    step("round trip: OPC UA -> Sparkplug edge -> host -> OPC UA -> MQTT")
+    async with aiomqtt.Client(args.mqtt_host, args.mqtt_port) as mq:
+        await mq.subscribe("uns/#", qos=1)
+        latest: dict[str, dict] = {}
+
+        async def collect():
+            async for msg in mq.messages:
+                t = str(msg.topic)
+                if t.endswith("/Line1/Speed") and msg.payload:
+                    latest[t] = {**json.loads(msg.payload), "_at": time.monotonic()}
+
+        reader = asyncio.create_task(collect())
+        try:
+            await until(lambda: asyncio.sleep(0, bool(latest)), 30, "the bridged Speed topic under uns/")
+            topic = next(iter(latest))
+            print(f"    topic {topic}")
+            for value, quality in ((42.5, "good"), (43.5, "uncertain"), (44.5, "good")):
+                t0 = time.monotonic()
+                ok(await api.put("/api/v1/tags/Line1/Speed/value", json={"value": value, "quality": quality}), 200)
+
+                def arrived(v=value, q=quality):
+                    m = latest.get(topic) or {}
+                    return m.get("value") == v and m.get("quality", "good") == q
+
+                await until(lambda: asyncio.sleep(0, arrived()), 5, f"{value}/{quality} on {topic}")
+                took = latest[topic]["_at"] - t0
+                print(f"    {value} ({quality}) arrived after {took * 1000:.0f} ms")
+                if took > ROUND_TRIP_LIMIT_S:
+                    raise SystemExit(f"FAIL: round trip took {took:.2f}s (limit {ROUND_TRIP_LIMIT_S}s)")
+        finally:
+            reader.cancel()
+
+        step("mqtt-to-opcua example: topic -> node, command -> MQTT request")
+        await mq.publish("factory/line2/temperature", json.dumps(21.5), qos=1)
+        node = ua_client.get_node(ua.NodeId("UNS/factory/line2/temperature", ns))
+
+        async def temp():
+            try:
+                return (await node.read_value()) == 21.5
+            except ua.UaError:
+                return False
+
+        await until(temp, 10, "UNS/factory/line2/temperature == 21.5")
+        await mq.subscribe("factory/cmd/line2/reset", qos=1)
+
+        async def answer():
+            async for msg in mq.messages:
+                if str(msg.topic) == "factory/cmd/line2/reset":
+                    req = json.loads(msg.payload)
+                    await mq.publish("factory/cmd/line2/reset/ack", json.dumps({"id": req["id"], "status": "Good"}))
+                    return req
+
+        responder = asyncio.create_task(answer())
+        obj = ua_client.get_node(ua.NodeId("folder:UNS/Line2", ns))
+        await obj.call_method(ua.NodeId("method:UNS/Line2/Reset", ns), ua.Variant("e2e", ua.VariantType.String))
+        req = await asyncio.wait_for(responder, 5)
+        if req.get("args") != {"reason": "e2e"}:
+            raise SystemExit(f"FAIL: unexpected command request {req}")
+        print(f"    Reset() published {req} and returned Good")
+
+
 class Counter:
     def __init__(self):
         self.values: dict[str, list[float]] = {}
@@ -193,6 +299,7 @@ async def main() -> None:
         try:
             ns = await ua_client.get_namespace_index(HUB_NS)
             await basic(args, api, ua_client, ns)
+            await bridges(args, api, ua_client, ns)
             if args.throughput:
                 await throughput(args, api, ua_client, ns)
         finally:
