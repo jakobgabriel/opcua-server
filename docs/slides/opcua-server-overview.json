@@ -1,0 +1,290 @@
+{
+ "name": "Jakob Gabriel",
+ "department": "WS",
+ "date": "11.12.2026",
+ "slides": [
+  {
+   "type": "content",
+   "topic": "OT integration | opcua-server",
+   "header": "One hub between OPC UA, MQTT and Sparkplug B",
+   "subheader": "Open-source OPC UA server plus a hub that moves values, commands and alarms in every direction",
+   "key_message": "Connect once, bridge everywhere: OPC UA ↔ MQTT ↔ Sparkplug B, configured over one REST API",
+   "background": "black",
+   "panel": false,
+   "layout": "free",
+   "elements": [
+    {
+     "kind": "box",
+     "x": 0.7,
+     "y": 2.0,
+     "w": 2.95,
+     "h": 2.95,
+     "radius": 6000,
+     "fill": "card",
+     "line": "cardline",
+     "anchor": "ctr",
+     "text": [
+      {
+       "text": "OPC UA WORLD",
+       "size": 10,
+       "bold": true,
+       "color": "green",
+       "space_after": 4
+      },
+      {
+       "text": "Machines & PLCs",
+       "size": 15,
+       "bold": true,
+       "space_after": 2
+      },
+      {
+       "text": "Read, write, subscribe, call",
+       "size": 11,
+       "color": "grey",
+       "space_after": 10
+      },
+      {
+       "text": "SCADA, MES, apps",
+       "size": 15,
+       "bold": true,
+       "space_after": 2
+      },
+      {
+       "text": "Connect as OPC UA clients",
+       "size": 11,
+       "color": "grey",
+       "space_after": 10
+      },
+      {
+       "text": "Any OPC UA server",
+       "size": 15,
+       "bold": true,
+       "space_after": 2
+      },
+      {
+       "text": "Mapped in as a connector",
+       "size": 11,
+       "color": "grey"
+      }
+     ]
+    },
+    {
+     "kind": "box",
+     "x": 4.35,
+     "y": 2.0,
+     "w": 4.6,
+     "h": 2.95,
+     "radius": 6000,
+     "fill": "black",
+     "line": "green",
+     "line_w": 2,
+     "anchor": "t",
+     "text": [
+      {
+       "text": "OPCUA-SERVER",
+       "size": 10,
+       "bold": true,
+       "color": "green",
+       "align": "c"
+      }
+     ]
+    },
+    {
+     "kind": "box",
+     "x": 4.6,
+     "y": 2.4,
+     "w": 4.1,
+     "h": 1.0,
+     "radius": 8000,
+     "fill": "green",
+     "anchor": "ctr",
+     "text": [
+      {
+       "text": "OPC UA server (open62541, C)",
+       "size": 14,
+       "bold": true,
+       "align": "c"
+      },
+      {
+       "text": "Address space · security · history · methods",
+       "size": 11,
+       "align": "c"
+      }
+     ]
+    },
+    {
+     "kind": "box",
+     "x": 4.6,
+     "y": 3.55,
+     "w": 4.1,
+     "h": 1.2,
+     "radius": 8000,
+     "fill": "card",
+     "line": "cardline",
+     "anchor": "ctr",
+     "text": [
+      {
+       "text": "Hub (Python)",
+       "size": 14,
+       "bold": true,
+       "align": "c"
+      },
+      {
+       "text": "Tags · connectors · routes · bridges",
+       "size": 11,
+       "color": "lightgrey",
+       "align": "c"
+      },
+      {
+       "text": "REST API /api/v1 for all set-up",
+       "size": 11,
+       "color": "lightgrey",
+       "align": "c"
+      }
+     ]
+    },
+    {
+     "kind": "box",
+     "x": 9.7,
+     "y": 2.0,
+     "w": 2.95,
+     "h": 1.4,
+     "radius": 6000,
+     "fill": "card",
+     "line": "cardline",
+     "anchor": "ctr",
+     "text": [
+      {
+       "text": "MQTT / UNS",
+       "size": 10,
+       "bold": true,
+       "color": "green",
+       "space_after": 2
+      },
+      {
+       "text": "Broker, e.g. HiveMQ",
+       "size": 15,
+       "bold": true,
+       "space_after": 2
+      },
+      {
+       "text": "JSON topics, MQTT 5 & 3.1.1",
+       "size": 11,
+       "color": "grey"
+      }
+     ]
+    },
+    {
+     "kind": "box",
+     "x": 9.7,
+     "y": 3.55,
+     "w": 2.95,
+     "h": 1.4,
+     "radius": 6000,
+     "fill": "card",
+     "line": "cardline",
+     "anchor": "ctr",
+     "text": [
+      {
+       "text": "SPARKPLUG B",
+       "size": 10,
+       "bold": true,
+       "color": "green",
+       "space_after": 2
+      },
+      {
+       "text": "SCADA host, e.g. Ignition",
+       "size": 15,
+       "bold": true,
+       "space_after": 2
+      },
+      {
+       "text": "BIRTH / DATA / CMD",
+       "size": 11,
+       "color": "grey"
+      }
+     ]
+    },
+    {
+     "kind": "arrow",
+     "direction": "leftright",
+     "x": 3.72,
+     "y": 3.2,
+     "w": 0.56,
+     "h": 0.5,
+     "fill": "green"
+    },
+    {
+     "kind": "arrow",
+     "direction": "leftright",
+     "x": 9.02,
+     "y": 2.45,
+     "w": 0.6,
+     "h": 0.5,
+     "fill": "green"
+    },
+    {
+     "kind": "arrow",
+     "direction": "leftright",
+     "x": 9.02,
+     "y": 4.0,
+     "w": 0.6,
+     "h": 0.5,
+     "fill": "green"
+    },
+    {
+     "kind": "text",
+     "x": 0.7,
+     "y": 5.08,
+     "w": 11.95,
+     "h": 0.3,
+     "text": [
+      {
+       "text": "FOUR BRIDGE DIRECTIONS — EACH CARRIES",
+       "size": 10,
+       "bold": true,
+       "color": "grey"
+      }
+     ]
+    },
+    {
+     "kind": "card",
+     "x": 0.7,
+     "y": 5.4,
+     "w": 3.85,
+     "h": 1.2,
+     "title": "Values",
+     "body": [
+      "Value, quality and timestamp; writes flow back"
+     ],
+     "accent": "green"
+    },
+    {
+     "kind": "card",
+     "x": 4.75,
+     "y": 5.4,
+     "w": 3.85,
+     "h": 1.2,
+     "title": "Methods",
+     "body": [
+      "Calls from MQTT and SCADA; MQTT commands become OPC UA methods"
+     ],
+     "accent": "green"
+    },
+    {
+     "kind": "card",
+     "x": 8.8,
+     "y": 5.4,
+     "w": 3.85,
+     "h": 1.2,
+     "title": "Events & alarms",
+     "body": [
+      "Forwarded to MQTT and Sparkplug, buffered during broker outages"
+     ],
+     "accent": "magenta"
+    }
+   ],
+   "notes": "Left: machines and PLCs are read over OPC UA; SCADA, MES and apps connect to our server as ordinary OPC UA clients. Middle: the project is two parts. The open62541 OPC UA server in C holds the address space. The Python hub is configured over a REST API: tags, connectors (OPC UA, MQTT, REST, Sparkplug B), routes and bridges. Right: the two IIoT worlds, an MQTT broker for the Unified Namespace and Sparkplug B for SCADA hosts like Ignition. Bridges run in four directions: OPC UA to MQTT and back, OPC UA to Sparkplug B and back. Each carries values with quality, method calls (MQTT request/response, Sparkplug command metrics, and MQTT commands or Sparkplug Rebirth offered as OPC UA methods the hub implements) and events. In a local end-to-end test a value crossed OPC UA, Sparkplug, OPC UA and MQTT in about 120 ms, and 1000 changes per second arrived without loss."
+  }
+ ]
+}
