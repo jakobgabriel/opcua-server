@@ -27,10 +27,16 @@ from ..values import Capability, ValueRecord
 
 AddressRole = Literal["source", "target"]
 
+class DeliveryError(Exception):
+    """Passed to a sink instead of a value when a message arrived but could not be decoded."""
+
+
 #: Called by a connector for every value it receives on a subscription.
 #: The first argument is the concrete address the value came from (for a
 #: wildcard subscription this is the matching address, not the pattern).
-Sink = Callable[[str, ValueRecord], None]
+#: A connector passes a :class:`DeliveryError` instead of a value when it got a
+#: message it could not decode, so the route can count and report it.
+Sink = Callable[[str, "ValueRecord | DeliveryError"], None]
 
 
 class ConnectorError(Exception):
@@ -162,6 +168,13 @@ class Connector(ABC):
     def matches(self, pattern: str, address: str) -> bool:
         """Whether a delivered ``address`` belongs to a subscription on ``pattern``."""
         return pattern == address
+
+    def wildcard_parts(self, pattern: str, address: str) -> list[str] | None:
+        """For a wildcard ``pattern``, the address parts the wildcards matched; else ``None``."""
+        return None
+
+    def has_wildcards(self, address: str) -> bool:
+        return False
 
     # -- data operations (implement those your capabilities declare) ----------
 

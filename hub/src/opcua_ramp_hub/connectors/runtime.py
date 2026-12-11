@@ -22,6 +22,7 @@ from .base import (
     BrowseItem,
     Connector,
     ConnectorContext,
+    DeliveryError,
     PermanentError,
     Sink,
     Subscription,
@@ -283,24 +284,30 @@ class ConnectorInstance:
 
     def validate_address(self, address: str, role: AddressRole) -> None:
         # Address syntax does not depend on a live connection: use a detached instance.
-        probe = self.connector or self.kind_cls(
-            self.id,
-            self.config,
-            ConnectorContext(self.id, log, lambda _e: None, lambda _r: None),
-        )
-        probe.validate_address(address, role)
+        self._probe().validate_address(address, role)
 
-    def matches(self, pattern: str, address: str) -> bool:
-        probe = self.connector or self.kind_cls(
+    def _probe(self) -> Connector:
+        return self.connector or self.kind_cls(
             self.id, self.config, ConnectorContext(self.id, log, lambda _e: None, lambda _r: None)
         )
-        return probe.matches(pattern, address)
+
+    def matches(self, pattern: str, address: str) -> bool:
+        return self._probe().matches(pattern, address)
+
+    def wildcard_parts(self, pattern: str, address: str) -> list[str] | None:
+        return self._probe().wildcard_parts(pattern, address)
+
+    def has_wildcards(self, address: str) -> bool:
+        return self._probe().has_wildcards(address)
 
     async def subscribe(self, address: str, options: dict[str, Any], sink: Sink) -> int:
         self._require(Capability.SUBSCRIBE, Capability.INBOUND)
 
-        def counted(addr: str, rec: ValueRecord) -> None:
-            self.counters.values_in += 1
+        def counted(addr: str, rec: ValueRecord | DeliveryError) -> None:
+            if isinstance(rec, DeliveryError):
+                self.counters.errors += 1
+            else:
+                self.counters.values_in += 1
             sink(addr, rec)
 
         key = id(counted)

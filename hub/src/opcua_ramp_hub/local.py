@@ -475,7 +475,7 @@ class LocalServer:
                 results = await self.client.uaclient.write(params)
             except Exception as exc:  # noqa: BLE001
                 log.warning("batched write failed: %s", exc)
-                for name, tag, _ in chunk:  # retry on next tick
+                for name, _tag, _ in chunk:  # retry on next tick
                     self._pending_writes.setdefault(name, batch[name])
                 raise
             for (name, _, _), code in zip(chunk, results, strict=False):

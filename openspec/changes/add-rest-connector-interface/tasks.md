@@ -28,17 +28,17 @@
 
 ## 5. Routing
 
-- [ ] 5.1 Implement route model and validation (endpoint parsing, at-least-one-tag, self-route, capability and address checks, mode selection); verify unit tests for `invalid_route`, `capability_not_supported`, `invalid_address`
-- [ ] 5.2 Implement the transform pipeline (extract, scale, deadband, min_interval) and per-route task/queue with `forwarded`/`dropped`/`last_error`; verify unit tests for the spec scenarios (extract+scale → 21.5, deadband 10.0/10.6, missing pointer dropped)
-- [ ] 5.3 Implement origin tracking and no-echo forwarding plus lazy tag creation; verify the bidirectional-binding scenarios with the dummy connector
+- [x] 5.1 Implement route model and validation (endpoint parsing, at-least-one-tag, self-route, capability and address checks, mode selection); verify unit tests for `invalid_route`, `capability_not_supported`, `invalid_address`
+- [x] 5.2 Implement the transform pipeline (extract, scale, deadband, min_interval) and per-route task/queue with `forwarded`/`dropped`/`last_error`; verify unit tests for the spec scenarios (extract+scale → 21.5, deadband 10.0/10.6, missing pointer dropped)
+- [x] 5.3 Implement origin tracking and no-echo forwarding plus lazy tag creation; verify the bidirectional-binding scenarios with the dummy connector
 
 ## 6. Management API
 
-- [ ] 6.1 Implement app factory, problem+json errors, bearer-token auth with roles and the anonymous guard; verify API tests for 401, 403 and the refusal to start without auth
-- [ ] 6.2 Implement `tags`, `connector-kinds`, `connectors` (incl. start/stop/status/browse/read/write) and `routes` endpoints with pagination; verify API tests for each spec scenario, including 207 batch writes and paging 250 tags
-- [ ] 6.3 Implement `/api/v1/stream` (SSE) and `/healthz`/`/readyz`; verify tests that a tag change produces a `tag` event and a failed connector makes `/readyz` 503
-- [ ] 6.4 Implement state-file persistence (atomic, debounced) and `origin: config` protection; verify restart test keeps an API-created connector and `declared_in_config` is returned when persistence is off
-- [ ] 6.5 Verify `/api/v1/openapi.json` validates as OpenAPI 3.1 (openapi-spec-validator in tests) and includes every kind's config schema; write `docs/rest-api.md` with curl examples that the e2e job runs
+- [x] 6.1 Implement app factory, problem+json errors, bearer-token auth with roles and the anonymous guard; verify API tests for 401, 403 and the refusal to start without auth
+- [x] 6.2 Implement `tags`, `connector-kinds`, `connectors` (incl. start/stop/status/browse/read/write) and `routes` endpoints with pagination; verify API tests for each spec scenario, including 207 batch writes and paging 250 tags
+- [x] 6.3 Implement `/api/v1/stream` (SSE) and `/healthz`/`/readyz`; verify tests that a tag change produces a `tag` event and a failed connector makes `/readyz` 503
+- [x] 6.4 Implement state-file persistence (atomic, debounced) and `origin: config` protection; verify restart test keeps an API-created connector and `declared_in_config` is returned when persistence is off
+- [x] 6.5 Verify `/api/v1/openapi.json` validates as OpenAPI 3.1 (openapi-spec-validator in tests) and includes every kind's config schema; write `docs/rest-api.md` with curl examples that the e2e job runs
 
 ## 7. Connectors: opcua, mqtt, rest
 
