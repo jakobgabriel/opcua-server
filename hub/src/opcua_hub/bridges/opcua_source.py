@@ -119,8 +119,11 @@ class OpcUaSourceBridge(Bridge):
 
     # -- monitored items -----------------------------------------------------------------------------
 
+    def node_of(self, item: Item) -> SelectedNode:
+        return item.data
+
     async def watch(self, item: Item) -> None:
-        node: SelectedNode = item.data
+        node = self.node_of(item)
         opts: dict[str, Any] = {"sampling_interval_ms": self.options.get("sampling_interval_ms", 0)}
         if self.options.get("deadband"):
             opts["deadband"] = self.options["deadband"]
@@ -142,7 +145,7 @@ class OpcUaSourceBridge(Bridge):
 
     async def write_source(self, item: Item, value: Any) -> str:
         """Write ``value`` to the item's node; returns the StatusCode name (``Good`` on success)."""
-        node: SelectedNode = item.data
+        node = self.node_of(item)
         try:
             await self.source_inst.write(node.address, ValueRecord(value).stamped())
         except HubError as exc:

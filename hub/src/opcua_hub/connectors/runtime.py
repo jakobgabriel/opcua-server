@@ -372,7 +372,8 @@ class ConnectorInstance:
     async def write(self, address: str, value: ValueRecord, options: dict[str, Any] | None = None) -> None:
         self._require(Capability.WRITE, Capability.PUBLISH)
         limit = self._queue_limit()
-        if limit and self.state == State.RECONNECTING:
+        # ``queue: False``: fail now instead (asynchronous write-back must restore the node)
+        if limit and self.state == State.RECONNECTING and (options or {}).get("queue", True):
             if self._outbox is None or self._outbox.maxlen != limit:
                 self._outbox = deque(self._outbox or (), maxlen=limit)
             if len(self._outbox) == limit:

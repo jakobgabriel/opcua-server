@@ -298,9 +298,9 @@ class Bridge:
             watch = self.spawn(self._watch())
             interval = self.options.get("rescan_interval_s", 300)
             while True:
+                self._resync.clear()
                 await self.rescan()
                 self._health()
-                self._resync.clear()
                 timeout = interval if interval and self.scans else None
                 grace = self.options.get("remove_grace_s", 60)
                 if any(i.missing_since is not None for i in self.items.values()):
@@ -369,6 +369,8 @@ class Bridge:
             if item.missing_since is None:
                 item.missing_since = time.monotonic()
                 await self.mark_missing(item)
+                if not self.scans:
+                    self.request_resync()  # wake the main loop so the removal grace is timed
         if scope is None:  # a full scan: forget skipped items that are gone
             self._skipped &= set(found)
             self.items_skipped = len(self._skipped)
@@ -398,6 +400,9 @@ class Bridge:
         if item is None:
             return None
         self.items[key] = item
+        if key in self._skipped:
+            self._skipped.discard(key)
+            self.items_skipped = len(self._skipped)
         for src, name in self.mapper.collisions:
             if src == key:
                 self.warn("name_collision", f"'{key}' maps to a name already in use; using '{name}'", key)
@@ -411,6 +416,8 @@ class Bridge:
                 await self.remove_item(item)
                 self.items.pop(key, None)
                 self.mapper.release(key)
+                if self._skipped:
+                    self.request_resync()  # room for an item skipped by max_items
 
     # -- data pipeline ----------------------------------------------------------------------------------
 

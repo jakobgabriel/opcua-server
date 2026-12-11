@@ -304,6 +304,6 @@ class MqttToOpcUa(Bridge):
     async def deliver_write(self, item: Item, rec: ValueRecord) -> None:
         topic = item.key + self.write_back.get("topic_suffix", "")
         payload = encode_like(rec.value, item.meta.get("format", "json"))
-        await self.source_inst.write(topic, ValueRecord(payload), {"format": "bytes", "retain": False})
+        await self.source_inst.write(topic, ValueRecord(payload), {"format": "bytes", "retain": False, "queue": False})
         # the published value is what the node shows until the topic says otherwise
         item.last = rec.with_origin(self.origin_tag)

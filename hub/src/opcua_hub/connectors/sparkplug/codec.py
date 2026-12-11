@@ -453,6 +453,7 @@ class OutMetric:
     timestamp: datetime | None = None
     properties: dict[str, Any] | None = None
     with_type: bool = True
+    historical: bool = False
 
 
 def encode_payload(metrics: list[OutMetric], seq: int | None = None,
@@ -472,6 +473,8 @@ def encode_payload(metrics: list[OutMetric], seq: int | None = None,
         encode_value(m, om.datatype, om.value)
         if not om.with_type:
             m.ClearField("datatype")
+        if om.historical:
+            m.is_historical = True
         if om.properties:
             encode_properties(m.properties, om.properties)
     return p.SerializeToString()

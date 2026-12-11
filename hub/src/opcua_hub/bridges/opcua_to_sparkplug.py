@@ -143,6 +143,9 @@ class OpcUaToSparkplug(OpcUaSourceBridge):
             except Exception as exc:  # noqa: BLE001 - the broker may be down too
                 self.warn("forward_failed", f"{'DBIRTH' if alive else 'DDEATH'} for {device}: {exc}")
 
+    def node_of(self, item: Item) -> Any:
+        return item.data.node
+
     # -- items --------------------------------------------------------------------------------------------
 
     def _edge_metric(self, key: str, node: Any, metric: str) -> EdgeMetric:
@@ -206,6 +209,7 @@ class OpcUaToSparkplug(OpcUaSourceBridge):
             names = {sp.metric for sp in sps}
             if self._published.get(device) == names and device in self._published:
                 continue
+            await self._read_missing(sps)
             try:
                 if device is None:
                     await edge.set_node_metrics(self.owner, [sp.em for sp in sps])
@@ -223,6 +227,19 @@ class OpcUaToSparkplug(OpcUaSourceBridge):
             else:
                 self._published.pop(device, None)
 
+    async def _read_missing(self, sps: list[SpItem]) -> None:
+        """A BIRTH carries current values: read those the subscriptions have not delivered yet."""
+        missing = [sp for sp in sps if sp.em.record is None]
+        if not missing:
+            return
+        try:
+            recs = await self.source_inst.read([sp.node.address for sp in missing])
+        except Exception:  # noqa: BLE001 - the BIRTH goes out without them; DATA follows
+            return
+        for sp, rec in zip(missing, recs, strict=False):
+            if sp.em.record is None:
+                sp.em.record = rec
+
     # -- data ------------------------------------------------------------------------------------------------
 
     async def forward(self, item: Item, rec: ValueRecord) -> None:
@@ -234,12 +251,12 @@ class OpcUaToSparkplug(OpcUaSourceBridge):
         batch[sp.metric] = rec
         delay = self.options.get("batch_ms", 100) / 1000
         if not delay:
-            await self._send(sp.device)
+            await self._send_batch(sp.device)
         elif sp.device not in self._flush:
             self._flush[sp.device] = asyncio.get_running_loop().call_later(
-                delay, lambda d=sp.device: self.spawn(self._send(d)))
+                delay, lambda d=sp.device: self.spawn(self._send_batch(d)))
 
-    async def _send(self, device: str | None) -> None:
+    async def _send_batch(self, device: str | None) -> None:
         self._flush.pop(device, None)
         values = self._batch.pop(device, {})
         edge = self._edge
