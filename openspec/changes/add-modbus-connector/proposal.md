@@ -19,18 +19,38 @@ was designed so that a new protocol is a new kind, not a change to routes, bridg
   - batched reads, with a one-at-a-time fallback when a batch draws an exception;
   - writes with FC 5/6/15/16 and range checks before sending;
   - exceptions, CRC errors and timeouts give `bad` values; connection errors reconnect.
+- Add a `modbus-to-opcua` bridge: a declared point list becomes bridge-owned OPC UA variables,
+  read with one batched connector read per poll interval. Each point can have
+  `scale`/`offset`, a unit, a description and an EU range; `writable` points (coils and holding
+  registers) write back.
+- Harden the kind for real buses:
+  - consecutive timeouts mark the connector `degraded`, and on TCP reconnect after
+    `reconnect_after_timeouts`;
+  - unit ids are checked per mode, so libmodbus no longer silently keeps the previous unit;
+  - RTU broadcast (unit 0) writes don't wait for a reply that never comes;
+  - RTU options: `rs485`, `byte_timeout_ms`, `request_delay_ms`, `broadcast_delay_ms`;
+  - a connector-level `poll_interval_ms` sets the default for routes and bridges.
+- Fix the connector runtime: a lost connection now clears the old instance's `degraded` reason.
+  Before, a connector that had been degraded stayed `degraded` after reconnecting.
 - Embed the kind's config schema. It requires `host` for TCP and `device` for RTU, so
   `--validate` and the API refuse incomplete connectors.
 - Build: libmodbus in CMake (pkg-config) and in the Docker builder and runtime images.
-- Tests: unit tests for the address parser and codec; an end-to-end scenario against a
-  libmodbus TCP server inside `test_e2e`.
+- Tests: unit tests for the address parser, codec and unit rules. End-to-end scenarios in
+  `test_e2e` run against libmodbus servers: the kind over TCP, the bridge over TCP, and RTU over
+  a pseudo-terminal.
+- Deployment: serial-device examples for Docker, Compose and Helm.
 - Docs: connectors, protocols (with a validated example), features, architecture, development
   dependencies, third-party licences, README roadmap.
 
 ## Impact
 
-- New files: `server/src/gw/gw_modbus.[ch]`, `server/src/gw/gw_kind_modbus.c` and
-  `server/schema/connectors/modbus.json`.
+- New files:
+  - `server/src/gw/gw_modbus.[ch]`;
+  - `server/src/gw/gw_kind_modbus.c`;
+  - `server/src/gw/gw_bridge_mb_in.c`;
+  - `server/schema/connectors/modbus.json`;
+  - `examples/bridges/modbus-to-opcua.json`.
 - New runtime dependency: libmodbus (the Alpine `libmodbus` package).
-- No change to existing kinds, routes, bridges or the API. `GET /api/v1/connector-kinds` lists
-  one more kind.
+- Existing kinds and bridges are unchanged. Routes take their default poll interval from the
+  connector's `poll_interval_ms` when it has one. The API lists one more connector kind and one
+  more bridge type (schema and OpenAPI updated).

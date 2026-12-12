@@ -67,6 +67,18 @@
         ],
         "default": 1
       },
+      "rs485": {
+        "type": "boolean",
+        "default": false,
+        "description": "mode rtu: switch the serial port to RS-485 (the driver must support it)"
+      },
+      "broadcast_delay_ms": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 100,
+        "description": "mode rtu: pause after a write to unit 0 (broadcast), which no device answers"
+      },
       "unit_id": {
         "type": "integer",
         "minimum": 0,
@@ -96,6 +108,29 @@
         "type": "integer",
         "minimum": 10,
         "default": 1000
+      },
+      "byte_timeout_ms": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Largest gap between two bytes of a reply (libmodbus default 500)"
+      },
+      "request_delay_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "default": 0,
+        "description": "Pause before each request, for slow devices"
+      },
+      "reconnect_after_timeouts": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Reconnect after this many timeouts in a row; 0 never. Default 3 for tcp, 0 for rtu"
+      },
+      "poll_interval_ms": {
+        "type": "integer",
+        "minimum": 50,
+        "default": 1000,
+        "description": "Poll interval of routes and bridges from this connector that set none"
       },
       "max_registers": {
         "type": "integer",

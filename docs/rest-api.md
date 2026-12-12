@@ -204,7 +204,8 @@ curl -s $HUB/api/v1/routes/speed-in -H "$AUTH"
 
 Transforms run in the order extract (JSON pointer), scale, deadband, min_interval_ms.
 Extra keys on a route (`qos`, `retain`, `format`, `method`, ...) are passed to
-the connector. `mode: "poll"` with `poll_interval_ms` reads the source on a timer
+the connector. `mode: "poll"` with `poll_interval_ms` (default: the connector's
+`poll_interval_ms` where the kind has one, such as `modbus`, else 1000) reads the source on a timer
 instead of subscribing.
 
 ## Bridges

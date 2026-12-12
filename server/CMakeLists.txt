@@ -84,6 +84,7 @@ set(GW_SRC
     src/gw/gw_bridge_ua_src.c
     src/gw/gw_bridge_ua_topic.c
     src/gw/gw_bridge_ua_sp.c
+    src/gw/gw_bridge_mb_in.c
     src/gw/gw_cfgsrc.c
 )
 

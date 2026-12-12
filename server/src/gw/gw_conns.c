@@ -622,6 +622,8 @@ static void on_report(void *arg) {
             record_error(c, r->msg);
             c->connected = false;
             c->first = false;
+            free(c->degraded); /* that instance's partial failure ends with it; the next one reports its own */
+            c->degraded = NULL;
             gw_loop_post(c->io, io_stop, c);
             set_state(c, GW_CS_RECONNECTING);
             schedule_retry(c);

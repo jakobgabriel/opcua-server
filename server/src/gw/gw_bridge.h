@@ -181,6 +181,6 @@ uint64_t gw_bridge_subscribe(gw_bridge *b, const char *conn_id, const char *addr
 bool gw_bridge_is_ws(gw_bridge *b, const char *conn_id);
 
 extern const gw_bridge_type gw_bridge_mqtt_in, gw_bridge_ws_in, gw_bridge_sp_in, gw_bridge_ua_mqtt,
-    gw_bridge_ua_ws, gw_bridge_ua_sp;
+    gw_bridge_ua_ws, gw_bridge_ua_sp, gw_bridge_mb_in;
 
 #endif

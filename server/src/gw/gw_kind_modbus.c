@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "gw_conn.h"
 #include "gw_modbus.h"
@@ -58,6 +59,11 @@ static bool validate_address(const cJSON *config, const char *address, gw_addr_r
     }
     if (role == GW_ADDR_TARGET && (a.table == MB_DI || a.table == MB_IR))
         return gw_invalid_address(err, address, "%s is read-only; write to coil or hr", mb_table_name(a.table));
+    bool rtu = !strcmp(gw_json_str(config, "mode", "tcp"), "rtu");
+    if (rtu && a.unit > 247) return gw_invalid_address(err, address, "an RTU unit id is 0 to 247");
+    if (rtu && a.unit == 0 && role == GW_ADDR_SOURCE)
+        return gw_invalid_address(err, address, "unit 0 is the RTU broadcast address; it can be written, not read");
+    if (!rtu && a.unit > 247 && a.unit != 255) return gw_invalid_address(err, address, "a TCP unit id is 0 to 247 or 255");
     return true;
 }
 
@@ -69,8 +75,14 @@ typedef struct {
     mb_defaults d;
     cJSON *config;
     int max_regs, max_bits, max_gap;
-    bool single_write;
+    bool single_write, rtu;
+    int request_delay_us;
+    int timeouts, reconnect_after; /* consecutive timeouts; reconnect after that many (0: never) */
+    bool degraded;
 } mbc;
+
+/* Per-value failures (exception, CRC, timeout) versus a lost connection. */
+static bool per_value_error(int e) { return e > MODBUS_ENOBASE || e == ETIMEDOUT || e == EINVAL; }
 
 static void stop(void *p) {
     mbc *m = p;
@@ -92,6 +104,9 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     m->max_gap = (int)gw_json_num(config, "max_gap", 0);
     m->single_write = gw_json_bool(config, "single_write", true);
     const char *mode = gw_json_str(config, "mode", "tcp");
+    m->rtu = !strcmp(mode, "rtu");
+    m->request_delay_us = (int)gw_json_num(config, "request_delay_ms", 0) * 1000;
+    m->reconnect_after = (int)gw_json_num(config, "reconnect_after_timeouts", m->rtu ? 0 : 3);
     char *where;
     if (!strcmp(mode, "rtu")) {
         const char *parity = gw_json_str(config, "parity", "none");
@@ -116,9 +131,19 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     }
     int t = (int)gw_json_num(config, "timeout_ms", 1000);
     modbus_set_response_timeout(m->mb, (uint32_t)(t / 1000), (uint32_t)(t % 1000) * 1000);
-    modbus_set_slave(m->mb, m->d.unit);
+    const cJSON *bt = cJSON_GetObjectItem(config, "byte_timeout_ms");
+    if (cJSON_IsNumber(bt)) {
+        int b = bt->valueint;
+        modbus_set_byte_timeout(m->mb, (uint32_t)(b / 1000), (uint32_t)(b % 1000) * 1000);
+    }
     if (modbus_connect(m->mb) != 0) {
         gw_fail(err, GW_E_IO, 0, "cannot connect to %s: %s", where, modbus_strerror(errno));
+        free(where);
+        stop(m);
+        return NULL;
+    }
+    if (m->rtu && gw_json_bool(config, "rs485", false) && modbus_rtu_set_serial_mode(m->mb, MODBUS_RTU_RS485) != 0) {
+        gw_fail(err, GW_E_PERMANENT, 0, "%s does not support RS-485 mode: %s", where, modbus_strerror(errno));
         free(where);
         stop(m);
         return NULL;
@@ -128,8 +153,6 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     return m;
 }
 
-/* Per-value failures (exception, CRC, timeout) versus a lost connection. */
-static bool per_value_error(int e) { return e > MODBUS_ENOBASE || e == ETIMEDOUT; }
 
 static void bad(gw_value *v, const char *why) {
     gw_value_clear(v);
@@ -139,8 +162,39 @@ static void bad(gw_value *v, const char *why) {
 
 /* One request: count coils/inputs or registers from (unit, table, offset).
  * Returns 0, or the errno. Bits are returned one per uint16. */
+static int select_unit(mbc *m, int unit) {
+    if (m->request_delay_us) usleep((useconds_t)m->request_delay_us);
+    return modbus_set_slave(m->mb, unit) == 0 ? 0 : EINVAL;
+}
+
+/* Track consecutive timeouts: degraded while they last; on TCP, reconnect after
+ * reconnect_after of them (a half-open connection never recovers by itself).
+ * Returns false when the connection was given up. */
+static bool account(mbc *m, int e) {
+    if (e != ETIMEDOUT) {
+        if (m->timeouts || m->degraded) {
+            m->timeouts = 0;
+            if (m->degraded) gw_conn_degraded(m->x, NULL);
+            m->degraded = false;
+        }
+        return true;
+    }
+    m->timeouts++;
+    if (m->reconnect_after && m->timeouts >= m->reconnect_after) {
+        gw_conn_lost(m->x, "%d requests in a row timed out", m->timeouts);
+        return false;
+    }
+    if (!m->degraded) {
+        char *why = gw_printf("requests time out");
+        gw_conn_degraded(m->x, why);
+        free(why);
+        m->degraded = true;
+    }
+    return true;
+}
+
 static int request(mbc *m, int unit, mb_table t, int offset, int count, uint16_t *out) {
-    modbus_set_slave(m->mb, unit);
+    if (select_unit(m, unit)) return EINVAL;
     int rc;
     if (mb_is_bit_table(t)) {
         uint8_t bits[2000];
@@ -152,10 +206,20 @@ static int request(mbc *m, int unit, mb_table t, int offset, int count, uint16_t
         rc = t == MB_HR ? modbus_read_registers(m->mb, offset, count, out)
                         : modbus_read_input_registers(m->mb, offset, count, out);
     }
-    if (rc >= 0) return 0;
-    int e = errno ? errno : EIO;
+    int e = rc >= 0 ? 0 : errno ? errno : EIO;
     if (e == ETIMEDOUT || e == EMBBADCRC || e == EMBBADDATA) modbus_flush(m->mb); /* drop a late reply */
+    if (!e || per_value_error(e)) {
+        if (!account(m, e)) return ECONNABORTED;
+    }
     return e;
+}
+
+/* A communication error that ends the connection (ECONNABORTED: account() already gave it up). */
+static bool conn_failed(mbc *m, int e, gw_err *err) {
+    const char *why = e == ECONNABORTED ? "requests keep timing out" : modbus_strerror(e);
+    if (e != ECONNABORTED) gw_conn_lost(m->x, "%s", why);
+    gw_fail(err, GW_E_IO, 0, "%s", why);
+    return false;
 }
 
 typedef struct {
@@ -213,9 +277,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
                 gw_value_init(v, mb_decode(&items[k].a, buf + (items[k].a.offset - start)), GW_Q_GOOD);
             }
         } else if (!per_value_error(e)) {
-            gw_conn_lost(m->x, "%s", modbus_strerror(e));
-            gw_fail(err, GW_E_IO, 0, "%s", modbus_strerror(e));
-            ok = false;
+            ok = conn_failed(m, e, err);
         } else if (j - i > 1 && e > MODBUS_ENOBASE && e != EMBBADCRC && e != EMBBADDATA) {
             /* an exception for the batch: read the addresses one by one */
             for (size_t k = i; k < j && ok; k++) {
@@ -228,9 +290,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
                 } else if (per_value_error(e1)) {
                     bad(v, modbus_strerror(e1));
                 } else {
-                    gw_conn_lost(m->x, "%s", modbus_strerror(e1));
-                    gw_fail(err, GW_E_IO, 0, "%s", modbus_strerror(e1));
-                    ok = false;
+                    ok = conn_failed(m, e1, err);
                 }
             }
         } else {
@@ -257,7 +317,18 @@ static bool write_value(void *p, const char *address, const gw_value *v, const c
     if (!mb_encode(&a, v->value, regs, err)) return false;
     int n = mb_count(&a);
     bool single = gw_json_bool(options, "single_write", m->single_write);
-    modbus_set_slave(m->mb, a.unit);
+    if (select_unit(m, a.unit))
+        return gw_invalid_address(err, address, "unit %d is not valid for this connection", a.unit);
+    /* RTU broadcast: every unit acts, none answers. libmodbus still waits for a reply,
+     * so wait only broadcast_delay_ms (the turnaround the devices need) and take the
+     * timeout as done. */
+    bool broadcast = m->rtu && a.unit == 0;
+    uint32_t to_s = 0, to_us = 0;
+    if (broadcast) {
+        modbus_get_response_timeout(m->mb, &to_s, &to_us);
+        int bd = (int)gw_json_num(m->config, "broadcast_delay_ms", 100);
+        modbus_set_response_timeout(m->mb, (uint32_t)(bd / 1000), (uint32_t)(bd % 1000) * 1000);
+    }
     int rc;
     if (a.table == MB_COIL) {
         uint8_t bit = regs[0] ? 1 : 0;
@@ -266,11 +337,21 @@ static bool write_value(void *p, const char *address, const gw_value *v, const c
         rc = single && n == 1 ? modbus_write_register(m->mb, a.offset, regs[0])
                               : modbus_write_registers(m->mb, a.offset, n, regs);
     }
-    if (rc >= 0) return true;
-    int e = errno ? errno : EIO;
+    int e = rc >= 0 ? 0 : errno ? errno : EIO;
+    if (broadcast) {
+        modbus_set_response_timeout(m->mb, to_s, to_us);
+        if (e == ETIMEDOUT) {
+            modbus_flush(m->mb);
+            return true;
+        }
+    }
     if (e == ETIMEDOUT || e == EMBBADCRC || e == EMBBADDATA) modbus_flush(m->mb);
-    if (!per_value_error(e)) gw_conn_lost(m->x, "%s", modbus_strerror(e));
-    return gw_fail(err, GW_E_IO, 0, "%s", modbus_strerror(e));
+    if (!e || per_value_error(e)) {
+        if (!account(m, e)) return conn_failed(m, ECONNABORTED, err);
+        if (!e) return true;
+        return gw_fail(err, GW_E_IO, 0, "%s", modbus_strerror(e));
+    }
+    return conn_failed(m, e, err);
 }
 
 const gw_conn_kind gw_kind_modbus = {

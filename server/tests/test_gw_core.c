@@ -825,7 +825,15 @@ static void test_modbus(void) {
     cJSON *errs = k->check_config(cfg);
     CHECK(cJSON_GetArraySize(errs) == 0);
     cJSON_Delete(errs);
+    CHECK(!k->validate_address(cfg, "248/hr/0", GW_ADDR_SOURCE, &err)); /* tcp: 0..247 or 255 */
+    gw_err_clear(&err);
+    CHECK(k->validate_address(cfg, "255/hr/0", GW_ADDR_SOURCE, &err) && k->validate_address(cfg, "0/hr/0", GW_ADDR_SOURCE, &err));
     cJSON *rtu = cJSON_Parse("{\"mode\":\"rtu\"}");
+    CHECK(!k->validate_address(rtu, "0/hr/0", GW_ADDR_SOURCE, &err)); /* rtu broadcast: write only */
+    gw_err_clear(&err);
+    CHECK(k->validate_address(rtu, "0/hr/0", GW_ADDR_TARGET, &err));
+    CHECK(!k->validate_address(rtu, "255/hr/0", GW_ADDR_TARGET, &err));
+    gw_err_clear(&err);
     errs = k->check_config(rtu);
     CHECK(cJSON_GetArraySize(errs) == 1 && gw_str_eq(gw_json_str(cJSON_GetArrayItem(errs, 0), "pointer", ""), "/device"));
     cJSON_Delete(errs);

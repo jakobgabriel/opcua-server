@@ -16,7 +16,7 @@ server) appear in the other protocol.
 | **MQTT** 3.1.1 / 5 | `mqtt-to-opcua` bridge (topic tree → nodes); routes (topic → tag) | `opcua-to-mqtt` bridge (nodes → topic tree); routes (tag → topic) |
 | **Sparkplug B** 3.0 | `sparkplug-to-opcua` bridge (host role: edge nodes → nodes) | `opcua-to-sparkplug` bridge (edge role: nodes → metrics) |
 | **WebSocket** | `websocket-to-opcua` bridge (channels → nodes); routes; client API `/api/v1/ws` (write) | `opcua-to-websocket` bridge (nodes → channels); routes; client API `/api/v1/ws` (subscribe) |
-| **Modbus** TCP / RTU | `modbus` connector + routes (polled register or coil → tag) | `modbus` connector + routes (tag → holding register or coil) |
+| **Modbus** TCP / RTU | `modbus-to-opcua` bridge (point list, one batched poll); `modbus` connector + routes (polled register or coil → tag) | `modbus-to-opcua` write-back of `writable` points; routes (tag → holding register or coil) |
 | **HTTP / REST** | REST API (`PUT /tags/{name}/value`, batch writes); `rest` connector polling and webhooks + routes | REST API (read, history), SSE `/api/v1/stream`; `rest` connector push + routes |
 
 All six bridge directions and the throughput path (1000 changes/s, nothing lost) are covered by

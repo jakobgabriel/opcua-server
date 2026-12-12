@@ -60,10 +60,12 @@ from configuration. Each signal becomes a route from the connector address to a 
 
 ## 1. Modbus TCP / RTU: build it first
 
-> **Status:** implemented as the [`modbus` connector kind](connectors.md#modbus)
-> (change `add-modbus-connector`). Differences from the plan below: polling is set per
-> route only (`poll_interval_ms`); the batch size is `max_registers` / `max_bits` with
-> `max_gap`; `int64`/`uint64` were added; the unit id is optional in addresses.
+> **Status:** implemented as the [`modbus` connector kind](connectors.md#modbus) and the
+> [`modbus-to-opcua` bridge](bridges.md#modbus-to-opcua) (change `add-modbus-connector`).
+> Differences from the plan below: `poll_interval_ms` is set on the connector and overridable
+> per route or bridge; the batch size is `max_registers` / `max_bits` with `max_gap`;
+> `int64`/`uint64` were added; the unit id is optional in addresses; `scale`/`offset` are per
+> bridge point (routes keep their own transforms).
 
 **Why.** Modbus is the smallest common denominator on the shop floor. Most auxiliaries and
 utilities speak it even when the main PLC does not, for example:
@@ -270,8 +272,8 @@ keeps the UNS the single integration point.
 
 ## Proposed sequence
 
-1. **`modbus` kind (done):** TCP and RTU. Tests run against libmodbus's server in `test_e2e`;
-   RTU shares the code path but has no automated test (no serial port in CI).
+1. **`modbus` kind and `modbus-to-opcua` bridge (done):** TCP and RTU. Tests run against
+   libmodbus's server in `test_e2e`, over TCP and, for RTU, over a pseudo-terminal.
 2. **EUROMAP nodesets:** a test loading DI, Machinery, 40083 and 40084; a selector example for
    publishing a line to MQTT and Sparkplug; a docs page.
 3. **MTConnect recipe:** docs only.

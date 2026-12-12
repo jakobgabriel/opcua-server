@@ -71,10 +71,38 @@ not taken as the answer to the next request.
 - The offline queue is off by default (`max_queue: 0`). A setpoint replayed minutes later is
   rarely wanted on a machine.
 
+### Bridge: declared points, one read per poll
+Modbus has no browsing, so `modbus-to-opcua` takes its items from `source.points`. Each poll
+reads every point in one `GW_OP_READ`. The kind sorts and batches it, so a device with a hundred
+adjacent registers costs one request, not a hundred route polls.
+
+- A poll is skipped while the previous one is still running.
+- A successful write-back triggers an immediate poll, so the node shows what the device
+  accepted.
+- `scale`/`offset` belong to the point. The tag becomes a Double, and writes are inverted and
+  rounded for integer registers.
+
+### Timeouts, TCP and RTU
+On TCP, a peer that stops answering often leaves a half-open connection that never recovers.
+After `reconnect_after_timeouts` timeouts in a row (default 3) the kind gives the connection up.
+
+On RTU, a timeout usually means one silent unit on a shared bus. Reconnecting would not help,
+and it would interrupt the other units, so the default there is 0 (never). Both modes report
+`degraded` while timeouts last.
+
+libmodbus waits for a reply even to an RTU broadcast. Broadcast writes therefore use
+`broadcast_delay_ms` as the reply timeout, and a timeout counts as success.
+
+### Runtime fix
+`gw_conn_degraded` reasons were kept across a lost connection, so a reconnected instance stayed
+`degraded`. A loss now clears the reason, and each instance reports its own.
+
 ## Risks
 
-- RTU has no automated test: CI has no serial port. RTU shares every code path with TCP except
-  `modbus_new_rtu`.
+- RTU is tested over a pseudo-terminal, not a real UART. Baud rate, parity timing and RS-485
+  direction control are not exercised.
+- Kubernetes can only open a host serial device from a privileged pod, unless a device plugin is
+  used. The docs recommend an RTU-to-TCP gateway instead.
 - 64-bit integers above 2^53 lose precision in JSON numbers. This is the same limit as every
   other kind.
 - The Alpine image build could not be run in the development container: the package mirror is

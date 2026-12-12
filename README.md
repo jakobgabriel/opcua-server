@@ -85,13 +85,14 @@ The API reference is served at <http://localhost:8080/api/v1/docs>. For a full w
   masking.
 - **Routes** move values from any source to any target, with transforms in between.
 - **Bridges** mirror whole trees between OPC UA and another protocol. They carry write-back,
-  methods, events, quality and metadata, in six directions:
+  methods, events, quality and metadata, in seven directions:
 
   | Bridge | Direction |
   |---|---|
   | `opcua-to-mqtt` / `mqtt-to-opcua` | OPC UA ⇄ MQTT 3.1.1/5 topic trees |
   | `opcua-to-sparkplug` / `sparkplug-to-opcua` | OPC UA ⇄ Sparkplug B 3.0 (edge node / primary host) |
   | `opcua-to-websocket` / `websocket-to-opcua` | OPC UA ⇄ WebSocket channels |
+  | `modbus-to-opcua` | Modbus TCP/RTU registers and coils → OPC UA variables (writable points write back) |
 
 - **APIs** cover REST (`/api/v1`, with OpenAPI), WebSocket (`/api/v1/ws`), server-sent events
   (`/api/v1/stream`), and health checks (`/healthz`, `/readyz`). Access uses bearer tokens
@@ -108,6 +109,7 @@ page.
 | MQTT 3.1.1 / 5 | `mqtt-to-opcua` bridge, routes | `opcua-to-mqtt` bridge, routes, OPC UA PubSub over MQTT |
 | Sparkplug B 3.0 | `sparkplug-to-opcua` (host role) | `opcua-to-sparkplug` (edge role) |
 | WebSocket | `websocket-to-opcua`, routes, `/api/v1/ws` writes | `opcua-to-websocket`, routes, `/api/v1/ws` subscriptions |
+| Modbus TCP / RTU | `modbus-to-opcua` bridge (batched polling), `modbus` connector + routes | writes to coils and holding registers (bridge write-back, routes) |
 | HTTP / REST | REST API writes, `rest` connector (polling, webhooks) | REST API reads and history, SSE, `rest` connector (push) |
 
 Details of what crosses each direction are in [docs/protocols.md](docs/protocols.md). Which

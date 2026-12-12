@@ -134,7 +134,10 @@ Examples: `1/hr/100:float32:cdab`, `3/coil/7`, `ir/12:int32`, `hr/200:string16`.
 Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them.
 
 - **Sources:** Modbus has no subscriptions, so routes from a `modbus` source
-  poll it every `poll_interval_ms` (per route; default 1000).
+  poll it every `poll_interval_ms`: the route's, else the connector's
+  `poll_interval_ms`, else 1000. To expose many registers at once, use the
+  [`modbus-to-opcua` bridge](bridges.md#modbus-to-opcua): it reads a whole point
+  list with one batched read per interval.
 - **Reads are batched.** The addresses of one read are grouped by unit and table.
   Addresses that touch, or are at most `max_gap` registers apart, are read with
   one request of up to `max_registers` (125) registers or `max_bits` (2000) bits.
@@ -147,11 +150,22 @@ Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them
   anything is sent.
 - **Errors.** An exception, a CRC error or a timeout makes the affected values
   `bad` (with the reason in `status_detail`); a write that draws one fails with
-  502. A refused, reset or closed connection moves the connector to
-  `reconnecting`. Writes made while reconnecting fail with 503 unless
+  502. While requests time out the connector is `degraded`. On TCP,
+  `reconnect_after_timeouts` timeouts in a row (default 3; 0 never) drop and
+  re-open the connection, because a half-open TCP connection never recovers by
+  itself. On RTU (default 0) a silent unit does not take the bus down. A
+  refused, reset or closed connection moves the connector to `reconnecting`. Writes made while reconnecting fail with 503 unless
   `max_queue` > 0. The default is 0 because a stale setpoint replayed later is
   rarely wanted on a machine.
-- **Scaling.** Use the route transforms (`scale`, `deadband`) for raw counts.
+- **Unit ids.** TCP accepts 0–247 and 255; RTU accepts 0–247. On RTU, unit 0 is
+  the broadcast address: it can be written (every device acts, none answers; the
+  gateway waits `broadcast_delay_ms`, default 100), not read.
+- **Serial settings (RTU).** `baud`, `parity`, `data_bits`, `stop_bits`;
+  `rs485: true` switches the port to RS-485 mode (the driver must support it);
+  `byte_timeout_ms` is the largest gap inside a reply; `request_delay_ms` pauses
+  before every request for devices that need a longer silent interval.
+- **Scaling.** Use the route transforms (`scale`, `deadband`) for raw counts, or
+  `scale`/`offset` per point in the bridge.
 - **RTU in containers** needs the serial device passed in (`docker run --device`,
   or a `hostPath` device with node affinity on Kubernetes). An RTU-to-TCP gateway
   avoids that.

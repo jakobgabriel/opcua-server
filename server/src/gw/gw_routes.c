@@ -695,7 +695,8 @@ static bool start(gw_gateway *gw, route *r, gw_err *err) {
         uid_ref *u = malloc(sizeof *u);
         u->gw = gw;
         u->uid = r->uid;
-        double iv = gw_json_num(r->spec, "poll_interval_ms", 1000);
+        /* the route's interval, else the connector's default (modbus), else 1 s */
+        double iv = gw_json_num(r->spec, "poll_interval_ms", gw_json_num(gw_conn_config(c), "poll_interval_ms", 1000));
         r->poll_timer = gw_loop_timer(gw->loop, 0, (int64_t)iv, poll_tick, u, free);
     }
     return true;

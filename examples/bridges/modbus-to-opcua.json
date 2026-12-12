@@ -1,0 +1,18 @@
+{
+  "id": "press1-points",
+  "type": "modbus-to-opcua",
+  "source": {
+    "connector": "press1",
+    "poll_interval_ms": 500,
+    "points": [
+      {"name": "Barrel/Zone1/Temp", "address": "hr/100", "scale": 0.1, "unit": "°C", "description": "Zone 1 actual"},
+      {"name": "Barrel/Zone1/Setpoint", "address": "hr/101", "scale": 0.1, "unit": "°C", "writable": true},
+      {"name": "Screw/Speed", "address": "hr/110:float32", "unit": "rpm", "eu_range": {"low": 0, "high": 300}},
+      {"name": "Cycles", "address": "ir/0:uint32"},
+      {"name": "Running", "address": "di/0"},
+      {"name": "Heating", "address": "coil/0", "writable": true}
+    ]
+  },
+  "target": {"root": "Modbus"},
+  "options": {"deadband": {"absolute": 0.1}}
+}

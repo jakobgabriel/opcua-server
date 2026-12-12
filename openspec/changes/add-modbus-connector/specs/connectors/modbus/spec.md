@@ -19,14 +19,7 @@ The gateway SHALL provide a connector kind `modbus` with the capabilities `read`
 - **THEN** `--validate` reports `/hub/connectors/<n>/config/device` and exits 1
 
 ### Requirement: Modbus addresses
-A `modbus` address SHALL be `[<unit>/]<table>/<offset>[:<type>[:<order>]]`:
-- `unit` is 0–255 and defaults to the connector's `unit_id`;
-- `table` is `coil`, `di`, `ir` or `hr`;
-- `offset` counts from the connector's `address_base` (0 or 1);
-- `type` is `bool` for coils and discrete inputs; for registers it is `int16`, `uint16` (the default), `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64` or `string<n>` with n bytes;
-- `order` is `abcd`, `cdab`, `badc` or `dcba` and defaults to the connector's `byte_order`.
-
-An invalid address SHALL be refused with 422 `invalid_address`. Discrete inputs and input registers SHALL be refused as write targets.
+A `modbus` address SHALL be `[<unit>/]<table>/<offset>[:<type>[:<order>]]`, as listed in the connector docs: `unit` defaults to `unit_id`, `table` is `coil`, `di`, `ir` or `hr`, `offset` counts from `address_base`, `type` defaults to `bool` or `uint16`, and `order` defaults to `byte_order`. An invalid address SHALL be refused with 422 `invalid_address`.
 
 #### Scenario: Word-swapped float
 - **WHEN** holding registers 10–11 hold `0x0000 0x41AC` and a route reads `1/hr/10:float32:cdab`
@@ -36,8 +29,19 @@ An invalid address SHALL be refused with 422 `invalid_address`. Discrete inputs 
 - **WHEN** a client creates a route whose target is `plc:1/di/2`
 - **THEN** the request fails with 422
 
+### Requirement: Unit ids per mode
+TCP connectors SHALL accept units 0–247 and 255. RTU connectors SHALL accept units 0–247, with unit 0 (broadcast) as a write target only. An RTU broadcast write SHALL succeed without waiting for a reply.
+
+#### Scenario: Unit out of range
+- **WHEN** a client reads `250/hr/1` from a TCP connector
+- **THEN** the request fails with 422
+
+#### Scenario: Broadcast
+- **WHEN** a client writes 42 to `0/hr/5` on an RTU connector
+- **THEN** the request succeeds and the device has register 5 = 42
+
 ### Requirement: Batched polling
-Routes from a `modbus` source SHALL poll it at their `poll_interval_ms`. A read of several addresses SHALL merge addresses of the same unit and table that are at most `max_gap` registers apart into one request of at most `max_registers` registers or `max_bits` bits. When a merged request draws a Modbus exception, its addresses SHALL be read one at a time.
+Routes from a `modbus` source SHALL poll it at their `poll_interval_ms`, defaulting to the connector's `poll_interval_ms`. A read of several addresses SHALL merge addresses of the same unit and table that are at most `max_gap` registers apart into one request of at most `max_registers` registers or `max_bits` bits. When a merged request draws a Modbus exception, its addresses SHALL be read one at a time.
 
 #### Scenario: One bad address in a batch
 - **WHEN** a client reads `1/hr/98`, `1/hr/99` and `1/hr/100` from a device whose holding registers end at 99
@@ -55,8 +59,27 @@ Writes SHALL go to coils and holding registers: one coil or register with functi
 - **THEN** the request fails with 422 and nothing is sent
 
 ### Requirement: Error handling
-A Modbus exception, a CRC error or a timeout SHALL make the affected values `bad` and SHALL fail a write with 502, without dropping the connection. Any other communication error SHALL move the connector to `reconnecting`. Writes made while reconnecting SHALL fail with 503 unless `max_queue` is above 0.
+A Modbus exception, a CRC error or a timeout SHALL make the affected values `bad` and fail a write with 502. While requests time out the connector SHALL be `degraded`. After `reconnect_after_timeouts` timeouts in a row (default 3 on TCP, 0 = never on RTU) it SHALL reconnect. Any other communication error SHALL move the connector to `reconnecting`. Writes made while reconnecting SHALL fail with 503 unless `max_queue` is above 0.
+
+#### Scenario: Device stops answering
+- **WHEN** a TCP device keeps the connection open but stops answering
+- **THEN** the connector becomes `degraded`, its values `bad`, then `reconnecting`, and `running` again once the device answers
 
 #### Scenario: Device restarts
 - **WHEN** the Modbus server goes away and comes back
 - **THEN** the connector leaves `running`, writes in between fail with 503, and polling resumes once it reconnects
+
+### Requirement: modbus-to-opcua bridge
+A bridge of type `modbus-to-opcua` SHALL make every point of `source.points` a bridge-owned tag named by `target.name_template` (default `{root}/{connector}/{name}`). It SHALL read all points with one connector read every `poll_interval_ms` (the bridge's, else the connector's, else 1000). A point's datatype SHALL follow its register type unless `datatype`, `scale` or `offset` is given. `writable` points on coils and holding registers SHALL accept OPC UA writes, transformed back by `scale`/`offset`. Duplicate names, invalid addresses, `writable` read-only tables and a transform on a string or boolean point SHALL be refused with 422.
+
+#### Scenario: Points in one batch
+- **WHEN** a bridge declares holding registers 0, 1 and 2–3, a coil, a discrete input and an unmapped register
+- **THEN** each poll sends four requests, and the unmapped point's tag is `bad`
+
+#### Scenario: Scaled setpoint
+- **WHEN** an OPC UA client writes 22.5 to a point at `hr/1` with `scale: 0.1` and `writable: true`
+- **THEN** holding register 1 becomes 225 and the points are read again
+
+#### Scenario: Connection lost
+- **WHEN** the connector loses its connection
+- **THEN** the bridge's tags become `uncertain` and turn `good` again after it reconnects

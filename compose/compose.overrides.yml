@@ -17,5 +17,9 @@ services:
       SITE_NAME: ${SITE_NAME:-compose}
     volumes:
       - ./conf.d:/etc/opcua-server/conf.d:ro
+    # Modbus RTU: pass the serial adapter in and grant its group to user 10001
+    # (stat -c %g /dev/ttyUSB0; dialout is 20 on Debian/Ubuntu).
+    # devices: ["/dev/ttyUSB0:/dev/ttyUSB0"]
+    # group_add: ["20"]
     # Options go straight to the server (the entrypoint adds the binary).
     command: ["--set", "shutdown_delay_ms=1000"]
