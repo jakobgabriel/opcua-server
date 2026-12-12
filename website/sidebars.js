@@ -35,6 +35,12 @@ const sidebars = {
       ],
     },
     'development',
+    {
+      type: 'category',
+      label: 'Roadmap',
+      collapsed: false,
+      items: ['industrial-protocols'],
+    },
   ],
 };
 
