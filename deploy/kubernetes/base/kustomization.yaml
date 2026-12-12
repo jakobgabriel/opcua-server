@@ -1,0 +1,21 @@
+# opcua-server: one OPC UA server with its gateway, as a single-replica StatefulSet.
+#   kubectl apply -k deploy/kubernetes/overlays/demo
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/name: opcua-server
+      app.kubernetes.io/part-of: opcua-server
+    includeSelectors: true
+resources:
+  - serviceaccount.yaml
+  - service.yaml
+  - statefulset.yaml
+configMapGenerator:
+  - name: opcua-server-config
+    files:
+      - config.json
+images:
+  - name: opcua-server
+    newName: ghcr.io/jakobgabriel/opcua-server
+    newTag: main

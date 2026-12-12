@@ -1,0 +1,25 @@
+{{- if not .Values.existingConfigMap }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "opcua-server.configMapName" . }}
+  labels:
+    {{- include "opcua-server.labels" . | nindent 4 }}
+data:
+  config.json: |
+    {{- .Values.config | toPrettyJson | nindent 4 }}
+{{- end }}
+{{- if .Values.nodesets }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "opcua-server.fullname" . }}-nodesets
+  labels:
+    {{- include "opcua-server.labels" . | nindent 4 }}
+data:
+  {{- range $name, $xml := .Values.nodesets }}
+  {{ $name }}: |
+    {{- $xml | nindent 4 }}
+  {{- end }}
+{{- end }}

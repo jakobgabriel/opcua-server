@@ -18,6 +18,10 @@ JSON schema: [`config/schema/opcua-server.schema.json`](../config/schema/opcua-s
 | `app_name`    | string | `"OPC UA Server"`                              |
 | `product_uri` | string | `"https://github.com/jakobgabriel/opcua-server"`    |
 
+The server listens on all interfaces; `host` is informational. Clients may
+connect under any name (a Kubernetes Service, a load balancer): the server
+returns its endpoints with the URL the client asked for.
+
 ## `security`
 
 ```json
@@ -45,7 +49,8 @@ are absent, the container entrypoint auto-generates a self-signed cert
   "anonymous": false,
   "username_password": [
     {"user": "admin", "password": "admin123"},
-    {"user": "hub",   "password": "change-me", "role": "hub"}
+    {"user": "hub",   "password": "change-me", "role": "hub"},
+    {"user": "operator", "password_env": "OPCUA_OPERATOR_PASSWORD"}
   ],
   "x509": false,
   "allow_node_management_all": false
@@ -54,7 +59,9 @@ are absent, the container entrypoint auto-generates a self-signed cert
 
 | Key                                 | Type   | Default | Meaning |
 |-------------------------------------|--------|---------|---------|
-| `username_password[].role`          | `"hub"` | unset  | Lets this user add/delete nodes in the hub namespace `urn:opcua-server:hub` (used by the hub service). |
+| `username_password[].password`      | string | —       | The password, in the file. |
+| `username_password[].password_env`  | string | —       | Instead of `password`: the name of an environment variable that holds it (a Kubernetes Secret, a Docker secret). The server refuses to start when the variable is not set. Exactly one of `password` and `password_env`. |
+| `username_password[].role`          | `"hub"` | unset  | Lets this user add/delete nodes in the hub namespace `urn:opcua-server:hub` (the gateway itself runs in-process and needs no such user). |
 | `allow_node_management_all`         | bool   | `false` | `true` restores the library default: every session may call AddNodes/DeleteNodes/AddReferences/DeleteReferences anywhere. |
 
 Without `allow_node_management_all`, node management is refused with

@@ -1,0 +1,29 @@
+# OPC UA (opc.tcp) and the gateway's HTTP API (REST, SSE, WebSocket).
+apiVersion: v1
+kind: Service
+metadata:
+  name: opcua-server
+spec:
+  type: ClusterIP
+  ports:
+    - name: opcua
+      port: 4840
+      targetPort: opcua
+      protocol: TCP
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+---
+# Governing service of the StatefulSet (stable pod DNS name).
+apiVersion: v1
+kind: Service
+metadata:
+  name: opcua-server-headless
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: opcua
+      port: 4840
+      targetPort: opcua

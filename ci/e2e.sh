@@ -5,6 +5,7 @@
 #   3. the test image runs ctest: unit tests and server/tests/test_e2e.c (every
 #      bridge direction against Mosquitto, plus 1000 changes/s for
 #      $E2E_THROUGHPUT_S seconds).
+# DOCKER_BUILD_ARGS is passed to docker build, e.g. "--network host" behind a proxy.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,8 +24,8 @@ trap cleanup EXIT
 
 if [ "${E2E_BUILD:-1}" = "1" ]; then
     echo "==> docker build (runtime and test images)"
-    docker build -t "$IMAGE" -f docker/Dockerfile .
-    docker build --target test -t "$TEST_IMAGE" -f docker/Dockerfile .
+    docker build ${DOCKER_BUILD_ARGS:-} -t "$IMAGE" -f docker/Dockerfile .
+    docker build ${DOCKER_BUILD_ARGS:-} --target test -t "$TEST_IMAGE" -f docker/Dockerfile .
 fi
 
 echo "==> docker run"

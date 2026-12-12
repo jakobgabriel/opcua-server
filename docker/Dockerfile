@@ -79,8 +79,9 @@ RUN apk add --no-cache \
     libwebsockets protobuf-c libcurl \
     netcat-openbsd jq ca-certificates tini bash
 
-RUN addgroup -S opcua \
- && adduser -S -G opcua -H -h /var/lib/opcua-server opcua
+# Fixed numeric ids so Kubernetes can enforce runAsNonRoot (USER must be numeric).
+RUN addgroup -S -g 10001 opcua \
+ && adduser -S -u 10001 -G opcua -H -h /var/lib/opcua-server opcua
 
 COPY --from=builder /opt/open62541/lib/libopen62541.so* /usr/local/lib/
 COPY --from=builder /opt/bin/opcua-server /usr/local/bin/opcua-server
@@ -100,6 +101,7 @@ RUN mkdir -p \
         /var/lib/opcua-server/pki/crl \
         /var/lib/opcua-server/pki/own \
         /var/lib/opcua-server/nodesets \
+        /var/lib/opcua-server/hub \
  && chown -R opcua:opcua /var/lib/opcua-server /etc/opcua-server
 
 ENV OPCUA_CONFIG=/etc/opcua-server/config.json \
@@ -108,7 +110,7 @@ ENV OPCUA_CONFIG=/etc/opcua-server/config.json \
 
 EXPOSE 4840/tcp 4840/udp 5353/udp 8080/tcp
 
-USER opcua:opcua
+USER 10001:10001
 
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
     CMD /usr/local/bin/healthcheck.sh

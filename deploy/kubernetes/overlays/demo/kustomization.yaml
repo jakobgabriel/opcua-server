@@ -1,0 +1,7 @@
+# Open demo: anonymous access, security policy None, demo nodes and methods.
+# Not for production networks.
+#   kubectl create namespace opcua && kubectl apply -n opcua -k deploy/kubernetes/overlays/demo
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base

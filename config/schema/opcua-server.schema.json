@@ -56,10 +56,12 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["user", "password"],
+            "required": ["user"],
+            "oneOf": [{"required": ["password"]}, {"required": ["password_env"]}],
             "properties": {
               "user":     {"type": "string", "minLength": 1},
               "password": {"type": "string"},
+              "password_env": {"type": "string", "minLength": 1, "description": "Read the password from this environment variable (e.g. from a Kubernetes Secret); the server refuses to start when it is not set."},
               "role":     {"enum": ["hub"], "description": "'hub' lets this user manage nodes in urn:opcua-server:hub."}
             }
           }

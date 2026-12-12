@@ -18,3 +18,19 @@ jobs:
           docker build --target test -t opcua-server:e2e-tests -f docker/Dockerfile .
       - name: run e2e (incl. 1000 changes/s for 30 s)
         run: E2E_BUILD=0 E2E_THROUGHPUT_S=30 ci/e2e.sh
+      - name: pod smoke (image run as the Kubernetes pod spec runs it)
+        run: TEST_IMAGE=opcua-server:e2e-tests ci/pod-smoke.sh opcua-server:test
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - name: install kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | sudo tar xz -C /usr/local/bin kubeconform
+      - name: kubernetes static checks (kustomize, helm, kubeconform, config validation)
+        run: OPCUA_SERVER_IMAGE=opcua-server:test ci/k8s-check.sh
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: opcua
+      - name: deploy to kind (helm chart + kustomize overlay)
+        run: ci/kind-e2e.sh

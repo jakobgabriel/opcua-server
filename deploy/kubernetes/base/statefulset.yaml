@@ -1,0 +1,101 @@
+# One replica: the address space, the gateway's state and its MQTT/Sparkplug
+# sessions live in this one process, so it does not scale horizontally.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: opcua-server
+spec:
+  serviceName: opcua-server-headless
+  replicas: 1
+  podManagementPolicy: Parallel
+  template:
+    spec:
+      serviceAccountName: opcua-server
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: opcua-server
+          image: opcua-server
+          imagePullPolicy: IfNotPresent
+          # API tokens and OPC UA passwords (token_env, password_env). Overlays
+          # that need them generate this Secret.
+          envFrom:
+            - secretRef:
+                name: opcua-server-secrets
+                optional: true
+          env:
+            - name: OPCUA_CONFIG
+              value: /etc/opcua-server/conf/config.json
+            - name: OPCUA_PORT
+              value: "4840"
+          ports:
+            - name: opcua
+              containerPort: 4840
+              protocol: TCP
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          # TCP checks work with every security and auth setting. The gateway's
+          # /readyz reports connector health; it is not used as a probe so that a
+          # broker outage does not take the OPC UA endpoint out of the Service.
+          startupProbe:
+            tcpSocket:
+              port: opcua
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            tcpSocket:
+              port: opcua
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            tcpSocket:
+              port: opcua
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/opcua-server/conf
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/opcua-server/pki
+              subPath: pki
+            - name: data
+              mountPath: /var/lib/opcua-server/hub
+              subPath: hub
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: opcua-server-config
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi

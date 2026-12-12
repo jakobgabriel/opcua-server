@@ -2,7 +2,13 @@
 set -eu
 
 CONFIG="${OPCUA_CONFIG:-/etc/opcua-server/config.json}"
+export OPCUA_CONFIG="$CONFIG"
 PKI_OWN="/var/lib/opcua-server/pki/own"
+
+# A fresh volume (Kubernetes PVC, Docker volume) starts empty: create the PKI layout.
+for d in own trusted issuer crl; do
+    mkdir -p "/var/lib/opcua-server/pki/$d" 2>/dev/null || true
+done
 
 if [ ! -f "$CONFIG" ]; then
     echo "entrypoint: config $CONFIG not found, falling back to /etc/opcua-server/config.json" >&2

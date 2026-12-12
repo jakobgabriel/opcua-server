@@ -5,7 +5,10 @@ A configurable, single-command OPC UA server built on
 **gateway** that manages the server's address space over a REST and WebSocket
 API and connects it to MQTT, Sparkplug B, WebSocket, HTTP APIs and other OPC UA
 servers, in both directions. Everything is one C binary in a small Alpine
-Docker image.
+Docker image, deployable with Docker Compose, Kubernetes (Kustomize) or Helm.
+
+**Documentation: <https://jakobgabriel.github.io/opcua-server/>** (built from
+[`docs/`](docs) with Docusaurus in [`website/`](website)).
 
 ```bash
 # One-shot demo
@@ -138,6 +141,20 @@ C client examples (open62541 client API) are built with the server:
 See [`examples/README.md`](examples/README.md); any OPC UA client (UaExpert,
 open62541, asyncua, ...) works too.
 
+## Deployment
+
+| Target | Start with | Docs |
+|---|---|---|
+| Docker | `docker run -p 4840:4840 ghcr.io/jakobgabriel/opcua-server:main` | [docs/deployment/docker.md](docs/deployment/docker.md) |
+| Docker Compose | `docker compose -f compose/docker-compose.yml up -d` (+ `compose.secure.yml`, `compose.pubsub-mqtt.yml`, `compose.hub.yml`) | [docs/deployment/docker-compose.md](docs/deployment/docker-compose.md) |
+| Kubernetes | `kubectl apply -n opcua -k deploy/kubernetes/overlays/demo` (overlays `demo`, `gateway`, `secure`) | [docs/deployment/kubernetes.md](docs/deployment/kubernetes.md) |
+| Helm | `helm install opcua deploy/helm/opcua-server -n opcua --create-namespace` | [docs/deployment/helm.md](docs/deployment/helm.md) |
+
+Images are published to `ghcr.io/jakobgabriel/opcua-server` (`main`, and
+`X.Y.Z` for release tags, amd64 + arm64); the chart to
+`oci://ghcr.io/jakobgabriel/charts/opcua-server` on release tags. Before going
+live, read the [production checklist](docs/deployment/production.md).
+
 ## Configuration
 
 A single JSON file. Resolution order: `--config PATH` → `$OPCUA_CONFIG` →
@@ -163,12 +180,14 @@ A single JSON file. Resolution order: `--config PATH` → `$OPCUA_CONFIG` →
 | `server/`      | C source: server, gateway (`src/gw`), healthprobe, tests      |
 | `docker/`      | Multi-stage Alpine Dockerfile, entrypoint, cert auto-gen      |
 | `compose/`    | Base + profile overlay docker-compose files                   |
+| `deploy/`     | Kubernetes manifests (Kustomize) and the Helm chart           |
 | `config/`     | Default/secure/pubsub-mqtt JSON configs + JSON Schema         |
 | `nodesets/`   | Drop-in directory for user `nodeset2.xml` files               |
 | `openspec/`   | Specifications and change proposals (OpenSpec)                |
 | `examples/`   | C client examples, bridge configs                             |
-| `docs/`       | Architecture, protocols, methods, bridges, API, config        |
-| `ci/`         | End-to-end test driver (Docker)                               |
+| `docs/`       | The documentation (Markdown)                                  |
+| `website/`    | Docusaurus site built from `docs/`                            |
+| `ci/`         | Test drivers: Docker e2e, pod smoke, Kubernetes checks, kind  |
 
 See [`docs/architecture.md`](docs/architecture.md) for the design
 rationale.
@@ -186,7 +205,12 @@ cd server/build && ctest --output-on-failure
 
 # Image build
 docker build -t opcua-server -f docker/Dockerfile .
+
+# Documentation site
+cd website && npm ci && npm start
 ```
+
+Details: [docs/development.md](docs/development.md).
 
 ## License
 

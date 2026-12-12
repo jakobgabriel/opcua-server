@@ -55,6 +55,21 @@ volumes:
 enables certificate-based identity tokens (clients authenticate with a
 cert that lives in the `trusted/` directory).
 
+Keep passwords out of the file with `password_env`: the password is read from
+that environment variable (a Kubernetes Secret, a Docker secret, the
+orchestrator's environment):
+
+```json
+{"auth": {"anonymous": false, "username_password": [
+  {"user": "operator", "password_env": "OPCUA_OPERATOR_PASSWORD"}
+]}}
+```
+
+The server fails closed. When a variable named by `password_env` (or a
+gateway `token_env`) is not set, or when the configuration cannot be loaded,
+it exits with status 1. It never falls back to an empty password or to the
+built-in anonymous defaults.
+
 ## Node management
 
 OPC UA clients can ask a server to add or delete nodes (AddNodes,

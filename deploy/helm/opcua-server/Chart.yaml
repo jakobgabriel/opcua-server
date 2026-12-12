@@ -1,0 +1,12 @@
+apiVersion: v2
+name: opcua-server
+description: OPC UA server (open62541) with a built-in gateway to MQTT, Sparkplug B, WebSocket and REST
+type: application
+version: 0.1.0
+# The image tag used when image.tag is empty. "main" follows the main branch;
+# pin a release tag for production.
+appVersion: "main"
+home: https://github.com/jakobgabriel/opcua-server
+sources:
+  - https://github.com/jakobgabriel/opcua-server
+keywords: [opcua, open62541, mqtt, sparkplug, websocket, iiot, gateway]

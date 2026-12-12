@@ -1,0 +1,109 @@
+---
+sidebar_position: 90
+---
+
+# Development
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `server/src` | the server: `main.c`, `srv_*.c` (config, security, demo, simulators, nodesets, PubSub, history), `healthprobe.c` |
+| `server/src/gw` | the gateway: HTTP/WebSocket API (`gw_http.c`, `gw_api*.c`), tags, connectors (`gw_kind_*.c`), routes, bridges (`gw_bridge_*.c`), Sparkplug codec, schema validator |
+| `server/tests` | `test_gw_core.c` (unit), `test_e2e.c` (end to end against Mosquitto) |
+| `server/schema` | OpenAPI document, embedded at build time |
+| `config/` | example configurations and the JSON Schema (embedded at build time) |
+| `examples/` | C client examples, bridge configurations |
+| `docker/`, `compose/` | image and Compose files |
+| `deploy/` | Kubernetes (Kustomize) and Helm |
+| `ci/` | test drivers for Docker, Kubernetes and kind |
+| `docs/` | this documentation; `website/` builds it into the site |
+| `openspec/` | specifications and change proposals |
+
+## Build
+
+Dependencies: a C compiler, CMake ≥ 3.16, pkg-config, open62541 v1.4 (installed with its CMake
+package), libwebsockets, libmosquitto, protobuf-c, libcurl, mbedTLS, libxml2. Mosquitto (the
+broker) for the end-to-end tests.
+
+On Debian/Ubuntu:
+
+```bash
+sudo apt-get install build-essential cmake ninja-build pkg-config git python3 \
+  libmbedtls-dev libxml2-dev libavahi-client-dev \
+  libwebsockets-dev libmosquitto-dev libprotobuf-c-dev libcurl4-openssl-dev mosquitto
+
+# open62541 (the Dockerfile's builder stage uses the same options)
+git clone --depth 1 --branch v1.4.6 https://github.com/open62541/open62541.git
+cmake -S open62541 -B open62541/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/opt/open62541 -DBUILD_SHARED_LIBS=ON -DUA_NAMESPACE_ZERO=FULL \
+  -DUA_ENABLE_SUBSCRIPTIONS_EVENTS=ON -DUA_ENABLE_SUBSCRIPTIONS_ALARMS_CONDITIONS=ON \
+  -DUA_MULTITHREADING=100 -DUA_ENABLE_HISTORIZING=ON -DUA_ENABLE_ENCRYPTION=MBEDTLS \
+  -DUA_ENABLE_PUBSUB=ON -DUA_ENABLE_PUBSUB_MQTT=ON -DUA_ENABLE_DISCOVERY=ON \
+  -DUA_ENABLE_JSON_ENCODING=ON -DUA_ENABLE_XML_ENCODING=ON -DUA_ENABLE_NODESETLOADER=ON
+cmake --build open62541/build && sudo cmake --install open62541/build
+
+# the server, tests and examples
+cmake -S server -B server/build -G Ninja -DCMAKE_PREFIX_PATH=/opt/open62541
+cmake --build server/build
+./server/build/opcua-server --config config/default.json
+```
+
+CMake options: `OPCUA_SERVER_TESTS` (default on) and `OPCUA_SERVER_EXAMPLES` (default on).
+The JSON Schema and the OpenAPI document are compiled into the binary: rebuild after editing
+them.
+
+## Tests
+
+```bash
+cd server/build && ctest --output-on-failure
+```
+
+| Test | What it covers |
+|---|---|
+| `gw_core` (`test_gw_core`) | values, coercion, JSON pointer, topic matching, hashing, schema validator, config parsing, the event loop, the Sparkplug B codec; every config in `config/` and `deploy/`, every bridge in `examples/bridges/`, and every `<!-- config: -->`/`<!-- example: -->` block in `docs/` validates |
+| `e2e` (`test_e2e`) | starts Mosquitto and the server per scenario: OPC UA users with `password_env`, the WebSocket API and connector, all six bridge directions with write-back, methods and events, then 1000 changes/s for `$E2E_THROUGHPUT_S` seconds (default 5, 0 skips) |
+
+`test_e2e` skips (exit code 77) without Mosquitto; point `$MOSQUITTO` at the broker binary.
+`E2E_ONLY=<part of a scenario name>` runs only matching scenarios.
+
+Scripts in `ci/`:
+
+| Script | Needs | Checks |
+|---|---|---|
+| `e2e.sh` | Docker | builds the image and the test image, health check, the C examples against the container, `ctest` in the test image |
+| `pod-smoke.sh [image]` | Docker | the image run like the Kubernetes pod for each overlay (see [Kubernetes](deployment/kubernetes.md#tests)) |
+| `k8s-check.sh` | kubectl, helm, kubeconform | Kustomize, Helm, kubeconform, config validation |
+| `kind-e2e.sh` | a kind cluster | the chart and an overlay deployed and used |
+
+## Continuous integration
+
+| Workflow | Runs | Does |
+|---|---|---|
+| `build.yml` | pushes to `main`, pull requests | builds the image |
+| `e2e.yml` | pushes to `main`, pull requests | `ci/e2e.sh` (30 s throughput), `ci/pod-smoke.sh`, `ci/k8s-check.sh`, `ci/kind-e2e.sh` |
+| `release.yml` | pushes to `main`, tags `v*.*.*` | pushes the image to GHCR; on tags also the Helm chart |
+| `docs.yml` | changes to `docs/` or `website/` | builds the site; on `main` deploys it to GitHub Pages |
+
+## Documentation site
+
+The site is [Docusaurus](https://docusaurus.io) in `website/`; its content is `docs/`.
+
+```bash
+cd website
+npm ci
+npm start          # live preview on http://localhost:3000/opcua-server/
+npm run build      # fails on broken links
+```
+
+Pages are plain Markdown (not MDX), so they read the same on GitHub. Links to other pages are
+relative `.md` links; links to files outside `docs/` (configs, scripts) become links to GitHub.
+Add a new page to `website/sidebars.js`. Mark a full configuration with
+`<!-- config: name -->` before its `json` block, and a bridge with `<!-- example: name -->`:
+`test_gw_core` validates them.
+
+## Specifications
+
+Changes are planned with [OpenSpec](https://github.com/Fission-AI/OpenSpec) in `openspec/changes/`:
+a proposal, a design, spec deltas with scenarios, and tasks. A task is ticked when it is
+implemented and verified by an automated test.

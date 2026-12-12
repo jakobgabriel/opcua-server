@@ -195,8 +195,11 @@ int main(int argc, char **argv) {
 
     SrvConfig cfg;
     if (srv_config_load(config_path, &cfg) != 0) {
-        fprintf(stderr, "config load failed; using built-in defaults\n");
-        srv_config_set_defaults(&cfg);
+        /* Never fall back to defaults: they allow anonymous access, which a
+         * secure config that failed to load must not turn into. */
+        fprintf(stderr, "config load failed\n");
+        srv_config_free(&cfg);
+        return 1;
     }
 
     UA_Server *server = UA_Server_new();

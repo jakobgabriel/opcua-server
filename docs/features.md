@@ -1,0 +1,58 @@
+---
+sidebar_position: 2
+---
+
+# Features
+
+Everything below is in the one `opcua-server` binary. Each item links to the page that describes
+it in detail.
+
+## OPC UA server
+
+| Feature | Notes | Configuration |
+|---|---|---|
+| Browse, read, write, subscriptions, monitored items | open62541 v1.4.6, full namespace 0 | always on |
+| Methods | `Demo/Add(a, b)`, `Demo/Echo(message)`; gateway methods, see [Methods](methods.md) | `demo.methods` |
+| Events and alarms | periodic demo events on the Server object | `demo.events` |
+| Historizing | in memory, per variable | `historizing` |
+| Security policies | `None`, `Basic128Rsa15`, `Basic256`, `Basic256Sha256`, `Aes128_Sha256_RsaOaep`, `Aes256_Sha256_RsaPss`; certificate generated on first start | `security`, see [Security](security.md) |
+| Authentication | anonymous, username/password (passwords inline or from environment variables), X.509 | `auth` |
+| Node management | restricted to the gateway namespace by default | `auth.allow_node_management_all` |
+| Simulators | `sine`, `ramp`, `counter`, `random`, `constant` | `simulators` |
+| NodeSet2 XML loading | user information models at start-up | `nodeset_files` |
+| PubSub | UDP, MQTT, Ethernet publishers | `pubsub`, see [PubSub](pubsub.md) |
+| Discovery | LDS registration, mDNS | `discovery` |
+| Diagnostics | server diagnostics nodes | `diagnostics` |
+| JSON and XML encodings | | always on |
+
+## Gateway
+
+The gateway runs inside the server process and is enabled by the `hub` section of the
+configuration ([Architecture](architecture.md)).
+
+| Feature | Notes | Read |
+|---|---|---|
+| Tags | OPC UA variables under `Objects/Hub` in `urn:opcua-server:hub`, with data type, unit, EURange, access level, history | [REST API](rest-api.md#tags) |
+| Connectors | `opcua` (and the built-in `local`), `mqtt` 3.1.1/5, `sparkplug` B (host and edge), `websocket` (client and server), `rest` (polling, push, webhooks) | [Connectors](connectors.md) |
+| Routes | connector address ⇄ tag, with JSON-pointer extract, scale, deadband, rate limit, wildcard fan-in | [REST API](rest-api.md#routes) |
+| Bridges | whole trees, six directions: OPC UA ⇄ MQTT, OPC UA ⇄ Sparkplug B, OPC UA ⇄ WebSocket | [Bridges](bridges.md), [Protocols](protocols.md) |
+| Write-back | values written on one side reach the other, with allow lists | [Bridges](bridges.md#write-back) |
+| Methods across protocols | MQTT, WebSocket and Sparkplug call OPC UA methods; MQTT and WebSocket commands and Sparkplug `Rebirth()` become OPC UA methods | [Methods](methods.md) |
+| Events | OPC UA events forwarded to MQTT, Sparkplug B and WebSocket | [Bridges](bridges.md#methods-and-events) |
+| REST API | tags, connectors, routes, bridges, browse, read, write, call, history; OpenAPI document and docs UI | [REST API](rest-api.md) |
+| Live data | Server-Sent Events (`/api/v1/stream`) and a WebSocket API (`/api/v1/ws`) | [REST API](rest-api.md#websocket-api) |
+| Access control | bearer tokens with roles `viewer`, `operator`, `admin`; tokens inline, hashed or from environment variables | [REST API](rest-api.md#authentication-and-roles) |
+| Persistence | API changes saved to a state file, kept across restarts | [REST API](rest-api.md#persistence) |
+| Health | `/healthz` (process), `/readyz` (connectors and bridges) | [REST API](rest-api.md#health) |
+| Resilience | per-connector reconnect with backoff, offline queues, bounded per-route queues | [Connectors](connectors.md#lifecycle) |
+
+## Operations
+
+| Feature | Read |
+|---|---|
+| Alpine image, non-root (uid 10001), read-only root filesystem capable, health check | [Docker](deployment/docker.md) |
+| Compose profiles: demo, secure, PubSub with Mosquitto, gateway | [Docker Compose](deployment/docker-compose.md) |
+| Kubernetes manifests (Kustomize overlays and components) | [Kubernetes](deployment/kubernetes.md) |
+| Helm chart with `helm test` | [Helm](deployment/helm.md) |
+| Config check without starting: `opcua-server --validate config.json` | [Configuration reference](config-reference.md) |
+| Unit, end-to-end and throughput tests (1000 changes/s), pod smoke test, Kubernetes checks | [Development](development.md) |

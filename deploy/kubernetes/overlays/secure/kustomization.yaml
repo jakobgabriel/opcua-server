@@ -1,0 +1,19 @@
+# Encrypted endpoints only (Basic256Sha256, Aes128_Sha256_RsaOaep), username/
+# password from a Secret. The entrypoint creates a self-signed certificate on
+# first start and keeps it on the volume (pki/own); to bring your own, mount it
+# and set security.cert_file / key_file.
+#   cp deploy/kubernetes/overlays/secure/secrets.env.example deploy/kubernetes/overlays/secure/secrets.env
+#   kubectl apply -n opcua -k deploy/kubernetes/overlays/secure
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+configMapGenerator:
+  - name: opcua-server-config
+    behavior: replace
+    files:
+      - config.json
+secretGenerator:
+  - name: opcua-server-secrets
+    envs:
+      - secrets.env

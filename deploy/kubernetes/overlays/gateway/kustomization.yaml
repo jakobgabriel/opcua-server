@@ -1,0 +1,17 @@
+# Server + gateway (REST/WebSocket API on 8080, connectors, bridges).
+# Secrets come from secrets.env (copy secrets.env.example and fill it in):
+#   cp deploy/kubernetes/overlays/gateway/secrets.env.example deploy/kubernetes/overlays/gateway/secrets.env
+#   kubectl apply -n opcua -k deploy/kubernetes/overlays/gateway
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+configMapGenerator:
+  - name: opcua-server-config
+    behavior: replace
+    files:
+      - config.json
+secretGenerator:
+  - name: opcua-server-secrets
+    envs:
+      - secrets.env

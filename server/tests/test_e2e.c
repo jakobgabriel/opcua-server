@@ -1222,6 +1222,59 @@ static void test_throughput(void) {
     stop(&server_pid);
 }
 
+/* ---- OPC UA users with password_env */
+
+static UA_StatusCode ua_login(const char *user, const char *password) {
+    UA_ClientConfig cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.logging = UA_Log_Stdout_new(UA_LOGLEVEL_FATAL);
+    UA_ClientConfig_setDefault(&cfg);
+    UA_Client *c = UA_Client_newWithConfig(&cfg);
+    char url[64];
+    snprintf(url, sizeof url, "opc.tcp://127.0.0.1:%d", ua_port);
+    UA_StatusCode rc = user ? UA_Client_connectUsername(c, url, user, password) : UA_Client_connect(c, url);
+    UA_Client_delete(c);
+    return rc;
+}
+
+static void test_password_env(void) {
+    scenario_no++;
+    char path[300], log[300];
+    snprintf(path, sizeof path, "%s/config%d.json", workdir, scenario_no);
+    snprintf(log, sizeof log, "%s/server%d.log", workdir, scenario_no);
+    FILE *f = fopen(path, "w");
+    fprintf(f,
+            "{\"endpoint\":{\"port\":%d},\"security\":{\"policies\":[\"None\"]},"
+            "\"auth\":{\"anonymous\":false,\"username_password\":[{\"user\":\"admin\",\"password_env\":\"E2E_ADMIN_PASSWORD\"}]}}",
+            ua_port);
+    fclose(f);
+    char *argv[] = {(char *)server_bin, "--config", path, NULL};
+
+    unsetenv("E2E_ADMIN_PASSWORD");
+    server_pid = spawn(argv, log);
+    int status = 0;
+    pid_t done = 0;
+    for (int i = 0; i < 50 && !(done = waitpid(server_pid, &status, WNOHANG)); i++) sleep_ms(100);
+    CHECKM(done == server_pid && WIFEXITED(status) && WEXITSTATUS(status) == 1,
+           "unset password_env variable: server refuses to start (exit 1)");
+    if (done == server_pid) server_pid = 0;
+    else stop(&server_pid);
+
+    setenv("E2E_ADMIN_PASSWORD", "from-env-123", 1);
+    server_pid = spawn(argv, log);
+    unsetenv("E2E_ADMIN_PASSWORD");
+    if (!WAIT_FOR(port_open(ua_port), 10000)) {
+        CHECKM(false, "server with password_env starts");
+        stop(&server_pid);
+        return;
+    }
+    CHECKM(ua_login("admin", "from-env-123") == UA_STATUSCODE_GOOD, "login with the password from the environment");
+    CHECKM(ua_login("admin", "wrong") == UA_STATUSCODE_BADUSERACCESSDENIED, "wrong password is refused");
+    CHECKM(ua_login("admin", "") != UA_STATUSCODE_GOOD, "empty password is refused");
+    CHECKM(ua_login(NULL, NULL) != UA_STATUSCODE_GOOD, "anonymous is refused");
+    stop(&server_pid);
+}
+
 /* ================================================================== main */
 
 /* $E2E_ONLY: run only the scenarios whose name contains it */
@@ -1262,6 +1315,7 @@ int main(int argc, char **argv) {
     mosquitto_lib_init();
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
     bool broker = start_broker();
+    SCENARIO(test_password_env);
     SCENARIO(test_websocket);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);

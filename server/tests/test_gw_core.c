@@ -308,6 +308,10 @@ static void test_repo_configs_validate(void) {
     CHECK(glob(SOURCE_ROOT "/config/*.json", 0, NULL, &g) == 0 && g.gl_pathc >= 3);
     for (size_t i = 0; i < g.gl_pathc; i++) CHECK(validate_file(g.gl_pathv[i], NULL) == 0);
     globfree(&g);
+    CHECK(glob(SOURCE_ROOT "/deploy/kubernetes/*/config.json", 0, NULL, &g) == 0);
+    CHECK(glob(SOURCE_ROOT "/deploy/kubernetes/overlays/*/config.json", GLOB_APPEND, NULL, &g) == 0 && g.gl_pathc >= 3);
+    for (size_t i = 0; i < g.gl_pathc; i++) CHECK(validate_file(g.gl_pathv[i], NULL) == 0);
+    globfree(&g);
     CHECK(glob(SOURCE_ROOT "/examples/bridges/*.json", 0, NULL, &g) == 0 && g.gl_pathc >= 6);
     for (size_t i = 0; i < g.gl_pathc; i++) CHECK(validate_file(g.gl_pathv[i], gw_bridge_schema()) == 0);
     globfree(&g);
@@ -322,6 +326,7 @@ static void test_docs_examples_validate(void) {
     glob_t g;
     int examples = 0;
     CHECK(glob(SOURCE_ROOT "/docs/*.md", 0, NULL, &g) == 0);
+    CHECK(glob(SOURCE_ROOT "/docs/*/*.md", GLOB_APPEND, NULL, &g) == 0);
     for (size_t i = 0; i < g.gl_pathc; i++) {
         FILE *f = fopen(g.gl_pathv[i], "r");
         char line[4096];

@@ -125,9 +125,11 @@ static void load_security(const cJSON *root, SrvConfig *cfg) {
     if ((v = json_string_dup_or_null(sec, "revocation_list_dir"))) { free(cfg->security.revocation_list_dir); cfg->security.revocation_list_dir = v; }
 }
 
-static void load_auth(const cJSON *root, SrvConfig *cfg) {
+/* Returns -1 when a user's password_env names a variable that is not set: a
+ * user without a password must not be able to log in with an empty one. */
+static int load_auth(const cJSON *root, SrvConfig *cfg) {
     const cJSON *auth = cJSON_GetObjectItemCaseSensitive(root, "auth");
-    if (!cJSON_IsObject(auth)) return;
+    if (!cJSON_IsObject(auth)) return 0;
     cfg->auth.anonymous = json_bool(auth, "anonymous", cfg->auth.anonymous);
     cfg->auth.x509 = json_bool(auth, "x509", cfg->auth.x509);
     cfg->auth.allow_node_management_all =
@@ -142,13 +144,26 @@ static void load_auth(const cJSON *root, SrvConfig *cfg) {
         cJSON_ArrayForEach(u, users) {
             if (cJSON_IsObject(u)) {
                 cfg->auth.users[i].user = json_string_dup(u, "user", "");
-                cfg->auth.users[i].password = json_string_dup(u, "password", "");
                 cfg->auth.users[i].role = json_string_dup_or_null(u, "role");
+                const cJSON *env = cJSON_GetObjectItemCaseSensitive(u, "password_env");
+                if (cJSON_IsString(env)) {
+                    const char *val = getenv(env->valuestring);
+                    if (!val || !*val) {
+                        fprintf(stderr, "srv_config: user '%s': environment variable %s (password_env) is not set\n",
+                                cfg->auth.users[i].user, env->valuestring);
+                        cfg->auth.users_count = i + 1;
+                        return -1;
+                    }
+                    cfg->auth.users[i].password = dup_or_null(val);
+                } else {
+                    cfg->auth.users[i].password = json_string_dup(u, "password", "");
+                }
                 i++;
             }
         }
         cfg->auth.users_count = i;
     }
+    return 0;
 }
 
 static void load_limits(const cJSON *root, SrvConfig *cfg) {
@@ -277,7 +292,10 @@ int srv_config_load(const char *path, SrvConfig *out) {
     }
 
     load_security(root, out);
-    load_auth(root, out);
+    if (load_auth(root, out) != 0) {
+        cJSON_Delete(root);
+        return -1;
+    }
     load_limits(root, out);
     load_discovery(root, out);
     load_pubsub(root, out);

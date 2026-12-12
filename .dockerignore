@@ -11,3 +11,5 @@ examples/*
 !examples/client
 *.md
 !server/**/*.md
+deploy
+website
