@@ -1,10 +1,11 @@
 # Connectors
 
 A **connector** links the hub to one external system: another OPC UA server,
-an MQTT broker, a Sparkplug B network, a WebSocket endpoint, an HTTP API. Every
+an MQTT broker, a Sparkplug B network, a WebSocket endpoint, an HTTP API, a
+Modbus device. Every
 connector kind implements the same contract, so the REST API, routes, bridges
 and the tag registry work with any of them the same way. Built-in kinds:
-`opcua`, `mqtt`, `sparkplug`, `websocket`, `rest` (all in C, in the server
+`opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus` (all in C, in the server
 binary). See [protocols.md](protocols.md) for what each one carries in which
 direction.
 
@@ -80,6 +81,7 @@ first colon belongs to the kind:
 | `rest`  | `[METHOD ]<path>[#<json-pointer>]`       | `mes:GET /api/orders/current#/quantity`   |
 | `sparkplug` | `<group>/<node>[/<device>]:<metric>` (wildcards `+`/`#` as source) | `spb:Plant1/E1/D1:Motor/Speed` |
 | `websocket` | channel, `/`-separated (wildcards `+`/`#` as source); empty for raw messages | `ws1:devices/d1/temp` |
+| `modbus` | `[<unit>/]<table>/<offset>[:<type>[:<order>]]` | `press1:1/hr/100:float32:cdab` |
 
 ## Capabilities
 
@@ -101,6 +103,58 @@ The hub refuses operations and routes a kind cannot serve
 ## Built-in kinds
 
 `GET /api/v1/connector-kinds` returns the full config schema of each kind.
+
+### `modbus`
+
+```json
+{"id": "press1", "kind": "modbus", "config": {
+  "mode": "tcp", "host": "192.168.10.20", "port": 502, "unit_id": 1,
+  "byte_order": "abcd", "timeout_ms": 1000}}
+```
+
+```json
+{"id": "dosing", "kind": "modbus", "config": {
+  "mode": "rtu", "device": "/dev/ttyUSB0", "baud": 19200, "parity": "even",
+  "data_bits": 8, "stop_bits": 1, "address_base": 1}}
+```
+
+Modbus TCP and RTU masters on [libmodbus](https://libmodbus.org).
+
+**Addresses** are `[<unit>/]<table>/<offset>[:<type>[:<order>]]`:
+
+| Part | Values | Default |
+|---|---|---|
+| `unit` | 0–255, the unit (slave) id | `unit_id` (1) |
+| `table` | `coil`, `di` (discrete input), `ir` (input register), `hr` (holding register) | — |
+| `offset` | register or bit number; with `address_base: 1` numbering starts at 1 | — |
+| `type` | `bool` (coils, inputs); `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `string<n>` (n bytes) for registers | `bool` / `uint16` |
+| `order` | `abcd` (big endian), `cdab` (word swap), `badc` (byte swap), `dcba` (little endian) | `byte_order` (`abcd`) |
+
+Examples: `1/hr/100:float32:cdab`, `3/coil/7`, `ir/12:int32`, `hr/200:string16`.
+Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them.
+
+- **Sources:** Modbus has no subscriptions, so routes from a `modbus` source
+  poll it every `poll_interval_ms` (per route; default 1000).
+- **Reads are batched.** The addresses of one read are grouped by unit and table.
+  Addresses that touch, or are at most `max_gap` registers apart, are read with
+  one request of up to `max_registers` (125) registers or `max_bits` (2000) bits.
+  If a batch draws a Modbus exception, its addresses are read one at a time, so
+  one bad address does not fail its neighbours.
+- **Targets** are coils and holding registers. One coil or register is written
+  with function 5 or 6; set `single_write: false` for devices that only accept
+  15 and 16, which are used for everything wider. A value that does not fit the
+  type (`70000` into `int16`, `1.5` into `int32`) is refused with 422 before
+  anything is sent.
+- **Errors.** An exception, a CRC error or a timeout makes the affected values
+  `bad` (with the reason in `status_detail`); a write that draws one fails with
+  502. A refused, reset or closed connection moves the connector to
+  `reconnecting`. Writes made while reconnecting fail with 503 unless
+  `max_queue` > 0. The default is 0 because a stale setpoint replayed later is
+  rarely wanted on a machine.
+- **Scaling.** Use the route transforms (`scale`, `deadband`) for raw counts.
+- **RTU in containers** needs the serial device passed in (`docker run --device`,
+  or a `hostPath` device with node affinity on Kubernetes). An RTU-to-TCP gateway
+  avoids that.
 
 ### `opcua`
 

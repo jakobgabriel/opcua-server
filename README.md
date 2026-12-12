@@ -233,7 +233,7 @@ The design is described in [architecture](docs/architecture.md).
 integrate next. For each candidate it covers the C library, licence, maintenance status, effort,
 and how the protocol fits the connector interface. The recommended order is:
 
-1. Modbus TCP/RTU.
+1. ~~Modbus TCP/RTU~~: done, the [`modbus` connector](docs/connectors.md#modbus).
 2. Companion-specification nodesets: EUROMAP 77, 83 and 84 / OPC 400xx.
 3. EtherNet/IP (CIP).
 4. Siemens S7.
@@ -242,4 +242,5 @@ and how the protocol fits the connector interface. The recommended order is:
 
 Apache-2.0. Third-party components are listed in
 [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY): open62541 (MPL-2.0), cJSON (MIT), mbedTLS
-(Apache-2.0), Mosquitto (EPL/EDL), libcurl (curl) and tini (MIT).
+(Apache-2.0), Mosquitto (EPL/EDL), libcurl (curl), libmodbus (LGPL-2.1+, linked dynamically)
+and tini (MIT).

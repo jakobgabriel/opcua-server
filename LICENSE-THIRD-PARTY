@@ -30,6 +30,10 @@ Third-party components bundled or linked at runtime:
   License: curl (MIT-style)
   Used as: shared library linked by opcua-server (rest connector).
 
+- libmodbus (https://libmodbus.org/)
+  License: LGPL-2.1-or-later
+  Used as: shared library linked dynamically by opcua-server (modbus connector); not modified.
+
 - tini (https://github.com/krallin/tini)
   License: MIT
   Used as: PID 1 init in the runtime image.

@@ -5,7 +5,8 @@
  *   test_e2e [path/to/opcua-server]
  *
  * $E2E_ONLY=<part of a scenario name> runs a subset; $E2E_THROUGHPUT_S sets the
- * length of the 1000 changes/s check (default 5, 0 skips it).
+ * length of the 1000 changes/s check (default 5, 0 skips it); $E2E_START_TIMEOUT_MS
+ * how long a server may take to start (default 10000, e.g. 60000 under valgrind).
  *
  * Each scenario writes a configuration, starts the binary on free ports and
  * plays the peers. A Mosquitto broker is started from $MOSQUITTO, or found on
@@ -16,6 +17,7 @@
 #include <curl/curl.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <modbus.h>
 #include <mosquitto.h>
 #include <mqtt_protocol.h>
 #include <netinet/in.h>
@@ -50,7 +52,7 @@
 
 static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
-static int base_port, ua_port, http_port, mq_port;
+static int base_port, ua_port, http_port, mq_port, mb_port;
 static pid_t broker_pid, server_pid;
 static int scenario_no;
 
@@ -145,7 +147,8 @@ static bool start_server(const char *fmt) {
     fclose(f);
     char *argv[] = {(char *)server_bin, "--config", path, NULL};
     server_pid = spawn(argv, log);
-    bool ok = WAIT_FOR(port_open(http_port) && port_open(ua_port), 10000);
+    const char *wait = getenv("E2E_START_TIMEOUT_MS"); /* longer under valgrind */
+    bool ok = WAIT_FOR(port_open(http_port) && port_open(ua_port), wait ? atoi(wait) : 10000);
     if (!ok) fprintf(stderr, "  server did not start, see %s\n", log);
     sleep_ms(500); /* bridges set up */
     return ok;
@@ -769,6 +772,191 @@ static void test_mqtt_to_opcua(void) {
     CHECKM(s == 422, "websocket bridge on an mqtt connector refused (%ld)", s);
     peer_free(p);
     stop(&server_pid);
+}
+
+static bool connector_state_is(const char *id, const char *want);
+
+/* ---- modbus: a libmodbus TCP server (one client at a time) in a thread */
+
+typedef struct {
+    modbus_t *ctx;
+    modbus_mapping_t *map;
+    pthread_mutex_t mu;
+    pthread_t th;
+    int listen_fd;
+    volatile bool stop;
+    bool running;
+} mb_server;
+
+static void *mb_server_run(void *arg) {
+    mb_server *s = arg;
+    uint8_t q[MODBUS_TCP_MAX_ADU_LENGTH];
+    while (!s->stop) {
+        struct pollfd pf = {.fd = s->listen_fd, .events = POLLIN};
+        if (poll(&pf, 1, 100) <= 0) continue;
+        if (modbus_tcp_accept(s->ctx, &s->listen_fd) < 0) continue;
+        modbus_set_indication_timeout(s->ctx, 0, 100000);
+        while (!s->stop) {
+            int rc = modbus_receive(s->ctx, q);
+            if (rc == 0) continue;
+            if (rc < 0) {
+                if (errno == ETIMEDOUT) continue;
+                break;
+            }
+            pthread_mutex_lock(&s->mu);
+            modbus_reply(s->ctx, q, rc, s->map);
+            pthread_mutex_unlock(&s->mu);
+        }
+        modbus_close(s->ctx);
+    }
+    return NULL;
+}
+
+static bool mb_server_start(mb_server *s) {
+    s->ctx = modbus_new_tcp("127.0.0.1", mb_port);
+    s->listen_fd = modbus_tcp_listen(s->ctx, 1);
+    if (s->listen_fd < 0) {
+        modbus_free(s->ctx);
+        return false;
+    }
+    s->stop = false;
+    s->running = pthread_create(&s->th, NULL, mb_server_run, s) == 0;
+    return s->running;
+}
+
+static void mb_server_stop(mb_server *s) {
+    if (!s->running) return;
+    s->stop = true;
+    pthread_join(s->th, NULL);
+    close(s->listen_fd);
+    modbus_free(s->ctx);
+    s->running = false;
+}
+
+static uint16_t mb_hr(mb_server *s, int i) {
+    pthread_mutex_lock(&s->mu);
+    uint16_t v = s->map->tab_registers[i];
+    pthread_mutex_unlock(&s->mu);
+    return v;
+}
+
+static void mb_set_hr(mb_server *s, int i, uint16_t v) {
+    pthread_mutex_lock(&s->mu);
+    s->map->tab_registers[i] = v;
+    pthread_mutex_unlock(&s->mu);
+}
+
+static uint8_t mb_coil(mb_server *s, int i) {
+    pthread_mutex_lock(&s->mu);
+    uint8_t v = s->map->tab_bits[i];
+    pthread_mutex_unlock(&s->mu);
+    return v;
+}
+
+/* The quality and value of item i of a connector read. */
+static bool read_item_is(cJSON *res, int i, const char *quality, const char *value_json) {
+    cJSON *it = cJSON_GetArrayItem(cJSON_GetObjectItem(res, "items"), i);
+    if (!gw_str_eq(gw_json_str(it, "quality", NULL), quality)) return false;
+    if (!value_json) return true;
+    cJSON *w = cJSON_Parse(value_json);
+    bool ok = cJSON_Compare(cJSON_GetObjectItem(it, "value"), w, true);
+    cJSON_Delete(w);
+    return ok;
+}
+
+static void test_modbus(void) {
+    mb_server srv = {.map = modbus_mapping_new(100, 100, 100, 100)};
+    pthread_mutex_init(&srv.mu, NULL);
+    uint16_t *hr = srv.map->tab_registers;
+    hr[0] = 1234;
+    hr[10] = 0x41AC; /* 21.5f, abcd */
+    hr[11] = 0x0000;
+    hr[20] = 0xFFFB; /* -5 as int32, cdab */
+    hr[21] = 0xFFFF;
+    hr[30] = 0x4142; /* "ABCDE" */
+    hr[31] = 0x4344;
+    hr[32] = 0x4500;
+    srv.map->tab_bits[3] = 1;
+    srv.map->tab_input_bits[1] = 1;
+    srv.map->tab_input_registers[5] = 777;
+    bool listening = mb_server_start(&srv);
+    CHECKM(listening, "Modbus test server listens on %d", mb_port);
+    if (!listening) {
+        modbus_mapping_free(srv.map);
+        return;
+    }
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"MB/Speed\",\"datatype\":\"double\"},{\"name\":\"MB/Count\",\"datatype\":\"int32\"},"
+        "{\"name\":\"MB/Run\",\"datatype\":\"bool\"},{\"name\":\"MB/Label\",\"datatype\":\"string\"},"
+        "{\"name\":\"MB/Raw\",\"datatype\":\"int32\"},{\"name\":\"MB/Setpoint\",\"datatype\":\"double\"}],"
+        "\"connectors\":[{\"id\":\"mb\",\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"timeout_ms\":300,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}}],"
+        "\"routes\":[{\"id\":\"speed\",\"source\":\"mb:1/hr/10:float32\",\"target\":\"tag:MB/Speed\",\"poll_interval_ms\":100},"
+        "{\"id\":\"count\",\"source\":\"mb:hr/20:int32:cdab\",\"target\":\"tag:MB/Count\",\"poll_interval_ms\":100},"
+        "{\"id\":\"run\",\"source\":\"mb:1/coil/3\",\"target\":\"tag:MB/Run\",\"poll_interval_ms\":100},"
+        "{\"id\":\"label\",\"source\":\"mb:1/hr/30:string5\",\"target\":\"tag:MB/Label\",\"poll_interval_ms\":100},"
+        "{\"id\":\"raw\",\"source\":\"mb:1/ir/5\",\"target\":\"tag:MB/Raw\",\"poll_interval_ms\":100},"
+        "{\"id\":\"sp\",\"source\":\"tag:MB/Setpoint\",\"target\":\"mb:1/hr/40:float32:cdab\"}]}}",
+        HUB_AUTH, mb_port);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("mb", "running"), 5000), "modbus connector connects");
+    CHECKM(WAIT_FOR(tag_num("MB/Speed") == 21.5, 4000), "hr float32 abcd -> tag (%g)", tag_num("MB/Speed"));
+    CHECKM(WAIT_FOR(tag_num("MB/Count") == -5, 2000), "hr int32 cdab -> tag");
+    CHECKM(WAIT_FOR(tag_value_json("MB/Run", "true"), 2000), "coil -> bool tag");
+    CHECKM(WAIT_FOR(tag_value_json("MB/Label", "\"ABCDE\""), 2000), "hr string5 -> string tag");
+    CHECKM(WAIT_FOR(tag_num("MB/Raw") == 777, 2000), "input register -> tag");
+    mb_set_hr(&srv, 10, 0x41F0); /* 30.0f */
+    CHECKM(WAIT_FOR(tag_num("MB/Speed") == 30, 2000), "a changed register is polled into the tag");
+
+    cJSON *res = NULL;
+    long st = api("POST", "/connectors/mb/read",
+                  "{\"addresses\":[\"1/hr/0\",\"1/hr/1\",\"1/di/1\",\"1/hr/98\",\"1/hr/99\",\"1/hr/100\",\"1/hr/500\"]}", &res);
+    CHECKM(st == 200, "batched read (%ld)", st);
+    CHECKM(read_item_is(res, 0, "good", "1234") && read_item_is(res, 1, "good", "0"), "adjacent registers in one batch");
+    CHECKM(read_item_is(res, 2, "good", "true"), "discrete input");
+    CHECKM(read_item_is(res, 3, "good", "0") && read_item_is(res, 4, "good", "0") && read_item_is(res, 5, "bad", NULL),
+           "an exception in a batch fails only the bad address");
+    CHECKM(read_item_is(res, 6, "bad", NULL), "illegal address -> bad quality");
+    cJSON_Delete(res);
+    st = api("POST", "/connectors/mb/read", "{\"addresses\":[\"1/hr/1:bool\"]}", NULL);
+    CHECKM(st == 422, "invalid address refused (%ld)", st);
+
+    put_value("MB/Setpoint", "12.5");
+    CHECKM(WAIT_FOR(mb_hr(&srv, 40) == 0x0000 && mb_hr(&srv, 41) == 0x4148, 3000),
+           "tag write -> FC16 float32 cdab (%04x %04x)", mb_hr(&srv, 40), mb_hr(&srv, 41));
+    st = api("POST", "/connectors/mb/write", "{\"address\":\"1/coil/5\",\"value\":true}", NULL);
+    CHECKM(st == 200 && mb_coil(&srv, 5) == 1, "API write coil (%ld)", st);
+    st = api("POST", "/connectors/mb/write", "{\"address\":\"hr/50:int16\",\"value\":-300}", NULL);
+    CHECKM(st == 200 && mb_hr(&srv, 50) == (uint16_t)-300, "API write int16 (FC6)");
+    st = api("POST", "/connectors/mb/write", "{\"address\":\"hr/50:int16\",\"value\":40000}", NULL);
+    CHECKM(st == 422, "out-of-range value refused (%ld)", st);
+    st = api("POST", "/connectors/mb/write", "{\"address\":\"1/ir/5\",\"value\":1}", NULL);
+    CHECKM(st == 422, "input register is not writable (%ld)", st);
+    st = api("POST", "/routes", "{\"id\":\"bad\",\"source\":\"tag:MB/Speed\",\"target\":\"mb:1/di/2\"}", NULL);
+    CHECKM(st == 422, "route into a discrete input refused (%ld)", st);
+    st = api("POST", "/connectors/mb/write", "{\"address\":\"1/hr/500\",\"value\":1}", NULL);
+    CHECKM(st == 502, "exception on write -> 502 (%ld)", st);
+    CHECKM(connector_state_is("mb", "running"), "an exception does not drop the connection");
+
+    mb_server_stop(&srv);
+    CHECKM(WAIT_FOR(!connector_state_is("mb", "running"), 4000), "server gone -> connector reconnects");
+    st = api("POST", "/connectors/mb/write", "{\"address\":\"1/hr/60\",\"value\":1}", NULL);
+    CHECKM(st == 503, "writes while reconnecting fail with 503 (%ld)", st);
+    mb_set_hr(&srv, 10, 0x4120); /* 10.0f */
+    CHECKM(mb_server_start(&srv), "Modbus test server restarts");
+    CHECKM(WAIT_FOR(connector_state_is("mb", "running"), 5000), "connector reconnects");
+    CHECKM(WAIT_FOR(tag_num("MB/Speed") == 10, 3000), "polling resumes");
+    stop(&server_pid);
+out:
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    pthread_mutex_destroy(&srv.mu);
 }
 
 /* ---- opcua-to-mqtt */
@@ -1722,6 +1910,7 @@ int main(int argc, char **argv) {
     ua_port = base_port;
     http_port = base_port + 1;
     mq_port = base_port + 2;
+    mb_port = base_port + 3;
     curl_global_init(CURL_GLOBAL_DEFAULT);
     mosquitto_lib_init();
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
@@ -1733,6 +1922,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_hub_limits);
     SCENARIO(test_listen_and_shutdown);
     SCENARIO(test_websocket);
+    SCENARIO(test_modbus);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);
         SCENARIO(test_opcua_to_mqtt);

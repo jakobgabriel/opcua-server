@@ -23,7 +23,7 @@ sidebar_position: 90
 ## Build
 
 Dependencies: a C compiler, CMake ≥ 3.16, pkg-config, open62541 v1.4 (installed with its CMake
-package), libwebsockets, libmosquitto, protobuf-c, libcurl, mbedTLS, libxml2. Mosquitto (the
+package), libwebsockets, libmosquitto, protobuf-c, libcurl, libmodbus, mbedTLS, libxml2. Mosquitto (the
 broker) for the end-to-end tests.
 
 On Debian/Ubuntu:
@@ -31,7 +31,7 @@ On Debian/Ubuntu:
 ```bash
 sudo apt-get install build-essential cmake ninja-build pkg-config git python3 \
   libmbedtls-dev libxml2-dev libavahi-client-dev \
-  libwebsockets-dev libmosquitto-dev libprotobuf-c-dev libcurl4-openssl-dev mosquitto
+  libwebsockets-dev libmosquitto-dev libprotobuf-c-dev libcurl4-openssl-dev libmodbus-dev mosquitto
 
 # open62541 (the Dockerfile's builder stage uses the same options)
 git clone --depth 1 --branch v1.4.6 https://github.com/open62541/open62541.git

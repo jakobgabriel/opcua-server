@@ -42,6 +42,7 @@ pkg_check_modules(LWS REQUIRED IMPORTED_TARGET libwebsockets)
 pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)
 pkg_check_modules(PROTOBUFC REQUIRED IMPORTED_TARGET libprotobuf-c)
 pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
+pkg_check_modules(MODBUS REQUIRED IMPORTED_TARGET libmodbus)
 
 # The gateway (tags, connectors, routes, bridges, REST/WebSocket API) runs in the
 # same process as the OPC UA server; its core is a static library so the unit
@@ -67,6 +68,8 @@ set(GW_SRC
     src/gw/gw_mqtt.c
     src/gw/gw_kind_mqtt.c
     src/gw/gw_kind_rest.c
+    src/gw/gw_modbus.c
+    src/gw/gw_kind_modbus.c
     src/gw/gw_kind_opcua.c
     src/gw/gw_kind_ws.c
     src/gw/gw_api_ws.c
@@ -89,6 +92,7 @@ set(GW_RESOURCES
     "main_schema|${CMAKE_CURRENT_SOURCE_DIR}/../config/schema/opcua-server.schema.json"
     "openapi|${CMAKE_CURRENT_SOURCE_DIR}/schema/openapi.json"
     "kind_opcua|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/opcua.json"
+    "kind_modbus|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/modbus.json"
     "kind_mqtt|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/mqtt.json"
     "kind_rest|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/rest.json"
     "kind_sparkplug|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/sparkplug.json"
@@ -110,7 +114,7 @@ endforeach()
 add_library(gw_core STATIC ${GW_SRC})
 target_include_directories(gw_core PUBLIC src/gw ${CJSON_DIR})
 target_link_libraries(gw_core PUBLIC open62541::open62541 cjson_local
-    PkgConfig::LWS PkgConfig::MOSQ PkgConfig::PROTOBUFC PkgConfig::CURL Threads::Threads m)
+    PkgConfig::LWS PkgConfig::MOSQ PkgConfig::PROTOBUFC PkgConfig::CURL PkgConfig::MODBUS Threads::Threads m)
 
 # Certificate generation (srv_cert.c) uses mbedTLS directly; open62541 is built on it.
 find_path(MBEDTLS_INCLUDE_DIR mbedtls/x509_crt.h)
