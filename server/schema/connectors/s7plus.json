@@ -1,0 +1,94 @@
+{
+  "id": "s7plus",
+  "title": "Siemens S7-1200/1500 (S7CommPlus, symbolic)",
+  "version": "1.0.0",
+  "capabilities": [
+    "read",
+    "write",
+    "browse"
+  ],
+  "address_syntax": "<DB name>.<member>[.<member> | [<i>[,<j>...]]]... as TIA Portal writes symbols; names may be quoted (\"\" for a quote inside) and must be when they contain . [ ] or \"  e.g. \"Data\".temperature, Data.temperature, \"Motor_DB\".speed[2], Recipe.steps[1,3].time, \"My DB\".\"set.point\"",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "host"
+    ],
+    "properties": {
+      "host": {
+        "type": "string",
+        "description": "The CPU address",
+        "examples": [
+          "192.168.0.1"
+        ]
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "default": 102
+      },
+      "tls": {
+        "enum": [
+          "auto",
+          true,
+          false
+        ],
+        "default": "auto",
+        "description": "TLS inside the ISO-on-TCP connection (S7-1500 V2.9+, S7-1200 V4.5+). auto: try TLS, go on in clear when the PLC does not offer it (never when a password is set)"
+      },
+      "password": {
+        "type": "string",
+        "maxLength": 256,
+        "description": "Access level password (protection level of the CPU). Sent over TLS only",
+        "x-secret": true
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 60000,
+        "default": 2000,
+        "description": "Connect, send and reply timeout (browsing the type information may take five times this). A reply that does not come in time ends the connection"
+      },
+      "poll_interval_ms": {
+        "type": "integer",
+        "minimum": 50,
+        "default": 1000,
+        "description": "Poll interval of routes and bridges from this connector that set none"
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Writes held while reconnecting (0: they fail with 503)"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2
+          }
+        }
+      }
+    }
+  }
+}

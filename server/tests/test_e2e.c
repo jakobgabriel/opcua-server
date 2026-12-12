@@ -54,7 +54,7 @@
 
 static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
-static int base_port, ua_port, http_port, mq_port, mb_port, s7_port;
+static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port;
 static pid_t broker_pid, server_pid;
 static int scenario_no;
 
@@ -1367,6 +1367,213 @@ out:
     munmap(srv.m, sizeof *srv.m);
 }
 
+/* ---- s7plus: the S7CommPlus PLC emulator of the Python s7commplus package
+ * (tests/fixtures/s7plus_emulator.py) in a child process, with symbolic data blocks.
+ * Its memory is reached through files: "poke" changes it, "db<n>.hex" shows it. */
+
+#ifndef FIXTURES_DIR
+#define FIXTURES_DIR "tests/fixtures"
+#endif
+
+typedef struct {
+    const char *python;
+    char dir[300], cert[320], key[320];
+    bool tls;
+    pid_t pid;
+} s7plus_emu;
+
+static bool s7plus_emu_start(s7plus_emu *e) {
+    char port[16], log[340];
+    snprintf(port, sizeof port, "%d", s7plus_port);
+    snprintf(log, sizeof log, "%s/emulator.log", e->dir);
+    char *script = gw_printf("%s/s7plus_emulator.py", FIXTURES_DIR);
+    char *argv[] = {(char *)e->python, script, port, e->dir, e->tls ? e->cert : NULL, e->tls ? e->key : NULL, NULL};
+    e->pid = spawn(argv, log);
+    free(script);
+    if (e->pid <= 0) return false;
+    bool up = WAIT_FOR(port_open(s7plus_port) || waitpid(e->pid, NULL, WNOHANG) != 0, 15000) && port_open(s7plus_port);
+    if (!up) stop(&e->pid);
+    return up;
+}
+
+static void s7plus_poke(s7plus_emu *e, int db, int offset, const char *hex) {
+    char tmp[340], path[340];
+    snprintf(tmp, sizeof tmp, "%s/poke.tmp", e->dir);
+    snprintf(path, sizeof path, "%s/poke", e->dir);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return;
+    fprintf(f, "%d %d %s\n", db, offset, hex);
+    fclose(f);
+    rename(tmp, path);
+}
+
+/* Whether the bytes of data block db at offset are (hex) */
+static bool s7plus_mem_is(s7plus_emu *e, int db, int offset, const char *hex) {
+    char path[340];
+    snprintf(path, sizeof path, "%s/db%d.hex", e->dir, db);
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    char buf[2048] = {0};
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    size_t at = (size_t)offset * 2, len = strlen(hex);
+    return n >= at + len && !strncmp(buf + at, hex, len);
+}
+
+/* Whether the JSON text of a browse reply contains needle (a quote inside a JSON string is written \") */
+static bool browse_has(const char *path, const char *needle) {
+    cJSON *res = NULL;
+    long st = api("GET", path, NULL, &res);
+    char *s = res ? cJSON_PrintUnformatted(res) : NULL;
+    bool ok = st == 200 && s && strstr(s, needle);
+    free(s);
+    cJSON_Delete(res);
+    return ok;
+}
+
+static void s7plus_run(const char *python, bool tls) {
+    s7plus_emu e = {.python = python, .tls = tls};
+    snprintf(e.dir, sizeof e.dir, "%s/s7plus-%s", workdir, tls ? "tls" : "plain");
+    mkdir(e.dir, 0755);
+    if (tls) {
+        snprintf(e.cert, sizeof e.cert, "%s/plc.crt", e.dir);
+        snprintf(e.key, sizeof e.key, "%s/plc.key", e.dir);
+        char log[340];
+        snprintf(log, sizeof log, "%s/openssl.log", e.dir);
+        char *argv[] = {"/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", e.key, "-out", e.cert,
+                        "-days", "2", "-subj", "/CN=PLC_1", NULL};
+        pid_t pid = spawn(argv, log);
+        int status = -1;
+        if (pid > 0) waitpid(pid, &status, 0);
+        bool cert = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        CHECKM(cert, "self-signed PLC certificate");
+        if (!cert) return;
+    }
+    bool listening = s7plus_emu_start(&e);
+    CHECKM(listening, "s7plus emulator (%s) listens on %d", tls ? "TLS" : "no TLS", s7plus_port);
+    if (!listening) return;
+    /* without TLS: "auto" (the default) finds the PLC does not offer it and goes on in clear */
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"S7P/Temp\",\"datatype\":\"double\"},{\"name\":\"S7P/Count\",\"datatype\":\"int16\"},"
+        "{\"name\":\"S7P/Run\",\"datatype\":\"bool\"},{\"name\":\"S7P/Name\",\"datatype\":\"string\"},"
+        "{\"name\":\"S7P/Speed\",\"datatype\":\"double\"},{\"name\":\"S7P/Level\",\"datatype\":\"int16\"},"
+        "{\"name\":\"S7P/Rpm\",\"datatype\":\"uint32\"},{\"name\":\"S7P/Big\",\"datatype\":\"int32\"}],"
+        "\"connectors\":[{\"id\":\"plc\",\"kind\":\"s7plus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,%s"
+        "\"timeout_ms\":1000,\"poll_interval_ms\":100,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}}],"
+        "\"routes\":[{\"id\":\"temp\",\"source\":\"plc:Data.temperature\",\"target\":\"tag:S7P/Temp\"},"
+        "{\"id\":\"count\",\"source\":\"plc:Data.count\",\"target\":\"tag:S7P/Count\",\"source_loss\":\"bad\"},"
+        "{\"id\":\"run\",\"source\":\"plc:Data.running\",\"target\":\"tag:S7P/Run\"},"
+        "{\"id\":\"name\",\"source\":\"plc:Data.name\",\"target\":\"tag:S7P/Name\"},"
+        "{\"id\":\"speed\",\"source\":\"plc:Motor_DB.speed\",\"target\":\"tag:S7P/Speed\"},"
+        "{\"id\":\"level\",\"source\":\"plc:Data.levels[2]\",\"target\":\"tag:S7P/Level\"},"
+        "{\"id\":\"rpm\",\"source\":\"plc:Data.motor.rpm\",\"target\":\"tag:S7P/Rpm\"},"
+        "{\"id\":\"big\",\"source\":\"tag:S7P/Big\",\"target\":\"plc:Data.big\"}]}}",
+        HUB_AUTH, s7plus_port, tls ? "\"tls\":true," : "");
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running"), 10000), "s7plus connector connects");
+    CHECKM(WAIT_FOR(tag_num("S7P/Temp") == 21.5, 4000), "Real symbol -> tag (%g)", tag_num("S7P/Temp"));
+    CHECKM(WAIT_FOR(tag_num("S7P/Count") == -5, 2000), "Int symbol -> tag");
+    CHECKM(WAIT_FOR(tag_value_json("S7P/Run", "true"), 2000), "Bool symbol -> tag");
+    CHECKM(WAIT_FOR(tag_value_json("S7P/Name", "\"Pump1\""), 2000), "String symbol -> tag");
+    CHECKM(WAIT_FOR(tag_num("S7P/Speed") == 3.25, 2000), "a second data block");
+    CHECKM(WAIT_FOR(tag_num("S7P/Level") == 8, 2000), "an array element (lower bound 1)");
+    CHECKM(WAIT_FOR(tag_num("S7P/Rpm") == 1500, 2000), "a struct member");
+    s7plus_poke(&e, 1, 0, "41f00000"); /* 30.0 */
+    CHECKM(WAIT_FOR(tag_num("S7P/Temp") == 30, 3000), "a changed value is polled into the tag");
+
+    cJSON *res = NULL;
+    long st = api("POST", "/connectors/plc/read",
+                  "{\"addresses\":[\"Data.count\",\"\\\"Data\\\".temperature\",\"Data.nosuch\",\"Data.levels[3]\",\"Data.ghost\","
+                  "\"Motor_DB.speed\",\"Data.name\",\"Data.levels[4]\",\"Nope.x\",\"Data.motor\"]}",
+                  &res);
+    CHECKM(st == 200, "batched read (%ld)", st);
+    CHECKM(read_item_is(res, 0, "good", "-5") && read_item_is(res, 1, "good", "30") && read_item_is(res, 3, "good", "9") &&
+               read_item_is(res, 5, "good", "3.25") && read_item_is(res, 6, "good", "\"Pump1\""),
+           "the known symbols are good");
+    CHECKM(read_item_is(res, 2, "bad", NULL), "an unknown member -> bad");
+    CHECKM(read_item_is(res, 4, "bad", NULL), "a symbol the PLC refuses -> bad");
+    CHECKM(read_item_is(res, 7, "bad", NULL) && read_item_is(res, 8, "bad", NULL) && read_item_is(res, 9, "bad", NULL),
+           "out of bounds, an unknown data block, a struct -> bad");
+    cJSON_Delete(res);
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"Data..x\"]}", NULL);
+    CHECKM(st == 422, "a malformed symbol is refused (%ld)", st);
+    CHECKM(connector_state_is("plc", "running"), "bad items do not drop the connection");
+
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Data.setpoint\",\"value\":12.5}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(s7plus_mem_is(&e, 1, 264, "41480000"), 2000), "API write Real (%ld)", st);
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"Data.setpoint\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "12.5"), "... and read back (%ld)", st);
+    cJSON_Delete(res);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Data.name\",\"value\":\"abc\"}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(s7plus_mem_is(&e, 1, 8, "fe03616263"), 2000), "API write String (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Data.running\",\"value\":false}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(s7plus_mem_is(&e, 1, 6, "00"), 2000), "API write Bool (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Data.levels[1]\",\"value\":-300}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(s7plus_mem_is(&e, 1, 272, "fed4"), 2000), "API write an array element (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Data.count\",\"value\":40000}", NULL);
+    CHECKM(st == 422, "out-of-range value refused (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Data.nosuch\",\"value\":1}", NULL);
+    CHECKM(st == 422, "write to an unknown symbol refused (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Data.ghost\",\"value\":1}", NULL);
+    CHECKM(st == 502, "a write the PLC refuses -> 502 (%ld)", st);
+    CHECKM(connector_state_is("plc", "running"), "a refused write does not drop the connection");
+    put_value("S7P/Big", "123456");
+    CHECKM(WAIT_FOR(s7plus_mem_is(&e, 1, 268, "0001e240"), 3000), "tag write -> DInt symbol");
+
+    CHECKM(browse_has("/connectors/plc/browse", "\"Motor_DB\"") && browse_has("/connectors/plc/browse", "\"Data\""),
+           "browse lists the data blocks");
+    CHECKM(browse_has("/connectors/plc/browse?node=%22Data%22", "\\\"Data\\\".temperature") &&
+               browse_has("/connectors/plc/browse?node=%22Data%22", "\\\"Data\\\".levels"),
+           "browse lists a data block's members");
+    CHECKM(browse_has("/connectors/plc/browse?node=%22Data%22.levels", "\\\"Data\\\".levels[3]"), "browse lists array elements");
+    st = api("GET", "/connectors/plc/node?address=Data.temperature", NULL, &res);
+    CHECKM(st == 200 && !strcmp(gw_json_str(res, "datatype", ""), "float") && !strcmp(gw_json_str(res, "type", ""), "Real"),
+           "describe a symbol (%ld)", st);
+    cJSON *plc = cJSON_GetObjectItem(res, "plc");
+    CHECKM(cJSON_IsTrue(cJSON_GetObjectItem(plc, "tls")) == tls, "describe: TLS %s", tls ? "on" : "off");
+    cJSON_Delete(res);
+
+    stop(&e.pid);
+    CHECKM(WAIT_FOR(!connector_state_is("plc", "running"), 4000), "PLC gone -> connector reconnects");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "reconnecting"), 4000), "state reconnecting");
+    CHECKM(WAIT_FOR(tag_field_is("S7P/Temp", "quality", "uncertain"), 3000), "source lost -> last value uncertain");
+    CHECKM(WAIT_FOR(tag_field_is("S7P/Count", "quality", "bad"), 3000), "source_loss bad -> bad");
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Data.count\",\"value\":1}", NULL);
+    CHECKM(st == 503, "writes while reconnecting fail with 503 (%ld)", st);
+    CHECKM(s7plus_emu_start(&e), "emulator restarts");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running"), 10000), "connector reconnects");
+    CHECKM(WAIT_FOR(tag_num("S7P/Temp") == 21.5, 4000), "polling resumes (%g)", tag_num("S7P/Temp"));
+    CHECKM(WAIT_FOR(tag_field_is("S7P/Count", "quality", "good"), 3000), "an unchanged value is good again");
+    stop(&server_pid);
+out:
+    stop(&e.pid);
+}
+
+static void test_s7plus(void) {
+    const char *python = getenv("S7PLUS_PYTHON");
+    if (!python || !*python) python = "/usr/bin/python3";
+    /* the emulator needs the s7commplus package */
+    char log[300];
+    snprintf(log, sizeof log, "%s/s7plus-probe.log", workdir);
+    char *argv[] = {(char *)python, "-c", "import s7commplus.server", NULL};
+    pid_t pid = access(python, X_OK) ? -1 : spawn(argv, log);
+    int status = -1;
+    if (pid > 0) waitpid(pid, &status, 0);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        fprintf(stderr, "SKIP test_s7plus: %s cannot import s7commplus (pip install s7commplus, or set $S7PLUS_PYTHON)\n",
+                python);
+        return;
+    }
+    s7plus_run(python, false);
+    s7plus_run(python, true);
+}
+
 static void test_source_loss(void) {
     char *c = cfg("\"demo\":{\"methods\":false,\"events\":false},\"hub\":{" HUB_AUTH
                   "\"connectors\":[{\"id\":\"mq\",\"kind\":\"mqtt\",\"config\":{\"broker_url\":\"mqtt://127.0.0.1:%3$d\",\"reconnect\":{\"initial_ms\":200,\"max_ms\":500}}}],"
@@ -2587,6 +2794,7 @@ int main(int argc, char **argv) {
     mq_port = base_port + 2;
     mb_port = base_port + 3;
     s7_port = base_port + 5;
+    s7plus_port = base_port + 6;
     curl_global_init(CURL_GLOBAL_DEFAULT);
     mosquitto_lib_init();
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
@@ -2604,6 +2812,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_modbus_bridge);
     SCENARIO(test_modbus_rtu);
     SCENARIO(test_s7);
+    SCENARIO(test_s7plus);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);
         SCENARIO(test_opcua_to_mqtt);
