@@ -394,7 +394,9 @@
             "opcua-to-mqtt",
             "mqtt-to-opcua",
             "sparkplug-to-opcua",
-            "opcua-to-sparkplug"
+            "opcua-to-sparkplug",
+            "opcua-to-websocket",
+            "websocket-to-opcua"
           ]
         },
         "enabled": {
@@ -597,6 +599,318 @@
                   "root": {
                     "type": "string",
                     "default": "MQTT"
+                  },
+                  "name_template": {
+                    "type": "string",
+                    "default": "{root}/{topic}"
+                  },
+                  "connector": {
+                    "type": "string",
+                    "description": "Optional remote opcua connector to write into (with map)"
+                  },
+                  "map": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "Topic -> NodeId (with connector)"
+                  }
+                }
+              },
+              "options": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "rescan_interval_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 300
+                  },
+                  "remove_grace_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 60
+                  },
+                  "max_items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 10000
+                  },
+                  "write_back": {
+                    "$ref": "#/$defs/bridge_write_back"
+                  },
+                  "expire_silent": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "stale_after_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "commands": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "description": "Method path under the bridge root, e.g. Line1/Mixer/Start"
+                        },
+                        "inputs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "datatype": {
+                                "type": "string",
+                                "pattern": "^(bool|u?int(8|16|32|64)|float|double|string|datetime|guid|bytes|json)(\\[\\])?$"
+                              },
+                              "description": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "datatype"
+                            ]
+                          }
+                        },
+                        "outputs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "datatype": {
+                                "type": "string",
+                                "pattern": "^(bool|u?int(8|16|32|64)|float|double|string|datetime|guid|bytes|json)(\\[\\])?$"
+                              },
+                              "description": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "datatype"
+                            ]
+                          }
+                        },
+                        "request_topic": {
+                          "type": "string"
+                        },
+                        "response_topic": {
+                          "type": "string"
+                        },
+                        "timeout_ms": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "default": 10000
+                        },
+                        "qos": {
+                          "type": "integer",
+                          "enum": [
+                            0,
+                            1,
+                            2
+                          ],
+                          "default": 1
+                        },
+                        "description": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "request_topic"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "opcua-to-websocket"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source": {
+                "$ref": "#/$defs/bridge_browse_source"
+              },
+              "target": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "connector": {
+                    "type": "string",
+                    "description": "A websocket connector"
+                  },
+                  "prefix": {
+                    "type": "string",
+                    "default": "opcua"
+                  },
+                  "name_template": {
+                    "type": "string",
+                    "default": "{prefix}/{path}"
+                  },
+                  "format": {
+                    "enum": [
+                      "json",
+                      "raw"
+                    ],
+                    "default": "json"
+                  },
+                  "retain": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                },
+                "required": [
+                  "connector"
+                ]
+              },
+              "options": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "rescan_interval_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 300
+                  },
+                  "remove_grace_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 60
+                  },
+                  "max_items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 10000
+                  },
+                  "write_back": {
+                    "$ref": "#/$defs/bridge_write_back"
+                  },
+                  "sampling_interval_ms": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 0
+                  },
+                  "deadband": {
+                    "$ref": "#/$defs/bridge_deadband"
+                  },
+                  "min_interval_ms": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "methods": {
+                    "$ref": "#/$defs/bridge_methods"
+                  },
+                  "events": {
+                    "$ref": "#/$defs/bridge_events"
+                  },
+                  "metadata": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "websocket-to-opcua"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "connector": {
+                    "type": "string",
+                    "description": "A websocket connector"
+                  },
+                  "topics": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "filter": {
+                              "type": "string"
+                            },
+                            "extract": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "filter"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "exclude": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "format": {
+                    "enum": [
+                      "auto",
+                      "json",
+                      "raw"
+                    ],
+                    "default": "auto"
+                  },
+                  "types": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "pattern": "^(bool|u?int(8|16|32|64)|float|double|string|datetime|guid|bytes|json)(\\[\\])?$"
+                    },
+                    "description": "Topic glob -> datatype"
+                  }
+                },
+                "required": [
+                  "connector",
+                  "topics"
+                ]
+              },
+              "target": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "root": {
+                    "type": "string",
+                    "default": "WebSocket"
                   },
                   "name_template": {
                     "type": "string",

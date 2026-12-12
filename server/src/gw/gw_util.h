@@ -84,6 +84,19 @@ bool gw_is_uuid(const char *s);
 void gw_uuid_lower(const char *in, char out[37]);
 void gw_random_hex(char *out, size_t nbytes);   /* writes 2*nbytes chars + NUL */
 
+/* ---- string-keyed hash map (keys copied, values borrowed) ---- */
+typedef struct gw_map gw_map;
+gw_map *gw_map_new(void);
+void gw_map_free(gw_map *m);            /* frees the keys, not the values */
+void *gw_map_get(const gw_map *m, const char *key);
+bool gw_map_has(const gw_map *m, const char *key);
+void gw_map_set(gw_map *m, const char *key, void *value);
+void *gw_map_del(gw_map *m, const char *key); /* returns the removed value */
+size_t gw_map_count(const gw_map *m);
+/* Iterate: for (size_t i = 0; gw_map_next(m, &i, &k, &v);) ... (do not modify meanwhile) */
+bool gw_map_next(const gw_map *m, size_t *it, const char **key, void **value);
+gw_strv gw_map_keys_sorted(const gw_map *m);
+
 /* ---- logging (uses the server's log level) ---- */
 typedef enum { GW_LOG_DEBUG, GW_LOG_INFO, GW_LOG_WARN, GW_LOG_ERROR } gw_log_level;
 void gw_log_set_level(gw_log_level l);

@@ -612,3 +612,124 @@ void gw_log(gw_log_level l, const char *fmt, ...) {
     pthread_mutex_unlock(&g_log_lock);
     va_end(ap);
 }
+
+/* ---------------------------------------------------------------- hash map */
+
+typedef struct {
+    char *key; /* NULL: empty; GW_MAP_TOMB: deleted */
+    void *value;
+} gw_map_slot;
+
+static char gw_map_tomb_c;
+#define GW_MAP_TOMB (&gw_map_tomb_c)
+
+struct gw_map {
+    gw_map_slot *s;
+    size_t cap, n, used; /* used counts tombstones too */
+};
+
+static uint64_t map_hash(const char *k) {
+    uint64_t h = 1469598103934665603ULL;
+    for (; *k; k++) h = (h ^ (uint8_t)*k) * 1099511628211ULL;
+    return h;
+}
+
+gw_map *gw_map_new(void) {
+    gw_map *m = calloc(1, sizeof *m);
+    m->cap = 16;
+    m->s = calloc(m->cap, sizeof *m->s);
+    return m;
+}
+
+void gw_map_free(gw_map *m) {
+    if (!m) return;
+    for (size_t i = 0; i < m->cap; i++)
+        if (m->s[i].key && m->s[i].key != GW_MAP_TOMB) free(m->s[i].key);
+    free(m->s);
+    free(m);
+}
+
+static gw_map_slot *map_find(const gw_map *m, const char *key) {
+    size_t i = map_hash(key) & (m->cap - 1);
+    for (;;) {
+        gw_map_slot *sl = &m->s[i];
+        if (!sl->key) return NULL;
+        if (sl->key != GW_MAP_TOMB && !strcmp(sl->key, key)) return sl;
+        i = (i + 1) & (m->cap - 1);
+    }
+}
+
+static void map_grow(gw_map *m) {
+    gw_map_slot *old = m->s;
+    size_t oc = m->cap;
+    m->cap = m->n * 4 > 16 ? m->n * 4 : 16;
+    size_t c = 16;
+    while (c < m->cap) c <<= 1;
+    m->cap = c;
+    m->s = calloc(m->cap, sizeof *m->s);
+    m->used = m->n;
+    for (size_t i = 0; i < oc; i++) {
+        if (!old[i].key || old[i].key == GW_MAP_TOMB) continue;
+        size_t j = map_hash(old[i].key) & (m->cap - 1);
+        while (m->s[j].key) j = (j + 1) & (m->cap - 1);
+        m->s[j] = old[i];
+    }
+    free(old);
+}
+
+void *gw_map_get(const gw_map *m, const char *key) {
+    gw_map_slot *sl = m && key ? map_find(m, key) : NULL;
+    return sl ? sl->value : NULL;
+}
+
+bool gw_map_has(const gw_map *m, const char *key) { return m && key && map_find(m, key) != NULL; }
+
+void gw_map_set(gw_map *m, const char *key, void *value) {
+    gw_map_slot *sl = map_find(m, key);
+    if (sl) {
+        sl->value = value;
+        return;
+    }
+    if ((m->used + 1) * 4 >= m->cap * 3) map_grow(m);
+    size_t i = map_hash(key) & (m->cap - 1);
+    while (m->s[i].key && m->s[i].key != GW_MAP_TOMB) i = (i + 1) & (m->cap - 1);
+    if (!m->s[i].key) m->used++;
+    m->s[i].key = strdup(key);
+    m->s[i].value = value;
+    m->n++;
+}
+
+void *gw_map_del(gw_map *m, const char *key) {
+    gw_map_slot *sl = m && key ? map_find(m, key) : NULL;
+    if (!sl) return NULL;
+    void *v = sl->value;
+    free(sl->key);
+    sl->key = GW_MAP_TOMB;
+    sl->value = NULL;
+    m->n--;
+    return v;
+}
+
+size_t gw_map_count(const gw_map *m) { return m ? m->n : 0; }
+
+bool gw_map_next(const gw_map *m, size_t *it, const char **key, void **value) {
+    for (; m && *it < m->cap; (*it)++) {
+        gw_map_slot *sl = &m->s[*it];
+        if (!sl->key || sl->key == GW_MAP_TOMB) continue;
+        if (key) *key = sl->key;
+        if (value) *value = sl->value;
+        (*it)++;
+        return true;
+    }
+    return false;
+}
+
+static int map_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+gw_strv gw_map_keys_sorted(const gw_map *m) {
+    gw_strv v = {0};
+    const char *k;
+    for (size_t it = 0; gw_map_next(m, &it, &k, NULL);) gw_strv_push(&v, k);
+    if (v.n > 1) qsort(v.v, v.n, sizeof *v.v, map_cmp);
+    return v;
+}

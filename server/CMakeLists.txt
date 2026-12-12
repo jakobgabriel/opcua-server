@@ -73,6 +73,8 @@ set(GW_SRC
     src/gw/sparkplug/sparkplug_b.pb-c.c
     src/gw/gw_api_connectors.c
     src/gw/gw_routes.c
+    src/gw/gw_bridges.c
+    src/gw/gw_bridge_topic_in.c
     src/gw/gw_stubs.c
 )
 

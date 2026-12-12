@@ -32,6 +32,7 @@
 typedef struct {
     uint64_t key;
     char *pattern;
+    bool message; /* format "message": {payload (base64 of the text), retain: false} for bridges */
 } wsub;
 
 typedef struct qmsg {
@@ -181,6 +182,24 @@ static void handle_message(wsd *d, const char *text, size_t len, const char *cha
     for (size_t i = 0; i < d->nsubs; i++) {
         wsub *s = &d->subs[i];
         if (!chan_matches(s->pattern, chan)) continue;
+        if (s->message) {
+            cJSON *m = cJSON_CreateObject();
+            const cJSON *node = doc && d->value_pointer ? gw_json_pointer(doc, d->value_pointer) : NULL;
+            char *part = node ? gw_json_print(node) : NULL; /* the value part, as the bridge decodes it */
+            char *b = part ? gw_base64_encode((const uint8_t *)part, strlen(part), false)
+                           : gw_base64_encode((const uint8_t *)text, len, false);
+            free(part);
+            cJSON_AddStringToObject(m, "payload", b);
+            free(b);
+            cJSON_AddFalseToObject(m, "retain");
+            cJSON_AddNullToObject(m, "response_topic");
+            cJSON_AddNullToObject(m, "correlation_data");
+            cJSON_AddObjectToObject(m, "user_properties");
+            gw_value mv;
+            gw_value_init(&mv, m, GW_Q_GOOD);
+            gw_conn_deliver(d->x, s->key, chan, &mv);
+            continue;
+        }
         if (why) {
             gw_conn_deliver_error(d->x, s->key, chan, "%s", why);
             continue;
@@ -628,7 +647,7 @@ static bool subscribe(void *arg, uint64_t key, const char *address, const cJSON 
     wsd *d = arg;
     pthread_mutex_lock(&d->mu);
     d->subs = realloc(d->subs, (d->nsubs + 1) * sizeof *d->subs);
-    d->subs[d->nsubs++] = (wsub){key, strdup(address)};
+    d->subs[d->nsubs++] = (wsub){key, strdup(address), gw_str_eq(gw_json_str(options, "format", NULL), "message")};
     pthread_mutex_unlock(&d->mu);
     return true;
 }
@@ -647,7 +666,20 @@ static void unsubscribe(void *arg, uint64_t key) {
 
 static bool write_value(void *arg, const char *address, const gw_value *v, const cJSON *options, gw_err *err) {
     wsd *d = arg;
-    char *msg = encode(d, address, v);
+    char *msg;
+    if (gw_str_eq(gw_json_str(options, "format", NULL), "bytes")) { /* bridges: the text as is */
+        const char *b64 = cJSON_IsObject(v->value) ? gw_json_str(v->value, "b64", NULL) : NULL;
+        size_t n = 0;
+        uint8_t *raw = b64 ? gw_base64_decode(b64, &n, false) : NULL;
+        if (raw) {
+            msg = strndup((const char *)raw, n);
+            free(raw);
+        } else {
+            msg = cJSON_IsString(v->value) ? strdup(v->value->valuestring) : v->value ? gw_json_print(v->value) : strdup("");
+        }
+    } else {
+        msg = encode(d, address, v);
+    }
     size_t len = strlen(msg);
     bool ok = true;
     if (d->server) {
