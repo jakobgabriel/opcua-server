@@ -2,7 +2,7 @@
 
 A **bridge** mirrors a whole part of one protocol into another and keeps it in sync: a folder of
 OPC UA variables as an MQTT topic tree, an MQTT topic tree as OPC UA nodes, Sparkplug B edge nodes
-as OPC UA nodes, or OPC UA variables as Sparkplug B metrics. Routes connect single values; a bridge
+as OPC UA nodes, OPC UA variables as Sparkplug B metrics, or either direction over WebSocket. Routes connect single values; a bridge
 discovers its items by itself and follows when items appear or go away.
 
 | Type | Source | Target | Items come from |
@@ -11,6 +11,11 @@ discovers its items by itself and follows when items appear or go away.
 | `mqtt-to-opcua` | `mqtt` connector | the hub's server (tags), or a remote `opcua` connector with `map` | Messages on `topics` (retained ones included) |
 | `sparkplug-to-opcua` | `sparkplug` connector, role `host`/`both` | the hub's server (tags) | NBIRTH/DBIRTH certificates |
 | `opcua-to-sparkplug` | `opcua` connector (also `local`) | `sparkplug` connector, role `edge`/`both` | Browsing below `roots` |
+| `opcua-to-websocket` | `opcua` connector (also `local`) | `websocket` connector | Browsing below `roots` |
+| `websocket-to-opcua` | `websocket` connector | the hub's server (tags), or a remote `opcua` connector with `map` | Messages on `topics` |
+
+[protocols.md](protocols.md) shows which protocol pairs these cover; [methods.md](methods.md)
+describes method calls over every bridge in detail.
 
 Bridges are configured in `hub.bridges[]` of the config file or through the API
 (`/api/v1/bridges`, see [rest-api.md](rest-api.md)). Their connectors must exist first.
@@ -23,8 +28,8 @@ matches across `/`):
 
 | Type | Source name |
 |---|---|
-| `opcua-to-mqtt`, `opcua-to-sparkplug` | Browse path including the root's BrowseName, e.g. `Demo/Sine` |
-| `mqtt-to-opcua` | The topic, e.g. `acme/plant1/l1/speed` |
+| `opcua-to-mqtt`, `opcua-to-websocket`, `opcua-to-sparkplug` | Browse path including the root's BrowseName, e.g. `Demo/Sine` |
+| `mqtt-to-opcua`, `websocket-to-opcua` | The topic (channel), e.g. `acme/plant1/l1/speed` |
 | `sparkplug-to-opcua` | `{group}/{node}[/{device}]/{metric}`, e.g. `G1/E1/D1/Motor/Speed` |
 
 `GET /api/v1/bridges/{id}/items` lists items (paginated, with `prefix`), with their target name,
@@ -74,8 +79,8 @@ Placeholders per type:
 
 | Type | Default template | Placeholders |
 |---|---|---|
-| `opcua-to-mqtt` | `{prefix}/{path}` | `prefix`, `path`, `root`, `rel` (path below the root), `name` (last segment) |
-| `mqtt-to-opcua` | `{root}/{topic}` | `root`, `topic` |
+| `opcua-to-mqtt`, `opcua-to-websocket` | `{prefix}/{path}` | `prefix`, `path`, `root`, `rel` (path below the root), `name` (last segment) |
+| `mqtt-to-opcua`, `websocket-to-opcua` | `{root}/{topic}` | `root`, `topic` |
 | `sparkplug-to-opcua` | `{root}/{group}/{node}/{device}/{metric}` | `root`, `group`, `node`, `device` (empty for node metrics), `metric` |
 
 ## Tag ownership
@@ -177,6 +182,53 @@ connector and map topics to NodeIds:
 }
 ```
 
+## opcua-to-websocket
+
+<!-- example: opcua-to-websocket -->
+```json
+{
+  "id": "hub-to-dashboard",
+  "type": "opcua-to-websocket",
+  "source": {"connector": "local", "roots": ["nsu=urn:opcua-server:hub;s=folder:"]},
+  "target": {"connector": "ws-dash", "prefix": "plant"},
+  "options": {"write_back": {"enabled": true, "allow": ["Hub/Line1/*"]}, "methods": {"allow": ["Demo/*"]}}
+}
+```
+
+The WebSocket twin of `opcua-to-mqtt`, on a `websocket` connector in either mode: `client` sends
+to an external WebSocket server, `server` sends to every peer connected at
+`/api/v1/connectors/{id}/ws`.
+
+- Each message is a JSON envelope `{"topic", "value", "quality", "timestamp"}`; `<topic>/$meta`,
+  `<prefix>/$status` (`online`/`offline`), `<topic>/$method` and `$events` carry their documents as
+  `value`.
+- WebSocket has no retained messages: `$meta`, `$status` and `$method` are sent when they change
+  (and when the bridge starts), not kept for later peers, and nothing needs clearing when an item
+  goes away.
+- Writes: a peer sends `{"topic": "<topic>/set", "value": ...}` and gets
+  `{"topic": "<topic>/set/result", "value": {"ok": true, "status": "Good"}}`.
+- Methods: `{"topic": "<topic>/$call", "id": 1, "args": {...}}`, answered on `<topic>/$call/result`
+  (see [methods.md](methods.md#5-websocket-call-opcua-to-websocket)).
+
+## websocket-to-opcua
+
+<!-- example: websocket-to-opcua -->
+```json
+{
+  "id": "dashboard-in",
+  "type": "websocket-to-opcua",
+  "source": {"connector": "ws-dash", "topics": ["devices/#"], "types": {"*/count": "int32"}},
+  "target": {"root": "WebSocket"},
+  "options": {"stale_after_s": 60, "write_back": {"enabled": true, "allow": ["devices/*/setpoint"]}}
+}
+```
+
+The WebSocket twin of `mqtt-to-opcua`: messages `{"topic": ..., "value": ...}` (or envelopes with
+`quality`/`timestamp`, or the connector's `topic_pointer`/`value_pointer`) become tags below
+`root` (default `WebSocket`). Topic filters, `exclude`, `types`, `extract`, `stale_after_s`,
+`expire_silent`, `map` and `commands` work as for MQTT. Write-back sends
+`{"topic": "<topic><topic_suffix>", "value": ...}` to the peer(s).
+
 ## sparkplug-to-opcua
 
 <!-- example: sparkplug-to-opcua -->
@@ -230,7 +282,7 @@ connector and map topics to NodeIds:
 
 ## Methods and events
 
-### OPC UA methods over MQTT (`opcua-to-mqtt`)
+### OPC UA methods over MQTT and WebSocket (`opcua-to-mqtt`, `opcua-to-websocket`)
 
 <!-- example: opcua-to-mqtt-methods -->
 ```json
@@ -287,11 +339,11 @@ connector and map topics to NodeIds:
 - Events become String metrics `Events/<notifier>` (the JSON field object as above) of the device named by
   `events.device` (default `Events`). A device of their own keeps event bursts out of value DDATA.
 
-### MQTT and Sparkplug commands as OPC UA methods
+### MQTT, WebSocket and Sparkplug commands as OPC UA methods
 
-`mqtt-to-opcua` and `sparkplug-to-opcua` create methods on the local server that the hub
-implements. See [hub methods](config-reference.md#hub-methods) for how the server hands calls to
-the hub.
+`mqtt-to-opcua`, `websocket-to-opcua` and `sparkplug-to-opcua` create methods on the server that
+the gateway implements in the same process (asynchronous OPC UA methods, see
+[methods.md](methods.md#gateway-methods)).
 
 <!-- example: mqtt-to-opcua-commands -->
 ```json
@@ -323,5 +375,7 @@ the hub.
 - `sparkplug-to-opcua` gives each edge node and device object a `Rebirth()` method. It sends an
   NCMD with `Node Control/Rebirth = true` to the edge node, which is the device's edge node for
   a device object.
-- The methods exist while the bridge runs. While the hub is not connected to the server, calls
-  return `BadServerNotConnected`.
+- `websocket-to-opcua` does the same with `{"topic": "<request_topic>", "id", "args"}` messages
+  to its peers and replies on `response_topic`.
+- The methods exist while the bridge runs. When the request cannot be sent (broker or peers
+  gone), calls return `BadNotConnected`.

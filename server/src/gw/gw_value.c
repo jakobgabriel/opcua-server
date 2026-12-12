@@ -172,7 +172,7 @@ static char *trimmed(const char *s) {
     return strndup(s, n);
 }
 
-/* Python float(): accepts decimal/exponent forms, inf, nan; no hex. */
+/* Number parsing: accepts decimal/exponent forms, inf, nan; no hex. */
 static bool parse_float(const char *s, double *out) {
     char *t = trimmed(s);
     bool ok = false;

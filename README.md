@@ -1,22 +1,18 @@
 # opcua-server — fast-start OPC UA server (open62541)
 
 A configurable, single-command OPC UA server built on
-[open62541](https://github.com/open62541/open62541). Packaged as a small
-multi-stage Alpine Docker image plus a Python CLI launcher, with an optional
-**hub** that manages the server's address space over a REST API and connects
-it to MQTT brokers, HTTP APIs and other OPC UA servers.
+[open62541](https://github.com/open62541/open62541), with a built-in
+**gateway** that manages the server's address space over a REST and WebSocket
+API and connects it to MQTT, Sparkplug B, WebSocket, HTTP APIs and other OPC UA
+servers, in both directions. Everything is one C binary in a small Alpine
+Docker image.
 
 ```bash
-# One-shot demo (no Python needed)
+# One-shot demo
 docker compose -f compose/docker-compose.yml up -d
 # Server now listening on opc.tcp://localhost:4840
 
-# Or with the Python CLI
-pip install ./python
-opcua-server up
-opcua-server info
-
-# Server + hub (REST API on http://localhost:8080/api/v1)
+# Server + gateway (REST API on http://localhost:8080/api/v1)
 HUB_ADMIN_TOKEN=change-me docker compose -f compose/docker-compose.yml -f compose/compose.hub.yml up -d
 curl -s localhost:8080/readyz
 ```
@@ -36,12 +32,16 @@ curl -s localhost:8080/readyz
 - **Profiles** — `default` (anonymous), `secure` (Basic256Sha256 + user/pass +
   auto-generated cert), `pubsub-mqtt` (Mosquitto sidecar, publishes Sine to
   `opcua/server/sine`).
-- **Hub (REST API + connectors)** — create tags (OPC UA variables under
-  `Objects/Hub`), connectors (`opcua`, `mqtt`, `rest`, or your own) and routes
-  between them over HTTP. Values written by OPC UA clients flow back out. See
+- **Gateway (REST + WebSocket API, connectors, bridges)** — create tags (OPC UA
+  variables under `Objects/Hub`), connectors (`opcua`, `mqtt`, `sparkplug`,
+  `websocket`, `rest`) and routes between them over HTTP. Bridges mirror whole
+  trees between OPC UA and MQTT, Sparkplug B or WebSocket in **both**
+  directions, with write-back, methods and events. Runs inside the server
+  process. See [`docs/protocols.md`](docs/protocols.md),
+  [`docs/methods.md`](docs/methods.md), [`docs/bridges.md`](docs/bridges.md),
   [`docs/rest-api.md`](docs/rest-api.md) and [`docs/connectors.md`](docs/connectors.md).
-- **Python CLI** — `opcua-server init/up/down/logs/info/validate` with full
-  flag overrides; validates against a JSON Schema before launch.
+- **Config check** — `opcua-server --validate config.json` checks a config
+  against the JSON Schema without starting the server.
 
 ## Feature matrix
 
@@ -59,20 +59,24 @@ curl -s localhost:8080/readyz
 | Custom nodeset2.xml loading   | yes      | `nodeset_files: ["..."]`                  |
 | Anonymous / user-pass / x509  | yes      | `auth.{anonymous,username_password,x509}` |
 | Configurable simulators       | yes      | `simulators: [...]`                       |
-| REST management API (hub)     | yes      | `hub` section, `compose.hub.yml`          |
+| REST management API (gateway) | yes      | `hub` section, `compose.hub.yml`          |
+| WebSocket API (`/api/v1/ws`)  | yes      | `hub` section (same port as REST)         |
 | Connectors: OPC UA, MQTT, REST| yes      | `POST /api/v1/connectors`                 |
+| Connector: WebSocket (client/server) | yes | `POST /api/v1/connectors` (`kind: websocket`) |
 | Routes with transforms        | yes      | `POST /api/v1/routes`                     |
 | Connector: Sparkplug B (host/edge) | yes | `POST /api/v1/connectors` (`kind: sparkplug`) |
 | Bridge: OPC UA → MQTT         | yes      | `POST /api/v1/bridges` (`opcua-to-mqtt`)  |
 | Bridge: MQTT → OPC UA         | yes      | `POST /api/v1/bridges` (`mqtt-to-opcua`)  |
 | Bridge: Sparkplug B → OPC UA  | yes      | `POST /api/v1/bridges` (`sparkplug-to-opcua`) |
 | Bridge: OPC UA → Sparkplug B  | yes      | `POST /api/v1/bridges` (`opcua-to-sparkplug`) |
+| Bridge: WebSocket → OPC UA    | yes      | `POST /api/v1/bridges` (`websocket-to-opcua`) |
+| Bridge: OPC UA → WebSocket    | yes      | `POST /api/v1/bridges` (`opcua-to-websocket`) |
 | Methods and events over bridges | yes    | bridge `options.methods` / `options.events` / `options.commands` |
-| Methods implemented by the hub | yes     | `hub.method_timeout_ms`                   |
+| Methods implemented by the gateway | yes | `hub.method_timeout_ms`                   |
 
 ## Quickstart variants
 
-### Just Docker (no Python)
+### Docker
 
 ```bash
 docker build -t opcua-server -f docker/Dockerfile .
@@ -95,31 +99,14 @@ docker compose -f compose/docker-compose.yml \
 mosquitto_sub -t 'opcua/server/#' -v
 ```
 
-### Python CLI
+### Native binary
 
 ```bash
-pip install ./python
-
-opcua-server init --profile default --out my-config.json
-opcua-server up   --profile secure --users admin:admin123,operator:op2024
-opcua-server up   --port 14840 --simulator sine,ramp \
-                --nodeset nodesets/example/DemoExtensions.NodeSet2.xml
-opcua-server logs -f
-opcua-server info
-opcua-server down
-
-opcua-server validate my-config.json
-
-# Server + hub; prints a generated admin token unless --hub-token is given
-opcua-server up --profile secure --hub --hub-port 8080
-opcua-server down --hub
+./opcua-server --validate my-config.json    # schema check only
+./opcua-server --config my-config.json      # run
 ```
 
-`up` flags compose on top of the chosen profile template; the final JSON is
-validated against `config/schema/opcua-server.schema.json` before the container
-starts.
-
-### Use the hub
+### Use the gateway
 
 ```bash
 export HUB=http://localhost:8080 AUTH="Authorization: Bearer $HUB_ADMIN_TOKEN"
@@ -136,17 +123,20 @@ curl -s -X POST $HUB/api/v1/routes -H "$AUTH" -H 'Content-Type: application/json
 ```
 
 The full API is in [`docs/rest-api.md`](docs/rest-api.md) and at
-`/api/v1/docs` on a running hub.
+`/api/v1/docs` on a running server.
 
 ### Talk to it
 
-```bash
-pip install asyncua
+C client examples (open62541 client API) are built with the server:
 
-python examples/asyncua_browse_read.py     # Browse + read Demo
-python examples/asyncua_subscribe.py       # 10 sine updates
-python examples/asyncua_call_method.py     # Add(2,3), Echo("...")
+```bash
+./server/build/example_browse_read      # Browse + read Demo
+./server/build/example_subscribe        # 10 sine updates
+./server/build/example_call_method      # Add(2,3), Echo("...")
 ```
+
+See [`examples/README.md`](examples/README.md); any OPC UA client (UaExpert,
+open62541, asyncua, ...) works too.
 
 ## Configuration
 
@@ -170,21 +160,18 @@ A single JSON file. Resolution order: `--config PATH` → `$OPCUA_CONFIG` →
 
 | Path           | Role                                                          |
 |----------------|---------------------------------------------------------------|
-| `server/`      | C source for the server + healthprobe (CMake, vendored cJSON) |
+| `server/`      | C source: server, gateway (`src/gw`), healthprobe, tests      |
 | `docker/`      | Multi-stage Alpine Dockerfile, entrypoint, cert auto-gen      |
 | `compose/`    | Base + profile overlay docker-compose files                   |
 | `config/`     | Default/secure/pubsub-mqtt JSON configs + JSON Schema         |
 | `nodesets/`   | Drop-in directory for user `nodeset2.xml` files               |
-| `python/`     | Typer CLI launcher package                                    |
-| `hub/`        | The hub: REST API, tag registry, connectors, routing (Python) |
 | `openspec/`   | Specifications and change proposals (OpenSpec)                |
-| `examples/`   | `asyncua` client scripts                                      |
-| `docs/`       | Architecture, config reference, security, PubSub              |
-| `ci/`         | End-to-end test driver                                        |
+| `examples/`   | C client examples, bridge configs                             |
+| `docs/`       | Architecture, protocols, methods, bridges, API, config        |
+| `ci/`         | End-to-end test driver (Docker)                               |
 
 See [`docs/architecture.md`](docs/architecture.md) for the design
-rationale, including why "Python" here means a launcher rather than
-in-process bindings.
+rationale.
 
 ## Building locally
 
@@ -193,6 +180,9 @@ in-process bindings.
 cmake -S server -B server/build -G Ninja
 cmake --build server/build
 ./server/build/opcua-server --config config/default.json
+
+# Tests: unit (test_gw_core) and end-to-end against mosquitto (test_e2e)
+cd server/build && ctest --output-on-failure
 
 # Image build
 docker build -t opcua-server -f docker/Dockerfile .

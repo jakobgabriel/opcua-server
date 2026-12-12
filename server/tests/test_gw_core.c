@@ -308,12 +308,61 @@ static void test_repo_configs_validate(void) {
     CHECK(glob(SOURCE_ROOT "/config/*.json", 0, NULL, &g) == 0 && g.gl_pathc >= 3);
     for (size_t i = 0; i < g.gl_pathc; i++) CHECK(validate_file(g.gl_pathv[i], NULL) == 0);
     globfree(&g);
-    CHECK(glob(SOURCE_ROOT "/examples/bridges/*.json", 0, NULL, &g) == 0 && g.gl_pathc >= 4);
+    CHECK(glob(SOURCE_ROOT "/examples/bridges/*.json", 0, NULL, &g) == 0 && g.gl_pathc >= 6);
     for (size_t i = 0; i < g.gl_pathc; i++) CHECK(validate_file(g.gl_pathv[i], gw_bridge_schema()) == 0);
     globfree(&g);
     CHECK(cJSON_GetArraySize(gw_connector_kind_docs()) == 5);
     CHECK(gw_connector_kind_doc("websocket") != NULL);
     CHECK(strstr(gw_openapi_json(), "/api/v1/tags") != NULL);
+}
+
+/* Every ```json block after "<!-- example: name -->" (a bridge) or "<!-- config: name -->" (a whole
+ * config file) in the Markdown files of docs/ validates. */
+static void test_docs_examples_validate(void) {
+    glob_t g;
+    int examples = 0;
+    CHECK(glob(SOURCE_ROOT "/docs/*.md", 0, NULL, &g) == 0);
+    for (size_t i = 0; i < g.gl_pathc; i++) {
+        FILE *f = fopen(g.gl_pathv[i], "r");
+        char line[4096];
+        int kind = 0; /* 1 bridge, 2 config */
+        bool in_block = false;
+        gw_sb sb = {0};
+        while (f && fgets(line, sizeof line, f)) {
+            if (!in_block) {
+                if (strstr(line, "<!-- example:")) kind = 1;
+                else if (strstr(line, "<!-- config:")) kind = 2;
+                else if (kind && !strncmp(line, "```json", 7)) in_block = true;
+                else if (kind && line[0] != '\n') kind = 0;
+                continue;
+            }
+            if (strncmp(line, "```", 3)) {
+                gw_sb_add(&sb, line);
+                continue;
+            }
+            char *text = gw_sb_take(&sb);
+            cJSON *doc = cJSON_Parse(text);
+            cJSON *errs = !doc ? NULL : kind == 1 ? gw_schema_validate(gw_bridge_schema(), gw_bridge_schema(), doc, "")
+                                                  : gw_config_validate(doc);
+            bool ok = doc && cJSON_GetArraySize(errs) == 0;
+            if (!ok) {
+                char *e = errs ? gw_json_print(errs) : strdup("not JSON");
+                fprintf(stderr, "  %s: example invalid: %s\n%s\n", g.gl_pathv[i], e, text);
+                free(e);
+            }
+            CHECK(ok);
+            examples++;
+            cJSON_Delete(errs);
+            cJSON_Delete(doc);
+            free(text);
+            in_block = false;
+            kind = 0;
+        }
+        gw_sb_free(&sb);
+        if (f) fclose(f);
+    }
+    globfree(&g);
+    CHECK(examples >= 10);
 }
 
 static void test_config_parse(void) {
@@ -476,6 +525,7 @@ static void test_sparkplug_codec(void) {
 
 int main(void) {
     RUN(test_repo_configs_validate);
+    RUN(test_docs_examples_validate);
     RUN(test_config_parse);
     RUN(test_timestamps);
     RUN(test_strings_and_json);

@@ -853,7 +853,7 @@ static void *answer(void *arg) {
 }
 
 static void test_websocket(void) {
-    char *c = cfg("\"demo\":{\"methods\":false,\"events\":false},\"hub\":{" HUB_AUTH
+    char *c = cfg("\"demo\":{\"methods\":true,\"events\":false},\"hub\":{" HUB_AUTH
                   "\"tags\":[{\"name\":\"Line1/Speed\",\"datatype\":\"double\"}],"
                   "\"connectors\":[{\"id\":\"wsin\",\"kind\":\"websocket\",\"config\":{\"mode\":\"server\",\"inbound_token\":\"" WS_TOKEN "\"}},"
                   "{\"id\":\"wsout\",\"kind\":\"websocket\",\"config\":{\"mode\":\"server\",\"inbound_token\":\"" WS_TOKEN "\"}}],"
@@ -861,8 +861,9 @@ static void test_websocket(void) {
                   "\"options\":{\"write_back\":{\"enabled\":true,\"allow\":[\"plant/*\"]},"
                   "\"commands\":[{\"name\":\"Line1/Start\",\"request_topic\":\"cmd/start\",\"response_topic\":\"cmd/start/reply\",\"timeout_ms\":800,"
                   "\"inputs\":[{\"name\":\"speed\",\"datatype\":\"double\"}],\"outputs\":[{\"name\":\"ok\",\"datatype\":\"bool\"}]}]}},"
-                  "{\"id\":\"wout\",\"type\":\"opcua-to-websocket\",\"source\":{\"connector\":\"local\",\"roots\":[\"nsu=urn:opcua-server:hub;s=folder:\"]},"
-                  "\"target\":{\"connector\":\"wsout\",\"prefix\":\"ws\"},\"options\":{\"write_back\":{\"enabled\":true,\"allow\":[\"Hub/Line1/*\"]}}}]}}");
+                  "{\"id\":\"wout\",\"type\":\"opcua-to-websocket\",\"source\":{\"connector\":\"local\",\"roots\":[\"nsu=urn:opcua-server:hub;s=folder:\",\"nsu=urn:opcua-server:demo;s=Demo\"]},"
+                  "\"target\":{\"connector\":\"wsout\",\"prefix\":\"ws\"},\"options\":{\"write_back\":{\"enabled\":true,\"allow\":[\"Hub/Line1/*\"]},"
+                  "\"methods\":{\"allow\":[\"Demo/Add\"]}}}]}}");
     bool up = start_server(c);
     free(c);
     CHECKM(up, "server starts");
@@ -920,6 +921,14 @@ static void test_websocket(void) {
         CHECKM(d && cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(d, "value"), "ok")), "set -> result");
         cJSON_Delete(d);
         CHECKM(WAIT_FOR(tag_num("Line1/Speed") == 9.0, 1000), "set wrote the node");
+        t = now_ms();
+        ws_send(out, "{\"topic\":\"ws/Demo/Add/$call\",\"id\":5,\"args\":{\"a\":2,\"b\":3.5}}");
+        d = ws_wait(out, "ws/Demo/Add/$call/result", t, NULL, NULL, 3000);
+        const cJSON *res = cJSON_GetObjectItem(d, "value");
+        CHECKM(gw_json_num(res, "id", 0) == 5 && gw_str_eq(gw_json_str(res, "status", NULL), "Good") &&
+                   gw_json_num(cJSON_GetObjectItem(res, "outputs"), "sum", 0) == 5.5,
+               "$call over WebSocket -> result");
+        cJSON_Delete(d);
         ws_close(out);
     }
     stop(&server_pid);

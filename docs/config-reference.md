@@ -113,24 +113,16 @@ only inside `urn:opcua-server:hub`. See [security](security.md#node-management).
 - `nodeset_files` — array of paths to `nodeset2.xml` files loaded at startup
   (requires `UA_ENABLE_NODESETLOADER` build flag — on by default).
 - `log.level` — `trace` / `debug` / `info` / `warning` / `error` / `fatal`.
-- `hub.method_timeout_ms` (default 15000) — the only `hub` key the C server reads: how long a
-  call of a method the hub implements waits for the hub's answer before it returns
-  `BadTimeout`. See [hub methods](#hub-methods).
+- `hub` — the gateway (REST/WebSocket API, connectors, tags, routes, bridges), running in the
+  server process; see [rest-api.md](rest-api.md), [connectors.md](connectors.md),
+  [bridges.md](bridges.md) and [protocols.md](protocols.md).
+- `hub.method_timeout_ms` (default 15000) — upper bound for a call of a method the gateway
+  implements (bridge `commands`, Sparkplug `Rebirth()`) before the server returns `BadTimeout`.
+  See [methods.md](methods.md#gateway-methods).
 
-## Hub methods
+## Gateway methods
 
-The hub creates methods in `urn:opcua-server:hub` (for example MQTT `commands` and
-Sparkplug `Rebirth()`, see [bridges](bridges.md#methods-and-events)). The server has no code
-for them: it marks each one asynchronous and hands each call to the hub.
-
-- The server creates `Objects/Hub` (`s=folder:`), `Hub/_Calls` (`s=_Calls`) and the event
-  type `HubMethodCallEventType` (subtype of `BaseEventType`) at startup.
-- Each call raises a `HubMethodCallEventType` event on `_Calls` with `CallId`, `ObjectId`,
-  `MethodId`, `InputArguments` (Variant array) and `SessionUser` (currently always empty).
-- The hub answers with `_Calls/Complete(CallId, StatusCode, OutputArguments)`; only `role: hub`
-  sessions may call it, and an unknown or expired `CallId` returns `BadInvalidArgument`.
-- While no hub session subscribes to `_Calls` events, calls fail at once with
-  `BadServerNotConnected`; calls without an answer return `BadTimeout` after
-  `hub.method_timeout_ms`.
-- Requires open62541 built with `UA_MULTITHREADING=100` (the Docker image is). Without it the
-  server logs that hub methods are unavailable.
+Bridges create methods in `urn:opcua-server:hub` (MQTT and WebSocket `commands`, Sparkplug
+`Rebirth()`). They are asynchronous OPC UA methods implemented by the gateway in the same process:
+the server thread hands each call to the gateway and never waits for a device. See
+[methods.md](methods.md) for every method path and its status codes.

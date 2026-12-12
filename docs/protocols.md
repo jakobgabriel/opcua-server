@@ -1,0 +1,162 @@
+# Protocols and directions
+
+opcua-server is one C binary: an OPC UA server (open62541) with a gateway in the same process.
+The gateway speaks **OPC UA, MQTT, Sparkplug B, WebSocket and HTTP**, and moves data in both
+directions between each of them and the OPC UA address space.
+
+*Inbound* means into OPC UA: values, writes and calls that arrive over another protocol show up
+as OPC UA nodes. *Outbound* means out of OPC UA: nodes of this server (or of any other OPC UA
+server) appear in the other protocol.
+
+## Direction matrix
+
+| Protocol | Inbound (→ OPC UA) | Outbound (OPC UA →) |
+|---|---|---|
+| **OPC UA** (other servers) | `opcua` connector + routes (remote node → tag); `mqtt-to-opcua` with `map` writes into a remote server | `opcua` connector + routes (tag → remote node); every bridge accepts a remote `opcua` connector as source |
+| **MQTT** 3.1.1 / 5 | `mqtt-to-opcua` bridge (topic tree → nodes); routes (topic → tag) | `opcua-to-mqtt` bridge (nodes → topic tree); routes (tag → topic) |
+| **Sparkplug B** 3.0 | `sparkplug-to-opcua` bridge (host role: edge nodes → nodes) | `opcua-to-sparkplug` bridge (edge role: nodes → metrics) |
+| **WebSocket** | `websocket-to-opcua` bridge (channels → nodes); routes; client API `/api/v1/ws` (write) | `opcua-to-websocket` bridge (nodes → channels); routes; client API `/api/v1/ws` (subscribe) |
+| **HTTP / REST** | REST API (`PUT /tags/{name}/value`, batch writes); `rest` connector polling and webhooks + routes | REST API (read, history), SSE `/api/v1/stream`; `rest` connector push + routes |
+
+All six bridge directions and the throughput path (1000 changes/s, nothing lost) are covered by
+`server/tests/test_e2e.c` against a real Mosquitto broker.
+
+## What crosses each direction
+
+| | Values | Quality + timestamps | Metadata (unit, range, description) | Writes back | Methods | Events |
+|---|---|---|---|---|---|---|
+| `opcua-to-mqtt` | yes | yes (envelope) | `<topic>/$meta` | `<topic>/set` → node | `<topic>/$call` | `<prefix>/<notifier>/$events` |
+| `opcua-to-websocket` | yes | yes (envelope) | `<topic>/$meta` | `<topic>/set` → node | `<topic>/$call` | `<prefix>/<notifier>/$events` |
+| `opcua-to-sparkplug` | yes | yes (`Quality` property) | metric properties | DCMD/NCMD → node | command metrics | `Events/<notifier>` metrics |
+| `mqtt-to-opcua` | yes | envelope `quality` | from config (`types`) | node write → topic | `commands` → OPC UA methods | — |
+| `websocket-to-opcua` | yes | envelope `quality` | from config (`types`) | node write → channel | `commands` → OPC UA methods | — |
+| `sparkplug-to-opcua` | yes | yes (`Quality`, death → uncertain) | from BIRTH properties | node write → DCMD/NCMD | `Rebirth()` | — |
+| routes (any connector) | yes | yes | — | via a second route | — | `opcua` events as source |
+
+Methods are described end to end in [methods.md](methods.md); bridges in [bridges.md](bridges.md);
+connector kinds in [connectors.md](connectors.md) and [sparkplug.md](sparkplug.md).
+
+## Building blocks
+
+- **Tags** are OPC UA variables in namespace `urn:opcua-server:hub` below `Objects/Hub`,
+  created by config, the REST API, routes (`create_tag`) or bridges. Every inbound path ends in a
+  tag (or a remote node); every outbound path can start at a tag or any node of any OPC UA server.
+- **Connectors** are protocol endpoints: `opcua` (the built-in `local` is this server), `mqtt`,
+  `sparkplug` (role `host`, `edge` or `both`), `websocket` (mode `client` or `server`) and `rest`.
+- **Routes** move single values between a tag and a connector address, with extract, scale,
+  deadband and rate limit.
+- **Bridges** mirror a whole tree and follow it as items appear and disappear.
+
+## One config per pair
+
+Each block below is a complete configuration file. Start the server with
+`opcua-server --config FILE`, and check a file with `opcua-server --validate FILE`. All of them
+are validated by the unit tests.
+
+### MQTT in and out
+
+<!-- config: mqtt-both-ways -->
+```json
+{
+  "hub": {
+    "listen": "0.0.0.0:8080",
+    "auth": {"tokens": [{"name": "admin", "role": "admin", "token_env": "HUB_ADMIN_TOKEN"}]},
+    "tags": [{"name": "Line1/Setpoint", "datatype": "double"}],
+    "connectors": [{"id": "broker1", "kind": "mqtt", "config": {"broker_url": "mqtt://mosquitto:1883"}}],
+    "bridges": [
+      {"id": "uns-in", "type": "mqtt-to-opcua",
+       "source": {"connector": "broker1", "topics": ["factory/#"]},
+       "target": {"root": "UNS"}},
+      {"id": "hub-out", "type": "opcua-to-mqtt",
+       "source": {"connector": "local", "roots": ["nsu=urn:opcua-server:hub;s=folder:Line1"]},
+       "target": {"connector": "broker1", "prefix": "opcua"},
+       "options": {"write_back": {"enabled": true, "allow": ["Line1/Setpoint"]}}}
+    ]
+  }
+}
+```
+
+`factory/line2/temp` becomes the node `Objects/Hub/UNS/factory/line2/temp`; `Line1/Setpoint` is
+published to `opcua/Line1/Setpoint` and can be set with `opcua/Line1/Setpoint/set`.
+
+### Sparkplug B in and out
+
+<!-- config: sparkplug-both-ways -->
+```json
+{
+  "hub": {
+    "listen": "0.0.0.0:8080",
+    "auth": {"tokens": [{"name": "admin", "role": "admin", "token_env": "HUB_ADMIN_TOKEN"}]},
+    "tags": [{"name": "Line1/Speed", "datatype": "double", "unit": "m/min"}],
+    "connectors": [
+      {"id": "spb-host", "kind": "sparkplug",
+       "config": {"broker_url": "mqtt://mosquitto:1883", "role": "host", "host_id": "opcua-server", "groups": ["Plant1"]}},
+      {"id": "spb-edge", "kind": "sparkplug",
+       "config": {"broker_url": "mqtt://mosquitto:1883", "role": "edge", "group_id": "Gateway", "edge_node_id": "opcua-server"}}
+    ],
+    "bridges": [
+      {"id": "edges-in", "type": "sparkplug-to-opcua", "source": {"connector": "spb-host"}},
+      {"id": "lines-out", "type": "opcua-to-sparkplug",
+       "source": {"connector": "local", "roots": ["nsu=urn:opcua-server:hub;s=folder:Line1"]},
+       "target": {"connector": "spb-edge", "devices": "per_root"}}
+    ]
+  }
+}
+```
+
+Edge nodes of group `Plant1` appear below `Objects/Hub/Sparkplug/Plant1`. The server itself is
+the edge node `Gateway/opcua-server` with the device `Line1`.
+
+### WebSocket in and out
+
+<!-- config: websocket-both-ways -->
+```json
+{
+  "hub": {
+    "listen": "0.0.0.0:8080",
+    "auth": {"tokens": [{"name": "admin", "role": "admin", "token_env": "HUB_ADMIN_TOKEN"}]},
+    "tags": [{"name": "Line1/Speed", "datatype": "double"}],
+    "connectors": [
+      {"id": "ws-peers", "kind": "websocket", "config": {"mode": "server", "inbound_token": "change-me-0123456789"}},
+      {"id": "ws-cloud", "kind": "websocket", "config": {"mode": "client", "url": "wss://cloud.example.com/ingest"}}
+    ],
+    "bridges": [
+      {"id": "peers-in", "type": "websocket-to-opcua",
+       "source": {"connector": "ws-peers", "topics": ["devices/#"]}},
+      {"id": "to-cloud", "type": "opcua-to-websocket",
+       "source": {"connector": "local", "roots": ["nsu=urn:opcua-server:hub;s=folder:"]},
+       "target": {"connector": "ws-cloud", "prefix": "site1"}}
+    ]
+  }
+}
+```
+
+Peers connect to `ws://host:8080/api/v1/connectors/ws-peers/ws?token=change-me-0123456789` and
+send `{"topic": "devices/d1/temp", "value": 21.5}`, which becomes the node
+`Objects/Hub/WebSocket/devices/d1/temp`. Every tag is sent to `wss://cloud.example.com/ingest` as
+`{"topic": "site1/Hub/Line1/Speed", "value": ..., "quality": "good", "timestamp": ...}`.
+
+### Another OPC UA server, and HTTP
+
+<!-- config: opcua-and-rest -->
+```json
+{
+  "hub": {
+    "listen": "0.0.0.0:8080",
+    "auth": {"tokens": [{"name": "admin", "role": "admin", "token_env": "HUB_ADMIN_TOKEN"}]},
+    "tags": [{"name": "PLC1/Temperature", "datatype": "double"}, {"name": "MES/Order", "datatype": "string"}],
+    "connectors": [
+      {"id": "plc1", "kind": "opcua", "config": {"endpoint_url": "opc.tcp://plc1:4840"}},
+      {"id": "mes", "kind": "rest", "config": {"base_url": "https://mes.example.com", "inbound": true, "inbound_token": "change-me"}}
+    ],
+    "routes": [
+      {"id": "plc-temp", "source": "plc1:ns=3;s=Line1.Temperature", "target": "tag:PLC1/Temperature"},
+      {"id": "temp-to-mes", "source": "tag:PLC1/Temperature", "target": "mes:POST /api/temperature", "min_interval_ms": 1000},
+      {"id": "order-in", "source": "mes:/order", "target": "tag:MES/Order", "mode": "subscribe"}
+    ]
+  }
+}
+```
+
+The PLC's temperature is subscribed into a tag and pushed to the MES once per second at most; the
+MES posts orders to `POST /api/v1/connectors/mes/inbound/order` with `X-Hub-Token: change-me`.

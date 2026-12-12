@@ -1,5 +1,5 @@
-/* Sparkplug B 3.0 codec; see gw_sp_codec.h. Ported rule by rule from the
- * Python codec: signed integers travel in unsigned fields (both wrappings are
+/* Sparkplug B 3.0 codec; see gw_sp_codec.h. Encoding rules (Sparkplug B 3.0,
+ * as Eclipse Tahu writes them): signed integers travel in unsigned fields (both wrappings are
  * accepted), arrays are packed little-endian, BooleanArray carries a 4-byte
  * count and MSB-first bits, StringArray NUL-terminated strings. */
 #define _GNU_SOURCE

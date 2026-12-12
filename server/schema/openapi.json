@@ -2247,6 +2247,73 @@
      }
     }
    }
+  },
+  "/api/v1/ws": {
+   "get": {
+    "tags": [
+     "stream"
+    ],
+    "summary": "WebSocket API",
+    "operationId": "ws_api_v1_ws_get",
+    "description": "Upgrade to a WebSocket (token in the Authorization header or ?access_token=). Requests are JSON text frames {\"op\": ..., \"id\": ...} with op subscribe (tags: [globs], events: bool), unsubscribe, read (names), write (name, value, quality?, timestamp?), call (connector, method, object?, args, timeout_ms?) and ping. Replies echo the id as {\"type\":\"result\",\"id\",\"ok\":true,...} or {\"type\":\"error\",\"id\",\"code\",\"message\"}; subscriptions push {\"type\":\"tag\",...} for matching tags and, with events: true, {\"type\":\"connector\",...} and {\"type\":\"bridge\",...} status changes. Error replies may carry errors (a list of field errors). subscribe and read need the viewer role, write and call operator. When a client's queue (1000 messages) is full the oldest tag update is dropped and {\"type\":\"dropped\",\"count\"} follows. See docs/methods.md.",
+    "parameters": [
+     {
+      "name": "access_token",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "101": {
+      "description": "Switching Protocols"
+     },
+     "401": {
+      "description": "Missing or invalid token"
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}/ws": {
+   "get": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Peer endpoint of a server-mode websocket connector",
+    "operationId": "connector_ws_api_v1_connectors__cid__ws_get",
+    "description": "Peers of a websocket connector in mode 'server' connect here with its inbound_token (header X-Hub-Token or query token). Their JSON messages ({\"topic\": ..., \"value\": ... | envelope}) are the connector's inbound values; the connector's writes are sent to every peer.",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "token",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "101": {
+      "description": "Switching Protocols"
+     },
+     "401": {
+      "description": "Wrong or missing inbound token"
+     },
+     "404": {
+      "description": "No server-mode websocket connector with this id"
+     }
+    }
+   }
   }
  },
  "components": {
@@ -3674,7 +3741,9 @@
        "opcua-to-mqtt",
        "mqtt-to-opcua",
        "sparkplug-to-opcua",
-       "opcua-to-sparkplug"
+       "opcua-to-sparkplug",
+       "opcua-to-websocket",
+       "websocket-to-opcua"
       ]
      },
      "enabled": {
@@ -3877,6 +3946,318 @@
           "root": {
            "type": "string",
            "default": "MQTT"
+          },
+          "name_template": {
+           "type": "string",
+           "default": "{root}/{topic}"
+          },
+          "connector": {
+           "type": "string",
+           "description": "Optional remote opcua connector to write into (with map)"
+          },
+          "map": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           },
+           "description": "Topic -> NodeId (with connector)"
+          }
+         }
+        },
+        "options": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "rescan_interval_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 300
+          },
+          "remove_grace_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 60
+          },
+          "max_items": {
+           "type": "integer",
+           "minimum": 1,
+           "default": 10000
+          },
+          "write_back": {
+           "$ref": "#/components/schemas/bridge_write_back"
+          },
+          "expire_silent": {
+           "type": "boolean",
+           "default": false
+          },
+          "stale_after_s": {
+           "type": "number",
+           "exclusiveMinimum": 0
+          },
+          "commands": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "name": {
+              "type": "string",
+              "description": "Method path under the bridge root, e.g. Line1/Mixer/Start"
+             },
+             "inputs": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "additionalProperties": false,
+               "properties": {
+                "name": {
+                 "type": "string"
+                },
+                "datatype": {
+                 "type": "string",
+                 "pattern": "^(bool|u?int(8|16|32|64)|float|double|string|datetime|guid|bytes|json)(\\[\\])?$"
+                },
+                "description": {
+                 "type": "string"
+                }
+               },
+               "required": [
+                "name",
+                "datatype"
+               ]
+              }
+             },
+             "outputs": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "additionalProperties": false,
+               "properties": {
+                "name": {
+                 "type": "string"
+                },
+                "datatype": {
+                 "type": "string",
+                 "pattern": "^(bool|u?int(8|16|32|64)|float|double|string|datetime|guid|bytes|json)(\\[\\])?$"
+                },
+                "description": {
+                 "type": "string"
+                }
+               },
+               "required": [
+                "name",
+                "datatype"
+               ]
+              }
+             },
+             "request_topic": {
+              "type": "string"
+             },
+             "response_topic": {
+              "type": "string"
+             },
+             "timeout_ms": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 10000
+             },
+             "qos": {
+              "type": "integer",
+              "enum": [
+               0,
+               1,
+               2
+              ],
+              "default": 1
+             },
+             "description": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "name",
+             "request_topic"
+            ]
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "type": {
+         "const": "opcua-to-websocket"
+        }
+       }
+      },
+      "then": {
+       "properties": {
+        "source": {
+         "$ref": "#/components/schemas/bridge_browse_source"
+        },
+        "target": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "connector": {
+           "type": "string",
+           "description": "A websocket connector"
+          },
+          "prefix": {
+           "type": "string",
+           "default": "opcua"
+          },
+          "name_template": {
+           "type": "string",
+           "default": "{prefix}/{path}"
+          },
+          "format": {
+           "enum": [
+            "json",
+            "raw"
+           ],
+           "default": "json"
+          },
+          "retain": {
+           "type": "boolean",
+           "default": true
+          }
+         },
+         "required": [
+          "connector"
+         ]
+        },
+        "options": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "rescan_interval_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 300
+          },
+          "remove_grace_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 60
+          },
+          "max_items": {
+           "type": "integer",
+           "minimum": 1,
+           "default": 10000
+          },
+          "write_back": {
+           "$ref": "#/components/schemas/bridge_write_back"
+          },
+          "sampling_interval_ms": {
+           "type": "number",
+           "minimum": 0,
+           "default": 0
+          },
+          "deadband": {
+           "$ref": "#/components/schemas/bridge_deadband"
+          },
+          "min_interval_ms": {
+           "type": "integer",
+           "minimum": 0
+          },
+          "methods": {
+           "$ref": "#/components/schemas/bridge_methods"
+          },
+          "events": {
+           "$ref": "#/components/schemas/bridge_events"
+          },
+          "metadata": {
+           "type": "boolean",
+           "default": true
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "type": {
+         "const": "websocket-to-opcua"
+        }
+       }
+      },
+      "then": {
+       "properties": {
+        "source": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "connector": {
+           "type": "string",
+           "description": "A websocket connector"
+          },
+          "topics": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "oneOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+               "filter": {
+                "type": "string"
+               },
+               "extract": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "filter"
+              ]
+             }
+            ]
+           }
+          },
+          "exclude": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "format": {
+           "enum": [
+            "auto",
+            "json",
+            "raw"
+           ],
+           "default": "auto"
+          },
+          "types": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string",
+            "pattern": "^(bool|u?int(8|16|32|64)|float|double|string|datetime|guid|bytes|json)(\\[\\])?$"
+           },
+           "description": "Topic glob -> datatype"
+          }
+         },
+         "required": [
+          "connector",
+          "topics"
+         ]
+        },
+        "target": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "root": {
+           "type": "string",
+           "default": "WebSocket"
           },
           "name_template": {
            "type": "string",
@@ -4227,6 +4608,181 @@
    },
    "Bridge": {
     "$ref": "#/components/schemas/bridge"
+   },
+   "ConnectorConfig_websocket": {
+    "id": "websocket",
+    "title": "WebSocket (client or server)",
+    "version": "1.0.0",
+    "capabilities": [
+     "inbound",
+     "publish",
+     "subscribe",
+     "write"
+    ],
+    "address_syntax": "Channel: '/'-separated levels; sources may use + and # wildcards (whole levels); '' is the channel of raw messages",
+    "config_schema": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "mode": {
+       "enum": [
+        "client",
+        "server"
+       ],
+       "default": "client",
+       "description": "client: connect to an external WebSocket server; server: accept clients at /api/v1/connectors/{id}/ws"
+      },
+      "url": {
+       "type": "string",
+       "pattern": "^wss?://",
+       "examples": [
+        "wss://scada.example.com/ws"
+       ]
+      },
+      "headers": {
+       "type": "object",
+       "additionalProperties": {
+        "type": "string"
+       }
+      },
+      "subprotocol": {
+       "type": "string"
+      },
+      "auth": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "type"
+       ],
+       "properties": {
+        "type": {
+         "enum": [
+          "none",
+          "bearer",
+          "basic"
+         ]
+        },
+        "token": {
+         "type": "string",
+         "x-secret": true
+        },
+        "username": {
+         "type": "string"
+        },
+        "password": {
+         "type": "string",
+         "x-secret": true
+        }
+       }
+      },
+      "tls": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "ca_file": {
+         "type": "string"
+        },
+        "client_cert": {
+         "type": "string"
+        },
+        "client_key": {
+         "type": "string"
+        },
+        "insecure_skip_verify": {
+         "type": "boolean",
+         "default": false
+        }
+       }
+      },
+      "on_connect": {
+       "type": "array",
+       "items": {},
+       "description": "JSON messages sent after every (re)connect, e.g. a subscribe request"
+      },
+      "ping_interval_s": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 30
+      },
+      "inbound_token": {
+       "type": "string",
+       "minLength": 8,
+       "x-secret": true
+      },
+      "max_clients": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 1024,
+       "default": 32
+      },
+      "format": {
+       "enum": [
+        "json",
+        "raw"
+       ],
+       "default": "json"
+      },
+      "topic_pointer": {
+       "type": "string",
+       "default": "/topic"
+      },
+      "value_pointer": {
+       "type": "string"
+      },
+      "max_queue": {
+       "type": "integer",
+       "minimum": 1,
+       "default": 10000
+      },
+      "reconnect": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "initial_ms": {
+         "type": "integer",
+         "minimum": 10,
+         "default": 1000
+        },
+        "factor": {
+         "type": "number",
+         "minimum": 1,
+         "default": 2
+        },
+        "max_ms": {
+         "type": "integer",
+         "minimum": 10,
+         "default": 60000
+        },
+        "jitter": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 1,
+         "default": 0.2
+        }
+       }
+      }
+     },
+     "if": {
+      "properties": {
+       "mode": {
+        "const": "server"
+       }
+      },
+      "required": [
+       "mode"
+      ]
+     },
+     "then": {
+      "required": [
+       "inbound_token"
+      ]
+     },
+     "else": {
+      "required": [
+       "url"
+      ]
+     }
+    }
    }
   },
   "securitySchemes": {

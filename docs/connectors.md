@@ -1,9 +1,12 @@
 # Connectors
 
 A **connector** links the hub to one external system: another OPC UA server,
-an MQTT broker, an HTTP API. Every connector kind implements the same
-contract, so the REST API, routes and the tag registry work with any of them
-the same way. Built-in kinds: `opcua`, `mqtt`, `rest`.
+an MQTT broker, a Sparkplug B network, a WebSocket endpoint, an HTTP API. Every
+connector kind implements the same contract, so the REST API, routes, bridges
+and the tag registry work with any of them the same way. Built-in kinds:
+`opcua`, `mqtt`, `sparkplug`, `websocket`, `rest` (all in C, in the server
+binary). See [protocols.md](protocols.md) for what each one carries in which
+direction.
 
 ## Instances
 
@@ -75,6 +78,8 @@ first colon belongs to the kind:
 | `opcua` | NodeId, or `nsu=<uri>;…`                 | `plc1:ns=3;s=Line1.Speed`                 |
 | `mqtt`  | topic (wildcards `+`/`#` only as source) | `broker1:plant/+/speed`                   |
 | `rest`  | `[METHOD ]<path>[#<json-pointer>]`       | `mes:GET /api/orders/current#/quantity`   |
+| `sparkplug` | `<group>/<node>[/<device>]:<metric>` (wildcards `+`/`#` as source) | `spb:Plant1/E1/D1:Motor/Speed` |
+| `websocket` | channel, `/`-separated (wildcards `+`/`#` as source); empty for raw messages | `ws1:devices/d1/temp` |
 
 ## Capabilities
 
@@ -131,8 +136,8 @@ The hub refuses operations and routes a kind cannot serve
   Severity), and `min_severity`.
 - History: `GET /connectors/{id}/history` works for any node whose
   `Historizing` is set.
-- The built-in connector `local` points at the hub's own server
-  (`hub.server`), for example `local:nsu=urn:opcua-server:demo;s=Sine`. It
+- The built-in connector `local` is an OPC UA client of this server itself
+  (its own endpoint), for example `local:nsu=urn:opcua-server:demo;s=Sine`. It
   cannot be changed or deleted. It uses a 100 ms publishing interval, so that bridge chains
   through the local server stay fast.
 
@@ -174,109 +179,122 @@ The hub refuses operations and routes a kind cannot serve
   accepted. On a connector that also has `base_url`, set `mode: "subscribe"`
   on webhook routes, otherwise they poll.
 
+### `sparkplug`
+
+```json
+{"id": "spb", "kind": "sparkplug", "config": {
+  "broker_url": "mqtt://broker:1883", "role": "both",
+  "host_id": "opcua-server", "groups": ["Plant1"],
+  "group_id": "Gateway", "edge_node_id": "opcua-server"}}
+```
+
+Sparkplug B 3.0 as a primary host (`host`: follows BIRTH/DATA/DEATH, sends
+NCMD/DCMD), as an edge node (`edge`: publishes NBIRTH/DBIRTH/DATA, receives
+commands), or both. Details, datatype and quality mapping in
+[sparkplug.md](sparkplug.md).
+
+### `websocket`
+
+```json
+{"id": "ws1", "kind": "websocket", "config": {
+  "mode": "client", "url": "wss://cloud.example.com/ingest",
+  "auth": {"type": "bearer", "token": "..."},
+  "on_connect": [{"type": "subscribe", "channels": ["site1/#"]}], "ping_interval_s": 30}}
+```
+
+```json
+{"id": "ws-peers", "kind": "websocket", "config": {
+  "mode": "server", "inbound_token": "at-least-16-characters", "max_clients": 32}}
+```
+
+- `mode: client` connects to an external WebSocket server, sends `on_connect`
+  messages after every (re)connect and pings every `ping_interval_s`. While the
+  connection is down, writes wait in an offline queue (`max_queue`).
+- `mode: server` accepts peers at
+  `ws(s)://<hub>/api/v1/connectors/{id}/ws` with the `inbound_token` (header
+  `X-Hub-Token` or query `token`, at least 16 characters). Writes are sent to
+  every connected peer.
+- Messages are JSON text frames. The channel is the string at `topic_pointer`
+  (default `/topic`), the value at `value_pointer`, or the envelope rules
+  (`{"value", "quality", "timestamp"}`). Writes are sent as
+  `{"topic", "value", "quality", "timestamp"}`. With `format: raw` the frame text
+  is the value of the channel `""`.
+
 ## Throughput
 
-`ci/e2e_hub.py --throughput 30` publishes 1 000 values per second for 30 s
-(100 topics at 10 values/s). A wildcard route `broker1:e2e/load/+` → `tag:Load`
-carries them to 100 tags, and an OPC UA client subscribes to those tags'
-nodes. The check fails if any value is missing at the OPC UA client.
+`server/tests/test_e2e.c` (scenario `test_throughput`) publishes 1 000 values
+per second (100 topics at 10 values/s) for `E2E_THROUGHPUT_S` seconds (default
+5, 30 in CI). A wildcard route `mq:e2e/load/+` → `tag:Load` carries them to 100
+tags, and an OPC UA client subscribes to those tags' nodes. The check fails if
+any value is missing at the OPC UA client.
 
-| Run | Sent | Rate | Received over OPC UA | Route dropped |
-|---|---|---|---|---|
-| Native processes, 2026-12-11 (server, hub and Mosquitto on one Linux VM) | 30 000 | 1 000/s | 30 000 | 0 |
-| Docker Compose (`ci/e2e-hub.sh`), 2026-12-11, same VM | 30 000 | 1 000/s | 30 000 | 0 |
-
-The `hub-e2e` job in `.github/workflows/e2e.yml` runs the same check with
-Docker Compose.
+| Run | Sent | Rate | Received over OPC UA |
+|---|---|---|---|
+| C gateway, native, 2026-12-12 (server and Mosquitto on one Linux VM) | 30 000 | 1 000/s | 30 000 |
 
 ## Writing a connector kind
 
-A kind is a subclass of `opcua_hub.connectors.base.Connector`. The
-runtime owns the lifecycle, reconnection, statistics and secret masking, so a
-kind only connects, disconnects, validates addresses and moves data.
+A kind is a `gw_conn_kind` (see `server/src/gw/gw_conn.h`): a name, pure
+functions of the validated config (address checks, wildcard matching) and
+instance functions that run on the connector's own I/O thread. The runtime
+owns the lifecycle, reconnection with backoff, the offline write queue,
+statistics and secret masking, so a kind only connects, disconnects,
+validates addresses and moves data.
 
-The example below is a complete kind: an in-memory store. The hub's tests load
-this exact code block from this file.
+1. Describe it in `server/schema/connectors/<kind>.json`: `id`, `title`,
+   `version`, `capabilities`, `address_syntax` and the `config_schema`
+   (`"x-secret": true` marks secrets). Add it to `GW_RESOURCES` in
+   `server/CMakeLists.txt` so it is compiled in.
+2. Implement it in `server/src/gw/gw_kind_<kind>.c`:
 
-<!-- example: memory-connector -->
-```python
-from typing import Any
+```c
+#include "gw_conn.h"
 
-from opcua_hub.connectors.base import (
-    CallbackSubscription,
-    Connector,
-    PermanentError,
-    TransientError,
-    invalid_address,
-)
-from opcua_hub.values import Capability, Quality, ValueRecord
+typedef struct { gw_conn_ctx *x; cJSON *store; } mem;
 
+static void *mem_start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
+    (void)err;                       /* fail with GW_E_IO (retried) or GW_E_PERMANENT */
+    mem *m = calloc(1, sizeof *m);
+    m->x = x;
+    m->store = cJSON_Duplicate(cJSON_GetObjectItem(config, "initial"), true);
+    if (!m->store) m->store = cJSON_CreateObject();
+    return m;
+}
 
-class MemoryConnector(Connector):
-    kind = "memory"
-    title = "In-memory store (example)"
-    version = "1.0.0"
-    capabilities = frozenset({Capability.READ, Capability.WRITE, Capability.SUBSCRIBE})
-    address_syntax = "any non-empty string without spaces"
-    config_schema = {
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {
-            "initial": {"type": "object"},
-            "token": {"type": "string", "x-secret": True},
-            # test knobs: fail the first `fail_times` starts
-            "fail": {"enum": ["transient", "permanent"]},
-            "fail_times": {"type": "integer", "minimum": 0},
-        },
+static void mem_stop(void *d) {
+    mem *m = d;
+    cJSON_Delete(m->store);
+    free(m);
+}
+
+static bool mem_write(void *d, const char *address, const gw_value *v, const cJSON *options, gw_err *err) {
+    (void)options, (void)err;
+    mem *m = d;
+    cJSON_DeleteItemFromObject(m->store, address);
+    cJSON_AddItemToObject(m->store, address, v->value ? cJSON_Duplicate(v->value, true) : cJSON_CreateNull());
+    return true;
+}
+
+static bool mem_read(void *d, const char *const *addresses, size_t n, gw_value *out, gw_err *err) {
+    (void)err;
+    mem *m = d;
+    for (size_t i = 0; i < n; i++) {
+        const cJSON *v = cJSON_GetObjectItem(m->store, addresses[i]);
+        gw_value_init(&out[i], v ? cJSON_Duplicate(v, true) : NULL, v ? GW_Q_GOOD : GW_Q_BAD);
+        gw_value_stamp(&out[i]);
     }
+    return true;
+}
 
-    starts = 0  # class-wide counter used by tests
-
-    async def start(self) -> None:
-        type(self).starts += 1
-        if self.config.get("fail") == "permanent":
-            raise PermanentError("configured to fail permanently")
-        if self.config.get("fail") == "transient" and type(self).starts <= self.config.get("fail_times", 1):
-            raise TransientError("configured to fail")
-        self.store: dict[str, ValueRecord] = {
-            k: ValueRecord(v).stamped() for k, v in (self.config.get("initial") or {}).items()
-        }
-        self.sinks: dict[int, tuple[str, Any]] = {}
-
-    async def stop(self) -> None:
-        self.sinks = {}
-
-    def validate_address(self, address: str, role: str) -> None:
-        if not address or " " in address:
-            raise invalid_address(address, "must be non-empty without spaces")
-
-    async def read(self, addresses: list[str]) -> list[ValueRecord]:
-        return [self.store.get(a, ValueRecord(None, quality=Quality.BAD)) for a in addresses]
-
-    async def write(self, address: str, value: ValueRecord, options: dict[str, Any]) -> None:
-        self.store[address] = value
-        for pattern, sink in list(self.sinks.values()):
-            if pattern == address:
-                sink(address, value)
-
-    async def subscribe(self, address: str, options: dict[str, Any], sink):
-        key = id(sink)
-        self.sinks[key] = (address, sink)
-        return CallbackSubscription(lambda: self.sinks.pop(key, None))
-
-    def lose_connection(self) -> None:
-        """Test helper: simulate a dropped connection."""
-        self.ctx.connection_lost("connection dropped")
+const gw_conn_kind gw_kind_memory = {.kind = "memory", .start = mem_start, .stop = mem_stop,
+                                     .read = mem_read, .write = mem_write};
 ```
 
-Register the class under the entry-point group `opcua_hub.connectors`
-in your package and install it next to the hub:
+3. Add `&gw_kind_memory` to the list in `server/src/gw/gw_kinds.c` and the
+   file to `GW_SRC` in `server/CMakeLists.txt`.
 
-```toml
-[project.entry-points."opcua_hub.connectors"]
-memory = "my_package.memory:MemoryConnector"
-```
-
-On start the hub lists it at `GET /api/v1/connector-kinds`. Third-party kinds
-run inside the hub process: treat them as trusted code, and never block the
-event loop (use `asyncio.to_thread` for blocking libraries).
+Subscriptions report values with `gw_conn_deliver(x, key, address, &value)`
+from any thread; a lost connection is reported with `gw_conn_lost(x, ...)`,
+after which the runtime calls `stop` and `start` again with backoff. A kind
+must never block the gateway thread: everything slow happens on its I/O
+thread (`gw_conn_ctx_loop(x)` gives its timer loop).

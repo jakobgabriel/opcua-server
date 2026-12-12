@@ -556,7 +556,7 @@ bad:
 
 bool gw_is_uuid(const char *s) {
     if (!s) return false;
-    /* accepts 8-4-4-4-12 hex, optionally in braces or as urn:uuid:, like Python's uuid.UUID */
+    /* accepts 8-4-4-4-12 hex, optionally in braces or as urn:uuid: */
     int n = 0;
     const char *p = s;
     if (strncasecmp(p, "urn:uuid:", 9) == 0) p += 9;

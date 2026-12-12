@@ -5,94 +5,80 @@
 Source: [architecture.mmd](architecture.mmd) (Mermaid).
 
 ```
-                    +------------------+
-   --port/--users   |  opcua-server CLI  |  (Python / Typer)
-   --simulator ...  | python/...       |
-                    +---------+--------+
-                              | renders + validates JSON
-                              v
-                    +------------------+
-                    | docker run/compose|
-                    +---------+--------+
-                              |
-                              v
-   +-------------------------------------------------+
-   |  Container: alpine:3.20  (non-root user opcua)  |
-   |                                                 |
-   |   /usr/local/bin/entrypoint.sh                  |
-   |     -> optional cert auto-gen (openssl)         |
-   |     -> exec opcua-server                   |
-   |                                                 |
-   |   opcua-server (C, links open62541 v1.4.6) |
-   |     - srv_config.c   parses JSON via cJSON     |
-   |     - srv_security.c Security + AccessControl  |
-   |     - srv_demo_*.c   Demo nodes/methods/events |
-   |     - srv_simulators.c repeated callbacks      |
-   |     - srv_nodeset_loader.c  user XML at runtime|
-   |     - srv_pubsub.c   UDP/MQTT/Ethernet         |
-   |     - srv_historizing.c in-memory history      |
-   |                                                 |
-   |   opcua-healthprobe (small UA_Client → 4840)    |
-   +-----------------------+-------------------------+
-                           |
-                opc.tcp://localhost:4840
-                           |
-            +--------------+---------------+
-            |                              |
-            v                              | OPC UA client session, user role "hub"
-     asyncua / UaExpert /                  | (only it may add/delete nodes, and
-     other OPC UA clients                  |  only in urn:opcua-server:hub)
-                                           |
-   +---------------------------------------+---------+
-   |  Container: python:3.12-slim  (opcua-hub)  |
-   |                                                 |
-   |   REST API (FastAPI)  :8080 /api/v1             |
-   |     tags · connectors · routes · stream (SSE)   |
-   |                                                 |
-   |   tag registry  --projection-->  Objects/Hub/…  |
-   |   routing: source -> extract/scale/deadband/    |
-   |            min_interval -> target               |
-   |   connector runtime (state, backoff, queue)     |
-   |     opcua · mqtt · rest · plugins (entry points)|
-   +-----------+----------------+--------------------+
-               |                |
-        MQTT brokers     HTTP APIs, other OPC UA servers
+   +-----------------------------------------------------------------+
+   |  Container: alpine:3.20 (non-root user opcua), tini as PID 1     |
+   |   entrypoint.sh -> optional cert auto-gen (openssl)              |
+   |                 -> exec opcua-server                             |
+   |                                                                  |
+   |  opcua-server  (C, links open62541 v1.4.6, one process)          |
+   |   OPC UA server                                                  |
+   |     srv_config.c         JSON config (cJSON) + schema check      |
+   |     srv_security.c       security policies, users, PKI           |
+   |     srv_hub_access.c     node management only in the hub ns      |
+   |     srv_demo_*.c         demo nodes, methods, events             |
+   |     srv_simulators.c     simulated variables                     |
+   |     srv_nodeset_loader.c user nodeset2.xml                       |
+   |     srv_pubsub.c         OPC UA PubSub (UDP/MQTT/Ethernet)       |
+   |     srv_historizing.c    in-memory history                       |
+   |   Gateway (server/src/gw)                                        |
+   |     gw_http.c, gw_api*.c REST, SSE and WebSocket API on :8080    |
+   |     gw_tags.c, gw_ua.c   tags as nodes in urn:opcua-server:hub   |
+   |     gw_routes.c          routes                                  |
+   |     gw_bridges.c, gw_bridge_*.c  the six bridge directions       |
+   |     gw_conns.c           connector runtime                       |
+   |     gw_kind_*.c          opcua, mqtt, sparkplug, websocket, rest |
+   |                                                                  |
+   |  opcua-healthprobe (small UA_Client -> 4840)                     |
+   +-------+---------------+----------------+---------------+---------+
+           |               |                |               |
+     opc.tcp :4840    HTTP/WS :8080    MQTT / Sparkplug   other OPC UA
+     OPC UA clients   API clients,     brokers            servers, HTTP
+                      WebSocket peers                     APIs, WS servers
 ```
 
-## The hub
+## The gateway
 
-The hub is a separate process that drives the server as an ordinary OPC UA
-client, so the C server keeps no protocol code other than OPC UA. It logs in as
-a user with `role: "hub"`. The server's access control lets only that session
-add or delete nodes, and only in the namespace `urn:opcua-server:hub`.
+The gateway runs inside the server process, on its own thread. It owns the tag
+registry, routes, bridges and connectors and talks to the OPC UA server through
+open62541's server API, so there is no client session and no second process.
 
-- **Tags** are the hub's variables. On every (re)connect the hub rebuilds
-  `Objects/Hub` from its registry. Values are written in batches, and a
-  subscription on writable tags reports OPC UA client writes back to the hub.
-- **Connectors** are instances of a kind (`opcua`, `mqtt`, `rest`, or one
-  registered under the entry point group `opcua_hub.connectors`). The
-  runtime gives every kind the same lifecycle, reconnect backoff,
-  re-subscription, counters and secret masking. See
-  [connectors.md](connectors.md).
+- **Tags** are OPC UA variables in `urn:opcua-server:hub` below `Objects/Hub`.
+  Gateway values are written into the address space in batches
+  (`hub.write_batch_ms`); writes by OPC UA clients come back as callbacks.
+- **Connectors** are instances of a kind (`opcua`, `mqtt`, `sparkplug`,
+  `websocket`, `rest`). Each runs its I/O on its own thread; the runtime gives
+  every kind the same lifecycle, reconnect backoff, re-subscription, offline
+  queue, counters and secret masking. See [connectors.md](connectors.md).
 - **Routes** connect a connector address and a tag, in either direction. Each
   route has its own bounded queue, so a slow target does not hold up the others.
+- **Bridges** mirror whole trees between OPC UA and MQTT, Sparkplug B or
+  WebSocket, in both directions, including write-back, methods and events. See
+  [bridges.md](bridges.md), [protocols.md](protocols.md) and
+  [methods.md](methods.md).
+- **Gateway methods** (bridge `commands`, Sparkplug `Rebirth()`) are
+  asynchronous OPC UA methods: the server thread hands the call to the gateway
+  and never blocks on a device.
 - **State:** objects created through the API are saved to `hub.state_file` when
   `hub.persist` is true.
 
-## Why C, not Python bindings?
+The server's access control keeps node management (add/delete nodes) to users
+with `role: "hub"` and to the namespace `urn:opcua-server:hub` (or allows it to
+every session with `auth.allow_node_management_all`); the gateway itself works
+in-process and needs no such user.
 
-`open62541` is a C library. There is no maintained open-source Python
-binding in 2025/2026:
+## Why one C binary?
 
-- `opcua-python` (the official binding) is **deprecated**.
-- Community forks are dead or near-dead.
-- `asyncua` / `python-opcua` are pure-Python OPC UA implementations — they
-  are *not* open62541. We use `asyncua` only as a client in `examples/`.
-- `o6\Python` is a commercial AGPL product (2025) from the open62541
-  maintainers' company; appropriate for some users, not for this project.
+`open62541` is a C library, and there is no maintained open-source binding for
+other languages that wraps it (the official Python binding is deprecated;
+pure-Python stacks such as `asyncua` are separate implementations, not
+open62541). Writing the gateway in C, in the same process, gives:
 
-Therefore the server is a C binary; Python's contribution is the launcher
-CLI plus the runtime JSON config schema and validator.
+- one artifact to build, ship and run, with one configuration file;
+- no OPC UA client session between gateway and server: tags, bridge nodes and
+  methods are created through the server API, and method calls are handed over
+  in memory;
+- one toolchain for code, tests (`server/tests`, ctest) and examples
+  (`examples/client`).
 
 ## Build vs runtime configuration
 

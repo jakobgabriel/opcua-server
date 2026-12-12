@@ -1,14 +1,14 @@
 {
  "name": "Jakob Gabriel",
  "department": "WS",
- "date": "11.12.2026",
+ "date": "12.12.2026",
  "slides": [
   {
    "type": "content",
    "topic": "OT integration | opcua-server",
-   "header": "One hub between OPC UA, MQTT and Sparkplug B",
-   "subheader": "Open-source OPC UA server plus a hub that moves values, commands and alarms in every direction",
-   "key_message": "Connect once, bridge everywhere: OPC UA ↔ MQTT ↔ Sparkplug B, configured over one REST API",
+   "header": "One OPC UA server between MQTT, Sparkplug B and WebSocket",
+   "subheader": "Open-source OPC UA server with a built-in gateway that moves values, methods and alarms in every direction",
+   "key_message": "Connect once, bridge everywhere: OPC UA ⇄ MQTT ⇄ Sparkplug B ⇄ WebSocket, one C binary",
    "background": "black",
    "panel": false,
    "layout": "free",
@@ -81,7 +81,7 @@
      "anchor": "t",
      "text": [
       {
-       "text": "OPCUA-SERVER",
+       "text": "OPCUA-SERVER · ONE C PROCESS",
        "size": 10,
        "bold": true,
        "color": "green",
@@ -124,7 +124,7 @@
      "anchor": "ctr",
      "text": [
       {
-       "text": "Hub (Python)",
+       "text": "Gateway (C, in-process)",
        "size": 14,
        "bold": true,
        "align": "c"
@@ -136,7 +136,7 @@
        "align": "c"
       },
       {
-       "text": "REST API /api/v1 for all set-up",
+       "text": "REST + WebSocket API /api/v1",
        "size": 11,
        "color": "lightgrey",
        "align": "c"
@@ -148,7 +148,7 @@
      "x": 9.7,
      "y": 2.0,
      "w": 2.95,
-     "h": 1.4,
+     "h": 0.92,
      "radius": 6000,
      "fill": "card",
      "line": "cardline",
@@ -159,13 +159,13 @@
        "size": 10,
        "bold": true,
        "color": "green",
-       "space_after": 2
+       "space_after": 1
       },
       {
        "text": "Broker, e.g. HiveMQ",
-       "size": 15,
+       "size": 13,
        "bold": true,
-       "space_after": 2
+       "space_after": 1
       },
       {
        "text": "JSON topics, MQTT 5 & 3.1.1",
@@ -177,9 +177,9 @@
     {
      "kind": "box",
      "x": 9.7,
-     "y": 3.55,
+     "y": 3.015,
      "w": 2.95,
-     "h": 1.4,
+     "h": 0.92,
      "radius": 6000,
      "fill": "card",
      "line": "cardline",
@@ -190,16 +190,47 @@
        "size": 10,
        "bold": true,
        "color": "green",
-       "space_after": 2
+       "space_after": 1
       },
       {
        "text": "SCADA host, e.g. Ignition",
-       "size": 15,
+       "size": 13,
        "bold": true,
-       "space_after": 2
+       "space_after": 1
       },
       {
        "text": "BIRTH / DATA / CMD",
+       "size": 11,
+       "color": "grey"
+      }
+     ]
+    },
+    {
+     "kind": "box",
+     "x": 9.7,
+     "y": 4.03,
+     "w": 2.95,
+     "h": 0.92,
+     "radius": 6000,
+     "fill": "card",
+     "line": "cardline",
+     "anchor": "ctr",
+     "text": [
+      {
+       "text": "WEBSOCKET",
+       "size": 10,
+       "bold": true,
+       "color": "green",
+       "space_after": 1
+      },
+      {
+       "text": "Dashboards, web apps",
+       "size": 13,
+       "bold": true,
+       "space_after": 1
+      },
+      {
+       "text": "JSON topics, client or server",
        "size": 11,
        "color": "grey"
       }
@@ -218,18 +249,27 @@
      "kind": "arrow",
      "direction": "leftright",
      "x": 9.02,
-     "y": 2.45,
+     "y": 2.25,
      "w": 0.6,
-     "h": 0.5,
+     "h": 0.42,
      "fill": "green"
     },
     {
      "kind": "arrow",
      "direction": "leftright",
      "x": 9.02,
-     "y": 4.0,
+     "y": 3.265,
      "w": 0.6,
-     "h": 0.5,
+     "h": 0.42,
+     "fill": "green"
+    },
+    {
+     "kind": "arrow",
+     "direction": "leftright",
+     "x": 9.02,
+     "y": 4.28,
+     "w": 0.6,
+     "h": 0.42,
      "fill": "green"
     },
     {
@@ -240,7 +280,7 @@
      "h": 0.3,
      "text": [
       {
-       "text": "FOUR BRIDGE DIRECTIONS — EACH CARRIES",
+       "text": "SIX BRIDGE DIRECTIONS (EVERY PROTOCOL IN AND OUT) — EACH CARRIES",
        "size": 10,
        "bold": true,
        "color": "grey"
@@ -251,7 +291,7 @@
      "kind": "card",
      "x": 0.7,
      "y": 5.4,
-     "w": 3.85,
+     "w": 3.3,
      "h": 1.2,
      "title": "Values",
      "body": [
@@ -261,30 +301,111 @@
     },
     {
      "kind": "card",
-     "x": 4.75,
+     "x": 4.15,
      "y": 5.4,
-     "w": 3.85,
+     "w": 4.95,
      "h": 1.2,
-     "title": "Methods",
+     "title": "Methods (details: next slide)",
      "body": [
-      "Calls from MQTT and SCADA; MQTT commands become OPC UA methods"
+      "Every protocol calls OPC UA methods; OPC UA calls devices behind them"
      ],
      "accent": "green"
     },
     {
      "kind": "card",
-     "x": 8.8,
+     "x": 9.25,
      "y": 5.4,
-     "w": 3.85,
+     "w": 3.4,
      "h": 1.2,
      "title": "Events & alarms",
      "body": [
-      "Forwarded to MQTT and Sparkplug, buffered during broker outages"
+      "Forwarded to MQTT, Sparkplug and WebSocket"
      ],
      "accent": "magenta"
     }
    ],
-   "notes": "Left: machines and PLCs are read over OPC UA; SCADA, MES and apps connect to our server as ordinary OPC UA clients. Middle: the project is two parts. The open62541 OPC UA server in C holds the address space. The Python hub is configured over a REST API: tags, connectors (OPC UA, MQTT, REST, Sparkplug B), routes and bridges. Right: the two IIoT worlds, an MQTT broker for the Unified Namespace and Sparkplug B for SCADA hosts like Ignition. Bridges run in four directions: OPC UA to MQTT and back, OPC UA to Sparkplug B and back. Each carries values with quality, method calls (MQTT request/response, Sparkplug command metrics, and MQTT commands or Sparkplug Rebirth offered as OPC UA methods the hub implements) and events. In a local end-to-end test a value crossed OPC UA, Sparkplug, OPC UA and MQTT in about 120 ms, and 1000 changes per second arrived without loss."
+   "notes": "Left: machines and PLCs are read over OPC UA; SCADA, MES and apps connect to our server as ordinary OPC UA clients. Middle: one C process. The open62541 OPC UA server holds the address space; the gateway runs inside it and is configured over a REST and WebSocket API: tags, connectors (OPC UA, MQTT, Sparkplug B, WebSocket, REST), routes and bridges. Right: MQTT for the Unified Namespace, Sparkplug B for SCADA hosts like Ignition, WebSocket for dashboards and web apps. Bridges run in six directions: OPC UA to MQTT, Sparkplug B and WebSocket and back. Each carries values with quality, method calls and events. In the automated end-to-end test 1000 changes per second over 30 seconds arrived without loss."
+  },
+  {
+   "type": "content",
+   "topic": "OT integration | opcua-server",
+   "header": "Methods across protocols",
+   "subheader": "Who can call what, and how the call travels",
+   "key_message": "Every protocol can call OPC UA methods, and OPC UA clients can call devices behind MQTT, WebSocket and Sparkplug",
+   "background": "black",
+   "panel": false,
+   "layout": "table",
+   "rows": [
+    [
+     "Caller",
+     "Calls",
+     "How",
+     "Answer"
+    ],
+    [
+     "MQTT client",
+     "OPC UA method",
+     "Publish {id, args} to <topic>/$call (bridge opcua-to-mqtt)",
+     "<topic>/$call/result: {id, status, outputs}; MQTT 5 response topic"
+    ],
+    [
+     "WebSocket peer",
+     "OPC UA method",
+     "Send {topic: <topic>/$call, id, args} (opcua-to-websocket)",
+     "Envelope on <topic>/$call/result"
+    ],
+    [
+     "Sparkplug host",
+     "OPC UA method",
+     "NCMD/DCMD Methods/<path>/In/x, then Execute = true (opcua-to-sparkplug)",
+     "NDATA/DDATA Out/x, Status, Busy, CallId"
+    ],
+    [
+     "HTTP / WS API client",
+     "method on any OPC UA server",
+     "POST /api/v1/connectors/{id}/call or op call on /api/v1/ws",
+     "JSON outputs + OPC UA status"
+    ],
+    [
+     "OPC UA client",
+     "device behind MQTT",
+     "Gateway method (mqtt-to-opcua commands): publishes request_topic",
+     "Waits for response_topic; BadTimeout after timeout_ms"
+    ],
+    [
+     "OPC UA client",
+     "WebSocket peer",
+     "Gateway method (websocket-to-opcua commands)",
+     "Reply message matched by id"
+    ],
+    [
+     "OPC UA client",
+     "Sparkplug edge node",
+     "Rebirth() on each node/device object (sparkplug-to-opcua)",
+     "NCMD Node Control/Rebirth"
+    ],
+    [
+     "Any caller",
+     "—",
+     "Allow list, max_concurrent (default 4), timeout_ms (default 10 s); never blocks the server",
+     "BadTimeout, BadTooManyOperations, BadArgumentsMissing, BadNotConnected"
+    ]
+   ],
+   "col_widths": [
+    1.7,
+    1.9,
+    4.6,
+    3.75
+   ],
+   "size": 12,
+   "row_height": 0.5,
+   "col_align": [
+    "l",
+    "l",
+    "l",
+    "l"
+   ],
+   "notes": "Methods are asynchronous: the server thread hands the call to the gateway and never blocks on a device. Signatures are published once (<topic>/$method). Only allowed methods are callable (options.methods.allow), at most max_concurrent calls at once (default 4, otherwise BadTooManyOperations), timeout_ms default 10000. Errors map to OPC UA status codes: invalid arguments BadArgumentsMissing, type mismatch BadTypeMismatch, timeout BadTimeout, not allowed BadNotSupported, broker down BadNotConnected. Full reference with examples: docs/methods.md in the repository."
   }
  ]
 }

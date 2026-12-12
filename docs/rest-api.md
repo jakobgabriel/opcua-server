@@ -241,11 +241,45 @@ curl -sN "$HUB/api/v1/stream?tags=Line1/*" -H "$AUTH"
 # data: {"name": "Line1/Speed", "value": 12.5, "quality": "good", ...}
 ```
 
+## WebSocket API
+
+`/api/v1/ws` is one WebSocket for live values, reads, writes and method calls
+(token in `Authorization: Bearer` or `?access_token=`). Requests are JSON text
+frames with an `op` and an `id` that the reply echoes:
+
+```json
+→ {"op": "subscribe", "id": 1, "tags": ["Line1/*"], "events": true}
+← {"type": "result", "id": 1, "ok": true, "tags": ["Line1/*"], "events": true}
+← {"type": "tag", "name": "Line1/Speed", "value": 12.5, "quality": "good", "source_ts": "...", "server_ts": "..."}
+→ {"op": "write", "id": 2, "name": "Line1/Speed", "value": 13}
+→ {"op": "read", "id": 3, "names": ["Line1/Speed"]}
+→ {"op": "call", "id": 4, "connector": "local", "method": "nsu=urn:opcua-server:demo;s=Add", "args": [2, 3.5]}
+← {"type": "result", "id": 4, "ok": true, "outputs": {"sum": 5.5}, "output_list": [5.5], "status": "Good"}
+← {"type": "error", "id": 5, "code": "forbidden", "message": "this needs the operator role"}
+```
+
+| op | Fields | Role |
+|---|---|---|
+| `subscribe` | `tags` (globs, added to the current ones; the current values follow), `events` (connector and bridge state events) | viewer |
+| `unsubscribe` | `tags` (omit for all) | viewer |
+| `read` | `names` | viewer |
+| `write` | `name`, `value`, optional `quality` and `timestamp` | operator |
+| `call` | `connector`, `method`, `object`, `args`, `timeout_ms` (see [methods.md](methods.md#3-websocket-api)) | operator |
+| `ping` | — | any |
+
+Tag updates are lossy under back-pressure: when a client's queue (1000
+messages) is full, its oldest tag update is dropped, and once the queue has
+drained the client receives `{"type": "dropped", "count": n}`. Replies and
+errors are never dropped.
+
+Peers of a `websocket` connector in server mode use
+`/api/v1/connectors/{id}/ws` instead, see [connectors.md](connectors.md#websocket).
+
 ## Health
 
-`/healthz` returns 200 while the process runs. `/readyz` returns 200 when the
-hub is connected to the OPC UA server and every enabled connector is running or
-degraded, and 503 with a `failing` list otherwise.
+`/healthz` returns 200 while the process runs. `/readyz` returns 200 when every
+enabled connector is running or degraded and no bridge has failed, and 503 with
+a `failing` list otherwise.
 
 ## Persistence
 

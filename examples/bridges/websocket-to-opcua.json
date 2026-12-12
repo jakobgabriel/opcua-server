@@ -1,0 +1,14 @@
+{
+  "id": "dashboard-in",
+  "type": "websocket-to-opcua",
+  "source": {"connector": "ws-dash", "topics": ["devices/#"]},
+  "target": {"root": "WebSocket"},
+  "options": {
+    "stale_after_s": 60,
+    "commands": [
+      {"name": "Devices/Identify", "request_topic": "cmd/identify", "response_topic": "cmd/identify/ack",
+       "inputs": [{"name": "device", "datatype": "string"}], "outputs": [{"name": "ok", "datatype": "bool"}],
+       "timeout_ms": 3000}
+    ]
+  }
+}

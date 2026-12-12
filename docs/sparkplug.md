@@ -99,8 +99,8 @@ alias and properties).
 
 ## Datatype mapping
 
-One table is used in both directions. Generate it with
-`python -m opcua_hub.connectors.sparkplug.codec`; a unit test checks that this table matches the code.
+One table is used in both directions (`gw_sp_tag_datatype` and
+`gw_sp_type_for_tag` in `server/src/gw/gw_sp_codec.c`).
 
 | Sparkplug datatype | Tag datatype |
 |---|---|
