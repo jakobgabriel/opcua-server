@@ -61,6 +61,14 @@ RUN cmake .. -G Ninja \
 FROM builder AS test
 RUN apk add --no-cache mosquitto
 COPY examples/client /src/examples/client
+# repository files the tests validate or load: shipped configs and overlays,
+# bridge examples, the JSON examples in the docs, and the example nodesets
+COPY config /src/config
+COPY deploy/kubernetes /src/deploy/kubernetes
+COPY examples/bridges /src/examples/bridges
+COPY compose/conf.d /src/compose/conf.d
+COPY docs /src/docs
+COPY nodesets /src/nodesets
 WORKDIR /src/server/build-test
 RUN cmake .. -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \

@@ -9,7 +9,12 @@ compose
 certs
 examples/*
 !examples/client
+!examples/bridges
 *.md
 !server/**/*.md
 deploy
 website
+# read by the test stage (docker/Dockerfile): keep them in the context
+!docs/**/*.md
+!deploy/kubernetes
+!compose/conf.d
