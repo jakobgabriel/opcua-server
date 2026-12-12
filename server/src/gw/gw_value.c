@@ -108,6 +108,23 @@ bool gw_value_from_json(cJSON *doc, gw_value *out, gw_err *err) {
     return true;
 }
 
+bool gw_value_from_record(const cJSON *rec, gw_value *out) {
+    if (!cJSON_IsObject(rec)) return false;
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(rec, "value");
+    gw_quality q = GW_Q_GOOD;
+    const cJSON *qj = cJSON_GetObjectItemCaseSensitive(rec, "quality");
+    if (cJSON_IsString(qj) && !gw_quality_parse(qj->valuestring, &q)) q = GW_Q_BAD;
+    gw_value_init(out, v && !cJSON_IsNull(v) ? cJSON_Duplicate(v, true) : NULL, q);
+    int64_t ts;
+    const cJSON *t = cJSON_GetObjectItemCaseSensitive(rec, "source_ts");
+    if (t && !cJSON_IsNull(t) && gw_ts_parse(t, &ts)) out->source_ts = ts;
+    t = cJSON_GetObjectItemCaseSensitive(rec, "server_ts");
+    if (t && !cJSON_IsNull(t) && gw_ts_parse(t, &ts)) out->server_ts = ts;
+    const cJSON *d = cJSON_GetObjectItemCaseSensitive(rec, "status_detail");
+    if (cJSON_IsString(d)) out->status_detail = strdup(d->valuestring);
+    return true;
+}
+
 /* ------------------------------------------------------------- datatypes */
 
 static const char *SNAMES[GW_DT__COUNT] = {"bool",   "int8",   "int16",  "int32",  "int64",    "uint8",

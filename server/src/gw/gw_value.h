@@ -36,6 +36,8 @@ void gw_value_add_json(cJSON *obj, const gw_value *v);     /* adds those keys to
 /* A received JSON document as a value: an object with a "value" key is an envelope
  * whose "quality" and "timestamp" are used. Takes ownership of doc. */
 bool gw_value_from_json(cJSON *doc, gw_value *out, gw_err *err);
+/* The inverse of gw_value_to_json (value, quality, source_ts, server_ts, status_detail); false if not an object. */
+bool gw_value_from_record(const cJSON *rec, gw_value *out);
 
 /* ---- datatypes */
 

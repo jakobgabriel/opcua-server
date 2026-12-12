@@ -111,6 +111,7 @@ typedef struct {
 typedef struct {
     char *name;
     bool online;
+    int64_t last_birth;
     sp_hset m;
 } sp_hdevice;
 
@@ -138,6 +139,7 @@ typedef struct {
     size_t nbuf;
     uint64_t gap_timer;
     int64_t last_rebirth;
+    int64_t last_birth;
 } sp_node;
 
 typedef struct {
@@ -166,6 +168,7 @@ typedef struct {
 typedef struct {
     uint64_t key;
     sp_addr pattern;
+    bool events; /* format "events": births, data and deaths of every scope, for bridges */
 } sp_sub;
 
 typedef struct {
@@ -295,7 +298,7 @@ static void deliver(sp *s, const char *group, const char *node, const char *devi
                     const gw_value *rec) {
     char *addr = NULL;
     for (size_t i = 0; i < s->nsubs; i++) {
-        if (!addr_match(&s->subs[i].pattern, group, node, device, metric)) continue;
+        if (s->subs[i].events || !addr_match(&s->subs[i].pattern, group, node, device, metric)) continue;
         if (!addr) addr = addr_str(group, node, device, metric);
         gw_value v;
         gw_value_copy(&v, rec);
@@ -306,6 +309,97 @@ static void deliver(sp *s, const char *group, const char *node, const char *devi
 
 static void deliver_set(sp *s, sp_node *n, const char *device, sp_hset *set) {
     for (size_t i = 0; set && i < set->n; i++) deliver(s, n->group, n->node, device, set->v[i].name, &set->v[i].rec);
+}
+
+/* Structured events for "events" subscriptions. The address is the scope
+ * <group>/<node>[/<device>]; the value is {"event": "birth"|"data"|"death", ...}. */
+static void ev_send(sp *s, const char *group, const char *node, const char *device, cJSON *ev) {
+    char *addr = device ? gw_printf("%s/%s/%s", group, node, device) : gw_printf("%s/%s", group, node);
+    for (size_t i = 0; i < s->nsubs; i++) {
+        sp_sub *sb = &s->subs[i];
+        if (!sb->events || !id_match(sb->pattern.group, group) || !id_match(sb->pattern.node, node)) continue;
+        gw_value v;
+        gw_value_init(&v, cJSON_Duplicate(ev, true), GW_Q_GOOD);
+        gw_conn_deliver(s->x, sb->key, addr, &v);
+    }
+    free(addr);
+    cJSON_Delete(ev);
+}
+
+static cJSON *ev_new(const char *event, const char *group, const char *node, const char *device) {
+    cJSON *ev = cJSON_CreateObject();
+    cJSON_AddStringToObject(ev, "event", event);
+    cJSON_AddStringToObject(ev, "group", group);
+    cJSON_AddStringToObject(ev, "node", node);
+    if (device) cJSON_AddStringToObject(ev, "device", device);
+    else cJSON_AddNullToObject(ev, "device");
+    return ev;
+}
+
+static bool has_event_subs(sp *s) {
+    for (size_t i = 0; i < s->nsubs; i++)
+        if (s->subs[i].events) return true;
+    return false;
+}
+
+static cJSON *ev_birth(const sp_node *n, const char *device, const sp_hset *set, int64_t last_birth, bool online) {
+    cJSON *ev = ev_new("birth", n->group, n->node, device);
+    char ts[32];
+    if (last_birth) cJSON_AddStringToObject(ev, "last_birth", gw_ts_format(last_birth, ts));
+    else cJSON_AddNullToObject(ev, "last_birth");
+    cJSON_AddBoolToObject(ev, "online", online);
+    cJSON *ms = cJSON_AddArrayToObject(ev, "metrics");
+    for (size_t i = 0; i < set->n; i++) {
+        const sp_hmetric *hm = &set->v[i];
+        cJSON *m = cJSON_CreateObject();
+        cJSON_AddStringToObject(m, "name", hm->name);
+        cJSON_AddStringToObject(m, "sparkplug_type", gw_sp_type_name(hm->datatype));
+        const char *dt = gw_sp_tag_datatype(hm->datatype);
+        if (dt) cJSON_AddStringToObject(m, "datatype", dt);
+        else cJSON_AddNullToObject(m, "datatype");
+        if (hm->has_alias) cJSON_AddNumberToObject(m, "alias", (double)hm->alias);
+        else cJSON_AddNullToObject(m, "alias");
+        cJSON_AddItemToObject(m, "properties", hm->properties ? cJSON_Duplicate(hm->properties, true) : cJSON_CreateObject());
+        cJSON_AddItemToObject(m, "record", gw_value_to_json(&hm->rec));
+        cJSON_AddItemToArray(ms, m);
+    }
+    return ev;
+}
+
+static void ev_scope_birth(sp *s, sp_node *n, const char *device) {
+    if (!has_event_subs(s)) return;
+    if (device) {
+        sp_hdevice *d = node_device(n, device, false);
+        if (d) ev_send(s, n->group, n->node, device, ev_birth(n, device, &d->m, d->last_birth, d->online));
+    } else {
+        ev_send(s, n->group, n->node, NULL, ev_birth(n, NULL, &n->m, n->last_birth, n->online));
+    }
+}
+
+static void ev_death(sp *s, sp_node *n, const char *device) {
+    if (has_event_subs(s)) ev_send(s, n->group, n->node, device, ev_new("death", n->group, n->node, device));
+}
+
+/* Replays what the session knows to a new events subscription. */
+static void ev_replay(sp *s, uint64_t key, const sp_addr *pattern) {
+    for (size_t i = 0; i < s->nnodes; i++) {
+        sp_node *n = s->nodes[i];
+        if (!id_match(pattern->group, n->group) || !id_match(pattern->node, n->node)) continue;
+        char *addr = gw_printf("%s/%s", n->group, n->node);
+        gw_value v;
+        if (n->online || n->m.n) {
+            gw_value_init(&v, ev_birth(n, NULL, &n->m, n->last_birth, n->online), GW_Q_GOOD);
+            gw_conn_deliver(s->x, key, addr, &v);
+        }
+        for (size_t k = 0; k < n->ndev; k++) {
+            sp_hdevice *d = &n->dev[k];
+            char *daddr = gw_printf("%s/%s/%s", n->group, n->node, d->name);
+            gw_value_init(&v, ev_birth(n, d->name, &d->m, d->last_birth, d->online), GW_Q_GOOD);
+            gw_conn_deliver(s->x, key, daddr, &v);
+            free(daddr);
+        }
+        free(addr);
+    }
 }
 
 /* ---------------------------------------------------------------- host: commands */
@@ -402,8 +496,10 @@ static void on_nbirth(sp *s, const char *group, const char *node, const uint8_t 
     n->online = true;
     for (size_t i = 0; i < n->ndev; i++) n->dev[i].online = false; /* devices are reborn after an NBIRTH */
     birth_metrics(s, n, NULL, &p, &n->m);
+    n->last_birth = p.ts ? p.ts : gw_now_ms();
     gw_sp_payload_clear(&p);
     deliver_set(s, n, NULL, &n->m);
+    ev_scope_birth(s, n, NULL);
 }
 
 static int lookup_type(void *ctx, const char *name, bool has_alias, uint64_t alias) {
@@ -418,8 +514,10 @@ static void on_dbirth(sp *s, sp_node *n, const char *device, const uint8_t *payl
     sp_hdevice *d = node_device(n, device, true);
     birth_metrics(s, n, device, &p, &d->m);
     d->online = true;
+    d->last_birth = p.ts ? p.ts : gw_now_ms();
     gw_sp_payload_clear(&p);
     deliver_set(s, n, device, &d->m);
+    ev_scope_birth(s, n, device);
 }
 
 static void on_data(sp *s, sp_node *n, const char *device, const uint8_t *payload, size_t len) {
@@ -434,6 +532,8 @@ static void on_data(sp *s, sp_node *n, const char *device, const uint8_t *payloa
     gw_sp_payload p;
     if (!gw_sp_decode(payload, len, lookup_type, scope, &p)) return;
     bool unknown = false;
+    cJSON *ev = has_event_subs(s) ? ev_new("data", n->group, n->node, device) : NULL;
+    cJSON *ups = ev ? cJSON_AddArrayToObject(ev, "updates") : NULL;
     for (size_t i = 0; i < p.n; i++) {
         gw_sp_metric *mv = &p.m[i];
         sp_hmetric *hm = mv->name ? hset_find(scope, mv->name) : mv->has_alias ? hset_alias(scope, mv->alias) : NULL;
@@ -449,9 +549,19 @@ static void on_data(sp *s, sp_node *n, const char *device, const uint8_t *payloa
             gw_value_copy(&hm->rec, &rec);
             deliver(s, n->group, n->node, device, hm->name, &rec);
         }
+        if (ups) {
+            cJSON *u = gw_value_to_json(&rec);
+            cJSON_AddStringToObject(u, "name", hm->name);
+            cJSON_AddBoolToObject(u, "historical", mv->is_historical);
+            cJSON_AddItemToArray(ups, u);
+        }
         gw_value_clear(&rec);
     }
     gw_sp_payload_clear(&p);
+    if (ev) {
+        if (cJSON_GetArraySize(ups)) ev_send(s, n->group, n->node, device, ev);
+        else cJSON_Delete(ev);
+    }
     if (unknown) request_rebirth(s, n->group, n->node);
 }
 
@@ -492,6 +602,7 @@ static void on_ndeath(sp *s, const char *group, const char *node, const uint8_t 
         mark_stale(&n->dev[i].m);
         deliver_set(s, n, n->dev[i].name, &n->dev[i].m);
     }
+    ev_death(s, n, NULL); /* an NDEATH also ends every device of the node */
 }
 
 static void on_ddeath(sp *s, sp_node *n, const char *device) {
@@ -500,6 +611,7 @@ static void on_ddeath(sp *s, sp_node *n, const char *device) {
     d->online = false;
     mark_stale(&d->m);
     deliver_set(s, n, device, &d->m);
+    ev_death(s, n, device);
 }
 
 static void process(sp *s, sp_node *n, const char *type, const char *device, const uint8_t *payload, size_t len) {
@@ -1326,7 +1438,16 @@ static bool subscribe(void *d, uint64_t key, const char *address, const cJSON *o
     const char *why;
     if (!addr_parse(address, &a, &why)) return gw_invalid_address(err, address, "%s", why);
     s->subs = realloc(s->subs, (s->nsubs + 1) * sizeof *s->subs);
-    s->subs[s->nsubs++] = (sp_sub){key, a};
+    bool events = gw_str_eq(gw_json_str(options, "format", NULL), "events");
+    s->subs[s->nsubs++] = (sp_sub){key, a, events};
+    if (events) {
+        if (!s->host_role) {
+            addr_clear(&s->subs[--s->nsubs].pattern);
+            return gw_fail(err, "invalid_options", 422, "events need a sparkplug connector with role host or both");
+        }
+        ev_replay(s, key, &a);
+        return true;
+    }
     /* deliver what is already known, like a retained message */
     for (size_t i = 0; i < s->nnodes; i++) {
         sp_node *n = s->nodes[i];

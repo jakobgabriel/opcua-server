@@ -75,6 +75,7 @@ set(GW_SRC
     src/gw/gw_routes.c
     src/gw/gw_bridges.c
     src/gw/gw_bridge_topic_in.c
+    src/gw/gw_bridge_sp_in.c
     src/gw/gw_stubs.c
 )
 
