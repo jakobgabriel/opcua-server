@@ -78,6 +78,52 @@ Scripts in `ci/`:
 | `pod-smoke.sh [image]` | Docker | the image run like the Kubernetes pod for each overlay (see [Kubernetes](deployment/kubernetes.md#tests)) |
 | `k8s-check.sh` | kubectl, helm, kubeconform | Kustomize, Helm, kubeconform, config validation |
 | `kind-e2e.sh` | a kind cluster | the chart and an overlay deployed and used |
+| `sanitize.sh` | open62541 in `$OPEN62541_PREFIX`, Mosquitto | builds with AddressSanitizer + UBSan into `server/build-asan`, runs `test_gw_core` and the whole `test_e2e` suite; any sanitizer report from a test or a server the suite started fails the run |
+| `fuzz.sh [target...]` | clang, open62541 | builds the libFuzzer targets and runs each for `$FUZZ_SECONDS` (default 60) |
+| `chaos.sh [server] [seconds]` | Mosquitto, Python 3, a `sanitize.sh` build | the server under attack and outage, see below |
+
+## Robustness testing
+
+A gateway sits between networks it does not control. Everything that reads outside input is
+fuzzed, and the running server is attacked while its peers fail; both run in
+`robustness.yml` on every pull request that touches the server, with a longer run every week.
+
+**Fuzz targets** (`server/tests/fuzz`, seed inputs in `server/tests/fuzz/corpus/<target>`):
+
+| Target | Input |
+|---|---|
+| `fuzz_sp_decode` | Sparkplug B payloads from the broker (protobuf decode, metric records, sequence numbers) |
+| `fuzz_sp_topic` | Sparkplug topics and ids |
+| `fuzz_nodeset_scan` | NodeSet2 XML uploaded through `/api/v1/nodesets` |
+| `fuzz_value` | JSON values coerced to every datatype, envelopes, JSON pointers, Modbus encode/decode at a parsed address |
+| `fuzz_parsers` | Modbus addresses and word orders, NodeIds, MQTT topic filters, datatypes, qualities, `--set` paths and values |
+| `fuzz_config` | configuration documents: schema validation, layering (`$replace`, `$delete`), interpolation, masking, parsing |
+
+```bash
+CC=clang cmake -S server -B server/build-fuzz -G Ninja -DOPCUA_SERVER_FUZZ=ON \
+  -DOPCUA_SERVER_TESTS=OFF -DOPCUA_SERVER_EXAMPLES=OFF -DCMAKE_PREFIX_PATH=/opt/open62541
+ninja -C server/build-fuzz
+server/build-fuzz/fuzz_sp_decode server/tests/fuzz/corpus/sp_decode -max_total_time=300
+server/build-fuzz/fuzz_sp_decode crash-<hash>   # reproduce a finding
+```
+
+Every input a fuzzer found becomes a case in `test_fuzz_regressions` (`test_gw_core`).
+
+**Chaos** (`ci/chaos.sh`) starts the sanitizer build with MQTT, Sparkplug host and edge, Modbus,
+WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
+same time:
+
+- sends malformed HTTP, oversized headers and bodies, hundreds of idle and half-sent connections,
+  mutated JSON to every API route and WebSocket garbage (`ci/chaos/http_ws_chaos.py`);
+- publishes malformed Sparkplug and JSON payloads to every subscribed topic and kills and restarts
+  the broker (`ci/chaos/mqtt_garbage.py`);
+- plays a Modbus device that answers with exceptions, short, oversized or late frames, or hangs up
+  (`ci/chaos/modbus_garbage.py`);
+- points one OPC UA client connector at an endpoint that never exists.
+
+The run fails when the server exits, `/healthz` stops answering, or the sanitizers report anything,
+including leaks at shutdown. A connector that loses its peer reports `reconnecting`/`degraded` and
+its tags go to `bad` quality with a `status_detail`; it never takes the process down.
 
 ## Continuous integration
 
@@ -86,6 +132,7 @@ Scripts in `ci/`:
 | `build.yml` | pushes to `main`, pull requests | builds the image |
 | `e2e.yml` | pushes to `main`, pull requests | `ci/e2e.sh` (30 s throughput), `ci/pod-smoke.sh`, `ci/k8s-check.sh`, `ci/kind-e2e.sh` |
 | `release.yml` | pushes to `main`, tags `v*.*.*` | pushes the image to GHCR; on tags also the Helm chart |
+| `robustness.yml` | pushes to `main`, pull requests that change `server/`, `config/` or `ci/`, weekly | `ci/sanitize.sh`, `ci/chaos.sh` (120 s; 15 min weekly), `ci/fuzz.sh` (60 s per target; 30 min weekly) |
 | `docs.yml` | pushes to `main`, pull requests that change `docs/` or `website/` | builds the site (fails on broken links); on `main` deploys it to GitHub Pages |
 
 ## Documentation site

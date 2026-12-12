@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd">
+  <NamespaceUris>
+    <Uri>urn:opcua-server:demo-extensions</Uri>
+  </NamespaceUris>
+  <Aliases>
+    <Alias Alias="Boolean">i=1</Alias>
+    <Alias Alias="Double">i=11</Alias>
+    <Alias Alias="String">i=12</Alias>
+    <Alias Alias="HasComponent">i=47</Alias>
+    <Alias Alias="HasTypeDefinition">i=40</Alias>
+    <Alias Alias="Organizes">i=35</Alias>
+    <Alias Alias="FolderType">i=61</Alias>
+    <Alias Alias="BaseDataVariableType">i=63</Alias>
+  </Aliases>
+
+  <UAObject NodeId="ns=1;i=1000" BrowseName="1:Extensions">
+    <DisplayName>Extensions</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">FolderType</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">i=85</Reference>
+    </References>
+  </UAObject>
+
+  <UAVariable NodeId="ns=1;i=1001" BrowseName="1:Greeting" DataType="String">
+    <DisplayName>Greeting</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">BaseDataVariableType</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=1000</Reference>
+    </References>
+    <Value>
+      <uax:String>Hello from a user-supplied nodeset</uax:String>
+    </Value>
+  </UAVariable>
+
+  <UAVariable NodeId="ns=1;i=1002" BrowseName="1:Enabled" DataType="Boolean">
+    <DisplayName>Enabled</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">BaseDataVariableType</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=1000</Reference>
+    </References>
+    <Value>
+      <uax:Boolean>true</uax:Boolean>
+    </Value>
+  </UAVariable>
+
+  <UAVariable NodeId="ns=1;i=1003" BrowseName="1:Setpoint" DataType="Double">
+    <DisplayName>Setpoint</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">BaseDataVariableType</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=1000</Reference>
+    </References>
+    <Value>
+      <uax:Double>42.0</uax:Double>
+    </Value>
+  </UAVariable>
+</UANodeSet>

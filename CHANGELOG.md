@@ -15,11 +15,24 @@ Notable changes to opcua-server. The format follows
 - **Modbus TCP/RTU**: the `modbus` connector kind and the `modbus-to-opcua` bridge, with batched
   polling and write-back.
 - **OPC UA Studio** documentation: a guide to the web and desktop client, with a demo video.
+- **Robustness testing**: libFuzzer targets for every parser of outside input
+  (`server/tests/fuzz`), an AddressSanitizer + UBSan run of the unit and end-to-end tests
+  (`ci/sanitize.sh`) and a chaos run against the live server (`ci/chaos.sh`), in CI on every
+  pull request (`robustness.yml`).
 - Community files: contributing guide, code of conduct, security policy, issue and pull request
   templates, this changelog.
 
 ### Fixed
 
+- A crash (use after free) when an HTTP connection closed while its response was queued.
+- A crash (undefined behaviour) when an OPC UA, MQTT, Sparkplug or WebSocket peer sent an empty
+  string or payload: empty values are now handled everywhere.
+- NaN values from Sparkplug or OPC UA no longer hit undefined behaviour; they are sent as `null`.
+- Timestamps out of the RFC 3339 range (from epoch numbers sent by peers) are clamped instead of
+  overflowing.
+- A crash when a config layer `$replace`d an element of an identified array (`connectors`, `tags`,
+  ...) and a later layer merged into it.
+- A memory leak per WebSocket `unsubscribe` with a partly invalid `tags` list.
 - `nodeset_files` are loaded: the nodeset loader of open62541 is now detected at build time.
 - The OPC UA client connector resolves `nsu=` addresses in namespaces the server added after
   the connection was made.

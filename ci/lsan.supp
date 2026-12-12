@@ -1,0 +1,3 @@
+# open62541 1.4 keeps a few nodes when it rejects a NodeSet2 document (library, not ours)
+leak:Nodeset_newNode
+leak:Nodeset_newReference

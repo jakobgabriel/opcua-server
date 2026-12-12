@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Publishes malformed payloads (raw MQTT 3.1.1, QoS 0) to the topics the gateway's connectors subscribe to."""
+import os, random, socket, struct, sys, time
+
+PORT = int(sys.argv[1]); END = time.time() + float(sys.argv[2])
+rnd = random.Random(7)
+
+def rl(n):
+    out = b""
+    while True:
+        b = n & 0x7F; n >>= 7
+        out += bytes([b | 0x80 if n else b])
+        if not n: return out
+
+def s(x): return struct.pack(">H", len(x)) + x
+
+def connect():
+    c = socket.create_connection(("127.0.0.1", PORT), timeout=2)
+    body = s(b"MQTT") + b"\x04\x02\x00\x3c" + s(b"garbage%d" % rnd.randrange(1 << 30))
+    c.sendall(b"\x10" + rl(len(body)) + body); c.recv(4)
+    return c
+
+def pub(c, topic, payload, retain=False):
+    body = s(topic.encode()) + payload
+    c.sendall(bytes([0x30 | (1 if retain else 0)]) + rl(len(body)) + body)
+
+def sp_payload():
+    # protobuf-ish: mostly valid field tags with random/oversized lengths and values
+    out = b""
+    for _ in range(rnd.randint(0, 12)):
+        f = rnd.choice([1, 2, 3, 4, 5, 15])
+        wt = rnd.choice([0, 1, 2, 5])
+        out += bytes([(f << 3) | wt])
+        if wt == 0: out += rl(rnd.choice([0, 1, 2**31, 2**63, rnd.randrange(1 << 40)]))
+        elif wt == 1: out += os.urandom(8)
+        elif wt == 5: out += os.urandom(4)
+        else:
+            inner = os.urandom(rnd.randint(0, 60)) if rnd.random() < 0.5 else sp_payload()
+            out += rl(len(inner) + rnd.choice([0, 0, 0, 5, -1 if inner else 0])) + inner
+    return out
+
+TOPICS = [lambda: f"spBv1.0/G1/{rnd.choice(['NBIRTH','DBIRTH','NDATA','DDATA','NDEATH','DDEATH','NCMD','DCMD'])}/N{rnd.randrange(3)}" + rnd.choice(["", "/D1", "/D2"]),
+          lambda: f"spBv1.0/GE/{rnd.choice(['NCMD','DCMD'])}/E1" + rnd.choice(["", "/Line1"]),
+          lambda: "spBv1.0/STATE/" + rnd.choice(["H1", "x", ""]),
+          lambda: "factory/line2/" + "/".join(rnd.choice(["a", "b", "", "+", "x" * 300]) for _ in range(rnd.randint(1, 6))),
+          lambda: "factory/cmd/line2/reset/ack"]
+JSONS = [b'{"value":1e400}', b'{"value":"x","quality":"nope"}', b'{"value":1,"timestamp":-99999999999999999999}',
+         b'[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]', b'', b'\x00\x01', b'{"value":{"a":[1,{"b":null}]}}', b'null',
+         b'{"ok":"maybe","error":5}', b'"' + b"\\u0000" * 100 + b'"', b'{"value":' + b"9" * 400 + b"}"]
+sent = 0
+while time.time() < END:
+    try:
+        c = connect()
+        for _ in range(200):
+            t = rnd.choice(TOPICS)()
+            p = sp_payload() if t.startswith("spBv1.0") and rnd.random() < 0.8 else rnd.choice(JSONS + [os.urandom(rnd.randint(0, 500))])
+            pub(c, t, p, retain=rnd.random() < 0.05); sent += 1
+        c.close()
+    except OSError:
+        time.sleep(0.5)
+    time.sleep(0.05)
+print("published", sent)

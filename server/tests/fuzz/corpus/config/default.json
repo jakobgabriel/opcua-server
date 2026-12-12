@@ -1,0 +1,50 @@
+{
+  "endpoint": {
+    "host": "0.0.0.0",
+    "port": 4840,
+    "app_uri": "urn:opcua-server:server",
+    "app_name": "OPC UA Server",
+    "product_uri": "https://github.com/jakobgabriel/opcua-server"
+  },
+  "security": {
+    "policies": ["None"]
+  },
+  "auth": {
+    "anonymous": true,
+    "username_password": [],
+    "x509": false
+  },
+  "limits": {
+    "max_sessions": 100,
+    "max_subscriptions": 200,
+    "max_secure_channels": 40
+  },
+  "discovery": {
+    "mdns_enabled": true,
+    "mdns_server_name": "OPC UA Server"
+  },
+  "pubsub": {
+    "enabled": false
+  },
+  "historizing": {
+    "enabled": false,
+    "max_values_per_node": 1000
+  },
+  "diagnostics": {
+    "enabled": true
+  },
+  "demo": {
+    "methods": true,
+    "events": true
+  },
+  "simulators": [
+    {"name": "Sine",    "type": "sine",    "interval_ms": 200, "min": -1.0, "max": 1.0,    "period_ms": 5000},
+    {"name": "Ramp",    "type": "ramp",    "interval_ms": 500, "min": 0.0,  "max": 100.0,  "period_ms": 10000},
+    {"name": "Counter", "type": "counter", "interval_ms": 1000, "min": 0.0, "max": 1.0e9, "period_ms": 0},
+    {"name": "Random",  "type": "random",  "interval_ms": 500, "min": 0.0,  "max": 100.0,  "period_ms": 0}
+  ],
+  "nodeset_files": [],
+  "log": {
+    "level": "info"
+  }
+}

@@ -181,3 +181,21 @@ if(OPCUA_SERVER_TESTS)
     add_test(NAME e2e COMMAND test_e2e $<TARGET_FILE:opcua-server>)
     set_tests_properties(e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 endif()
+
+# libFuzzer targets for everything that parses outside input (clang only):
+#   CC=clang cmake -B build-fuzz -DOPCUA_SERVER_FUZZ=ON -DOPCUA_SERVER_TESTS=OFF -DOPCUA_SERVER_EXAMPLES=OFF
+#   build-fuzz/fuzz_sp_decode tests/fuzz/corpus/sp_decode -max_total_time=60
+option(OPCUA_SERVER_FUZZ "Build the libFuzzer targets (clang)" OFF)
+if(OPCUA_SERVER_FUZZ)
+    set(FUZZ_FLAGS -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    target_compile_options(gw_core PRIVATE ${FUZZ_FLAGS})
+    target_compile_options(cjson_local PRIVATE ${FUZZ_FLAGS})
+    # gw_core is instrumented for the fuzzer here: the server binaries are not built in this tree
+    set_target_properties(opcua-server PROPERTIES EXCLUDE_FROM_ALL ON)
+    foreach(t sp_decode sp_topic nodeset_scan value parsers config)
+        add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.c)
+        target_compile_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
+        target_link_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined)
+        target_link_libraries(fuzz_${t} PRIVATE gw_core)
+    endforeach()
+endif()
