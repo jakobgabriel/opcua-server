@@ -2238,7 +2238,18 @@ static void test_nodesets(void) {
            "tags action: outputs from tags (%s, %g, %s)", UA_StatusCode_name(st), r, label ? label : "-");
     free(label);
     CHECKM(tag_num("Calc/Value") == 3 && tag_num("Calc/Factor") == 2, "tags action: inputs written to tags");
-    CHECKM(api("GET", "/method-bindings/scale", NULL, &o) == 200 && gw_json_num(o, "calls", 0) == 1 &&
+    /* the local connector connected before this namespace existed: its nsu= lookup must still find it */
+    s = 0;
+    WAIT_FOR((s = api("POST", "/connectors/local/call",
+                      "{\"method\":\"nsu=" DEMO_NS ";i=7000\",\"object\":\"nsu=" DEMO_NS ";i=5000\",\"args\":[1,1]}",
+                      &o)) == 200 ||
+                 (cJSON_Delete(o), o = NULL, false),
+             5000);
+    CHECKM(s == 200 && cJSON_GetArrayItem(cJSON_GetObjectItem(o, "output_list"), 0) &&
+               cJSON_GetArrayItem(cJSON_GetObjectItem(o, "output_list"), 0)->valuedouble == 42.5,
+           "connector call into a namespace added at runtime (%ld)", s);
+    cJSON_Delete(o);
+    CHECKM(api("GET", "/method-bindings/scale", NULL, &o) == 200 && gw_json_num(o, "calls", 0) == 2 && /* the OPC UA call and the connector call */
                gw_str_eq(gw_json_str(cJSON_GetArrayItem(cJSON_GetObjectItem(o, "outputs"), 1), "datatype", ""), "string"),
            "binding reports calls and argument types");
     cJSON_Delete(o);
