@@ -1,3 +1,4 @@
+#include "srv_log.h"
 #include "srv_hub_access.h"
 
 #include <open62541/plugin/accesscontrol.h>
@@ -237,7 +238,7 @@ int srv_hub_access_install(UA_ServerConfig *cfg, const SrvAuth *auth) {
     cfg->accessControl.clear = hub_clear;
 
     if (g_hub.allow_all) {
-        fprintf(stderr, "srv_security: auth.allow_node_management_all=true; "
+        srv_printf("srv_security: auth.allow_node_management_all=true; "
                         "every session may add/delete nodes\n");
     }
     return 0;

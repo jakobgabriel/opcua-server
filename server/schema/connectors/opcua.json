@@ -72,11 +72,12 @@
       },
       "client_certificate": {
         "type": "string",
-        "description": "Path to the hub's client certificate (DER or PEM)"
+        "description": "The gateway's client certificate (DER or PEM): a file path, or \"base64:<data>\" inline"
       },
       "client_private_key": {
         "type": "string",
-        "description": "Path to its private key"
+        "description": "Its private key: a file path, or \"base64:<data>\" inline",
+        "x-secret": true
       },
       "application_uri": {
         "type": "string",

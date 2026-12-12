@@ -1,3 +1,4 @@
+#include "srv_log.h"
 #include "srv_demo_nodes.h"
 
 #include <open62541/server.h>
@@ -7,9 +8,11 @@
 
 UA_StatusCode srv_demo_nodes_init(UA_Server *server,
                                    UA_UInt16 *demo_namespace_idx,
-                                   UA_NodeId *demo_folder_id) {
+                                   UA_NodeId *demo_folder_id,
+                                   bool with_folder) {
     UA_UInt16 ns_idx = UA_Server_addNamespace(server, SRV_DEMO_NS_URI);
     if (demo_namespace_idx) *demo_namespace_idx = ns_idx;
+    if (!with_folder) return UA_STATUSCODE_GOOD;
 
     UA_ObjectAttributes attr = UA_ObjectAttributes_default;
     attr.displayName = UA_LOCALIZEDTEXT("en-US", SRV_DEMO_FOLDER_NAME);
@@ -28,7 +31,7 @@ UA_StatusCode srv_demo_nodes_init(UA_Server *server,
         NULL
     );
     if (rc != UA_STATUSCODE_GOOD) {
-        fprintf(stderr, "srv_demo_nodes: addObjectNode(Demo) failed: 0x%08x\n", (unsigned)rc);
+        srv_printf("srv_demo_nodes: addObjectNode(Demo) failed: 0x%08x\n", (unsigned)rc);
         return rc;
     }
     if (demo_folder_id) *demo_folder_id = folder_id;

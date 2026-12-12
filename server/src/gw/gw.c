@@ -32,6 +32,7 @@ gw_gateway *gw_create(UA_Server *server, cJSON *doc, const char *path, gw_err *e
         return NULL;
     }
     gw->doc = doc;
+    gw_limits = gw->cfg.limits;
     gw->server = server;
     gw->ns = UA_Server_addNamespace(server, GW_HUB_NS_URI);
     gw->loop = gw_loop_new();
@@ -137,6 +138,10 @@ void gw_free(gw_gateway *gw) {
     free(gw->local_url);
     free(gw->local_user);
     free(gw->local_password);
+    free(gw->local_policy);
+    free(gw->local_mode);
+    free(gw->local_cert);
+    free(gw->local_key);
     free(gw);
 }
 

@@ -27,7 +27,7 @@
 #include "gw_mqtt.h"
 
 #define CLIENT_PROTOCOL "gw-ws-client"
-#define MAX_MESSAGE (8u * 1024 * 1024)
+#define MAX_MESSAGE (gw_limits.ws_max_message_bytes)
 
 typedef struct {
     uint64_t key;

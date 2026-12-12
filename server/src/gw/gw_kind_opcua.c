@@ -171,8 +171,23 @@ static void iterate(void *arg) {
     }
 }
 
+/* A certificate or key: a file path, or "base64:<DER or PEM>" inline. */
 static bool read_file(const char *path, UA_ByteString *out) {
     UA_ByteString_init(out);
+    if (gw_starts_with(path, "base64:")) {
+        size_t n = 0;
+        uint8_t *data = gw_base64_decode(path + 7, &n, false);
+        if (!data || !n) {
+            free(data);
+            return false;
+        }
+        UA_ByteString_allocBuffer(out, n + 1); /* PEM needs a NUL for mbedtls */
+        memcpy(out->data, data, n);
+        out->data[n] = 0;
+        out->length = n + (data[0] == '-' ? 1 : 0);
+        free(data);
+        return true;
+    }
     FILE *f = fopen(path, "rb");
     if (!f) return false;
     fseek(f, 0, SEEK_END);
@@ -263,6 +278,28 @@ static bool trusted(const cJSON *config, const UA_ByteString *cert, gw_conn_ctx 
     return false;
 }
 
+/* open62541 client logger writing through the gateway's log sink (text or JSON). */
+static void ua_log_cb(void *ctx, UA_LogLevel level, UA_LogCategory cat, const char *msg, va_list args) {
+    if (level < (UA_LogLevel)(uintptr_t)ctx) return;
+    static const char *cats[] = {"network", "channel", "session", "server", "client", "userland", "securitypolicy",
+                                 "eventloop", "pubsub", "discovery"};
+    const char *lvl = level >= UA_LOGLEVEL_ERROR ? "error" : level >= UA_LOGLEVEL_WARNING ? "warn"
+                      : level >= UA_LOGLEVEL_INFO ? "info" : "debug";
+    char buf[2048];
+    vsnprintf(buf, sizeof buf, msg, args);
+    gw_log_write(lvl, "gateway", (unsigned)cat < sizeof cats / sizeof *cats ? cats[cat] : "client", buf);
+}
+
+static void ua_log_clear(UA_Logger *l) { free(l); }
+
+static UA_Logger *gw_ua_logger(UA_LogLevel min) {
+    UA_Logger *l = calloc(1, sizeof *l);
+    l->log = ua_log_cb;
+    l->context = (void *)(uintptr_t)min;
+    l->clear = ua_log_clear;
+    return l;
+}
+
 static const char *policy_uri(const char *name) {
     static char buf[96];
     snprintf(buf, sizeof buf, "http://opcfoundation.org/UA/SecurityPolicy#%s", name);
@@ -282,10 +319,16 @@ static const char *mode_name(UA_MessageSecurityMode m) {
 /* Fetch the server certificate for the configured policy and mode and check it
  * against the trust list (pinning by SHA-256, as before). */
 static bool check_server_cert(uac *u, const char *policy, UA_MessageSecurityMode mode, gw_err *err) {
-    UA_Client *tmp = UA_Client_new();
+    UA_ClientConfig tcfg;
+    memset(&tcfg, 0, sizeof tcfg);
+    tcfg.logging = gw_ua_logger(UA_LOGLEVEL_ERROR);
+    UA_ClientConfig_setDefault(&tcfg);
+    UA_Client *tmp = UA_Client_newWithConfig(&tcfg);
     UA_ClientConfig *tc = UA_Client_getConfig(tmp);
-    UA_ClientConfig_setDefault(tc);
-    tc->logging = UA_Log_Stdout_new(UA_LOGLEVEL_ERROR);
+    /* GetEndpoints over None without endpoint selection: a None-only client would
+     * otherwise reject a server that offers secure endpoints only. */
+    tc->endpoint.securityMode = UA_MESSAGESECURITYMODE_NONE;
+    tc->endpoint.securityPolicyUri = UA_STRING_ALLOC(policy_uri("None"));
     size_t n = 0;
     UA_EndpointDescription *eps = NULL;
     UA_StatusCode rc = UA_Client_getEndpoints(tmp, u->url, &n, &eps);
@@ -367,11 +410,13 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     const cJSON *auth = cJSON_GetObjectItem(config, "auth");
     const char *atype = gw_json_str(auth, "type", "anonymous");
 
-    u->client = UA_Client_new();
-    UA_ClientConfig *cc = UA_Client_getConfig(u->client);
-    UA_ClientConfig_setDefault(cc);
     /* OPCUA_GW_CLIENT_LOG=1 turns on the client library's own log (debugging) */
-    cc->logging = UA_Log_Stdout_new(getenv("OPCUA_GW_CLIENT_LOG") ? UA_LOGLEVEL_INFO : UA_LOGLEVEL_ERROR);
+    UA_ClientConfig initial;
+    memset(&initial, 0, sizeof initial);
+    initial.logging = gw_ua_logger(getenv("OPCUA_GW_CLIENT_LOG") ? UA_LOGLEVEL_INFO : UA_LOGLEVEL_ERROR);
+    UA_ClientConfig_setDefault(&initial);
+    u->client = UA_Client_newWithConfig(&initial);
+    UA_ClientConfig *cc = UA_Client_getConfig(u->client);
     cc->clientContext = u;
     cc->timeout = (UA_UInt32)gw_json_num(config, "request_timeout_ms", 10000);
     cc->requestedSessionTimeout = (UA_UInt32)gw_json_num(config, "session_timeout_ms", 60000);
@@ -1756,6 +1801,12 @@ cJSON *gw_local_connector_config(gw_gateway *gw) {
         cJSON_AddStringToObject(auth, "password", gw->local_password);
     } else {
         cJSON_AddStringToObject(auth, "type", "anonymous");
+    }
+    if (gw->local_policy) {
+        cJSON_AddStringToObject(c, "security_policy", gw->local_policy);
+        cJSON_AddStringToObject(c, "security_mode", gw->local_mode ? gw->local_mode : "SignAndEncrypt");
+        cJSON_AddStringToObject(c, "client_certificate", gw->local_cert);
+        cJSON_AddStringToObject(c, "client_private_key", gw->local_key);
     }
     cJSON_AddStringToObject(c, "application_uri", "urn:opcua-server:gateway");
     cJSON_AddBoolToObject(c, "trust_server_cert", true);

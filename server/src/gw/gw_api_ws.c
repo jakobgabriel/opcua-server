@@ -20,7 +20,7 @@
 #include "gw_util.h"
 
 #define PREFIX "/api/v1"
-#define WS_MAX_QUEUE 1000
+#define WS_MAX_QUEUE (gw_limits.ws_client_queue)
 
 extern const gw_ws_handler gw_kind_ws_server_handler; /* gw_kind_ws.c */
 

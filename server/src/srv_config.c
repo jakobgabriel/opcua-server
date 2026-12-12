@@ -50,6 +50,8 @@ static SrvSimType parse_sim_type(const char *s) {
     if (strcmp(s, "ramp") == 0) return SRV_SIM_RAMP;
     if (strcmp(s, "counter") == 0) return SRV_SIM_COUNTER;
     if (strcmp(s, "random") == 0) return SRV_SIM_RANDOM;
+    if (strcmp(s, "square") == 0) return SRV_SIM_SQUARE;
+    if (strcmp(s, "triangle") == 0) return SRV_SIM_TRIANGLE;
     return SRV_SIM_CONSTANT;
 }
 
@@ -85,13 +87,17 @@ void srv_config_set_defaults(SrvConfig *cfg) {
 
     cfg->historizing.enabled = false;
     cfg->historizing.max_values_per_node = 1000;
+    cfg->historizing.initial_node_capacity = 16;
+    cfg->historizing.gathering_capacity = 1024;
 
     cfg->diagnostics.enabled = true;
     cfg->hub_method_timeout_ms = 15000;
+    cfg->demo.enabled = true;
     cfg->demo.methods = true;
     cfg->demo.events = true;
 
     cfg->log.level = dup_or_null("info");
+    cfg->log.format = dup_or_null("text");
 }
 
 static void load_security(const cJSON *root, SrvConfig *cfg) {
@@ -228,6 +234,10 @@ static void load_simulators(const cJSON *root, SrvConfig *cfg) {
         cfg->simulators[i].min = json_double(s, "min", 0.0);
         cfg->simulators[i].max = json_double(s, "max", 100.0);
         cfg->simulators[i].period_ms = json_int(s, "period_ms", 10000);
+        cfg->simulators[i].folder = json_string_dup_or_null(s, "folder");
+        cfg->simulators[i].node_id = json_string_dup_or_null(s, "node_id");
+        cfg->simulators[i].datatype = json_string_dup_or_null(s, "datatype");
+        cfg->simulators[i].description = json_string_dup_or_null(s, "description");
         i++;
     }
     cfg->simulators_count = i;
@@ -265,21 +275,32 @@ static char *read_file(const char *path, long *out_len) {
 }
 
 int srv_config_load(const char *path, SrvConfig *out) {
-    srv_config_set_defaults(out);
-    if (!path) return 0;
-
+    if (!path) {
+        srv_config_set_defaults(out);
+        return 0;
+    }
     long len = 0;
     char *text = read_file(path, &len);
     if (!text) {
+        srv_config_set_defaults(out);
         fprintf(stderr, "srv_config: cannot read %s: %s\n", path, strerror(errno));
         return -1;
     }
     cJSON *root = cJSON_ParseWithLength(text, (size_t)len);
     free(text);
     if (!root) {
+        srv_config_set_defaults(out);
         fprintf(stderr, "srv_config: JSON parse error near: %s\n", cJSON_GetErrorPtr() ? cJSON_GetErrorPtr() : "?");
         return -1;
     }
+    int rc = srv_config_from_json(root, out);
+    cJSON_Delete(root);
+    return rc;
+}
+
+int srv_config_from_json(const cJSON *root, SrvConfig *out) {
+    srv_config_set_defaults(out);
+    out->raw = cJSON_Duplicate(root, true);
 
     const cJSON *ep = cJSON_GetObjectItemCaseSensitive(root, "endpoint");
     if (cJSON_IsObject(ep)) {
@@ -292,10 +313,7 @@ int srv_config_load(const char *path, SrvConfig *out) {
     }
 
     load_security(root, out);
-    if (load_auth(root, out) != 0) {
-        cJSON_Delete(root);
-        return -1;
-    }
+    if (load_auth(root, out) != 0) return -1;
     load_limits(root, out);
     load_discovery(root, out);
     load_pubsub(root, out);
@@ -304,6 +322,9 @@ int srv_config_load(const char *path, SrvConfig *out) {
     if (cJSON_IsObject(hist)) {
         out->historizing.enabled = json_bool(hist, "enabled", out->historizing.enabled);
         out->historizing.max_values_per_node = json_int(hist, "max_values_per_node", out->historizing.max_values_per_node);
+        out->historizing.initial_node_capacity =
+            json_int(hist, "initial_node_capacity", out->historizing.initial_node_capacity);
+        out->historizing.gathering_capacity = json_int(hist, "gathering_capacity", out->historizing.gathering_capacity);
     }
     const cJSON *diag = cJSON_GetObjectItemCaseSensitive(root, "diagnostics");
     if (cJSON_IsObject(diag)) {
@@ -311,6 +332,7 @@ int srv_config_load(const char *path, SrvConfig *out) {
     }
     const cJSON *demo = cJSON_GetObjectItemCaseSensitive(root, "demo");
     if (cJSON_IsObject(demo)) {
+        out->demo.enabled = json_bool(demo, "enabled", out->demo.enabled);
         out->demo.methods = json_bool(demo, "methods", out->demo.methods);
         out->demo.events = json_bool(demo, "events", out->demo.events);
     }
@@ -327,9 +349,9 @@ int srv_config_load(const char *path, SrvConfig *out) {
     if (cJSON_IsObject(log)) {
         char *v = json_string_dup_or_null(log, "level");
         if (v) { free(out->log.level); out->log.level = v; }
+        v = json_string_dup_or_null(log, "format");
+        if (v) { free(out->log.format); out->log.format = v; }
     }
-
-    cJSON_Delete(root);
     return 0;
 }
 
@@ -366,13 +388,21 @@ void srv_config_free(SrvConfig *cfg) {
     }
     free(cfg->pubsub.topics);
 
-    for (size_t i = 0; i < cfg->simulators_count; i++) free(cfg->simulators[i].name);
+    for (size_t i = 0; i < cfg->simulators_count; i++) {
+        free(cfg->simulators[i].name);
+        free(cfg->simulators[i].folder);
+        free(cfg->simulators[i].node_id);
+        free(cfg->simulators[i].datatype);
+        free(cfg->simulators[i].description);
+    }
     free(cfg->simulators);
 
     for (size_t i = 0; i < cfg->nodeset_files_count; i++) free(cfg->nodeset_files[i]);
     free(cfg->nodeset_files);
 
     free(cfg->log.level);
+    free(cfg->log.format);
+    cJSON_Delete(cfg->raw);
 
     memset(cfg, 0, sizeof(*cfg));
 }

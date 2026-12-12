@@ -1,3 +1,4 @@
+#include "srv_log.h"
 #include "srv_demo_methods.h"
 
 #include <open62541/server.h>
@@ -116,12 +117,12 @@ static UA_StatusCode add_echo_method(UA_Server *server, UA_UInt16 ns_idx, const 
 UA_StatusCode srv_demo_methods_add(UA_Server *server, UA_UInt16 ns_idx, const UA_NodeId *parent) {
     UA_StatusCode rc = add_add_method(server, ns_idx, parent);
     if (rc != UA_STATUSCODE_GOOD) {
-        fprintf(stderr, "srv_demo_methods: Add method failed: 0x%08x\n", (unsigned)rc);
+        srv_printf("srv_demo_methods: Add method failed: 0x%08x\n", (unsigned)rc);
         return rc;
     }
     rc = add_echo_method(server, ns_idx, parent);
     if (rc != UA_STATUSCODE_GOOD) {
-        fprintf(stderr, "srv_demo_methods: Echo method failed: 0x%08x\n", (unsigned)rc);
+        srv_printf("srv_demo_methods: Echo method failed: 0x%08x\n", (unsigned)rc);
     }
     return rc;
 }

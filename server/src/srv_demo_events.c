@@ -1,3 +1,4 @@
+#include "srv_log.h"
 #include "srv_demo_events.h"
 
 #include <open62541/server.h>
@@ -13,7 +14,7 @@ static void emit_event_cb(UA_Server *server, void *data) {
     UA_NodeId event_node;
     UA_StatusCode rc = UA_Server_createEvent(server, event_type, &event_node);
     if (rc != UA_STATUSCODE_GOOD) {
-        fprintf(stderr, "srv_demo_events: createEvent failed: 0x%08x\n", (unsigned)rc);
+        srv_printf("srv_demo_events: createEvent failed: 0x%08x\n", (unsigned)rc);
         return;
     }
 
@@ -40,7 +41,7 @@ static void emit_event_cb(UA_Server *server, void *data) {
         &event_id,
         true);
     if (rc != UA_STATUSCODE_GOOD) {
-        fprintf(stderr, "srv_demo_events: triggerEvent failed: 0x%08x\n", (unsigned)rc);
+        srv_printf("srv_demo_events: triggerEvent failed: 0x%08x\n", (unsigned)rc);
     } else {
         UA_ByteString_clear(&event_id);
     }
@@ -50,7 +51,7 @@ UA_StatusCode srv_demo_events_start(UA_Server *server) {
     UA_UInt64 cb_id = 0;
     UA_StatusCode rc = UA_Server_addRepeatedCallback(server, emit_event_cb, NULL, 5000.0, &cb_id);
     if (rc != UA_STATUSCODE_GOOD) {
-        fprintf(stderr, "srv_demo_events: addRepeatedCallback failed: 0x%08x\n", (unsigned)rc);
+        srv_printf("srv_demo_events: addRepeatedCallback failed: 0x%08x\n", (unsigned)rc);
     }
     return rc;
 }
@@ -59,7 +60,7 @@ UA_StatusCode srv_demo_events_start(UA_Server *server) {
 
 UA_StatusCode srv_demo_events_start(UA_Server *server) {
     (void)server;
-    fprintf(stderr, "srv_demo_events: built without UA_ENABLE_SUBSCRIPTIONS_EVENTS, skipping\n");
+    srv_printf("srv_demo_events: built without UA_ENABLE_SUBSCRIPTIONS_EVENTS, skipping\n");
     return UA_STATUSCODE_GOOD;
 }
 

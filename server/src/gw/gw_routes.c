@@ -13,7 +13,6 @@
 #include "gw_conn.h"
 #include "gw_core.h"
 
-#define QUEUE_SIZE 1000
 
 static const char *const ROUTE_KEYS[] = {"id", "enabled", "description", "source", "target", "mode",
                                          "poll_interval_ms", "create_tag", "tag_template", "extract", "scale",
@@ -53,7 +52,7 @@ typedef struct route {
     uint64_t poll_timer;
     bool poll_inflight;
     item *q;
-    size_t qhead, qlen;
+    size_t qhead, qlen, qcap; /* qcap: hub.limits.route_queue when the queue was allocated */
     bool drain_posted, write_inflight;
     last_fwd *last;
 } route;
@@ -320,16 +319,19 @@ static void post_drain(gw_gateway *gw, route *r) {
 
 static void feed(gw_gateway *gw, route *r, const char *address, const gw_value *v) {
     if (!r->running) return;
-    if (!r->q) r->q = calloc(QUEUE_SIZE, sizeof *r->q);
-    if (r->qlen == QUEUE_SIZE) { /* latest value wins */
+    if (!r->q) {
+        r->qcap = gw_limits.route_queue ? gw_limits.route_queue : 1;
+        r->q = calloc(r->qcap, sizeof *r->q);
+    }
+    if (r->qlen == r->qcap) { /* latest value wins */
         item *old = &r->q[r->qhead];
         free(old->address);
         gw_value_clear(&old->v);
-        r->qhead = (r->qhead + 1) % QUEUE_SIZE;
+        r->qhead = (r->qhead + 1) % r->qcap;
         r->qlen--;
         r->dropped++;
     }
-    item *it = &r->q[(r->qhead + r->qlen) % QUEUE_SIZE];
+    item *it = &r->q[(r->qhead + r->qlen) % r->qcap];
     it->address = strdup(address);
     gw_value_copy(&it->v, v);
     r->qlen++;
@@ -586,7 +588,7 @@ static void drain(void *arg) {
     r->drain_posted = false;
     while (r->qlen && !r->write_inflight && r->running) {
         item it = r->q[r->qhead];
-        r->qhead = (r->qhead + 1) % QUEUE_SIZE;
+        r->qhead = (r->qhead + 1) % r->qcap;
         r->qlen--;
         char *why = NULL;
         if (!transform(r, &it.v, &why)) {
@@ -713,7 +715,7 @@ static void stop(gw_gateway *gw, route *r) {
         item *it = &r->q[r->qhead];
         free(it->address);
         gw_value_clear(&it->v);
-        r->qhead = (r->qhead + 1) % QUEUE_SIZE;
+        r->qhead = (r->qhead + 1) % r->qcap;
         r->qlen--;
     }
 }

@@ -9,11 +9,51 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "host":        {"type": "string"},
-        "port":        {"type": "integer", "minimum": 1, "maximum": 65535},
-        "app_uri":     {"type": "string"},
-        "app_name":    {"type": "string"},
-        "product_uri": {"type": "string"}
+        "host": {
+          "type": "string",
+          "description": "Interface to listen on. 0.0.0.0, :: or empty: every interface (IPv4 and IPv6)."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "app_uri": {
+          "type": "string"
+        },
+        "app_name": {
+          "type": "string"
+        },
+        "product_uri": {
+          "type": "string"
+        },
+        "urls": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^opc\\.tcp://"
+          },
+          "description": "Listen URLs, e.g. [\"opc.tcp://0.0.0.0:4840\", \"opc.tcp://[::1]:4841\"]. Overrides host and port for listening; port is still used for the gateway's local connection when urls is absent."
+        },
+        "buffer_size": {
+          "type": "integer",
+          "minimum": 8192,
+          "maximum": 4294967295,
+          "description": "Maximum size of a sent or received TCP chunk in bytes (open62541 default 65535)"
+        },
+        "max_message_size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Maximum size of a message in bytes; 0 = unlimited"
+        },
+        "max_chunks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Maximum number of chunks per message; 0 = unlimited"
+        }
       }
     },
     "security": {
@@ -34,19 +74,104 @@
             ]
           }
         },
-        "cert_file":           {"type": ["string", "null"]},
-        "key_file":            {"type": ["string", "null"]},
-        "trust_list_dir":      {"type": "string"},
-        "issuer_list_dir":     {"type": "string"},
-        "revocation_list_dir": {"type": "string"}
+        "cert_file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key_file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trust_list_dir": {
+          "type": "string"
+        },
+        "issuer_list_dir": {
+          "type": "string"
+        },
+        "revocation_list_dir": {
+          "type": "string"
+        },
+        "modes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "None",
+              "Sign",
+              "SignAndEncrypt"
+            ]
+          },
+          "description": "Message security modes endpoints may use. Default: all. The None endpoint exists only when policies contains \"None\"."
+        },
+        "client_certificates": {
+          "enum": [
+            "accept_all",
+            "trust_list"
+          ],
+          "default": "accept_all",
+          "description": "accept_all: any client application certificate is accepted. trust_list: only certificates in trust_list_dir (and issuer_list_dir, minus revocation_list_dir)."
+        },
+        "auto_cert": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Self-signed certificate used when a secure policy is configured without cert_file/key_file. Generated once into dir, reused afterwards.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": true,
+              "description": "false: a secure policy without cert_file/key_file stops the server"
+            },
+            "dir": {
+              "type": "string",
+              "default": "/var/lib/opcua-server/pki/own",
+              "description": "Holds server.der and server.key.der"
+            },
+            "key_size": {
+              "enum": [
+                2048,
+                3072,
+                4096
+              ],
+              "default": 2048
+            },
+            "days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 36500,
+              "default": 3650
+            },
+            "subject": {
+              "type": "string",
+              "description": "Distinguished name, e.g. \"CN=Line 1 server,O=ACME,C=DE\". Default: CN=<app_name>,O=opcua-server"
+            },
+            "san": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(URI|DNS|IP):."
+              },
+              "description": "subjectAltName entries. Default: URI:<app_uri>, DNS:localhost, DNS:<hostname>, IP:127.0.0.1. Include URI:<app_uri>: clients check it."
+            }
+          }
+        }
       }
     },
     "auth": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "anonymous": {"type": "boolean"},
-        "x509":      {"type": "boolean"},
+        "anonymous": {
+          "type": "boolean"
+        },
+        "x509": {
+          "type": "boolean",
+          "description": "Offer the X.509 certificate user token. Combine with security.client_certificates: trust_list, otherwise any certificate logs in."
+        },
         "allow_node_management_all": {
           "type": "boolean",
           "description": "Let every session add/delete nodes (library default). Default false: only users with role 'hub', and only inside urn:opcua-server:hub."
@@ -56,13 +181,40 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["user"],
-            "oneOf": [{"required": ["password"]}, {"required": ["password_env"]}],
+            "required": [
+              "user"
+            ],
+            "oneOf": [
+              {
+                "required": [
+                  "password"
+                ]
+              },
+              {
+                "required": [
+                  "password_env"
+                ]
+              }
+            ],
             "properties": {
-              "user":     {"type": "string", "minLength": 1},
-              "password": {"type": "string"},
-              "password_env": {"type": "string", "minLength": 1, "description": "Read the password from this environment variable (e.g. from a Kubernetes Secret); the server refuses to start when it is not set."},
-              "role":     {"enum": ["hub"], "description": "'hub' lets this user manage nodes in urn:opcua-server:hub."}
+              "user": {
+                "type": "string",
+                "minLength": 1
+              },
+              "password": {
+                "type": "string"
+              },
+              "password_env": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Read the password from this environment variable (e.g. from a Kubernetes Secret); the server refuses to start when it is not set."
+              },
+              "role": {
+                "enum": [
+                  "hub"
+                ],
+                "description": "'hub' lets this user manage nodes in urn:opcua-server:hub."
+              }
             }
           }
         }
@@ -72,38 +224,272 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "max_sessions":        {"type": "integer", "minimum": 1},
-        "max_subscriptions":   {"type": "integer", "minimum": 1},
-        "max_secure_channels": {"type": "integer", "minimum": 1}
+        "max_sessions": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_subscriptions": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_secure_channels": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_subscriptions_per_session": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Subscriptions per session (default: max_subscriptions)"
+        },
+        "max_security_token_lifetime_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Maximum lifetime of a secure channel token"
+        },
+        "max_nodes_per_read": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Operation limit: nodes per Read"
+        },
+        "max_nodes_per_write": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Operation limit: nodes per Write"
+        },
+        "max_nodes_per_method_call": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Operation limit: methods per Call"
+        },
+        "max_nodes_per_browse": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Operation limit: nodes per Browse"
+        },
+        "max_nodes_per_register_nodes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Operation limit: nodes per RegisterNodes"
+        },
+        "max_nodes_per_translate_browse_paths": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Operation limit: paths per TranslateBrowsePathsToNodeIds"
+        },
+        "max_nodes_per_node_management": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Operation limit: nodes per Add/DeleteNodes"
+        },
+        "max_monitored_items_per_call": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Operation limit: monitored items per Create/Modify/DeleteMonitoredItems"
+        },
+        "max_references_per_node": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "References returned per node in Browse; 0 = unlimited"
+        },
+        "max_notifications_per_publish": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Notifications per Publish response; 0 = unlimited"
+        },
+        "max_retransmission_queue_size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Notifications kept for Republish; 0 = unlimited"
+        },
+        "max_events_per_node": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Events kept per node; 0 = unlimited"
+        },
+        "max_monitored_items": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Monitored items in total; 0 = unlimited"
+        },
+        "max_monitored_items_per_subscription": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Monitored items per subscription; 0 = unlimited"
+        },
+        "max_publish_requests_per_session": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Queued Publish requests per session"
+        },
+        "max_session_timeout_ms": {
+          "type": "number",
+          "minimum": 1000,
+          "description": "Upper bound for the session timeout a client may request"
+        },
+        "enable_retransmission_queue": {
+          "type": "boolean",
+          "description": "Keep sent notifications for Republish"
+        },
+        "publishing_interval_ms": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Allowed publishing interval range for subscriptions (min >= 5)",
+          "properties": {
+            "min": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "sampling_interval_ms": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Allowed sampling interval range for monitored items (min >= 5)",
+          "properties": {
+            "min": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "lifetime_count": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Allowed subscription lifetime count range",
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "keepalive_count": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Allowed subscription keep-alive count range",
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "queue_size": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Allowed monitored item queue size range",
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
       }
     },
     "discovery": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "lds_url":          {"type": ["string", "null"]},
-        "mdns_enabled":     {"type": "boolean"},
-        "mdns_server_name": {"type": "string"}
+        "lds_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Register this server with the Local Discovery Server at this URL (opc.tcp://...)"
+        },
+        "mdns_enabled": {
+          "type": "boolean"
+        },
+        "mdns_server_name": {
+          "type": "string"
+        },
+        "register_interval_ms": {
+          "type": "integer",
+          "minimum": 1000,
+          "default": 600000,
+          "description": "Re-registration interval with lds_url"
+        }
       }
     },
     "pubsub": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled":      {"type": "boolean"},
-        "transport":    {"enum": ["udp", "mqtt", "eth"]},
-        "broker_url":   {"type": "string"},
-        "publisher_id": {"type": "integer", "minimum": 1},
+        "enabled": {
+          "type": "boolean"
+        },
+        "transport": {
+          "enum": [
+            "udp",
+            "mqtt",
+            "eth"
+          ]
+        },
+        "broker_url": {
+          "type": "string"
+        },
+        "publisher_id": {
+          "type": "integer",
+          "minimum": 1
+        },
         "topics": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "node_id"],
+            "required": [
+              "name",
+              "node_id"
+            ],
             "properties": {
-              "name":        {"type": "string"},
-              "node_id":     {"type": "string"},
-              "interval_ms": {"type": "integer", "minimum": 1}
+              "name": {
+                "type": "string"
+              },
+              "node_id": {
+                "type": "string"
+              },
+              "interval_ms": {
+                "type": "integer",
+                "minimum": 1
+              }
             }
           }
         }
@@ -114,80 +500,267 @@
       "additionalProperties": false,
       "description": "REST/WebSocket API and protocol gateway (connectors, tags, routes, bridges); runs inside the opcua-server process.",
       "properties": {
-        "enabled": {"type": "boolean", "default": true},
-        "method_timeout_ms": {"type": "integer", "minimum": 100, "maximum": 600000, "default": 15000,
-                              "description": "How long a call of a gateway-implemented method (bridge commands, Rebirth) waits for its peer before it returns BadTimeout."},
-        "write_batch_ms": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 20,
-                           "description": "How often changed tag values are written into the address space, in milliseconds."},
-        "listen":  {"type": "string", "pattern": "^[^:]*:[0-9]{1,5}$", "default": "0.0.0.0:8080"},
-        "docs_ui": {"type": "boolean", "default": true},
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "method_timeout_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 600000,
+          "default": 15000,
+          "description": "How long a call of a gateway-implemented method (bridge commands, Rebirth) waits for its peer before it returns BadTimeout."
+        },
+        "write_batch_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 20,
+          "description": "How often changed tag values are written into the address space, in milliseconds."
+        },
+        "listen": {
+          "type": "string",
+          "pattern": "^[^:]*:[0-9]{1,5}$",
+          "default": "0.0.0.0:8080"
+        },
+        "docs_ui": {
+          "type": "boolean",
+          "default": true
+        },
         "server": {
           "type": "object",
           "additionalProperties": false,
           "description": "Deprecated and ignored (the gateway runs in the server process); a warning is logged when set.",
           "properties": {
-            "endpoint":        {"type": "string", "pattern": "^opc\\.tcp://"},
-            "user":            {"type": "string"},
-            "password":        {"type": "string"},
-            "password_env":    {"type": "string"},
-            "security_policy": {"enum": ["None", "Basic256Sha256", "Aes128_Sha256_RsaOaep", "Aes256_Sha256_RsaPss"]},
-            "security_mode":   {"enum": ["None", "Sign", "SignAndEncrypt"]},
-            "client_cert":     {"type": "string"},
-            "client_key":      {"type": "string"},
-            "application_uri": {"type": "string"},
-            "write_batch_ms":  {"type": "integer", "minimum": 1, "maximum": 1000}
+            "endpoint": {
+              "type": "string",
+              "pattern": "^opc\\.tcp://"
+            },
+            "user": {
+              "type": "string"
+            },
+            "password": {
+              "type": "string"
+            },
+            "password_env": {
+              "type": "string"
+            },
+            "security_policy": {
+              "enum": [
+                "None",
+                "Basic256Sha256",
+                "Aes128_Sha256_RsaOaep",
+                "Aes256_Sha256_RsaPss"
+              ]
+            },
+            "security_mode": {
+              "enum": [
+                "None",
+                "Sign",
+                "SignAndEncrypt"
+              ]
+            },
+            "client_cert": {
+              "type": "string"
+            },
+            "client_key": {
+              "type": "string"
+            },
+            "application_uri": {
+              "type": "string"
+            },
+            "write_batch_ms": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
           }
         },
         "auth": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "allow_anonymous": {"type": "boolean", "default": false},
-            "tokens_file":     {"type": "string"},
+            "allow_anonymous": {
+              "type": "boolean",
+              "default": false
+            },
+            "tokens_file": {
+              "type": "string"
+            },
             "tokens": {
               "type": "array",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["name", "role"],
+                "required": [
+                  "name",
+                  "role"
+                ],
                 "properties": {
-                  "name":         {"type": "string"},
-                  "role":         {"enum": ["viewer", "operator", "admin"]},
-                  "token":        {"type": "string"},
-                  "token_env":    {"type": "string"},
-                  "token_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+                  "name": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "enum": [
+                      "viewer",
+                      "operator",
+                      "admin"
+                    ]
+                  },
+                  "token": {
+                    "type": "string"
+                  },
+                  "token_env": {
+                    "type": "string"
+                  },
+                  "token_sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
                 }
               }
             }
           }
         },
-        "persist":    {"type": "boolean", "default": false},
-        "state_file": {"type": "string"},
-        "connectors": {"type": "array", "items": {"type": "object", "required": ["id", "kind"]}},
-        "tags":       {"type": "array", "items": {"type": "object", "required": ["name", "datatype"]}},
-        "routes":     {"type": "array", "items": {"type": "object", "required": ["id", "source", "target"]}},
-        "bridges":    {"type": "array", "items": {"$ref": "#/$defs/bridge"}, "description": "Bridges mirror whole namespaces between OPC UA, MQTT and Sparkplug B (docs/bridges.md)"}
+        "persist": {
+          "type": "boolean",
+          "default": false
+        },
+        "state_file": {
+          "type": "string"
+        },
+        "connectors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "kind"
+            ]
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "datatype"
+            ]
+          }
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "source",
+              "target"
+            ]
+          }
+        },
+        "bridges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/bridge"
+          },
+          "description": "Bridges mirror whole namespaces between OPC UA, MQTT and Sparkplug B (docs/bridges.md)"
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Gateway sizes and delays",
+          "properties": {
+            "http_max_body_bytes": {
+              "type": "integer",
+              "minimum": 1024,
+              "default": 8388608,
+              "description": "Largest accepted request body; larger ones get 413"
+            },
+            "ws_max_message_bytes": {
+              "type": "integer",
+              "minimum": 1024,
+              "default": 8388608,
+              "description": "Largest WebSocket message (API and websocket connector)"
+            },
+            "ws_client_queue": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1000,
+              "description": "Messages queued per WebSocket API client before it is dropped as too slow"
+            },
+            "route_queue": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1000,
+              "description": "Values queued per route"
+            },
+            "bridge_max_inflight": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 10000,
+              "description": "Writes in flight per bridge"
+            },
+            "state_save_delay_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 1000,
+              "description": "Delay before persisting state after a change"
+            }
+          }
+        }
       }
     },
     "historizing": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled":             {"type": "boolean"},
-        "max_values_per_node": {"type": "integer", "minimum": 1}
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_values_per_node": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "initial_node_capacity": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 16,
+          "description": "Initial number of historized nodes the in-memory backend reserves (it grows)"
+        },
+        "gathering_capacity": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1024,
+          "description": "Number of nodes the history gathering can register"
+        }
       }
     },
     "diagnostics": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {"enabled": {"type": "boolean"}}
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
     },
     "demo": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "methods": {"type": "boolean"},
-        "events":  {"type": "boolean"}
+        "methods": {
+          "type": "boolean"
+        },
+        "events": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: no Demo folder, methods or events (simulators still work, in the folders they name)"
+        }
       }
     },
     "simulators": {
@@ -195,27 +768,125 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "type"],
+        "required": [
+          "name",
+          "type"
+        ],
         "properties": {
-          "name":        {"type": "string", "minLength": 1},
-          "type":        {"enum": ["sine", "ramp", "counter", "random", "constant"]},
-          "interval_ms": {"type": "integer", "minimum": 50},
-          "min":         {"type": "number"},
-          "max":         {"type": "number"},
-          "period_ms":   {"type": "integer", "minimum": 0}
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "enum": [
+              "sine",
+              "ramp",
+              "counter",
+              "random",
+              "constant",
+              "square",
+              "triangle"
+            ]
+          },
+          "interval_ms": {
+            "type": "integer",
+            "minimum": 50
+          },
+          "min": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          },
+          "period_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "folder": {
+            "type": "string",
+            "minLength": 1,
+            "description": "'/'-separated folder path under Objects, created when missing. Default: Demo"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "String identifier of the variable in the demo namespace. Default: the name (in Demo), else <folder>/<name>"
+          },
+          "datatype": {
+            "enum": [
+              "double",
+              "float",
+              "int16",
+              "int32",
+              "int64",
+              "uint16",
+              "uint32",
+              "boolean"
+            ],
+            "default": "double"
+          },
+          "description": {
+            "type": "string"
+          }
         }
       }
     },
     "nodeset_files": {
       "type": "array",
-      "items": {"type": "string", "minLength": 1}
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
     },
     "log": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "level": {"enum": ["trace", "debug", "info", "warning", "warn", "error", "fatal"]}
+        "level": {
+          "enum": [
+            "trace",
+            "debug",
+            "info",
+            "warning",
+            "warn",
+            "error",
+            "fatal"
+          ]
+        },
+        "format": {
+          "enum": [
+            "text",
+            "json"
+          ],
+          "default": "text",
+          "description": "json: one JSON object per line ({ts, level, source, category, msg}) from the server and the gateway"
+        }
       }
+    },
+    "build_info": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Server/ServerStatus/BuildInfo",
+      "properties": {
+        "manufacturer_name": {
+          "type": "string"
+        },
+        "product_name": {
+          "type": "string"
+        },
+        "software_version": {
+          "type": "string"
+        },
+        "build_number": {
+          "type": "string"
+        }
+      }
+    },
+    "shutdown_delay_ms": {
+      "type": "number",
+      "minimum": 0,
+      "default": 0,
+      "description": "Keep serving this long after SIGTERM/SIGINT before shutting down"
     }
   },
   "$defs": {

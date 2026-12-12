@@ -7,6 +7,7 @@
 #include <glob.h>
 #include <stdlib.h>
 
+#include "gw_cfgsrc.h"
 #include "gw_config.h"
 #include "gw_err.h"
 #include "gw_loop.h"
@@ -409,6 +410,160 @@ static void test_config_parse(void) {
     cJSON_Delete(doc);
 }
 
+/* Merge `over` (JSON text) into `base` (JSON text) and compare with `want`. */
+static bool merged_is(const char *base, const char *over, const char *want) {
+    cJSON *b = cJSON_Parse(base), *o = cJSON_Parse(over), *w = cJSON_Parse(want);
+    cJSON *m = gw_cfg_merge(b, o);
+    bool eq = gw_json_equal(m, w);
+    if (!eq) {
+        char *got = gw_json_print(m);
+        fprintf(stderr, "    merged: %s\n    want:   %s\n", got, want);
+        free(got);
+    }
+    cJSON_Delete(m);
+    cJSON_Delete(o);
+    cJSON_Delete(w);
+    return eq;
+}
+
+static bool set_is(const char *base, const char *path, const char *sep, const char *value, const char *want) {
+    cJSON *d = cJSON_Parse(base), *w = cJSON_Parse(want);
+    gw_err err = {0};
+    bool ok = gw_cfg_set(d, path, sep, gw_cfg_parse_value(value), &err);
+    bool eq = ok && gw_json_equal(d, w);
+    if (!eq) {
+        char *got = gw_json_print(d);
+        fprintf(stderr, "    set %s=%s: %s (%s)\n    want: %s\n", path, value, got, err.message ? err.message : "",
+                want);
+        free(got);
+    }
+    gw_err_clear(&err);
+    cJSON_Delete(d);
+    cJSON_Delete(w);
+    return eq;
+}
+
+static void test_config_layering(void) {
+    /* objects merge, null deletes */
+    CHECK(merged_is("{\"a\":{\"x\":1,\"y\":2},\"b\":1}", "{\"a\":{\"y\":3,\"z\":4},\"b\":null}",
+                    "{\"a\":{\"x\":1,\"y\":3,\"z\":4}}"));
+    /* plain arrays replace; empty arrays replace */
+    CHECK(merged_is("{\"p\":[\"None\"]}", "{\"p\":[\"Basic256Sha256\"]}", "{\"p\":[\"Basic256Sha256\"]}"));
+    CHECK(merged_is("{\"t\":[{\"name\":\"a\"}]}", "{\"t\":[]}", "{\"t\":[]}"));
+    /* keyed arrays merge by identity, append, delete */
+    CHECK(merged_is("{\"c\":[{\"id\":\"a\",\"x\":1},{\"id\":\"b\",\"x\":1}]}",
+                    "{\"c\":[{\"id\":\"b\",\"x\":2},{\"id\":\"n\",\"x\":3},{\"id\":\"a\",\"$delete\":true}]}",
+                    "{\"c\":[{\"id\":\"b\",\"x\":2},{\"id\":\"n\",\"x\":3}]}"));
+    CHECK(merged_is("{\"u\":[{\"user\":\"a\",\"password\":\"1\"}]}", "{\"u\":[{\"user\":\"a\",\"password\":\"2\"}]}",
+                    "{\"u\":[{\"user\":\"a\",\"password\":\"2\"}]}"));
+    /* $replace replaces a keyed array; directives disappear from new content */
+    CHECK(merged_is("{\"c\":[{\"id\":\"a\"}]}", "{\"c\":{\"$replace\":[{\"id\":\"z\"}]}}", "{\"c\":[{\"id\":\"z\"}]}"));
+    CHECK(merged_is("{}", "{\"c\":[{\"id\":\"a\",\"$delete\":true},{\"id\":\"b\",\"o\":{\"k\":null}}]}",
+                    "{\"c\":[{\"id\":\"b\",\"o\":{}}]}"));
+    /* mixed arrays (not all keyed) replace */
+    CHECK(merged_is("{\"c\":[{\"id\":\"a\"},1]}", "{\"c\":[{\"id\":\"b\"}]}", "{\"c\":[{\"id\":\"b\"}]}"));
+
+    /* typed values */
+    cJSON *v = gw_cfg_parse_value("4841");
+    CHECK(cJSON_IsNumber(v) && v->valueint == 4841);
+    cJSON_Delete(v);
+    v = gw_cfg_parse_value("mqtt://b:1883");
+    CHECK(cJSON_IsString(v) && !strcmp(v->valuestring, "mqtt://b:1883"));
+    cJSON_Delete(v);
+    v = gw_cfg_parse_value("\"123\"");
+    CHECK(cJSON_IsString(v) && !strcmp(v->valuestring, "123"));
+    cJSON_Delete(v);
+
+    /* paths: case-insensitive keys, created objects, identity, index, delete */
+    CHECK(set_is("{\"endpoint\":{\"port\":4840}}", "ENDPOINT__PORT", "__", "4841", "{\"endpoint\":{\"port\":4841}}"));
+    CHECK(set_is("{}", "log.level", ".", "debug", "{\"log\":{\"level\":\"debug\"}}"));
+    CHECK(set_is("{\"hub\":{\"connectors\":[{\"id\":\"b1\",\"config\":{\"u\":\"x\"}}]}}",
+                 "hub.connectors.b1.config.u", ".", "y",
+                 "{\"hub\":{\"connectors\":[{\"id\":\"b1\",\"config\":{\"u\":\"y\"}}]}}"));
+    CHECK(set_is("{\"auth\":{\"username_password\":[]}}", "auth.username_password.op.password", ".", "pw",
+                 "{\"auth\":{\"username_password\":[{\"user\":\"op\",\"password\":\"pw\"}]}}"));
+    CHECK(set_is("{\"s\":{\"policies\":[\"None\",\"Basic256\"]}}", "s.policies.1", ".", "Basic256Sha256",
+                 "{\"s\":{\"policies\":[\"None\",\"Basic256Sha256\"]}}"));
+    CHECK(set_is("{\"t\":[{\"name\":\"a\",\"x\":1}]}", "t.a", ".", "{\"y\":2}",
+                 "{\"t\":[{\"name\":\"a\",\"x\":1,\"y\":2}]}"));
+    CHECK(set_is("{\"t\":[{\"name\":\"a\"}],\"k\":1}", "t.a", ".", "null", "{\"t\":[],\"k\":1}"));
+    CHECK(set_is("{\"k\":1}", "k", ".", "null", "{}"));
+    cJSON *d = cJSON_Parse("{\"a\":1}");
+    gw_err err = {0};
+    CHECK(!gw_cfg_set(d, "a.b", ".", cJSON_CreateTrue(), &err));
+    gw_err_clear(&err);
+    CHECK(!gw_cfg_set(d, "x..y", ".", cJSON_CreateTrue(), &err));
+    gw_err_clear(&err);
+    cJSON_Delete(d);
+
+    /* interpolation */
+    setenv("GW_T_HOST", "mq", 1);
+    unsetenv("GW_T_UNSET");
+    d = cJSON_Parse("{\"a\":\"mqtt://${GW_T_HOST}:${GW_T_UNSET:-1883}\",\"b\":[\"$${literal}\"],\"n\":5}");
+    CHECK(gw_cfg_interpolate(d, &err));
+    CHECK_STR(gw_json_str(d, "a", NULL), "mqtt://mq:1883");
+    CHECK_STR(cJSON_GetArrayItem(cJSON_GetObjectItem(d, "b"), 0)->valuestring, "${literal}");
+    cJSON_Delete(d);
+    d = cJSON_Parse("{\"x\":{\"y\":[\"ok\",\"${GW_T_UNSET}\"]}}");
+    CHECK(!gw_cfg_interpolate(d, &err));
+    CHECK(err.message && strstr(err.message, "GW_T_UNSET") && strstr(err.message, "/x/y/1"));
+    gw_err_clear(&err);
+    cJSON_Delete(d);
+    unsetenv("GW_T_HOST");
+
+    /* masking */
+    d = cJSON_Parse("{\"auth\":{\"username_password\":[{\"user\":\"a\",\"password\":\"p\",\"password_env\":\"E\"}]},"
+                    "\"hub\":{\"auth\":{\"tokens\":[{\"token\":\"t\"}]},\"connectors\":[{\"config\":"
+                    "{\"inbound_token\":\"i\",\"auth\":{\"client_secret\":\"c\"}}}]}}");
+    cJSON *m = gw_cfg_masked(d);
+    char *txt = gw_json_print(m);
+    CHECK(!strstr(txt, "\"p\"") && !strstr(txt, "\"t\"") && !strstr(txt, "\"i\"") && !strstr(txt, "\"c\""));
+    CHECK(strstr(txt, "\"password_env\":\"E\"") && strstr(txt, "\"password\":\"***\""));
+    free(txt);
+    cJSON_Delete(m);
+    cJSON_Delete(d);
+
+    /* sources in order: files, directory (*.json only, name order), environment, --set */
+    char *env[] = {"OPCUA__log__level=warning", "OPCUA__demo__events=false", "OTHER=1", NULL};
+    gw_cfgsrc src = {0};
+    gw_strv_push(&src.files, SOURCE_ROOT "/server/tests/fixtures/layering/base.json");
+    src.files_required = true;
+    src.dir = SOURCE_ROOT "/server/tests/fixtures/layering/conf.d";
+    cJSON *eff = gw_cfgsrc_build(&src, &err);
+    CHECK(eff && gw_json_num(cJSON_GetObjectItem(eff, "endpoint"), "port", 0) == 3);
+    CHECK(eff && !strcmp(gw_json_str(cJSON_GetObjectItem(eff, "log"), "level", ""), "debug"));
+    cJSON_Delete(eff);
+    src.env = env;
+    eff = gw_cfgsrc_build(&src, &err);
+    CHECK(eff && !strcmp(gw_json_str(cJSON_GetObjectItem(eff, "log"), "level", ""), "warning"));
+    CHECK(eff && cJSON_IsFalse(cJSON_GetObjectItem(cJSON_GetObjectItem(eff, "demo"), "events")));
+    cJSON_Delete(eff);
+    gw_strv_push(&src.sets, "log.level=error");
+    eff = gw_cfgsrc_build(&src, &err);
+    CHECK(eff && !strcmp(gw_json_str(cJSON_GetObjectItem(eff, "log"), "level", ""), "error"));
+    cJSON_Delete(eff);
+    gw_strv_free(&src.sets);
+    gw_strv_push(&src.sets, "no-equals-sign");
+    CHECK(gw_cfgsrc_build(&src, &err) == NULL);
+    gw_err_clear(&err);
+    gw_strv_free(&src.sets);
+    /* an unreadable explicit file fails; the default file may be absent */
+    gw_strv_free(&src.files);
+    gw_strv_push(&src.files, "/nonexistent/config.json");
+    src.dir = NULL;
+    src.env = NULL;
+    CHECK(gw_cfgsrc_build(&src, &err) == NULL);
+    gw_err_clear(&err);
+    src.files_required = false;
+    eff = gw_cfgsrc_build(&src, &err);
+    CHECK(eff && cJSON_GetArraySize(eff) == 0);
+    cJSON_Delete(eff);
+    src.dir = "/nonexistent/conf.d";
+    CHECK(gw_cfgsrc_build(&src, &err) == NULL);
+    gw_err_clear(&err);
+    gw_strv_free(&src.files);
+}
+
 static int sp_lookup_int8(void *ctx, const char *name, bool has_alias, uint64_t alias) {
     (void)ctx;
     (void)name;
@@ -532,6 +687,7 @@ int main(void) {
     RUN(test_repo_configs_validate);
     RUN(test_docs_examples_validate);
     RUN(test_config_parse);
+    RUN(test_config_layering);
     RUN(test_timestamps);
     RUN(test_strings_and_json);
     RUN(test_matching);

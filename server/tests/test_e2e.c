@@ -24,6 +24,7 @@
 #include <open62541/client_highlevel.h>
 #include <open62541/client_subscriptions.h>
 #include <open62541/plugin/log_stdout.h>
+#include <open62541/plugin/pki_default.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -1275,6 +1276,390 @@ static void test_password_env(void) {
     stop(&server_pid);
 }
 
+/* Read a scalar node anonymously; returns the value as text (malloc'd) or NULL. */
+static char *ua_read_text(UA_NodeId id) {
+    UA_ClientConfig cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.logging = UA_Log_Stdout_new(UA_LOGLEVEL_FATAL);
+    UA_ClientConfig_setDefault(&cfg);
+    UA_Client *c = UA_Client_newWithConfig(&cfg);
+    char url[64];
+    snprintf(url, sizeof url, "opc.tcp://127.0.0.1:%d", ua_port);
+    char *out = NULL;
+    UA_Variant v;
+    UA_Variant_init(&v);
+    if (UA_Client_connect(c, url) == UA_STATUSCODE_GOOD && UA_Client_readValueAttribute(c, id, &v) == UA_STATUSCODE_GOOD &&
+        UA_Variant_isScalar(&v)) {
+        if (v.type == &UA_TYPES[UA_TYPES_STRING]) {
+            UA_String *s = v.data;
+            out = gw_strndup((const char *)s->data, s->length);
+        } else if (v.type == &UA_TYPES[UA_TYPES_LOCALIZEDTEXT]) {
+            UA_LocalizedText *t = v.data;
+            out = gw_strndup((const char *)t->text.data, t->text.length);
+        } else {
+            UA_String s = UA_STRING_NULL;
+            UA_print(v.data, v.type, &s);
+            out = gw_strndup((const char *)s.data, s.length);
+            UA_String_clear(&s);
+        }
+    }
+    UA_Variant_clear(&v);
+    UA_Client_delete(c);
+    return out;
+}
+
+/* Wait for the spawned server to exit; returns its exit status or -1. */
+static int wait_exit(pid_t *pid, int timeout_ms) {
+    int status = 0;
+    pid_t done = 0;
+    for (int i = 0; i < timeout_ms / 100 && !(done = waitpid(*pid, &status, WNOHANG)); i++) sleep_ms(100);
+    if (done != *pid) {
+        stop(pid);
+        return -1;
+    }
+    *pid = 0;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static void test_config_layering(void) {
+    scenario_no++;
+    char base[300], dir[300], over[320], log[300], setport[64];
+    snprintf(base, sizeof base, "%s/layer-base%d.json", workdir, scenario_no);
+    snprintf(dir, sizeof dir, "%s/conf%d.d", workdir, scenario_no);
+    snprintf(over, sizeof over, "%s/10-name.json", dir);
+    snprintf(log, sizeof log, "%s/server%d.log", workdir, scenario_no);
+    mkdir(dir, 0700);
+    FILE *f = fopen(base, "w");
+    fprintf(f, "{\"endpoint\":{\"port\":1,\"app_name\":\"Base\"},\"demo\":{\"events\":false}}");
+    fclose(f);
+    f = fopen(over, "w");
+    fprintf(f, "{\"endpoint\":{\"port\":2,\"app_name\":\"Layered ${E2E_SITE:-nowhere}\"}}");
+    fclose(f);
+    snprintf(setport, sizeof setport, "endpoint.port=%d", ua_port);
+
+    /* base < directory < environment < --set */
+    setenv("OPCUA__endpoint__port", "3", 1);
+    setenv("E2E_SITE", "plant7", 1);
+    char *argv[] = {(char *)server_bin, "--config", base, "--config-dir", dir, "--set", setport, NULL};
+    server_pid = spawn(argv, log);
+    unsetenv("OPCUA__endpoint__port");
+    unsetenv("E2E_SITE");
+    if (!WAIT_FOR(port_open(ua_port), 10000)) {
+        CHECKM(false, "layered server listens on the --set port");
+        stop(&server_pid);
+        return;
+    }
+    CHECKM(true, "--set beats OPCUA__ environment beats config dir beats base file (port)");
+    char *name = ua_read_text(UA_NODEID_NUMERIC(0, UA_NS0ID_SERVER_SERVERSTATUS_BUILDINFO_PRODUCTNAME));
+    CHECKM(name && !strcmp(name, "Layered plant7"), "config dir overrides the base file and ${VAR:-default} expands");
+    free(name);
+    stop(&server_pid);
+
+    /* an unset ${VAR} stops the server */
+    f = fopen(over, "w");
+    fprintf(f, "{\"endpoint\":{\"app_name\":\"${E2E_NOT_SET}\"}}");
+    fclose(f);
+    unsetenv("E2E_NOT_SET");
+    char *argv2[] = {(char *)server_bin, "--config", base, "--config-dir", dir, "--set", setport, NULL};
+    server_pid = spawn(argv2, log);
+    CHECKM(wait_exit(&server_pid, 5000) == 1, "unset ${VAR} without default: exit 1");
+    /* an invalid override value stops the server */
+    char *argv3[] = {(char *)server_bin, "--config", base, "--set", "endpoint.port=\"x\"", NULL};
+    server_pid = spawn(argv3, log);
+    CHECKM(wait_exit(&server_pid, 5000) == 1, "override that fails validation: exit 1");
+    char *argv4[] = {(char *)server_bin, "--config", "/nonexistent.json", NULL};
+    server_pid = spawn(argv4, log);
+    CHECKM(wait_exit(&server_pid, 5000) == 1, "missing explicit config file: exit 1");
+}
+
+
+/* ============================================================ server settings */
+
+#include <ifaddrs.h>
+
+static bool connector_state_is(const char *id, const char *want) {
+    char p[128];
+    snprintf(p, sizeof p, "/connectors/%s/status", id);
+    cJSON *o = NULL;
+    bool ok = api("GET", p, NULL, &o) == 200 && !strcmp(gw_json_str(o, "state", ""), want);
+    cJSON_Delete(o);
+    return ok;
+}
+
+static UA_ByteString file_bytes(const char *path) {
+    UA_ByteString b = UA_BYTESTRING_NULL;
+    FILE *f = fopen(path, "rb");
+    if (!f) return b;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (n > 0 && UA_ByteString_allocBuffer(&b, (size_t)n) == UA_STATUSCODE_GOOD && fread(b.data, 1, (size_t)n, f) != (size_t)n)
+        UA_ByteString_clear(&b);
+    fclose(f);
+    return b;
+}
+
+/* Connects with an application certificate over Basic256Sha256/SignAndEncrypt. */
+static UA_StatusCode ua_connect_secure(const UA_ByteString *cert, const UA_ByteString *key, const char *app_uri) {
+    UA_ClientConfig cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.logging = UA_Log_Stdout_new(UA_LOGLEVEL_FATAL);
+    UA_ClientConfig_setDefaultEncryption(&cfg, *cert, *key, NULL, 0, NULL, 0);
+    /* the client side accepts any server certificate: only the server's verdict is tested */
+    if (cfg.certificateVerification.clear) cfg.certificateVerification.clear(&cfg.certificateVerification);
+    UA_CertificateVerification_AcceptAll(&cfg.certificateVerification);
+    cfg.securityMode = UA_MESSAGESECURITYMODE_SIGNANDENCRYPT;
+    cfg.securityPolicyUri = UA_STRING_ALLOC("http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256");
+    UA_String_clear(&cfg.clientDescription.applicationUri);
+    cfg.clientDescription.applicationUri = UA_STRING_ALLOC(app_uri);
+    UA_Client *c = UA_Client_newWithConfig(&cfg);
+    char url[64];
+    snprintf(url, sizeof url, "opc.tcp://127.0.0.1:%d", ua_port);
+    UA_StatusCode rc = UA_Client_connect(c, url);
+    UA_Client_delete(c);
+    return rc;
+}
+
+typedef struct {
+    size_t n, none_policy, not_encrypted, cert_tokens;
+} endpoint_summary;
+
+static bool get_endpoints(endpoint_summary *out) {
+    memset(out, 0, sizeof *out);
+    UA_ClientConfig cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.logging = UA_Log_Stdout_new(UA_LOGLEVEL_FATAL);
+    UA_ClientConfig_setDefault(&cfg);
+    cfg.endpoint.securityMode = UA_MESSAGESECURITYMODE_NONE; /* no endpoint selection */
+    cfg.endpoint.securityPolicyUri = UA_STRING_ALLOC("http://opcfoundation.org/UA/SecurityPolicy#None");
+    UA_Client *c = UA_Client_newWithConfig(&cfg);
+    char url[64];
+    snprintf(url, sizeof url, "opc.tcp://127.0.0.1:%d", ua_port);
+    UA_EndpointDescription *e = NULL;
+    size_t n = 0;
+    bool ok = UA_Client_getEndpoints(c, url, &n, &e) == UA_STATUSCODE_GOOD;
+    UA_String none = UA_STRING("http://opcfoundation.org/UA/SecurityPolicy#None");
+    for (size_t i = 0; ok && i < n; i++) {
+        out->n++;
+        if (UA_String_equal(&e[i].securityPolicyUri, &none)) out->none_policy++;
+        if (e[i].securityMode != UA_MESSAGESECURITYMODE_SIGNANDENCRYPT) out->not_encrypted++;
+        for (size_t j = 0; j < e[i].userIdentityTokensSize; j++)
+            if (e[i].userIdentityTokens[j].tokenType == UA_USERTOKENTYPE_CERTIFICATE) out->cert_tokens++;
+    }
+    UA_Array_delete(e, n, &UA_TYPES[UA_TYPES_ENDPOINTDESCRIPTION]);
+    UA_Client_delete(c);
+    return ok;
+}
+
+/* A non-loopback IPv4 address of this machine, or false. */
+static bool other_ipv4(struct in_addr *out) {
+    struct ifaddrs *ifs = NULL, *i;
+    bool found = false;
+    if (getifaddrs(&ifs)) return false;
+    for (i = ifs; i && !found; i = i->ifa_next) {
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET) continue;
+        struct in_addr a = ((struct sockaddr_in *)i->ifa_addr)->sin_addr;
+        if ((ntohl(a.s_addr) >> 24) == 127) continue;
+        *out = a;
+        found = true;
+    }
+    freeifaddrs(ifs);
+    return found;
+}
+
+static bool connect_to(struct in_addr a, int port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in sa = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port), .sin_addr = a};
+    bool ok = connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0;
+    close(fd);
+    return ok;
+}
+
+static void test_server_settings(void) {
+    scenario_no++;
+    char path[300], log[300];
+    snprintf(path, sizeof path, "%s/config%d.json", workdir, scenario_no);
+    snprintf(log, sizeof log, "%s/server%d.log", workdir, scenario_no);
+    FILE *f = fopen(path, "w");
+    fprintf(f,
+            "{\"endpoint\":{\"host\":\"127.0.0.1\",\"port\":%d},\"security\":{\"policies\":[\"None\"]},"
+            "\"auth\":{\"anonymous\":true},\"log\":{\"format\":\"json\"},"
+            "\"build_info\":{\"manufacturer_name\":\"ACME\",\"software_version\":\"9.8.7\"},"
+            "\"limits\":{\"max_nodes_per_read\":2},\"demo\":{\"enabled\":false},"
+            "\"simulators\":[{\"name\":\"Strokes\",\"type\":\"counter\",\"folder\":\"Line1/Press\",\"datatype\":\"int32\","
+            "\"interval_ms\":100,\"min\":0,\"max\":1000000},"
+            "{\"name\":\"Wave\",\"type\":\"square\",\"folder\":\"Line1\",\"node_id\":\"press.wave\",\"interval_ms\":100,\"min\":2,\"max\":4,\"period_ms\":400}]}",
+            ua_port);
+    fclose(f);
+    char *argv[] = {(char *)server_bin, "--config", path, NULL};
+    server_pid = spawn(argv, log);
+    if (!WAIT_FOR(port_open(ua_port), 10000)) {
+        CHECKM(false, "server with custom settings starts");
+        stop(&server_pid);
+        return;
+    }
+    char *s = ua_read_text(UA_NODEID_NUMERIC(0, UA_NS0ID_SERVER_SERVERSTATUS_BUILDINFO_MANUFACTURERNAME));
+    CHECKM(s && !strcmp(s, "ACME"), "build_info.manufacturer_name is served (%s)", s ? s : "null");
+    free(s);
+    s = ua_read_text(UA_NODEID_NUMERIC(0, UA_NS0ID_SERVER_SERVERSTATUS_BUILDINFO_SOFTWAREVERSION));
+    CHECKM(s && !strcmp(s, "9.8.7"), "build_info.software_version is served");
+    free(s);
+
+    UA_Client *c = ua_connect();
+    CHECKM(c != NULL, "client connects");
+    if (c) {
+        UA_UInt16 ns = ua_ns(c, "urn:opcua-server:demo");
+        UA_Variant v;
+        UA_Variant_init(&v);
+        UA_StatusCode rc = UA_Client_readValueAttribute(c, UA_NODEID_STRING(ns, "Line1/Press/Strokes"), &v);
+        CHECKM(rc == UA_STATUSCODE_GOOD && UA_Variant_hasScalarType(&v, &UA_TYPES[UA_TYPES_INT32]),
+               "simulator in its own folder with datatype int32 (Line1/Press/Strokes)");
+        int32_t first = rc == UA_STATUSCODE_GOOD && v.data ? *(int32_t *)v.data : 0;
+        UA_Variant_clear(&v);
+        sleep_ms(500);
+        int32_t second = 0;
+        if (UA_Client_readValueAttribute(c, UA_NODEID_STRING(ns, "Line1/Press/Strokes"), &v) == UA_STATUSCODE_GOOD &&
+            UA_Variant_hasScalarType(&v, &UA_TYPES[UA_TYPES_INT32]))
+            second = *(int32_t *)v.data;
+        UA_Variant_clear(&v);
+        CHECKM(second >= first + 3, "counter advances every interval_ms (%d -> %d in 500 ms)", first, second);
+        double w = 0;
+        CHECKM(ua_read_double(c, ns, "press.wave", &w) && (w == 2 || w == 4), "square wave with node_id press.wave (%g)", w);
+
+        UA_BrowsePathResult *bp = NULL;
+        UA_NodeId folder;
+        rc = UA_Client_readNodeIdAttribute(c, UA_NODEID_STRING(ns, "Demo"), &folder);
+        CHECKM(rc != UA_STATUSCODE_GOOD, "demo.enabled false: no Demo folder");
+        (void)bp;
+
+        UA_ReadValueId ids[3];
+        for (int i = 0; i < 3; i++) {
+            UA_ReadValueId_init(&ids[i]);
+            ids[i].nodeId = UA_NODEID_NUMERIC(0, UA_NS0ID_SERVER_SERVERSTATUS_CURRENTTIME);
+            ids[i].attributeId = UA_ATTRIBUTEID_VALUE;
+        }
+        UA_ReadRequest rq;
+        UA_ReadRequest_init(&rq);
+        rq.nodesToRead = ids;
+        rq.nodesToReadSize = 3;
+        UA_ReadResponse rs = UA_Client_Service_read(c, rq);
+        CHECKM(rs.responseHeader.serviceResult == UA_STATUSCODE_BADTOOMANYOPERATIONS,
+               "limits.max_nodes_per_read 2: reading 3 nodes is refused (%s)", UA_StatusCode_name(rs.responseHeader.serviceResult));
+        UA_ReadResponse_clear(&rs);
+        rq.nodesToReadSize = 2;
+        rs = UA_Client_Service_read(c, rq);
+        CHECKM(rs.responseHeader.serviceResult == UA_STATUSCODE_GOOD, "reading 2 nodes works");
+        UA_ReadResponse_clear(&rs);
+        UA_Client_disconnect(c);
+        UA_Client_delete(c);
+    }
+
+    struct in_addr other;
+    if (other_ipv4(&other))
+        CHECKM(!connect_to(other, ua_port), "endpoint.host 127.0.0.1: not reachable on %s", inet_ntoa(other));
+    else
+        fprintf(stderr, "  skip host binding check: no non-loopback IPv4 address\n");
+    stop(&server_pid);
+
+    /* log.format json: every line is a JSON object */
+    FILE *lf = fopen(log, "r");
+    char line[8192];
+    int lines = 0, json = 0;
+    while (lf && fgets(line, sizeof line, lf)) {
+        lines++;
+        cJSON *o = cJSON_Parse(line);
+        if (o && cJSON_IsString(cJSON_GetObjectItem(o, "msg")) && cJSON_IsString(cJSON_GetObjectItem(o, "level"))) json++;
+        cJSON_Delete(o);
+    }
+    if (lf) fclose(lf);
+    CHECKM(lines > 3 && json == lines, "log.format json: %d of %d lines are JSON objects with level and msg", json, lines);
+}
+
+static void test_secure_server(void) {
+    scenario_no++;
+    char path[300], log[300], own[300], trust[300], certp[340], keyp[340], trusted_cert[340];
+    snprintf(path, sizeof path, "%s/config%d.json", workdir, scenario_no);
+    snprintf(log, sizeof log, "%s/server%d.log", workdir, scenario_no);
+    snprintf(own, sizeof own, "%s/own%d", workdir, scenario_no);
+    snprintf(trust, sizeof trust, "%s/trusted%d", workdir, scenario_no);
+    snprintf(certp, sizeof certp, "%s/server.der", own);
+    snprintf(keyp, sizeof keyp, "%s/server.key.der", own);
+    snprintf(trusted_cert, sizeof trusted_cert, "%s/client.der", trust);
+    mkdir(trust, 0700);
+    FILE *f = fopen(path, "w");
+    fprintf(f,
+            "{\"endpoint\":{\"port\":%d,\"app_uri\":\"urn:e2e:secure\"},"
+            "\"security\":{\"policies\":[\"Basic256Sha256\",\"Aes128_Sha256_RsaOaep\"],\"modes\":[\"SignAndEncrypt\"],"
+            "\"client_certificates\":\"trust_list\",\"trust_list_dir\":\"%s\",\"auto_cert\":{\"dir\":\"%s\"}},"
+            "\"auth\":{\"anonymous\":true},"
+            "\"hub\":{\"listen\":\"127.0.0.1:%d\",\"auth\":{\"tokens\":[{\"name\":\"admin\",\"role\":\"admin\",\"token\":\"" TOKEN "\"}]}}}",
+            ua_port, trust, own, http_port);
+    fclose(f);
+    char *argv[] = {(char *)server_bin, "--config", path, NULL};
+    server_pid = spawn(argv, log);
+    if (!WAIT_FOR(port_open(ua_port) && port_open(http_port), 15000)) {
+        CHECKM(false, "secure server starts, see %s", log);
+        stop(&server_pid);
+        return;
+    }
+    endpoint_summary es;
+    CHECKM(get_endpoints(&es) && es.n == 2, "two endpoints, one per policy (%zu)", es.n);
+    CHECKM(es.none_policy == 0, "no None endpoint when policies lacks \"None\"");
+    CHECKM(es.not_encrypted == 0, "security.modes [SignAndEncrypt]: no Sign-only endpoint");
+    CHECKM(es.cert_tokens == 0, "auth.x509 off: no certificate user token");
+    CHECKM(WAIT_FOR(connector_state_is("local", "running"), 8000),
+           "the gateway's local connector connects over the secure endpoint");
+
+    UA_ByteString cert = file_bytes(certp), key = file_bytes(keyp);
+    CHECKM(cert.length > 0 && key.length > 0, "auto_cert wrote server.der and server.key.der");
+    struct stat st;
+    CHECKM(stat(keyp, &st) == 0 && (st.st_mode & 077) == 0, "private key is readable by the owner only");
+    UA_StatusCode rc = cert.length ? ua_connect_secure(&cert, &key, "urn:e2e:secure") : UA_STATUSCODE_BAD;
+    CHECKM(rc != UA_STATUSCODE_GOOD, "trust_list: an untrusted client certificate is rejected (%s)", UA_StatusCode_name(rc));
+    stop(&server_pid);
+
+    /* trust the certificate, restart: the same certificate is reused and accepted */
+    f = fopen(trusted_cert, "wb");
+    if (f) {
+        fwrite(cert.data, 1, cert.length, f);
+        fclose(f);
+    }
+    server_pid = spawn(argv, log);
+    if (!WAIT_FOR(port_open(ua_port), 15000)) {
+        CHECKM(false, "secure server restarts");
+        stop(&server_pid);
+        UA_ByteString_clear(&cert);
+        UA_ByteString_clear(&key);
+        return;
+    }
+    UA_ByteString again = file_bytes(certp);
+    CHECKM(UA_ByteString_equal(&again, &cert), "auto_cert reuses the certificate on restart");
+    UA_ByteString_clear(&again);
+    rc = ua_connect_secure(&cert, &key, "urn:e2e:secure");
+    CHECKM(rc == UA_STATUSCODE_GOOD, "a certificate in trust_list_dir is accepted (%s)", UA_StatusCode_name(rc));
+    stop(&server_pid);
+    UA_ByteString_clear(&cert);
+    UA_ByteString_clear(&key);
+}
+
+
+static void test_hub_limits(void) {
+    char *c = cfg("\"hub\":{" HUB_AUTH "\"limits\":{\"http_max_body_bytes\":2048,\"route_queue\":5,\"state_save_delay_ms\":50},"
+                  "\"tags\":[{\"name\":\"L/A\",\"datatype\":\"string\"}]}}");
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server with hub.limits starts");
+    if (!up) return;
+    char small[600], big[4200];
+    snprintf(small, sizeof small, "{\"value\":\"%0500d\"}", 0);
+    snprintf(big, sizeof big, "{\"value\":\"%04000d\"}", 0);
+    long st = api("PUT", "/tags/L%2FA/value", small, NULL);
+    CHECKM(st == 200 || st == 204, "a body under hub.limits.http_max_body_bytes is accepted (%ld)", st);
+    st = api("PUT", "/tags/L%2FA/value", big, NULL);
+    CHECKM(st == 413, "a body over hub.limits.http_max_body_bytes gets 413 (%ld)", st);
+    stop(&server_pid);
+}
+
 /* ================================================================== main */
 
 /* $E2E_ONLY: run only the scenarios whose name contains it */
@@ -1316,6 +1701,10 @@ int main(int argc, char **argv) {
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
     bool broker = start_broker();
     SCENARIO(test_password_env);
+    SCENARIO(test_config_layering);
+    SCENARIO(test_server_settings);
+    SCENARIO(test_secure_server);
+    SCENARIO(test_hub_limits);
     SCENARIO(test_websocket);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);

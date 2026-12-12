@@ -21,6 +21,8 @@ set_property(TARGET cjson_local PROPERTY POSITION_INDEPENDENT_CODE ON)
 
 set(SRV_SRC
     src/main.c
+    src/srv_settings.c
+    src/srv_cert.c
     src/srv_config.c
     src/srv_log.c
     src/srv_security.c
@@ -79,6 +81,7 @@ set(GW_SRC
     src/gw/gw_bridge_ua_src.c
     src/gw/gw_bridge_ua_topic.c
     src/gw/gw_bridge_ua_sp.c
+    src/gw/gw_cfgsrc.c
 )
 
 # Schemas and the OpenAPI document are compiled into the binary.
@@ -109,9 +112,17 @@ target_include_directories(gw_core PUBLIC src/gw ${CJSON_DIR})
 target_link_libraries(gw_core PUBLIC open62541::open62541 cjson_local
     PkgConfig::LWS PkgConfig::MOSQ PkgConfig::PROTOBUFC PkgConfig::CURL Threads::Threads m)
 
+# Certificate generation (srv_cert.c) uses mbedTLS directly; open62541 is built on it.
+find_path(MBEDTLS_INCLUDE_DIR mbedtls/x509_crt.h)
+find_library(MBEDX509_LIB mbedx509)
+find_library(MBEDCRYPTO_LIB mbedcrypto)
+if(NOT MBEDTLS_INCLUDE_DIR OR NOT MBEDX509_LIB OR NOT MBEDCRYPTO_LIB)
+    message(FATAL_ERROR "mbedTLS (headers, mbedx509, mbedcrypto) is required")
+endif()
+
 add_executable(opcua-server ${SRV_SRC})
-target_include_directories(opcua-server PRIVATE include ${CJSON_DIR})
-target_link_libraries(opcua-server PRIVATE open62541::open62541 gw_core cjson_local m)
+target_include_directories(opcua-server PRIVATE include ${CJSON_DIR} ${MBEDTLS_INCLUDE_DIR})
+target_link_libraries(opcua-server PRIVATE open62541::open62541 gw_core cjson_local ${MBEDX509_LIB} ${MBEDCRYPTO_LIB} m)
 
 add_executable(opcua-healthprobe src/healthprobe.c)
 target_link_libraries(opcua-healthprobe PRIVATE open62541::open62541)

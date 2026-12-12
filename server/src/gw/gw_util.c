@@ -593,24 +593,77 @@ void gw_random_hex(char *out, size_t nbytes) {
 
 /* --------------------------------------------------------------- logging */
 
+gw_limits_t gw_limits = {
+    .http_max_body_bytes = 8u * 1024 * 1024,
+    .ws_max_message_bytes = 8u * 1024 * 1024,
+    .ws_client_queue = 1000,
+    .route_queue = 1000,
+    .bridge_max_inflight = 10000,
+    .state_save_delay_ms = 1000,
+};
+
 static gw_log_level g_level = GW_LOG_INFO;
+static bool g_json = false;
 static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void gw_log_set_level(gw_log_level l) { g_level = l; }
+void gw_log_set_json(bool json) { g_json = json; }
+bool gw_log_is_json(void) { return g_json; }
+
+bool gw_log_level_parse(const char *s, gw_log_level *out) {
+    if (!s) return false;
+    if (!strcmp(s, "trace") || !strcmp(s, "debug")) *out = GW_LOG_DEBUG;
+    else if (!strcmp(s, "info")) *out = GW_LOG_INFO;
+    else if (!strcmp(s, "warning") || !strcmp(s, "warn")) *out = GW_LOG_WARN;
+    else if (!strcmp(s, "error") || !strcmp(s, "fatal")) *out = GW_LOG_ERROR;
+    else return false;
+    return true;
+}
+
+static void json_escape_to(FILE *f, const char *s, size_t n) {
+    fputc('"', f);
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\') fprintf(f, "\\%c", c);
+        else if (c == '\n') fputs("\\n", f);
+        else if (c == '\r') fputs("\\r", f);
+        else if (c == '\t') fputs("\\t", f);
+        else if (c < 0x20) fprintf(f, "\\u%04x", c);
+        else fputc(c, f);
+    }
+    fputc('"', f);
+}
+
+void gw_log_write(const char *level, const char *source, const char *category, const char *msg) {
+    char ts[32];
+    gw_ts_format(gw_now_ms(), ts);
+    size_t n = strlen(msg);
+    while (n && (msg[n - 1] == '\n' || msg[n - 1] == '\r')) n--;
+    pthread_mutex_lock(&g_log_lock);
+    if (g_json) {
+        fprintf(stderr, "{\"ts\":\"%s\",\"level\":\"%s\",\"source\":\"%s\"", ts, level, source);
+        if (category && *category) fprintf(stderr, ",\"category\":\"%s\"", category);
+        fputs(",\"msg\":", stderr);
+        json_escape_to(stderr, msg, n);
+        fputs("}\n", stderr);
+    } else if (category && *category) {
+        fprintf(stderr, "[%s] %s/%s\t%.*s\n", ts, level, category, (int)n, msg);
+    } else {
+        fprintf(stderr, "[%s] %s/%s\t%.*s\n", ts, level, source, (int)n, msg);
+    }
+    fflush(stderr);
+    pthread_mutex_unlock(&g_log_lock);
+}
 
 void gw_log(gw_log_level l, const char *fmt, ...) {
     if (l < g_level) return;
     static const char *names[] = {"debug", "info", "warn", "error"};
-    char ts[32];
-    gw_ts_format(gw_now_ms(), ts);
+    char buf[4096];
     va_list ap;
     va_start(ap, fmt);
-    pthread_mutex_lock(&g_log_lock);
-    fprintf(stderr, "[%s] %s/gateway\t", ts, names[l]);
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
-    pthread_mutex_unlock(&g_log_lock);
+    vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
+    gw_log_write(names[l], "gateway", NULL, buf);
 }
 
 /* ---------------------------------------------------------------- hash map */

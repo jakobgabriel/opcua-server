@@ -6,6 +6,7 @@
 #include <stdbool.h>
 
 #include "gw_err.h"
+#include "gw_util.h"
 
 typedef enum { GW_ROLE_NONE = 0, GW_ROLE_VIEWER = 1, GW_ROLE_OPERATOR = 2, GW_ROLE_ADMIN = 3 } gw_role;
 const char *gw_role_name(gw_role r);
@@ -24,6 +25,7 @@ typedef struct {
     bool docs_ui;
     int write_batch_ms;
     int method_timeout_ms;
+    gw_limits_t limits; /* hub.limits */
     bool allow_anonymous;
     gw_token *tokens;
     int ntokens;

@@ -44,6 +44,9 @@ typedef struct gw_gateway {
     /* The builtin "local" connector: this server's own endpoint and the
      * internal hub-role login main() created for it (NULL: anonymous). */
     char *local_url, *local_user, *local_password;
+    /* when the server has no None endpoint: the policy, mode and in-memory
+     * client certificate ("base64:...") the local connector uses */
+    char *local_policy, *local_mode, *local_cert, *local_key;
 } gw_gateway;
 
 /* Called by main before UA_Server_run_startup: registers the namespace and the

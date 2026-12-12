@@ -99,7 +99,24 @@ gw_strv gw_map_keys_sorted(const gw_map *m);
 
 /* ---- logging (uses the server's log level) ---- */
 typedef enum { GW_LOG_DEBUG, GW_LOG_INFO, GW_LOG_WARN, GW_LOG_ERROR } gw_log_level;
+/* hub.limits: sizes and delays of the gateway, set once from the config before it starts */
+typedef struct {
+    size_t http_max_body_bytes;   /* larger request bodies: 413 */
+    size_t ws_max_message_bytes;  /* WebSocket API and websocket connector */
+    size_t ws_client_queue;       /* queued messages per API client before it is dropped */
+    size_t route_queue;           /* values queued per route (oldest dropped) */
+    int bridge_max_inflight;      /* writes in flight per bridge */
+    int state_save_delay_ms;      /* persistence: delay after a change */
+} gw_limits_t;
+extern gw_limits_t gw_limits;
+
 void gw_log_set_level(gw_log_level l);
+bool gw_log_level_parse(const char *s, gw_log_level *out); /* trace|debug|info|warn(ing)|error|fatal */
+void gw_log_set_json(bool json);                           /* one JSON object per line on stderr */
+bool gw_log_is_json(void);
+/* Writes one line: text "[ts] level/category-or-source\tmsg" or JSON {ts,level,source,category,msg}.
+ * Trailing newlines of msg are dropped. Thread-safe; the server's logger uses it too. */
+void gw_log_write(const char *level, const char *source, const char *category, const char *msg);
 void gw_log(gw_log_level l, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 #define GW_DEBUG(...) gw_log(GW_LOG_DEBUG, __VA_ARGS__)
 #define GW_INFO(...) gw_log(GW_LOG_INFO, __VA_ARGS__)

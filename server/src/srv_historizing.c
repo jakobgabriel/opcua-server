@@ -1,3 +1,4 @@
+#include "srv_log.h"
 #include "srv_historizing.h"
 #include "srv_hub_access.h"
 
@@ -38,7 +39,7 @@ static UA_StatusCode hub_history_constructor(UA_Server *server, const UA_NodeId 
     }
     UA_StatusCode rc = g_gathering.registerNodeId(server, g_gathering.context, nodeId, g_settings);
     if (rc != UA_STATUSCODE_GOOD) {
-        fprintf(stderr, "srv_historizing: cannot register hub node for history (0x%08x)\n", (unsigned)rc);
+        srv_printf("srv_historizing: cannot register hub node for history (0x%08x)\n", (unsigned)rc);
     }
     return UA_STATUSCODE_GOOD;
 }
@@ -50,22 +51,22 @@ int srv_historizing_apply(UA_Server *server, const SrvHistorizing *cfg) {
     UA_ServerConfig *sc = UA_Server_getConfig(server);
     size_t max_values = cfg->max_values_per_node > 0 ? (size_t)cfg->max_values_per_node : 1000;
 
-    g_gathering = UA_HistoryDataGathering_Default(1024);
+    g_gathering = UA_HistoryDataGathering_Default(cfg->gathering_capacity > 0 ? (size_t)cfg->gathering_capacity : 1024);
     sc->historyDatabase = UA_HistoryDatabase_default(g_gathering);
 
     memset(&g_settings, 0, sizeof(g_settings));
-    g_settings.historizingBackend = UA_HistoryDataBackend_Memory(16, max_values);
+    g_settings.historizingBackend = UA_HistoryDataBackend_Memory(cfg->initial_node_capacity > 0 ? (size_t)cfg->initial_node_capacity : 16, max_values);
     g_settings.maxHistoryDataResponseSize = max_values;
     g_settings.historizingUpdateStrategy = UA_HISTORIZINGUPDATESTRATEGY_VALUESET;
 
     g_prev_constructor = sc->nodeLifecycle.constructor;
     sc->nodeLifecycle.constructor = hub_history_constructor;
 
-    fprintf(stderr, "srv_historizing: in-memory backend enabled (max %zu values/node)\n", max_values);
+    srv_printf("srv_historizing: in-memory backend enabled (max %zu values/node)\n", max_values);
     return 0;
 #else
     (void)server;
-    fprintf(stderr, "srv_historizing: built without UA_ENABLE_HISTORIZING; ignoring\n");
+    srv_printf("srv_historizing: built without UA_ENABLE_HISTORIZING; ignoring\n");
     return 0;
 #endif
 }

@@ -9,7 +9,8 @@
 
 UA_StatusCode srv_demo_nodes_init(UA_Server *server,
                                    UA_UInt16 *demo_namespace_idx,
-                                   UA_NodeId *demo_folder_id);
+                                   UA_NodeId *demo_folder_id,
+                                   bool with_folder); /* false: only the namespace */
 
 UA_StatusCode srv_demo_nodes_add_variable(UA_Server *server,
                                            UA_UInt16 ns_idx,

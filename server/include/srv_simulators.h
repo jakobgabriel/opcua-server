@@ -4,10 +4,12 @@
 #include <open62541/server.h>
 #include "srv_config.h"
 
-UA_StatusCode srv_simulators_start(UA_Server *server,
-                                    UA_UInt16 ns_idx,
-                                    const UA_NodeId *parent,
-                                    const SrvSimulator *sims,
-                                    size_t sims_count);
+/* One variable per simulator, in the demo namespace, under Objects/<folder>
+ * (default "Demo"; folders are created as needed). The node id is the
+ * simulator's node_id, else its name in the Demo folder, else "<folder>/<name>". */
+UA_StatusCode srv_simulators_start(UA_Server *server, UA_UInt16 ns_idx, const SrvSimulator *sims, size_t sims_count);
+
+/* The folder node at a '/'-separated path under Objects, created when missing. */
+UA_StatusCode srv_folder_ensure(UA_Server *server, UA_UInt16 ns_idx, const char *path, UA_NodeId *out);
 
 #endif

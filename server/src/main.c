@@ -2,6 +2,8 @@
 #include "srv_config.h"
 #include "srv_log.h"
 #include "srv_security.h"
+#include "srv_settings.h"
+#include "srv_cert.h"
 #include "srv_hub_access.h"
 #include "srv_demo_nodes.h"
 #include "srv_demo_methods.h"
@@ -16,6 +18,7 @@
 #include <open62541/types.h>
 
 #include "gw.h"
+#include "gw_cfgsrc.h"
 #include "gw_config.h"
 #include "gw_util.h"
 
@@ -39,20 +42,46 @@ static void sig_stop(int sig) {
 static void usage(const char *prog) {
     fprintf(stderr,
         "OPC UA Server " OPCUA_SERVER_VERSION " (open62541-based)\n"
-        "Usage: %s [--config PATH] [--validate PATH] [--version] [--help]\n"
+        "Usage: %s [options]\n"
         "\n"
-        "  --validate PATH  check a config file against the schema (incl. connector\n"
-        "                   configs) and print every error with its JSON pointer\n"
+        "  -c, --config PATH      config file; repeat to layer files (later ones win)\n"
+        "  -d, --config-dir DIR   merge every *.json in DIR, in name order ($OPCUA_CONFIG_DIR)\n"
+        "  -s, --set PATH=VALUE   override one value, e.g. --set endpoint.port=4841\n"
+        "                         (VALUE is JSON when it parses, else a string)\n"
+        "      --print-config     print the effective config (secrets masked) and exit\n"
+        "      --validate PATH    validate PATH, layered like --config, and exit\n"
+        "  -v, --version          print the version\n"
+        "  -h, --help             this help\n"
         "\n"
-        "Config path precedence: --config > $OPCUA_CONFIG > /etc/opcua-server/config.json\n",
+        "Sources, lowest precedence first: --config files (else $OPCUA_CONFIG, else\n"
+        "/etc/opcua-server/config.json if present), the config directory, OPCUA__<path>\n"
+        "environment variables (path segments separated by __), --set. Strings may use\n"
+        "${VAR} and ${VAR:-default}.\n",
         prog);
 }
 
-static const char *resolve_config_path(const char *cli_path) {
-    if (cli_path) return cli_path;
-    const char *env = getenv("OPCUA_CONFIG");
-    if (env && *env) return env;
-    return "/etc/opcua-server/config.json";
+/* Build, validate and return the effective document; prints the errors. */
+static cJSON *effective_config(gw_cfgsrc *src) {
+    gw_err err = {0};
+    cJSON *doc = gw_cfgsrc_build(src, &err);
+    if (!doc) {
+        fprintf(stderr, "config: %s\n", err.message ? err.message : "cannot load");
+        gw_err_clear(&err);
+        return NULL;
+    }
+    cJSON *errors = gw_config_validate(doc);
+    const cJSON *e;
+    cJSON_ArrayForEach(e, errors) {
+        const char *ptr = gw_json_str(e, "pointer", "");
+        fprintf(stderr, "config error at %s: %s\n", *ptr ? ptr : "/", gw_json_str(e, "message", ""));
+    }
+    int n = cJSON_GetArraySize(errors);
+    cJSON_Delete(errors);
+    if (n) {
+        cJSON_Delete(doc);
+        return NULL;
+    }
+    return doc;
 }
 
 static void apply_app_description(UA_ServerConfig *cfg, const SrvEndpoint *ep) {
@@ -106,28 +135,6 @@ static void apply_diagnostics(UA_ServerConfig *cfg, const SrvDiagnostics *d) {
     (void)d;
 }
 
-/* --validate: 0 when valid, 1 with one "pointer: message" line per error. */
-static int validate_file(const char *path) {
-    cJSON *doc = NULL;
-    gw_err err = {0};
-    if (!gw_config_load_file(path, &doc, &err)) {
-        fprintf(stderr, "%s: %s\n", path, err.message);
-        gw_err_clear(&err);
-        return 1;
-    }
-    cJSON *errors = gw_config_validate(doc);
-    int n = cJSON_GetArraySize(errors);
-    const cJSON *e;
-    cJSON_ArrayForEach(e, errors) {
-        const char *ptr = gw_json_str(e, "pointer", "");
-        printf("%s: %s\n", *ptr ? ptr : "/", gw_json_str(e, "message", ""));
-    }
-    if (!n) printf("%s: valid\n", path);
-    cJSON_Delete(errors);
-    cJSON_Delete(doc);
-    return n ? 1 : 0;
-}
-
 typedef struct {
     gw_gateway *gw;
     bool done;
@@ -140,95 +147,170 @@ static void *stop_gateway(void *arg) {
     return NULL;
 }
 
-int main(int argc, char **argv) {
-    const char *cli_config = NULL;
+/* The gateway's builtin "local" connector reaches this server over the most
+ * secure endpoint it offers: with a secure policy, an in-memory client
+ * certificate and SignAndEncrypt (else Sign). Returns false when only the None
+ * endpoint is available. */
+typedef struct {
+    const char *policy, *mode;
+    UA_ByteString cert, key;
+} local_security;
 
+static bool choose_local_security(const SrvConfig *cfg, local_security *ls) {
+    static const char *const prefer[] = {"Basic256Sha256", "Aes256_Sha256_RsaPss", "Aes128_Sha256_RsaOaep",
+                                         "Basic256", "Basic128Rsa15", NULL};
+    unsigned modes = srv_security_modes(cfg);
+    if (!(modes & (SRV_MODE_SIGN | SRV_MODE_SIGNANDENCRYPT))) return false;
+    for (const char *const *p = prefer; *p && !ls->policy; p++)
+        for (size_t i = 0; i < cfg->security.policies_count; i++)
+            if (!strcmp(cfg->security.policies[i], *p)) ls->policy = *p;
+    if (!ls->policy) return false;
+    ls->mode = (modes & SRV_MODE_SIGNANDENCRYPT) ? "SignAndEncrypt" : "Sign";
+    const char *san[] = {"URI:urn:opcua-server:gateway"};
+    char err[256];
+    if (srv_cert_generate("CN=opcua-server gateway,O=opcua-server", san, 1, 2048, 3650, &ls->cert, &ls->key, err,
+                          sizeof err) != 0) {
+        srv_printf("gateway: cannot create the local client certificate: %s\n", err);
+        ls->policy = NULL;
+        return false;
+    }
+    return true;
+}
+
+int main(int argc, char **argv) {
+    gw_cfgsrc src = {0};
+    const char *validate_path = NULL;
+    bool print_config = false;
+
+    enum { OPT_PRINT = 1000, OPT_VALIDATE };
     static struct option opts[] = {
-        {"config",  required_argument, 0, 'c'},
-        {"validate", required_argument, 0, 'V'},
-        {"version", no_argument,       0, 'v'},
-        {"help",    no_argument,       0, 'h'},
+        {"config",       required_argument, 0, 'c'},
+        {"config-dir",   required_argument, 0, 'd'},
+        {"set",          required_argument, 0, 's'},
+        {"print-config", no_argument,       0, OPT_PRINT},
+        {"validate",     required_argument, 0, OPT_VALIDATE},
+        {"version",      no_argument,       0, 'v'},
+        {"help",         no_argument,       0, 'h'},
         {0, 0, 0, 0}
     };
 
     int idx = 0;
     int c;
-    while ((c = getopt_long(argc, argv, "c:vh", opts, &idx)) != -1) {
+    while ((c = getopt_long(argc, argv, "c:d:s:vh", opts, &idx)) != -1) {
         switch (c) {
-            case 'c': cli_config = optarg; break;
-            case 'V': return validate_file(optarg);
+            case 'c': gw_strv_push(&src.files, optarg); break;
+            case 'd': src.dir = optarg; break;
+            case 's': gw_strv_push(&src.sets, optarg); break;
+            case OPT_PRINT: print_config = true; break;
+            case OPT_VALIDATE: validate_path = optarg; break;
             case 'v': printf("opcua-server %s\n", OPCUA_SERVER_VERSION); return 0;
             case 'h': usage(argv[0]); return 0;
             default:  usage(argv[0]); return 2;
         }
     }
+    if (optind < argc) {
+        fprintf(stderr, "unexpected argument: %s\n", argv[optind]);
+        usage(argv[0]);
+        return 2;
+    }
+
+    extern char **environ;
+    src.env = environ;
+    if (!src.dir) {
+        const char *d = getenv("OPCUA_CONFIG_DIR");
+        if (d && *d) src.dir = d;
+    }
+    if (validate_path) {
+        gw_strv_free(&src.files);
+        gw_strv_push(&src.files, validate_path);
+        src.files_required = true;
+    } else if (src.files.n) {
+        src.files_required = true;
+    } else {
+        const char *env = getenv("OPCUA_CONFIG");
+        src.files_required = env && *env;
+        gw_strv_push(&src.files, src.files_required ? env : "/etc/opcua-server/config.json");
+    }
+
+    if (validate_path || print_config) {
+        cJSON *doc = effective_config(&src);
+        int rc = doc ? 0 : 1;
+        if (doc && print_config) {
+            cJSON *m = gw_cfg_masked(doc);
+            char *out = cJSON_Print(m);
+            printf("%s\n", out);
+            free(out);
+            cJSON_Delete(m);
+        } else if (doc) {
+            printf("%s: valid\n", validate_path);
+        }
+        cJSON_Delete(doc);
+        gw_strv_free(&src.files);
+        gw_strv_free(&src.sets);
+        return rc;
+    }
 
     signal(SIGINT, sig_stop);
     signal(SIGTERM, sig_stop);
 
-    const char *config_path = resolve_config_path(cli_config);
-    fprintf(stderr, "opcua-server " OPCUA_SERVER_VERSION " starting; config=%s\n", config_path);
-
-    /* The whole file is validated first; an invalid file stops the server. */
-    cJSON *doc = NULL;
-    {
-        gw_err err = {0};
-        FILE *probe = fopen(config_path, "rb");
-        if (probe) {
-            fclose(probe);
-            if (!gw_config_load_file(config_path, &doc, &err)) {
-                fprintf(stderr, "%s\n", err.message);
-                return 1;
-            }
-            cJSON *errors = gw_config_validate(doc);
-            const cJSON *e;
-            cJSON_ArrayForEach(e, errors)
-                fprintf(stderr, "config error at %s: %s\n", gw_json_str(e, "pointer", "/"), gw_json_str(e, "message", ""));
-            int nerr = cJSON_GetArraySize(errors);
-            cJSON_Delete(errors);
-            if (nerr) {
-                cJSON_Delete(doc);
-                return 1;
-            }
-        }
+    /* The effective configuration is validated as a whole; an invalid one stops the server. */
+    cJSON *doc = effective_config(&src);
+    gw_strv_free(&src.sets);
+    if (!doc) {
+        gw_strv_free(&src.files);
+        return 1;
     }
+    char *config_path = gw_strdup(src.files.v[src.files.n - 1]);
+    char *config_paths = gw_join(&src.files, ",");
+    const char *config_dir = src.dir;
+    gw_strv_free(&src.files);
 
     SrvConfig cfg;
-    if (srv_config_load(config_path, &cfg) != 0) {
+    if (srv_config_from_json(doc, &cfg) != 0) {
         /* Never fall back to defaults: they allow anonymous access, which a
          * secure config that failed to load must not turn into. */
         fprintf(stderr, "config load failed\n");
+        free(config_paths);
         srv_config_free(&cfg);
+        cJSON_Delete(doc);
+        free(config_path);
         return 1;
     }
+    srv_log_configure(&cfg.log);
+    srv_printf("opcua-server " OPCUA_SERVER_VERSION " starting; config=%s%s%s\n", config_paths,
+               config_dir ? " dir=" : "", config_dir ? config_dir : "");
+    free(config_paths);
 
-    UA_Server *server = UA_Server_new();
+    /* The logger goes in first, so the event loop and every plugin log through it. */
+    UA_ServerConfig initial;
+    memset(&initial, 0, sizeof initial);
+    initial.logging = srv_log_new(&cfg.log);
+    UA_ServerConfig_setMinimalCustomBuffer(&initial, (UA_UInt16)cfg.endpoint.port, NULL, 0, 0);
+    UA_Server *server = UA_Server_newWithConfig(&initial);
     if (!server) {
-        fprintf(stderr, "UA_Server_new() returned NULL\n");
+        srv_printf("cannot create the OPC UA server\n");
         srv_config_free(&cfg);
         return 1;
     }
     UA_ServerConfig *uacfg = UA_Server_getConfig(server);
-
-    UA_ServerConfig_setMinimalCustomBuffer(uacfg, (UA_UInt16)cfg.endpoint.port, NULL, 0, 0);
-
-    srv_log_apply(uacfg, &cfg.log);
     apply_app_description(uacfg, &cfg.endpoint);
     apply_limits(uacfg, &cfg.limits);
+    srv_settings_apply(uacfg, &cfg);
     apply_discovery(uacfg, &cfg.discovery);
     apply_diagnostics(uacfg, &cfg.diagnostics);
 
     /* The gateway's builtin "local" connector is an OPC UA client of this
      * server. It logs in as an internal hub-role user whose random password
      * exists only in this process. */
-    bool hub_enabled = doc && cJSON_IsObject(cJSON_GetObjectItem(doc, "hub")) &&
+    bool hub_enabled = cJSON_IsObject(cJSON_GetObjectItem(doc, "hub")) &&
                        gw_json_bool(cJSON_GetObjectItem(doc, "hub"), "enabled", true);
     char *local_password = NULL;
+    local_security local_sec = {0};
     if (hub_enabled) {
         uint8_t rnd[16];
         FILE *ur = fopen("/dev/urandom", "rb");
         if (!ur || fread(rnd, 1, sizeof rnd, ur) != sizeof rnd) {
-            fprintf(stderr, "cannot read /dev/urandom\n");
+            srv_printf("cannot read /dev/urandom\n");
             return 1;
         }
         fclose(ur);
@@ -237,16 +319,15 @@ int main(int argc, char **argv) {
         cfg.auth.users = realloc(cfg.auth.users, (cfg.auth.users_count + 1) * sizeof *cfg.auth.users);
         cfg.auth.users[cfg.auth.users_count++] =
             (SrvUser){strdup(GW_LOCAL_USER), strdup(local_password), strdup("hub")};
-        bool secure = false;
-        for (size_t i = 0; i < cfg.security.policies_count; i++)
-            if (strcmp(cfg.security.policies[i], "None")) secure = true;
-        /* With only the None policy a password can be sent in the clear; the
-         * local connection never leaves the host. */
-        if (!secure) uacfg->allowNonePolicyPassword = true;
+        if (!choose_local_security(&cfg, &local_sec)) {
+            /* With only the None endpoint a password can be sent in the clear;
+             * the local connection never leaves the host. */
+            uacfg->allowNonePolicyPassword = true;
+        }
     }
 
-    if (srv_security_apply(server, uacfg, &cfg.security, &cfg.auth, &cfg.endpoint) != 0) {
-        fprintf(stderr, "security setup failed\n");
+    if (srv_security_apply(server, uacfg, &cfg, local_sec.policy ? &local_sec.cert : NULL) != 0) {
+        srv_printf("security setup failed\n");
         UA_Server_delete(server);
         srv_config_free(&cfg);
         return 1;
@@ -255,8 +336,8 @@ int main(int argc, char **argv) {
     UA_UInt16 ns_idx = 0;
     UA_NodeId demo_folder;
     UA_NodeId_init(&demo_folder);
-    if (srv_demo_nodes_init(server, &ns_idx, &demo_folder) != UA_STATUSCODE_GOOD) {
-        fprintf(stderr, "demo nodes init failed\n");
+    if (srv_demo_nodes_init(server, &ns_idx, &demo_folder, cfg.demo.enabled) != UA_STATUSCODE_GOOD) {
+        srv_printf("demo nodes init failed\n");
     }
 
     /* The gateway (tags, connectors, routes, bridges, REST/WebSocket API) owns
@@ -269,13 +350,23 @@ int main(int argc, char **argv) {
             gw = gw_create(server, doc, config_path, &err);
             doc = NULL;
             if (gw) {
-                gw->local_url = gw_printf("opc.tcp://127.0.0.1:%d", cfg.endpoint.port);
+                gw->local_url = srv_settings_local_url(&cfg);
+                if (local_sec.policy) {
+                    gw->local_policy = strdup(local_sec.policy);
+                    gw->local_mode = strdup(local_sec.mode);
+                    char *c64 = gw_base64_encode(local_sec.cert.data, local_sec.cert.length, false);
+                    char *k64 = gw_base64_encode(local_sec.key.data, local_sec.key.length, false);
+                    gw->local_cert = gw_printf("base64:%s", c64);
+                    gw->local_key = gw_printf("base64:%s", k64);
+                    free(c64);
+                    free(k64);
+                }
                 gw->local_user = strdup(GW_LOCAL_USER);
                 gw->local_password = local_password;
                 local_password = NULL;
             }
             if (!gw) {
-                fprintf(stderr, "gateway: %s\n", err.message ? err.message : "cannot start");
+                srv_printf("gateway: %s\n", err.message ? err.message : "cannot start");
                 gw_err_clear(&err);
             }
         } else {
@@ -284,26 +375,27 @@ int main(int argc, char **argv) {
         cJSON_Delete(doc);
         doc = NULL;
         free(local_password);
+        UA_ByteString_clear(&local_sec.cert);
+        UA_ByteString_clear(&local_sec.key);
     }
 
-    if (cfg.demo.methods) srv_demo_methods_add(server, ns_idx, &demo_folder);
-    if (cfg.demo.events) srv_demo_events_start(server);
+    if (cfg.demo.enabled && cfg.demo.methods) srv_demo_methods_add(server, ns_idx, &demo_folder);
+    if (cfg.demo.enabled && cfg.demo.events) srv_demo_events_start(server);
 
     srv_nodeset_loader_load_all(server, cfg.nodeset_files, cfg.nodeset_files_count);
 
-    srv_simulators_start(server, ns_idx, &demo_folder, cfg.simulators, cfg.simulators_count);
+    srv_simulators_start(server, ns_idx, cfg.simulators, cfg.simulators_count);
 
     srv_historizing_apply(server, &cfg.historizing);
     srv_pubsub_apply(server, &cfg.pubsub);
 
-    fprintf(stderr, "Listening on opc.tcp://%s:%d (policies: %zu)\n",
-            cfg.endpoint.host ? cfg.endpoint.host : "0.0.0.0",
-            cfg.endpoint.port,
-            cfg.security.policies_count);
+    for (size_t i = 0; i < uacfg->serverUrlsSize; i++)
+        srv_printf("Listening on %.*s (%zu endpoints)\n", (int)uacfg->serverUrls[i].length,
+                (const char *)uacfg->serverUrls[i].data, uacfg->endpointsSize);
 
     UA_StatusCode rc = UA_Server_run_startup(server);
     if (rc != UA_STATUSCODE_GOOD) {
-        fprintf(stderr, "Server_run_startup failed: 0x%08x\n", (unsigned)rc);
+        srv_printf("Server_run_startup failed: 0x%08x\n", (unsigned)rc);
         UA_Server_delete(server);
         srv_config_free(&cfg);
         return 1;
@@ -312,10 +404,10 @@ int main(int argc, char **argv) {
     if (gw) {
         gw_err err = {0};
         if (!gw_start(gw, &err)) {
-            fprintf(stderr, "gateway: %s\n", err.message ? err.message : "cannot start");
+            srv_printf("gateway: %s\n", err.message ? err.message : "cannot start");
             if (err.errors) {
                 char *s = gw_json_print(err.errors);
-                fprintf(stderr, "  %s\n", s);
+                srv_printf("  %s\n", s);
                 free(s);
             }
             gw_err_clear(&err);
@@ -323,9 +415,19 @@ int main(int argc, char **argv) {
         }
     }
 
+    srv_settings_lds_start(server, &cfg);
+
     while (g_running) {
         UA_Server_run_iterate(server, true);
     }
+
+    /* shutdown_delay_ms: keep serving so clients can notice the shutdown */
+    if (uacfg->shutdownDelay > 0) {
+        srv_printf("shutting down in %.0f ms\n", uacfg->shutdownDelay);
+        UA_DateTime until = UA_DateTime_nowMonotonic() + (UA_DateTime)(uacfg->shutdownDelay * UA_DATETIME_MSEC);
+        while (UA_DateTime_nowMonotonic() < until) UA_Server_run_iterate(server, false), usleep(5000);
+    }
+    srv_settings_lds_stop(server, &cfg);
 
     if (gw) {
         /* The server keeps serving while the gateway stops: its "local"
@@ -343,6 +445,7 @@ int main(int argc, char **argv) {
     gw_free(gw);
     UA_Server_delete(server);
     srv_config_free(&cfg);
-    fprintf(stderr, "opcua-server stopped\n");
+    free(config_path);
+    srv_printf("opcua-server stopped\n");
     return 0;
 }

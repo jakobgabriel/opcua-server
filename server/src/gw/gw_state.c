@@ -183,7 +183,7 @@ static void save_later(void *arg) {
 
 void gw_state_changed(gw_state *s) {
     if (!s->enabled || s->timer) return;
-    s->timer = gw_loop_timer(s->gw->loop, 1000, 0, save_later, s, NULL);
+    s->timer = gw_loop_timer(s->gw->loop, gw_limits.state_save_delay_ms, 0, save_later, s, NULL);
 }
 
 void gw_state_edited(gw_state *s, gw_kind k, const char *key, const char *origin) {

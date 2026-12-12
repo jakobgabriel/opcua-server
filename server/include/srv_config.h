@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-typedef struct {
+typedef struct SrvEndpoint {
     char *host;
     int port;
     char *app_uri;
@@ -67,6 +67,8 @@ typedef struct {
 typedef struct {
     bool enabled;
     int max_values_per_node;
+    int initial_node_capacity; /* in-memory backend: nodes reserved up front (it grows) */
+    int gathering_capacity;    /* nodes the history gathering can register */
 } SrvHistorizing;
 
 typedef struct {
@@ -74,6 +76,7 @@ typedef struct {
 } SrvDiagnostics;
 
 typedef struct {
+    bool enabled; /* false: no Demo folder, methods or events */
     bool methods;
     bool events;
 } SrvDemo;
@@ -83,7 +86,9 @@ typedef enum {
     SRV_SIM_RAMP,
     SRV_SIM_COUNTER,
     SRV_SIM_RANDOM,
-    SRV_SIM_CONSTANT
+    SRV_SIM_CONSTANT,
+    SRV_SIM_SQUARE,
+    SRV_SIM_TRIANGLE
 } SrvSimType;
 
 typedef struct {
@@ -93,10 +98,15 @@ typedef struct {
     double min;
     double max;
     int period_ms;
+    char *folder;      /* '/'-separated path under Objects; NULL: Demo */
+    char *node_id;     /* string identifier; NULL: derived from name and folder */
+    char *datatype;    /* NULL: double */
+    char *description;
 } SrvSimulator;
 
 typedef struct {
     char *level;
+    char *format; /* text | json */
 } SrvLog;
 
 typedef struct {
@@ -115,9 +125,13 @@ typedef struct {
     char **nodeset_files;
     size_t nodeset_files_count;
     SrvLog log;
+    struct cJSON *raw; /* the effective document; newer settings are read from it */
 } SrvConfig;
 
+struct cJSON;
 int srv_config_load(const char *path, SrvConfig *out);
+/* Parse an (already validated) effective document. -1 when a password_env is unset. */
+int srv_config_from_json(const struct cJSON *root, SrvConfig *out);
 void srv_config_free(SrvConfig *cfg);
 void srv_config_set_defaults(SrvConfig *cfg);
 

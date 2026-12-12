@@ -1,3 +1,4 @@
+#include "srv_log.h"
 #include "srv_pubsub.h"
 
 #include <stdio.h>
@@ -15,7 +16,7 @@ static UA_NodeId parse_node_id(const char *s) {
     UA_String src = UA_STRING((char *)s);
     UA_StatusCode rc = UA_NodeId_parse(&id, src);
     if (rc != UA_STATUSCODE_GOOD) {
-        fprintf(stderr, "srv_pubsub: cannot parse NodeId '%s'\n", s);
+        srv_printf("srv_pubsub: cannot parse NodeId '%s'\n", s);
         UA_NodeId_init(&id);
     }
     return id;
@@ -62,7 +63,7 @@ int srv_pubsub_apply(UA_Server *server, const SrvPubsub *cfg) {
         rc = build_udp_connection(server, cfg, &connection_id);
     }
     if (rc != 0) {
-        fprintf(stderr, "srv_pubsub: connection setup failed\n");
+        srv_printf("srv_pubsub: connection setup failed\n");
         return -1;
     }
 
@@ -85,7 +86,7 @@ int srv_pubsub_apply(UA_Server *server, const SrvPubsub *cfg) {
         UA_NodeId out_field;
         UA_StatusCode src = UA_Server_addDataSetField(server, pds_id, &field, &out_field).result;
         if (src != UA_STATUSCODE_GOOD) {
-            fprintf(stderr, "srv_pubsub: addDataSetField(%s) failed: 0x%08x\n",
+            srv_printf("srv_pubsub: addDataSetField(%s) failed: 0x%08x\n",
                     t->name ? t->name : "?", (unsigned)src);
         }
         UA_NodeId_clear(&field.field.variable.publishParameters.publishedVariable);
@@ -108,7 +109,7 @@ int srv_pubsub_apply(UA_Server *server, const SrvPubsub *cfg) {
     UA_NodeId dsw_id;
     UA_Server_addDataSetWriter(server, wg_id, pds_id, &dsw, &dsw_id);
 
-    fprintf(stderr, "srv_pubsub: %s publisher started (publisher_id=%d, topics=%zu)\n",
+    srv_printf("srv_pubsub: %s publisher started (publisher_id=%d, topics=%zu)\n",
             cfg->transport ? cfg->transport : "udp",
             cfg->publisher_id, cfg->topics_count);
     return 0;
@@ -119,7 +120,7 @@ int srv_pubsub_apply(UA_Server *server, const SrvPubsub *cfg) {
 int srv_pubsub_apply(UA_Server *server, const SrvPubsub *cfg) {
     (void)server;
     if (cfg && cfg->enabled) {
-        fprintf(stderr, "srv_pubsub: built without UA_ENABLE_PUBSUB; ignoring\n");
+        srv_printf("srv_pubsub: built without UA_ENABLE_PUBSUB; ignoring\n");
     }
     return 0;
 }

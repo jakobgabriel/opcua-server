@@ -16,7 +16,7 @@
 #include "gw_tags.h"
 
 #define MAX_WARNINGS 20
-#define MAX_INFLIGHT 10000
+#define MAX_INFLIGHT (gw_limits.bridge_max_inflight)
 #define WATCH_MS 200
 
 static const gw_bridge_type *const TYPES[] = {&gw_bridge_ua_mqtt, &gw_bridge_mqtt_in, &gw_bridge_sp_in,

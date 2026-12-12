@@ -217,6 +217,13 @@ bool gw_config_parse(const cJSON *doc, const char *source_path, gw_config *out, 
     out->port = colon ? atoi(colon + 1) : 8080;
     out->docs_ui = gw_json_bool(hub, "docs_ui", true);
     out->method_timeout_ms = (int)gw_json_num(hub, "method_timeout_ms", 15000);
+    const cJSON *lim = cJSON_GetObjectItem(hub, "limits");
+    out->limits.http_max_body_bytes = (size_t)gw_json_num(lim, "http_max_body_bytes", 8.0 * 1024 * 1024);
+    out->limits.ws_max_message_bytes = (size_t)gw_json_num(lim, "ws_max_message_bytes", 8.0 * 1024 * 1024);
+    out->limits.ws_client_queue = (size_t)gw_json_num(lim, "ws_client_queue", 1000);
+    out->limits.route_queue = (size_t)gw_json_num(lim, "route_queue", 1000);
+    out->limits.bridge_max_inflight = (int)gw_json_num(lim, "bridge_max_inflight", 10000);
+    out->limits.state_save_delay_ms = (int)gw_json_num(lim, "state_save_delay_ms", 1000);
     const cJSON *srv = cJSON_GetObjectItem(hub, "server");
     out->write_batch_ms = (int)gw_json_num(hub, "write_batch_ms", gw_json_num(srv, "write_batch_ms", 20));
     if (cJSON_IsObject(srv))

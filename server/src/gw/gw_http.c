@@ -8,7 +8,8 @@
 
 #include "gw_util.h"
 
-#define MAX_BODY (8u * 1024 * 1024)
+#define MAX_BODY (gw_limits.http_max_body_bytes)
+#define MAX_WS_MESSAGE (gw_limits.ws_max_message_bytes)
 #define CHUNK 16384
 
 typedef struct outmsg {
@@ -662,7 +663,7 @@ static int callback(struct lws *wsi, enum lws_callback_reasons reason, void *use
     case LWS_CALLBACK_RECEIVE:
         if (!c) break;
         gw_sb_addn(&c->frag, in, len);
-        if (c->frag.len > MAX_BODY) return -1;
+        if (c->frag.len > MAX_WS_MESSAGE) return -1;
         if (lws_is_final_fragment(wsi) && !lws_remaining_packet_payload(wsi)) {
             post_ws(c, 1, c->frag.buf ? c->frag.buf : "", c->frag.len);
             gw_sb_free(&c->frag);
