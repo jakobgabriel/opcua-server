@@ -78,6 +78,9 @@ cJSON *gw_err_problem(const gw_err *err) {
     cJSON_AddStringToObject(p, "code", code);
     if (cJSON_GetArraySize(err->errors) > 0) cJSON_AddItemToObject(p, "errors", cJSON_Duplicate(err->errors, true));
     const cJSON *it;
-    cJSON_ArrayForEach(it, err->extra) cJSON_AddItemToObject(p, it->string, cJSON_Duplicate(it, true));
+    cJSON_ArrayForEach(it, err->extra) {
+        if (!cJSON_GetObjectItemCaseSensitive(p, it->string)) /* never shadow the core members */
+            cJSON_AddItemToObject(p, it->string, cJSON_Duplicate(it, true));
+    }
     return p;
 }

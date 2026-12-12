@@ -134,6 +134,9 @@ void gw_free(gw_gateway *gw) {
     gw_loop_free(gw->loop);
     gw_config_clear(&gw->cfg);
     cJSON_Delete(gw->doc);
+    free(gw->local_url);
+    free(gw->local_user);
+    free(gw->local_password);
     free(gw);
 }
 

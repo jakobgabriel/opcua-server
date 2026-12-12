@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "srv_config.h"
 #include "srv_log.h"
 #include "srv_security.h"
@@ -19,6 +20,8 @@
 #include "gw_util.h"
 
 #include <getopt.h>
+#include <pthread.h>
+#include <unistd.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,6 +128,18 @@ static int validate_file(const char *path) {
     return n ? 1 : 0;
 }
 
+typedef struct {
+    gw_gateway *gw;
+    bool done;
+} stop_arg;
+
+static void *stop_gateway(void *arg) {
+    stop_arg *sa = arg;
+    gw_stop(sa->gw);
+    __atomic_store_n(&sa->done, true, __ATOMIC_RELEASE);
+    return NULL;
+}
+
 int main(int argc, char **argv) {
     const char *cli_config = NULL;
 
@@ -200,6 +215,33 @@ int main(int argc, char **argv) {
     apply_discovery(uacfg, &cfg.discovery);
     apply_diagnostics(uacfg, &cfg.diagnostics);
 
+    /* The gateway's builtin "local" connector is an OPC UA client of this
+     * server. It logs in as an internal hub-role user whose random password
+     * exists only in this process. */
+    bool hub_enabled = doc && cJSON_IsObject(cJSON_GetObjectItem(doc, "hub")) &&
+                       gw_json_bool(cJSON_GetObjectItem(doc, "hub"), "enabled", true);
+    char *local_password = NULL;
+    if (hub_enabled) {
+        uint8_t rnd[16];
+        FILE *ur = fopen("/dev/urandom", "rb");
+        if (!ur || fread(rnd, 1, sizeof rnd, ur) != sizeof rnd) {
+            fprintf(stderr, "cannot read /dev/urandom\n");
+            return 1;
+        }
+        fclose(ur);
+        local_password = malloc(33);
+        for (int i = 0; i < 16; i++) sprintf(local_password + 2 * i, "%02x", rnd[i]);
+        cfg.auth.users = realloc(cfg.auth.users, (cfg.auth.users_count + 1) * sizeof *cfg.auth.users);
+        cfg.auth.users[cfg.auth.users_count++] =
+            (SrvUser){strdup(GW_LOCAL_USER), strdup(local_password), strdup("hub")};
+        bool secure = false;
+        for (size_t i = 0; i < cfg.security.policies_count; i++)
+            if (strcmp(cfg.security.policies[i], "None")) secure = true;
+        /* With only the None policy a password can be sent in the clear; the
+         * local connection never leaves the host. */
+        if (!secure) uacfg->allowNonePolicyPassword = true;
+    }
+
     if (srv_security_apply(server, uacfg, &cfg.security, &cfg.auth, &cfg.endpoint) != 0) {
         fprintf(stderr, "security setup failed\n");
         UA_Server_delete(server);
@@ -219,12 +261,16 @@ int main(int argc, char **argv) {
      * so its index is stable. */
     gw_gateway *gw = NULL;
     {
-        bool enabled = doc && gw_json_bool(cJSON_GetObjectItem(doc, "hub"), "enabled", true) &&
-                       cJSON_IsObject(cJSON_GetObjectItem(doc, "hub"));
-        if (enabled) {
+        if (hub_enabled) {
             gw_err err = {0};
             gw = gw_create(server, doc, config_path, &err);
             doc = NULL;
+            if (gw) {
+                gw->local_url = gw_printf("opc.tcp://127.0.0.1:%d", cfg.endpoint.port);
+                gw->local_user = strdup(GW_LOCAL_USER);
+                gw->local_password = local_password;
+                local_password = NULL;
+            }
             if (!gw) {
                 fprintf(stderr, "gateway: %s\n", err.message ? err.message : "cannot start");
                 gw_err_clear(&err);
@@ -234,6 +280,7 @@ int main(int argc, char **argv) {
         }
         cJSON_Delete(doc);
         doc = NULL;
+        free(local_password);
     }
 
     if (cfg.demo.methods) srv_demo_methods_add(server, ns_idx, &demo_folder);
@@ -277,7 +324,18 @@ int main(int argc, char **argv) {
         UA_Server_run_iterate(server, true);
     }
 
-    if (gw) gw_stop(gw);
+    if (gw) {
+        /* The server keeps serving while the gateway stops: its "local"
+         * connector closes its session against this very server. */
+        pthread_t stopper;
+        stop_arg sa = {gw, false};
+        if (pthread_create(&stopper, NULL, stop_gateway, &sa) == 0) {
+            while (!__atomic_load_n(&sa.done, __ATOMIC_ACQUIRE)) UA_Server_run_iterate(server, false), usleep(5000);
+            pthread_join(stopper, NULL);
+        } else {
+            gw_stop(gw);
+        }
+    }
     UA_Server_run_shutdown(server);
     gw_free(gw);
     UA_Server_delete(server);

@@ -902,8 +902,12 @@ static void on_op_done(void *arg) {
                 record_error(c, m);
                 free(m);
             }
+            cJSON *extra = op->err.extra, *errors = op->err.errors; /* kept: e.g. the OPC UA status */
+            op->err.extra = op->err.errors = NULL;
             gw_err_clear(&op->err);
             gw_fail(&op->err, "connector_error", 502, "%s failed: %s", op_name(op->type), msg);
+            op->err.extra = extra;
+            op->err.errors = errors;
             free(msg);
         }
     } else if (op->type == GW_OP_READ) {

@@ -41,10 +41,15 @@ typedef struct gw_gateway {
     gw_state *state;
     int64_t started_ms;
     volatile bool stopping;
+    /* The builtin "local" connector: this server's own endpoint and the
+     * internal hub-role login main() created for it (NULL: anonymous). */
+    char *local_url, *local_user, *local_password;
 } gw_gateway;
 
 /* Called by main before UA_Server_run_startup: registers the namespace and the
  * server-side hooks. Returns NULL when the gateway is disabled. */
+#define GW_LOCAL_USER "_gateway"
+
 gw_gateway *gw_create(UA_Server *server, cJSON *doc /* owned */, const char *path, gw_err *err);
 /* After UA_Server_run_startup: loads config/state and starts the API. */
 bool gw_start(gw_gateway *gw, gw_err *err);
