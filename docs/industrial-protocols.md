@@ -20,7 +20,7 @@ Facts about libraries and licences were checked in December 2026; links are list
 | 1 | **Modbus TCP / RTU** | **Done:** the [`modbus` connector kind](connectors.md#modbus) | libmodbus (LGPL-2.1+) | S |
 | 2 | **EUROMAP 77 / 83 / 84** (OPC 400xx) | No new protocol; support and test the companion nodesets | — (OPC UA) | S |
 | 3 | **EtherNet/IP (CIP)**: Rockwell, Omron NX/NJ | Build a `cip` connector kind | libplctag (MPL-2.0 or LGPL-2+) | M |
-| 4 | **Siemens S7** | Prefer the CPU's own OPC UA server; add an `s7` kind only for older or unlicensed CPUs | snap7 (LGPL) | M |
+| 4 | **Siemens S7** | **Done:** the [`s7` connector kind](siemens-s7.md) and the `s7-to-opcua` bridge; the CPU's own OPC UA server stays the first choice | snap7 (LGPL-3.0) | M |
 | 5 | **MTConnect** | No new kind; document a recipe for the `rest` and `mqtt` connectors | — | XS |
 | 6 | **Beckhoff ADS** | Later; prefer TwinCAT's OPC UA server | Beckhoff/ADS (C++, MIT) | M |
 | 7 | **BACnet/IP** | Only for facility and energy data | bacnet-stack (GPL-2.0+ with linking exception) | M |
@@ -170,6 +170,10 @@ can discover its signals.
   server that may serve this purpose.
 
 ## 4. Siemens S7
+
+> **Status:** implemented as the [`s7` connector kind](siemens-s7.md) and the
+> `s7-to-opcua` bridge (change `add-siemens-s7-connectors`). Unlike the assessment below, browse
+> lists the data blocks, and snap7 1.4.3 (2025) shows the library is maintained again.
 
 **Prefer OPC UA.** S7-1500 CPUs (and recent S7-1200) have a built-in OPC UA server. Siemens
 sells it as a runtime licence per CPU in three tiers: small up to CPU 1513, medium up to

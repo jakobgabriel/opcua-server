@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds snap7 (classic S7 protocol, LGPL-3.0) as a shared library and installs libsnap7.so and snap7.h
-# under PREFIX. The server links it dynamically, so it can be replaced as the LGPL requires.
+# under PREFIX. The server loads it at run time (dlopen; OPCUA_SNAP7_LIB names another file), so it can be
+# replaced as the LGPL requires.
 #
 #   ci/build-snap7.sh [PREFIX]          (default /opt/snap7; SNAP7_SRC=<checkout> skips the download)
 set -euo pipefail

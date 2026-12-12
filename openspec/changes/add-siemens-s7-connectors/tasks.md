@@ -1,10 +1,10 @@
 # Tasks
 
 ## 1. S7 (snap7)
-- [ ] 1.1 `ci/build-snap7.sh`, CMake detection, Docker image
-- [ ] 1.2 Address and value codec `gw_s7.[ch]` with unit tests and a fuzz target
-- [ ] 1.3 `gw_kind_s7.c`: connect (rack/slot or TSAPs, connection type, port), batched multi-read, write, errors and quality, CPU state, browse, describe
-- [ ] 1.4 e2e `test_s7` against an in-process snap7 server
+- [x] 1.1 `ci/build-snap7.sh`, snap7 loaded at run time (no build dependency); Docker image in 4.x
+- [x] 1.2 Address and value codec `gw_s7.[ch]` with unit tests and a fuzz target
+- [x] 1.3 `gw_kind_s7.c`: connect (rack/slot or TSAPs, connection type, port), batched multi-read, write, errors and quality, CPU state, browse, describe
+- [x] 1.4 e2e `test_s7` against an in-process snap7 server
 
 ## 2. Point bridge
 - [ ] 2.1 Generalise `modbus-to-opcua` to declared points of any polled kind; `s7-to-opcua`

@@ -10,7 +10,7 @@ RUN apk add --no-cache \
     mbedtls-dev mbedtls-static openssl-dev \
     avahi-dev mosquitto-dev libxml2-dev \
     libwebsockets-dev protobuf-c-dev curl-dev libmodbus-dev \
-    linux-headers
+    linux-headers bash
 
 WORKDIR /src
 RUN git clone --depth 1 --branch ${OPEN62541_TAG} https://github.com/open62541/open62541.git \
@@ -43,6 +43,10 @@ RUN cmake .. -G Ninja \
     -DUA_ENABLE_PARSING=ON \
  && ninja \
  && ninja install
+
+# snap7 for the s7 connector (LGPL-3.0, a shared library the server loads at run time)
+COPY ci/build-snap7.sh /src/ci/build-snap7.sh
+RUN bash /src/ci/build-snap7.sh /opt/snap7
 
 COPY server /src/server
 COPY config/schema /src/config/schema
@@ -77,14 +81,15 @@ RUN cmake .. -G Ninja \
     -DCMAKE_PREFIX_PATH=/opt/open62541 \
  && ninja
 ENV LD_LIBRARY_PATH=/opt/open62541/lib \
-    MOSQUITTO=/usr/sbin/mosquitto
+    MOSQUITTO=/usr/sbin/mosquitto \
+    OPCUA_SNAP7_LIB=/opt/snap7/lib/libsnap7.so.1
 CMD ["ctest", "--output-on-failure"]
 
 FROM alpine:${ALPINE_VERSION} AS runtime
 
 RUN apk add --no-cache \
     mbedtls openssl avahi-libs mosquitto-libs libxml2 \
-    libwebsockets protobuf-c libcurl libmodbus \
+    libwebsockets protobuf-c libcurl libmodbus libstdc++ \
     netcat-openbsd ca-certificates tini bash
 
 # Fixed numeric ids so Kubernetes can enforce runAsNonRoot (USER must be numeric).
@@ -94,6 +99,8 @@ RUN addgroup -S -g 10001 opcua \
 COPY --from=builder /opt/open62541/lib/libopen62541.so* /usr/local/lib/
 COPY --from=builder /opt/bin/opcua-server /usr/local/bin/opcua-server
 COPY --from=builder /opt/bin/opcua-healthprobe /usr/local/bin/opcua-healthprobe
+COPY --from=builder /opt/snap7/lib/libsnap7.so.1 /usr/local/lib/libsnap7.so.1
+COPY --from=builder /opt/snap7/share/licenses/snap7 /usr/share/licenses/snap7
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY docker/healthcheck.sh /usr/local/bin/healthcheck.sh

@@ -14,6 +14,10 @@ Notable changes to opcua-server. The format follows
   call, a write to a connector address, or tags in and tags out.
 - **Modbus TCP/RTU**: the `modbus` connector kind and the `modbus-to-opcua` bridge, with batched
   polling and write-back.
+- **Siemens S7**: the `s7` connector kind (S7comm over snap7, loaded at run time) for
+  S7-300/400, ET 200, LOGO! and S7-1200/1500 with PUT/GET, with Siemens addresses and types
+  (STRING, WSTRING, S5TIME, DT, DTL), batched multi-variable reads, CPU STOP as uncertain
+  values, data block browsing and CPU identification; the `s7-to-opcua` bridge.
 - **OPC UA Studio** documentation: a guide to the web and desktop client, with a demo video.
 - **Quality on source loss**: tags fed by a route go to `uncertain`
   (`UncertainLastUsableValue`) when the source connector disconnects or a poll fails, keeping

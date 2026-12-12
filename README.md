@@ -3,7 +3,7 @@
 # opcua-server
 
 **An open-source OPC UA server that starts with one command, with a built-in gateway to MQTT,
-Sparkplug B, Modbus, WebSocket, REST and other OPC UA servers, in both directions.**
+Sparkplug B, Modbus, Siemens S7, WebSocket, REST and other OPC UA servers, in both directions.**
 
 [![build](https://github.com/jakobgabriel/opcua-server/actions/workflows/build.yml/badge.svg)](https://github.com/jakobgabriel/opcua-server/actions/workflows/build.yml)
 [![e2e](https://github.com/jakobgabriel/opcua-server/actions/workflows/e2e.yml/badge.svg)](https://github.com/jakobgabriel/opcua-server/actions/workflows/e2e.yml)
@@ -40,7 +40,7 @@ commercial products. opcua-server sits in between:
 - **Changes at runtime.** Tags, connectors, routes, bridges, NodeSet2 information models and the
   implementations of their methods are created and changed over a REST and WebSocket API, with
   no rebuild and no restart.
-- **A gateway in the same process.** Connect OPC UA to MQTT, Sparkplug B, Modbus TCP/RTU,
+- **A gateway in the same process.** Connect OPC UA to MQTT, Sparkplug B, Modbus TCP/RTU, Siemens S7,
   WebSocket, HTTP and other OPC UA servers, both ways, with write-back, methods, events and
   quality.
 - **Ready for production.** A small non-root Alpine image with Docker Compose files, Kubernetes
@@ -131,10 +131,10 @@ safely for a team.
 **Gateway**
 
 - **Tags**: OPC UA variables created over the API, persisted with their values
-- **Connectors**: `opcua`, `mqtt`, `sparkplug`, `modbus`, `websocket`, `rest`, each on its own
+- **Connectors**: `opcua`, `mqtt`, `sparkplug`, `modbus`, `s7`, `websocket`, `rest`, each on its own
   thread with reconnect, backoff and an offline write queue
 - **Routes**: any address to any tag and back, with transforms
-- **Bridges**: whole trees between OPC UA and MQTT, Sparkplug B, WebSocket and Modbus, with
+- **Bridges**: whole trees between OPC UA and MQTT, Sparkplug B, WebSocket, Modbus and Siemens S7, with
   write-back, methods, events, quality and metadata
 - **Method bindings**: implement nodeset methods with a connector call, a write, or tags
 - **APIs**: REST with OpenAPI, WebSocket, Server-Sent Events, health checks; bearer tokens with
@@ -151,6 +151,7 @@ safely for a team.
 | MQTT 3.1.1 / 5 | `mqtt-to-opcua` bridge, routes | `opcua-to-mqtt` bridge, routes, OPC UA PubSub over MQTT |
 | Sparkplug B 3.0 | `sparkplug-to-opcua` (primary host) | `opcua-to-sparkplug` (edge node) |
 | Modbus TCP / RTU | `modbus-to-opcua` bridge (batched polling), routes | writes to coils and holding registers |
+| Siemens S7 (S7comm) | `s7-to-opcua` bridge (batched multi-variable reads), routes | writes to data blocks, M and Q |
 | WebSocket | `websocket-to-opcua`, routes, `/api/v1/ws` | `opcua-to-websocket`, routes, `/api/v1/ws` subscriptions |
 | HTTP / REST | REST API, `rest` connector (polling, webhooks) | REST API reads and history, SSE, `rest` connector (push) |
 
@@ -241,6 +242,7 @@ docker build -t opcua-server -f docker/Dockerfile .   # the image
 adding next: library, licence, maintenance, effort and fit.
 
 - [x] Modbus TCP/RTU ([`modbus` connector](docs/connectors.md#modbus), `modbus-to-opcua` bridge)
+- [x] Siemens S7 ([`s7` connector](docs/siemens-s7.md), `s7-to-opcua` bridge)
 - [x] NodeSet2 models and method bindings at runtime
 - [ ] Companion specifications out of the box: EUROMAP 77, 83, 84 / OPC 400xx
 - [ ] EtherNet/IP (CIP)
@@ -266,6 +268,6 @@ Notable changes are listed in the [changelog](CHANGELOG.md).
 opcua-server is licensed under the [Apache License 2.0](LICENSE).
 
 It builds on [open62541](https://github.com/open62541/open62541) (MPL-2.0), cJSON (MIT), mbedTLS
-(Apache-2.0), Mosquitto (EPL/EDL), libcurl (curl), libmodbus (LGPL-2.1+, linked dynamically) and
+(Apache-2.0), Mosquitto (EPL/EDL), libcurl (curl), libmodbus (LGPL-2.1+, linked dynamically), snap7 (LGPL-3.0, loaded at run time) and
 tini (MIT); see [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY). OPC UA is a trademark of the
 OPC Foundation; this project is not affiliated with or certified by the OPC Foundation.

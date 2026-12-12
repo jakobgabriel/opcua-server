@@ -34,9 +34,9 @@ configuration ([Architecture](architecture.md)).
 | Feature | Notes | Read |
 |---|---|---|
 | Tags | OPC UA variables under `Objects/Hub` in `urn:opcua-server:hub`, with data type, unit, EURange, access level, history | [REST API](rest-api.md#tags) |
-| Connectors | `opcua` (and the built-in `local`), `mqtt` 3.1.1/5, `sparkplug` B (host and edge), `websocket` (client and server), `rest` (polling, push, webhooks), `modbus` TCP/RTU (batched polling, writes) | [Connectors](connectors.md) |
+| Connectors | `opcua` (and the built-in `local`), `mqtt` 3.1.1/5, `sparkplug` B (host and edge), `websocket` (client and server), `rest` (polling, push, webhooks), `modbus` TCP/RTU (batched polling, writes), `s7` Siemens S7comm (batched multi-variable reads, CPU state) | [Connectors](connectors.md) |
 | Routes | connector address ⇄ tag, with JSON-pointer extract, scale, deadband, rate limit, wildcard fan-in | [REST API](rest-api.md#routes) |
-| Bridges | whole trees, seven directions: OPC UA ⇄ MQTT, OPC UA ⇄ Sparkplug B, OPC UA ⇄ WebSocket, Modbus → OPC UA (with write-back) | [Bridges](bridges.md), [Protocols](protocols.md) |
+| Bridges | whole trees, eight directions: OPC UA ⇄ MQTT, OPC UA ⇄ Sparkplug B, OPC UA ⇄ WebSocket, Modbus → OPC UA and S7 → OPC UA (with write-back) | [Bridges](bridges.md), [Protocols](protocols.md) |
 | Write-back | values written on one side reach the other, with allow lists | [Bridges](bridges.md#write-back) |
 | Methods across protocols | MQTT, WebSocket and Sparkplug call OPC UA methods; MQTT and WebSocket commands and Sparkplug `Rebirth()` become OPC UA methods | [Methods](methods.md) |
 | Events | OPC UA events forwarded to MQTT, Sparkplug B and WebSocket | [Bridges](bridges.md#methods-and-events) |

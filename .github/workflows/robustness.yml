@@ -47,6 +47,10 @@ jobs:
             -DUA_ENABLE_PUBSUB=ON -DUA_ENABLE_DISCOVERY=ON -DUA_ENABLE_JSON_ENCODING=ON -DUA_ENABLE_XML_ENCODING=ON \
             -DUA_ENABLE_DIAGNOSTICS=ON -DUA_ENABLE_DA=ON -DUA_ENABLE_NODESETLOADER=ON -DUA_ENABLE_PARSING=ON
           sudo ninja -C /tmp/open62541/build install
+      - name: snap7 (the s7 connector loads it at run time; the e2e suite runs a snap7 PLC emulator)
+        run: |
+          ci/build-snap7.sh "$HOME/snap7"
+          echo "OPCUA_SNAP7_LIB=$HOME/snap7/lib/libsnap7.so.1" >> "$GITHUB_ENV"
       - name: unit + end-to-end tests under ASan/UBSan
         run: E2E_THROUGHPUT_S=5 ci/sanitize.sh
       - name: chaos (malformed HTTP/WebSocket/MQTT/Modbus, broker restarts) against the sanitizer build
