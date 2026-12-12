@@ -76,6 +76,25 @@ config:
 # Use an existing ConfigMap (key config.json) instead of `config`.
 existingConfigMap: ""
 
+# Extra config layers (file name -> object or JSON string), mounted as
+# /etc/opcua-server/conf.d and merged over `config` in file-name order
+# (OPCUA_CONFIG_DIR). Objects merge key by key; arrays of objects with an id,
+# name or user merge by that key ("$delete": true removes an element).
+configOverrides: {}
+#   10-site.json:
+#     endpoint: {app_name: "Line 3 server"}
+#     simulators: [{name: Sine, "$delete": true}]
+# Overrides as environment variables: "endpoint.app_name" -> OPCUA__endpoint__app_name.
+# Values are parsed as JSON when possible (numbers, booleans, objects).
+configEnv: {}
+#   log.level: debug
+#   limits.max_sessions: 500
+# An existing ConfigMap holding more *.json layers (used instead of configOverrides).
+existingConfigOverridesConfigMap: ""
+
+# Extra server arguments, e.g. ["--set", "log.format=json"].
+args: []
+
 # Environment variables from a Secret, for hub.auth.tokens[].token_env and
 # auth.username_password[].password_env. Every variable a config names must be
 # set: the server refuses to start otherwise.
@@ -90,8 +109,26 @@ existingSecret: ""
 nodesets: {}
 
 extraEnv: []
+extraEnvFrom: []
 extraVolumes: []
 extraVolumeMounts: []
+# More container ports (e.g. PubSub UDP), and the matching Service ports.
+extraPorts: []
+#   - {name: pubsub, containerPort: 4841, protocol: UDP}
+initContainers: []
+extraContainers: []
+lifecycle: {}
+priorityClassName: ""
+topologySpreadConstraints: []
+podManagementPolicy: Parallel
+updateStrategy: {}
+#   type: RollingUpdate
+hostNetwork: false
+# Defaults to ClusterFirstWithHostNet when hostNetwork is true.
+dnsPolicy: ""
+hostAliases: []
+runtimeClassName: ""
+schedulerName: ""
 
 serviceAccount:
   create: true
@@ -129,6 +166,9 @@ service:
   loadBalancerIP: ""
   loadBalancerSourceRanges: []
   externalTrafficPolicy: ""
+  # More Service ports, e.g. for extraPorts: [{name: pubsub, port: 4841, targetPort: pubsub, protocol: UDP}]
+  extraPorts: []
+  labels: {}
 
 # HTTP API of the gateway (REST, SSE, WebSocket) through an Ingress.
 ingress:

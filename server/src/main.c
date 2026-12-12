@@ -27,6 +27,7 @@
 #include <unistd.h>
 #include <signal.h>
 #include <stdio.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -252,6 +253,14 @@ int main(int argc, char **argv) {
 
     signal(SIGINT, sig_stop);
     signal(SIGTERM, sig_stop);
+    /* Threads created from here on (gateway, connectors, OPC UA clients) inherit a
+     * mask without SIGINT/SIGTERM: only the main loop below is interrupted (see the
+     * errno note there). */
+    sigset_t stop_signals;
+    sigemptyset(&stop_signals);
+    sigaddset(&stop_signals, SIGINT);
+    sigaddset(&stop_signals, SIGTERM);
+    pthread_sigmask(SIG_BLOCK, &stop_signals, NULL);
 
     /* The effective configuration is validated as a whole; an invalid one stops the server. */
     cJSON *doc = effective_config(&src);
@@ -416,8 +425,14 @@ int main(int argc, char **argv) {
     }
 
     srv_settings_lds_start(server, &cfg);
+    pthread_sigmask(SIG_UNBLOCK, &stop_signals, NULL);
 
+    /* errno is cleared before every iteration: open62541 1.4 reads errno after a
+     * recv() that returned 0 (peer closed), and a stale EINTR from the signal
+     * that ended the loop makes it retry that connection forever, so
+     * UA_Server_run_shutdown never finishes. */
     while (g_running) {
+        errno = 0;
         UA_Server_run_iterate(server, true);
     }
 
@@ -425,7 +440,7 @@ int main(int argc, char **argv) {
     if (uacfg->shutdownDelay > 0) {
         srv_printf("shutting down in %.0f ms\n", uacfg->shutdownDelay);
         UA_DateTime until = UA_DateTime_nowMonotonic() + (UA_DateTime)(uacfg->shutdownDelay * UA_DATETIME_MSEC);
-        while (UA_DateTime_nowMonotonic() < until) UA_Server_run_iterate(server, false), usleep(5000);
+        while (UA_DateTime_nowMonotonic() < until) errno = 0, UA_Server_run_iterate(server, true);
     }
     srv_settings_lds_stop(server, &cfg);
 
@@ -435,12 +450,14 @@ int main(int argc, char **argv) {
         pthread_t stopper;
         stop_arg sa = {gw, false};
         if (pthread_create(&stopper, NULL, stop_gateway, &sa) == 0) {
-            while (!__atomic_load_n(&sa.done, __ATOMIC_ACQUIRE)) UA_Server_run_iterate(server, false), usleep(5000);
+            while (!__atomic_load_n(&sa.done, __ATOMIC_ACQUIRE)) errno = 0, UA_Server_run_iterate(server, false), usleep(5000);
             pthread_join(stopper, NULL);
         } else {
             gw_stop(gw);
         }
     }
+    srv_simulators_stop(server);
+    errno = 0;
     UA_Server_run_shutdown(server);
     gw_free(gw);
     UA_Server_delete(server);

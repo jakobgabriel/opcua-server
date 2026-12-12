@@ -9,7 +9,8 @@
 MQTT, Sparkplug B, WebSocket, HTTP and other OPC UA servers in both directions.**
 
 It is a single C binary built on [open62541](https://github.com/open62541/open62541) 1.4.
-One JSON file configures it, and it ships as a small Alpine image with Docker Compose files,
+One JSON document configures it, layered from files, a directory, environment variables and
+command-line overrides, and it ships as a small Alpine image with Docker Compose files,
 Kubernetes manifests and a Helm chart.
 
 📖 **Documentation: <https://jakobgabriel.github.io/opcua-server/>**
@@ -57,13 +58,15 @@ The API reference is served at <http://localhost:8080/api/v1/docs>. For a full w
 
 ### The OPC UA server
 
-- **Configured at start-up.** One JSON file sets the endpoint, security policies, users,
-  session limits, simulators, PubSub, historizing, discovery, custom nodesets and logging. A
-  JSON Schema validates it, and `opcua-server --validate config.json` checks a file without
-  starting the server.
+- **Configurable down to the last limit.** One JSON document sets listen addresses, security
+  policies and modes, trust lists, users, every session/subscription/operation limit, build
+  info, simulators (folders, datatypes, waveforms), PubSub, historizing, discovery, nodesets and
+  logging (text or JSON). Build it from layers: a base file, a `conf.d/` directory,
+  `OPCUA__endpoint__port=4841` variables and `--set log.level=debug`. A JSON Schema validates
+  the result; `--print-config` shows it with secrets masked.
 - **Secure when you need it.** It supports Basic256Sha256 and Aes128/Aes256 policies,
-  anonymous, username/password and X.509 logins, and generates its certificate
-  automatically. Passwords can come from environment variables (`password_env`), so they can
+  anonymous, username/password and X.509 logins, client certificate trust lists, encrypted-only
+  endpoints, and generates its certificate automatically. Passwords can come from environment variables (`password_env`), so they can
   live in a Kubernetes Secret. If a referenced variable is missing, the server refuses to
   start.
 - **Demo content included.** It has `Sine`, `Ramp`, `Counter` and `Random` variables, the
@@ -153,8 +156,18 @@ state. Images go to `ghcr.io/jakobgabriel/opcua-server`: `main` on every push to
 
 ## Configuration
 
-The server reads one JSON file. It looks first for `--config PATH`, then `$OPCUA_CONFIG`, then
-`/etc/opcua-server/config.json`.
+The server reads one JSON document, built from layers (later ones win):
+
+1. config files: each `--config PATH`, else `$OPCUA_CONFIG`, else `/etc/opcua-server/config.json`;
+2. every `*.json` in `--config-dir DIR` / `$OPCUA_CONFIG_DIR`, in file-name order;
+3. `OPCUA__<path>` environment variables, e.g. `OPCUA__limits__max_sessions=500`;
+4. `--set <path>=<value>` arguments, e.g. `--set simulators.Sine.period_ms=2000`.
+
+Objects merge key by key, lists of named items merge by name (`"$delete": true` removes one), and
+strings may use `${VAR}` / `${VAR:-default}`. `--print-config` prints the result with secrets
+masked; `--validate` checks it without starting. Helm (`configOverrides`, `configEnv`, `args`),
+Kustomize (the `config-overrides` component) and Compose (`compose.overrides.yml`) expose the
+same layers. See [Configuration](docs/configuration.md).
 
 ```jsonc
 {

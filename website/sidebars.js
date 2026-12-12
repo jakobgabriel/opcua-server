@@ -20,7 +20,7 @@ const sidebars = {
       type: 'category',
       label: 'Reference',
       collapsed: false,
-      items: ['rest-api', 'config-reference', 'security'],
+      items: ['configuration', 'config-reference', 'rest-api', 'security'],
     },
     {
       type: 'category',

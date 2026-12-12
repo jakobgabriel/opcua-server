@@ -32,6 +32,20 @@ transport limits.
 - **WHEN** `client_certificates` is `trust_list` and a client connects with a certificate that is not in `trust_list_dir`
 - **THEN** the secure channel is refused
 
+### Requirement: No None endpoint unless listed
+The server SHALL create endpoints of the None policy only when `security.policies` contains `"None"`, and SHALL still answer GetEndpoints over a None channel.
+
+#### Scenario: Secure policies only
+- **WHEN** `security.policies` is `["Basic256Sha256", "Aes128_Sha256_RsaOaep"]`
+- **THEN** GetEndpoints returns two endpoints, none of them with the None policy
+
+### Requirement: Local connector on a secure server
+When the server has no None endpoint, the gateway's local connector SHALL connect with a configured secure policy and an in-memory client certificate that the server accepts even with `client_certificates: trust_list`.
+
+#### Scenario: Gateway on an encrypted-only server
+- **WHEN** the policies lack `"None"`, `client_certificates` is `trust_list` and the trust list is empty
+- **THEN** the local connector reaches state `running`
+
 ### Requirement: X.509 user tokens
 The Certificate user-token policy SHALL be offered only when `auth.x509` is true.
 

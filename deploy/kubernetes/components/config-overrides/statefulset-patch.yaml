@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: opcua-server
+spec:
+  template:
+    spec:
+      containers:
+        - name: opcua-server
+          env:
+            - name: OPCUA_CONFIG_DIR
+              value: /etc/opcua-server/conf.d
+          volumeMounts:
+            - name: config-overrides
+              mountPath: /etc/opcua-server/conf.d
+              readOnly: true
+      volumes:
+        - name: config-overrides
+          configMap:
+            name: opcua-server-config-overrides

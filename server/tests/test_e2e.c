@@ -1660,6 +1660,32 @@ static void test_hub_limits(void) {
     stop(&server_pid);
 }
 
+
+static void test_listen_and_shutdown(void) {
+    scenario_no++;
+    char path[300], log[300];
+    snprintf(path, sizeof path, "%s/config%d.json", workdir, scenario_no);
+    snprintf(log, sizeof log, "%s/server%d.log", workdir, scenario_no);
+    int second = ua_port + 7;
+    FILE *f = fopen(path, "w");
+    fprintf(f,
+            "{\"endpoint\":{\"port\":%d,\"urls\":[\"opc.tcp://127.0.0.1:%d\",\"opc.tcp://127.0.0.1:%d\"]},"
+            "\"security\":{\"policies\":[\"None\"]},\"auth\":{\"anonymous\":true,\"x509\":true},"
+            "\"shutdown_delay_ms\":1500}",
+            ua_port, ua_port, second);
+    fclose(f);
+    char *argv[] = {(char *)server_bin, "--config", path, NULL};
+    server_pid = spawn(argv, log);
+    CHECKM(WAIT_FOR(port_open(ua_port) && port_open(second), 10000), "endpoint.urls: listening on both URLs");
+    endpoint_summary es;
+    CHECKM(get_endpoints(&es) && es.cert_tokens > 0, "auth.x509 true: the certificate user token is offered");
+    kill(server_pid, SIGTERM);
+    sleep_ms(700);
+    CHECKM(port_open(ua_port), "shutdown_delay_ms 1500: still serving 700 ms after SIGTERM");
+    int st = wait_exit(&server_pid, 5000);
+    CHECKM(st == 0, "then it exits cleanly (%d)", st);
+}
+
 /* ================================================================== main */
 
 /* $E2E_ONLY: run only the scenarios whose name contains it */
@@ -1705,6 +1731,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_server_settings);
     SCENARIO(test_secure_server);
     SCENARIO(test_hub_limits);
+    SCENARIO(test_listen_and_shutdown);
     SCENARIO(test_websocket);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);

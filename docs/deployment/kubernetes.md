@@ -48,6 +48,7 @@ flowchart LR
 |---|---|
 | [`components/loadbalancer`](../../deploy/kubernetes/components/loadbalancer) | Service `opcua-server-external` of type LoadBalancer for OPC UA |
 | [`components/ingress`](../../deploy/kubernetes/components/ingress) | Ingress for the HTTP API (REST, SSE, WebSocket), long proxy timeouts |
+| [`components/config-overrides`](../../deploy/kubernetes/components/config-overrides) | config layers from the ConfigMap `opcua-server-config-overrides`, mounted at `/etc/opcua-server/conf.d` and merged over the overlay's `config.json` |
 
 ## Install
 
@@ -118,6 +119,27 @@ docker run --rm -v "$PWD/config.json:/c.json:ro" --entrypoint opcua-server \
 With a secret manager (External Secrets, Sealed Secrets, Vault), create a Secret named
 `opcua-server-secrets` with the same keys instead of the `secretGenerator`.
 
+### Site differences as layers
+
+Instead of copying an overlay's `config.json` per site, add the `config-overrides` component and
+replace its example layer with your own (see [Configuration](../configuration.md) for the merge
+rules):
+
+```yaml
+# kustomization.yaml of a site
+resources:
+  - ../../overlays/secure
+components:
+  - ../../components/config-overrides
+configMapGenerator:
+  - name: opcua-server-config-overrides
+    behavior: replace
+    files: [10-site.json]
+```
+
+Single values can also be set as `OPCUA__` variables (`OPCUA__log__level=debug`) with a patch on
+the container's `env`.
+
 ## Reaching the server
 
 **Inside the cluster:** `opc.tcp://opcua-server.<namespace>.svc:4840` and
@@ -159,7 +181,7 @@ that check the host name need a certificate with the external name, which you pr
 
 | Script | Checks |
 |---|---|
-| [`ci/k8s-check.sh`](../../ci/k8s-check.sh) | every overlay and component builds and passes kubeconform (strict); the Helm chart lints and renders for each values file; every rendered config passes `--validate`; the chart's guards |
+| [`ci/k8s-check.sh`](../../ci/k8s-check.sh) | every overlay and component builds and passes kubeconform (strict); the Helm chart lints and renders for each values file; every rendered config, with its layers and `OPCUA__` variables, passes `--validate`; the chart's guards |
 | [`ci/pod-smoke.sh`](../../ci/pod-smoke.sh) | the image run with the pod's user, read-only filesystem, capabilities, mounts and Secret for each overlay: clients connect, tokens and passwords from the Secret work, wrong ones are refused, state survives a SIGTERM restart, the certificate is generated on the volume |
 | [`ci/kind-e2e.sh`](../../ci/kind-e2e.sh) | in a kind cluster: the chart with `helm test`, the demo overlay, clients through port-forwards |
 

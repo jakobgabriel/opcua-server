@@ -257,7 +257,9 @@ static gw_conns *mgr(gw_gateway *gw) {
 }
 
 static gw_conn *by_uid(gw_gateway *gw, uint64_t uid) {
-    gw_conns *m = mgr(gw);
+    /* a lookup never creates the table: late events after shutdown find nothing */
+    gw_conns *m = gw->conns;
+    if (!m) return NULL;
     for (size_t i = 0; i < m->n; i++)
         if (m->v[i]->uid == uid) return m->v[i];
     return NULL;

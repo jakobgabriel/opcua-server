@@ -1,0 +1,8 @@
+{
+  "endpoint": {
+    "app_name": "OPC UA Server (${SITE_NAME:-site})"
+  },
+  "log": {
+    "format": "json"
+  }
+}

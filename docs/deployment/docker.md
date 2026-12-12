@@ -51,21 +51,24 @@ proxy's CA, if it intercepts TLS).
 | Variable | Default | Meaning |
 |---|---|---|
 | `OPCUA_CONFIG` | `/etc/opcua-server/config.json` | configuration file |
+| `OPCUA_CONFIG_DIR` | | directory of `*.json` layers merged over it, in name order |
+| `OPCUA__<path>` | | one setting, e.g. `OPCUA__log__level=debug`, `OPCUA__hub__limits__route_queue=5000` (see [Configuration](../configuration.md)) |
 | `OPCUA_PORT` | `4840` | port the health check probes |
 | `OPCUA_PROBE_ENDPOINT` | | endpoint for `opcua-healthprobe` instead of `opc.tcp://127.0.0.1:$OPCUA_PORT` |
 | any name in `token_env` / `password_env` | | API tokens and OPC UA passwords; the server refuses to start when one is missing |
 
 ## Start-up
 
-The entrypoint ([`docker/entrypoint.sh`](../../docker/entrypoint.sh)), under `tini`:
+The entrypoint ([`docker/entrypoint.sh`](../../docker/entrypoint.sh)), under `tini`, creates
+the PKI directories on an empty volume and starts the server; arguments that start with `-` go
+to `opcua-server` (`docker run IMAGE --set log.level=debug`). The server itself:
 
-1. falls back to the built-in config when `$OPCUA_CONFIG` does not exist;
-2. creates the PKI directories on an empty volume;
-3. when a security policy other than `None` is configured and `security.cert_file` is not set,
-   generates a self-signed certificate into `pki/own` (once; it is kept on the volume) and points
-   the configuration at it;
-4. starts `opcua-server`, which validates the configuration against its schema and exits with
-   status 1 on any error.
+1. builds the configuration from `$OPCUA_CONFIG`, `$OPCUA_CONFIG_DIR`, `OPCUA__` variables and
+   `--set` ([Configuration](../configuration.md)), and validates it against its schema: any error
+   exits with status 1;
+2. when a security policy other than `None` is configured without `security.cert_file`, creates a
+   self-signed certificate in `pki/own` (once; it is kept on the volume; see
+   [security](../security.md#server-certificate)).
 
 The image's `HEALTHCHECK` runs `opcua-healthprobe` (an OPC UA client that reads the server
 state, anonymously over `None`) and falls back to a TCP check of the port for configurations
@@ -91,8 +94,17 @@ docker run -d --name opcua -p 4840:4840 -p 8080:8080 \
   -v opcua-state:/var/lib/opcua-server/hub \
   opcua-server
 
+# the same image for every site: layers and single overrides
+docker run -d --name opcua -p 4840:4840 \
+  -v "$PWD/conf.d:/etc/opcua-server/conf.d:ro" -e OPCUA_CONFIG_DIR=/etc/opcua-server/conf.d \
+  -e OPCUA__endpoint__app_name="Line 3" -e OPCUA__log__format=json \
+  opcua-server --set limits.max_sessions=500
+
+# print the effective configuration (secrets masked)
+docker run --rm -e OPCUA__log__level=debug opcua-server --print-config
+
 # check a configuration without starting
-docker run --rm -v "$PWD/my.json:/c.json:ro" --entrypoint opcua-server opcua-server --validate /c.json
+docker run --rm -v "$PWD/my.json:/c.json:ro" opcua-server --validate /c.json
 ```
 
 ## Hardened run

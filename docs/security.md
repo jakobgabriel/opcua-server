@@ -9,28 +9,58 @@ The shipped `config/default.json` enables **anonymous** access with
 For anything beyond local experimentation use `config/secure.json` or
 `opcua-server up --profile secure`.
 
-## Certificate auto-generation
+## Endpoints and modes
 
-When the configured `security.policies` list contains anything other than
-`None` and `security.cert_file` is not set in the JSON, the container
-entrypoint calls `generate-cert.sh` to mint a self-signed RSA-2048
-certificate (10-year validity) with:
+`security.policies` decides which endpoints exist. Without `"None"` in the
+list there is **no unencrypted endpoint** (GetEndpoints still answers over a
+None channel, as OPC UA requires, but no session can be opened on it).
+`security.modes` narrows further: `["SignAndEncrypt"]` drops the Sign-only
+endpoints.
 
-- `subjectAltName: URI=<endpoint.app_uri>` (required by OPC UA clients)
-- `subjectAltName: DNS=localhost`, the container hostname, and `IP=127.0.0.1`
-
-The generated files land in `/var/lib/opcua-server/pki/own/`:
-
-```
-server.der       server.pem
-server.key.der   server.key.pem
+```json
+{"security": {"policies": ["Basic256Sha256", "Aes256_Sha256_RsaPss"], "modes": ["SignAndEncrypt"]}}
 ```
 
-Copy the PEM to your client trust store, e.g.:
+The gateway's built-in `local` connector follows automatically: when there is
+no None endpoint it connects with the strongest configured policy and an
+in-memory client certificate that the server always accepts, so passwords
+never cross an unencrypted channel.
+
+## Server certificate
+
+With a secure policy and no `security.cert_file` / `key_file`, the server
+creates a self-signed certificate on first start (`security.auto_cert`) and
+reuses it afterwards:
+
+- RSA 2048 (`key_size` 3072/4096), SHA-256, valid 10 years (`days`);
+- `subjectAltName`: `URI:<endpoint.app_uri>` (required by OPC UA clients),
+  `DNS:localhost`, `DNS:<hostname>`, `IP:127.0.0.1`, or your own `san` list;
+- written to `/var/lib/opcua-server/pki/own/server.der` and `server.key.der`
+  (mode 0600), so keep that directory on a volume.
+
+Set `auto_cert.enabled: false` to require a provided certificate. Copy the
+certificate to your clients' trust store, e.g. as PEM:
 
 ```bash
-docker cp opcua-server-secure:/var/lib/opcua-server/pki/own/server.pem ./server.pem
+docker cp opcua-server-secure:/var/lib/opcua-server/pki/own/server.der .
+openssl x509 -inform der -in server.der -out server.pem
 ```
+
+## Client certificates
+
+By default (`security.client_certificates: "accept_all"`) any client
+application certificate opens a secure channel: encryption without client
+authentication. To admit only known clients:
+
+```json
+{"security": {"policies": ["Basic256Sha256"], "client_certificates": "trust_list",
+              "trust_list_dir": "/var/lib/opcua-server/pki/trusted"}}
+```
+
+Put client certificates (DER or PEM) into `trusted/`, CA certificates into
+`issuer/` and CRLs into `crl/`. The directories are re-read on every check:
+trusting a new client needs no restart. Untrusted clients are refused with
+`BadSecurityChecksFailed`.
 
 ## PKI directory layout
 
@@ -52,8 +82,9 @@ volumes:
 ## Authentication
 
 `auth.username_password` provides an in-memory user table. `auth.x509`
-enables certificate-based identity tokens (clients authenticate with a
-cert that lives in the `trusted/` directory).
+offers the X.509 user token; it is off by default and then not advertised at
+all. Turn it on together with `client_certificates: "trust_list"`: the user
+certificate is checked against the same trust list.
 
 Keep passwords out of the file with `password_env`: the password is read from
 that environment variable (a Kubernetes Secret, a Docker secret, the

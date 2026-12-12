@@ -68,10 +68,18 @@ by `"***"`.
     directories to the SecureChannel and Session PKI.
 - **X.509 user tokens.** `auth.x509: false` (the default) removes the Certificate user-token
   policy from every endpoint, while `true` keeps it.
-- **Certificate generation.** `security.auto_cert` uses `UA_CreateCertificate`. It writes DER
-  files to `dir` once and reuses them afterwards; this replaces the openssl and jq code in the
-  entrypoint. Its subject defaults to `CN=<app_name>`, and its SAN to `URI:<app_uri>` plus
-  `DNS:<hostname>`.
+- **Certificate generation.** `security.auto_cert` writes DER files to `dir` once and reuses
+  them afterwards; this replaces the openssl and jq code in the entrypoint. open62541 1.4 offers
+  `UA_CreateCertificate` only with OpenSSL, so `srv_cert.c` uses mbedTLS `x509write` directly
+  (both 2.28 and 3.x). Its subject defaults to `CN=<app_name>,O=opcua-server`, and its SAN to
+  `URI:<app_uri>`, `DNS:localhost`, `DNS:<hostname>` and `IP:127.0.0.1`.
+- **None endpoint.** Endpoints of the None policy are removed unless `"None"` is listed; the
+  None policy itself stays, because GetEndpoints and discovery run over it.
+- **The local connector on a secure server.** Without a None endpoint, main generates an
+  in-memory client certificate and passes it to the gateway as `base64:` DER. The local
+  connector uses the strongest configured policy and `SignAndEncrypt` (else `Sign`), and the
+  trust list always accepts exactly that certificate. The OPC UA connector fetches endpoints
+  with the None endpoint pinned, so servers without a None endpoint can be reached at all.
 - **LDS registration.** `discovery.lds_url` registers with the LDS after start-up, again every
   `register_interval_ms`, and deregisters on shutdown.
 - **Limits.** Each `limits.*` key maps 1:1 to a `UA_ServerConfig` field. A missing key keeps
@@ -79,6 +87,12 @@ by `"***"`.
 - **Demo content.** `demo.enabled: false` skips the `Demo` folder.
 - **Simulators.** A simulator's `folder` is a `/`-separated path under Objects, created on
   demand. The default is `Demo`, and the demo namespace is used even when demo content is off.
+  Waveform phase is `ticks × interval_ms`, so `period_ms` means milliseconds whatever the
+  update interval.
+- **Signals.** SIGINT/SIGTERM are blocked in every thread but the main loop's, and errno is
+  cleared before each event-loop iteration: open62541 1.4 reads errno after a `recv()` that
+  returned 0, and a stale `EINTR` from the stop signal kept a closed connection alive forever,
+  which hung `UA_Server_run_shutdown`.
 - **Logging.** `log.format: json` writes one JSON object per line, with `ts`, `level`,
   `source` (`server` or `gateway`), `category` and `msg`, for both open62541 and the gateway.
 

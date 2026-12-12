@@ -206,6 +206,8 @@ static bool drop_cert_token(UA_UserTokenPolicy *arr, size_t *n) {
         if (kept != i) arr[kept] = arr[i];
         kept++;
     }
+    /* the moved-from tail slots must not alias the entries that remain */
+    for (size_t i = kept; i < *n; i++) UA_UserTokenPolicy_init(&arr[i]);
     *n = kept;
     return dropped;
 }

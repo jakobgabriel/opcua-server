@@ -47,3 +47,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "opcua-server.gateway" -}}
 {{- if and (not .Values.existingConfigMap) (hasKey .Values.config "hub") }}true{{- end }}
 {{- end }}
+
+{{/* "true" when config layers are mounted at /etc/opcua-server/conf.d */}}
+{{- define "opcua-server.hasOverrides" -}}
+{{- if or .Values.configOverrides .Values.existingConfigOverridesConfigMap }}true{{ end -}}
+{{- end -}}

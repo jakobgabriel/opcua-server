@@ -12,6 +12,7 @@ the repository, or `$OPCUA_SERVER_IMAGE`). Overlay files switch the configuratio
 | `docker-compose.yml` | open demo on 4840 | [`config/default.json`](../../config/default.json) |
 | `+ compose.secure.yml` | encrypted endpoints, username/password, generated certificate | [`config/secure.json`](../../config/secure.json) |
 | `+ compose.pubsub-mqtt.yml` | Mosquitto on 1883, the server publishes `Sine` over PubSub MQTT | [`config/pubsub-mqtt.json`](../../config/pubsub-mqtt.json) |
+| `+ compose.overrides.yml` | layers [`compose/conf.d`](../../compose/conf.d) and `OPCUA__` variables over any of the above | — |
 | `+ compose.hub.yml` | the gateway on 8080 with an admin token from `HUB_ADMIN_TOKEN`, state on a volume | [`config/hub.json`](../../config/hub.json) |
 
 ```bash
@@ -37,6 +38,20 @@ default 8080), `OPCUA_SERVER_IMAGE` (use a published image instead of building).
 
 Volumes: `opcua-pki` keeps the certificate between restarts; `hub-state` keeps objects created
 through the API. NodeSet files are mounted read-only from [`nodesets/`](../../nodesets).
+
+## Overrides without copying a config
+
+`compose.overrides.yml` mounts `compose/conf.d` as the config directory and sets single values
+with `OPCUA__` variables; it works on top of every other file:
+
+```bash
+cd compose
+SITE_NAME=line3 docker compose -f docker-compose.yml -f compose.hub.yml -f compose.overrides.yml up -d
+docker compose -f docker-compose.yml -f compose.overrides.yml run --rm opcua-server --print-config
+```
+
+Put your differences into `conf.d/*.json` (merged in name order) or into `environment:`; see
+[Configuration](../configuration.md) for the merge rules.
 
 ## Your own configuration
 

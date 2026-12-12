@@ -1,0 +1,61 @@
+# Every flexibility knob of the chart at once (ci/k8s-check.sh renders, lints,
+# kubeconform-checks it and validates the layered server config).
+configOverrides:
+  10-site.json:
+    endpoint:
+      app_name: Line 3 server
+    build_info:
+      manufacturer_name: ACME
+    simulators:
+      - name: Random
+        "$delete": true
+      - name: Strokes
+        type: counter
+        folder: Line3/Press
+        datatype: int32
+        interval_ms: 1000
+  20-raw.json: '{"limits": {"max_nodes_per_read": 500}}'
+configEnv:
+  log.format: json
+  limits.max_sessions: 250
+  demo.events: false
+args: ["--set", "shutdown_delay_ms=2000"]
+extraEnvFrom: []
+extraPorts:
+  - name: pubsub
+    containerPort: 4841
+    protocol: UDP
+service:
+  extraPorts:
+    - name: pubsub
+      port: 4841
+      targetPort: pubsub
+      protocol: UDP
+  labels:
+    team: ot
+initContainers:
+  - name: wait
+    image: busybox:1.36
+    command: ["sh", "-c", "true"]
+extraContainers:
+  - name: sidecar
+    image: busybox:1.36
+    command: ["sh", "-c", "sleep 3600"]
+lifecycle:
+  preStop:
+    exec:
+      command: ["sh", "-c", "sleep 2"]
+priorityClassName: system-cluster-critical
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: opcua-server
+podManagementPolicy: OrderedReady
+updateStrategy:
+  type: RollingUpdate
+hostAliases:
+  - ip: 10.0.0.10
+    hostnames: [broker.plant.local]

@@ -201,6 +201,10 @@ static void hub_clear(UA_AccessControl *ac) {
     if (g_hub.inner.clear) {
         UA_AccessControl tmp = g_hub.inner;
         tmp.context = ac->context;
+        /* the token policies may have been edited after install (srv_security drops
+         * the certificate token): clear what the config holds now */
+        tmp.userTokenPolicies = ac->userTokenPolicies;
+        tmp.userTokenPoliciesSize = ac->userTokenPoliciesSize;
         g_hub.inner.clear(&tmp);
         ac->context = NULL;
     }

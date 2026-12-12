@@ -24,21 +24,43 @@ kustomize_build() {
 
 conform() { kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" "$1"; }
 
-# Extracts config.json from the ConfigMaps of a rendered manifest and validates it.
+# Extracts config.json, the conf.d layers (ConfigMaps named *-overrides) and the
+# OPCUA__* variables of the workload from a rendered manifest, then validates
+# the layered result the way the server will see it.
 validate_config() {
-    python3 - "$1" "$2" <<'EOF'
+    local layers
+    layers=$(mktemp -d -p "$OUT")  # fresh per call: the doc examples reuse one output name
+    python3 - "$1" "$2" "$layers" <<'EOF'
 import sys, yaml
 found = False
+env = []
 for d in yaml.safe_load_all(open(sys.argv[1])):
-    if d and d.get("kind") == "ConfigMap" and "config.json" in (d.get("data") or {}):
-        open(sys.argv[2], "w").write(d["data"]["config.json"])
+    if not d:
+        continue
+    data = d.get("data") or {}
+    if d.get("kind") == "ConfigMap" and "config.json" in data:
+        open(sys.argv[2], "w").write(data["config.json"])
         found = True
+    elif d.get("kind") == "ConfigMap" and d["metadata"]["name"].endswith("-overrides"):
+        for name, text in data.items():
+            open(f"{sys.argv[3]}/{name}", "w").write(text)
+    elif d.get("kind") in ("StatefulSet", "Deployment"):
+        for c in d["spec"]["template"]["spec"]["containers"]:
+            for e in c.get("env") or []:
+                if e["name"].startswith("OPCUA__") and "value" in e:
+                    env.append(f'{e["name"]}={e["value"]}')
+open(f"{sys.argv[2]}.env", "w").write("\n".join(env) + ("\n" if env else ""))
 sys.exit(0 if found else 1)
 EOF
+    local envargs=()
+    while IFS= read -r line; do [ -n "$line" ] && envargs+=("$line"); done < "$2.env"
     if [ -n "${OPCUA_SERVER_IMAGE:-}" ]; then
-        docker run --rm -v "$2:/check.json:ro" --entrypoint opcua-server "$OPCUA_SERVER_IMAGE" --validate /check.json
+        local denv=()
+        for e in "${envargs[@]}"; do denv+=(-e "$e"); done
+        docker run --rm "${denv[@]}" -v "$2:/check.json:ro" -v "$layers:/check.d:ro" \
+            --entrypoint opcua-server "$OPCUA_SERVER_IMAGE" --config-dir /check.d --validate /check.json
     else
-        "$BIN" --validate "$2"
+        env "${envargs[@]}" "$BIN" --config-dir "$layers" --validate "$2"
     fi
 }
 
@@ -72,6 +94,7 @@ components:
 EOF
     kustomize_build "$tmp" > "$OUT/c-$name.yaml"
     conform "$OUT/c-$name.yaml"
+    validate_config "$OUT/c-$name.yaml" "$OUT/c-$name.json"
 done
 
 echo "==> helm chart"

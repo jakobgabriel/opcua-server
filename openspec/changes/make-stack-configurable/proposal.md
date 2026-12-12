@@ -61,12 +61,18 @@ forking the chart. The current state falls short in three ways.
 
 ## Impact
 
-- New: `server/src/srv_cfgsrc.c` (layering), `server/src/srv_cert.c` (certificate generation).
+- New: `server/src/gw/gw_cfgsrc.c` (layering, in the gateway library so the unit tests reach it),
+  `server/src/srv_cert.c` (certificate generation), `server/src/srv_settings.c` (listen, limits,
+  build info, LDS).
 - Changed:
   - `main.c`, `srv_config.c`, `srv_security.c`, `srv_simulators.c`, `srv_demo_nodes.c`,
     `srv_log.c` and `srv_historizing.c`;
   - gateway config, HTTP, WebSocket, routes, bridges and state;
   - the schema, the entrypoint, the Helm chart, the Kustomize examples and the docs.
-- **Compatible by default.** Every new key defaults to today's behaviour. The one exception is
-  `endpoint.host`: it now binds, so a config that set it to a host name must use `0.0.0.0` or
-  remove it to keep listening on every interface.
+- **Compatible by default.** Every new key defaults to today's behaviour, with these exceptions:
+  - `endpoint.host` now binds, so a config that set it to a host name must use `0.0.0.0` or
+    remove it to keep listening on every interface;
+  - a config whose `security.policies` lacks `"None"` no longer exposes a None endpoint
+    (before, one was always added); GetEndpoints still answers over None;
+  - the X.509 user token is offered only with `auth.x509: true` (before, always);
+  - simulator waveforms are timed by `interval_ms` (before, each update counted as one second).

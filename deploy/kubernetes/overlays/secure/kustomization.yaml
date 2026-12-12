@@ -1,5 +1,5 @@
 # Encrypted endpoints only (Basic256Sha256, Aes128_Sha256_RsaOaep), username/
-# password from a Secret. The entrypoint creates a self-signed certificate on
+# password from a Secret. The server creates a self-signed certificate on
 # first start and keeps it on the volume (pki/own); to bring your own, mount it
 # and set security.cert_file / key_file.
 #   cp deploy/kubernetes/overlays/secure/secrets.env.example deploy/kubernetes/overlays/secure/secrets.env

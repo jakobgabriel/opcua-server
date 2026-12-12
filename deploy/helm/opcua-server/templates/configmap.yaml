@@ -9,6 +9,27 @@ data:
   config.json: |
     {{- .Values.config | toPrettyJson | nindent 4 }}
 {{- end }}
+{{- if and .Values.configOverrides (not .Values.existingConfigOverridesConfigMap) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "opcua-server.fullname" . }}-overrides
+  labels:
+    {{- include "opcua-server.labels" . | nindent 4 }}
+data:
+  {{- range $name, $layer := .Values.configOverrides }}
+  {{- if not (hasSuffix ".json" $name) }}
+  {{- fail (printf "configOverrides: %s must end in .json" $name) }}
+  {{- end }}
+  {{ $name }}: |
+    {{- if kindIs "string" $layer }}
+    {{- $layer | nindent 4 }}
+    {{- else }}
+    {{- $layer | toPrettyJson | nindent 4 }}
+    {{- end }}
+  {{- end }}
+{{- end }}
 {{- if .Values.nodesets }}
 ---
 apiVersion: v1

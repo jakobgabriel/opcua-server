@@ -25,7 +25,12 @@ typedef struct {
     int period_ms;
     int interval_ms;
     uint64_t ticks;
+    UA_UInt64 cb_id;
 } SimState;
+
+/* every running simulator, freed by srv_simulators_stop */
+static SimState **g_sims;
+static size_t g_nsims;
 
 static const UA_DataType *datatype_of(const char *name) {
     if (!name || !strcmp(name, "double")) return &UA_TYPES[UA_TYPES_DOUBLE];
@@ -156,10 +161,29 @@ UA_StatusCode srv_simulators_start(UA_Server *server, UA_UInt16 ns_idx, const Sr
         st->max = src->max;
         st->period_ms = (src->period_ms > 0) ? src->period_ms : 10000;
         st->interval_ms = (src->interval_ms > 0) ? src->interval_ms : 500;
-        UA_UInt64 cb_id = 0;
-        rc = UA_Server_addRepeatedCallback(server, simulator_cb, st, (UA_Double)st->interval_ms, &cb_id);
-        if (rc != UA_STATUSCODE_GOOD)
+        rc = UA_Server_addRepeatedCallback(server, simulator_cb, st, (UA_Double)st->interval_ms, &st->cb_id);
+        if (rc != UA_STATUSCODE_GOOD) {
             srv_printf("srv_simulators: addRepeatedCallback(%s) failed: %s\n", src->name, UA_StatusCode_name(rc));
+            UA_NodeId_clear(&st->node);
+            free(st);
+            continue;
+        }
+        SimState **grown = realloc(g_sims, (g_nsims + 1) * sizeof *g_sims);
+        if (grown) {
+            g_sims = grown;
+            g_sims[g_nsims++] = st;
+        }
     }
     return UA_STATUSCODE_GOOD;
+}
+
+void srv_simulators_stop(UA_Server *server) {
+    for (size_t i = 0; i < g_nsims; i++) {
+        UA_Server_removeCallback(server, g_sims[i]->cb_id);
+        UA_NodeId_clear(&g_sims[i]->node);
+        free(g_sims[i]);
+    }
+    free(g_sims);
+    g_sims = NULL;
+    g_nsims = 0;
 }

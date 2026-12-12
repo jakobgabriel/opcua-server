@@ -316,6 +316,29 @@ static void test_repo_configs_validate(void) {
     CHECK(glob(SOURCE_ROOT "/examples/bridges/*.json", 0, NULL, &g) == 0 && g.gl_pathc >= 6);
     for (size_t i = 0; i < g.gl_pathc; i++) CHECK(validate_file(g.gl_pathv[i], gw_bridge_schema()) == 0);
     globfree(&g);
+    /* the shipped conf.d layers, over every base config they can be combined with */
+    static const char *const layer_dirs[] = {SOURCE_ROOT "/compose/conf.d",
+                                             SOURCE_ROOT "/deploy/kubernetes/components/config-overrides"};
+    CHECK(glob(SOURCE_ROOT "/config/*.json", 0, NULL, &g) == 0);
+    CHECK(glob(SOURCE_ROOT "/deploy/kubernetes/overlays/*/config.json", GLOB_APPEND, NULL, &g) == 0);
+    for (size_t d = 0; d < sizeof layer_dirs / sizeof *layer_dirs; d++)
+        for (size_t i = 0; i < g.gl_pathc; i++) {
+            gw_cfgsrc src = {0};
+            gw_err err = {0};
+            gw_strv_push(&src.files, g.gl_pathv[i]);
+            src.files_required = true;
+            src.dir = layer_dirs[d];
+            cJSON *eff = gw_cfgsrc_build(&src, &err);
+            cJSON *errs = eff ? gw_config_validate(eff) : NULL;
+            bool ok = eff && cJSON_GetArraySize(errs) == 0;
+            if (!ok) fprintf(stderr, "  %s + %s: %s\n", g.gl_pathv[i], layer_dirs[d], err.message ? err.message : "invalid");
+            CHECK(ok);
+            cJSON_Delete(errs);
+            cJSON_Delete(eff);
+            gw_err_clear(&err);
+            gw_strv_free(&src.files);
+        }
+    globfree(&g);
     CHECK(cJSON_GetArraySize(gw_connector_kind_docs()) == 5);
     CHECK(gw_connector_kind_doc("websocket") != NULL);
     CHECK(strstr(gw_openapi_json(), "/api/v1/tags") != NULL);

@@ -74,11 +74,30 @@ Instead of `existingSecret`, `secretEnv` lets the chart create the Secret from v
 values files out of version control). To keep the configuration outside the chart, create a
 ConfigMap with the key `config.json` and set `existingConfigMap`.
 
-Changing `config` or `secretEnv` restarts the pod (checksum annotations).
+Changing `config`, `configOverrides` or `secretEnv` restarts the pod (checksum annotations).
+
+### Layers and overrides
+
+Keep one `config` for every site and put the differences into layers. `configOverrides` (file
+name → object or JSON string) becomes a ConfigMap mounted as the config directory, merged in
+file-name order; `configEnv` sets single values as `OPCUA__` variables; `args` passes options
+to the server. See [Configuration](../configuration.md) for the merge rules.
+
+```yaml
+configOverrides:
+  10-site.json:
+    endpoint: {app_name: "Line 3 server"}
+    simulators: [{name: Random, "$delete": true}]
+configEnv:
+  log.format: json
+  limits.max_sessions: 500
+args: ["--set", "shutdown_delay_ms=5000"]
+```
 
 Values files for the common variants are in
 [`deploy/helm/opcua-server/ci`](../../deploy/helm/opcua-server/ci): `gateway-values.yaml`,
-`secure-values.yaml` and `full-values.yaml` (every option on).
+`secure-values.yaml`, `full-values.yaml` (every option on) and `flex-values.yaml` (layers,
+`configEnv`, `args`, sidecars and the other pod settings).
 
 ## Values
 
@@ -88,6 +107,10 @@ Values files for the common variants are in
 | `image.tag` | chart `appVersion` (`main`) | pin a release in production |
 | `config` | open demo | the configuration file as an object |
 | `existingConfigMap` | `""` | use this ConfigMap (key `config.json`) instead of `config` |
+| `configOverrides` | `{}` | config layers, file name (`*.json`) → object or JSON string, mounted at `/etc/opcua-server/conf.d` |
+| `existingConfigOverridesConfigMap` | `""` | a ConfigMap of `*.json` layers instead of `configOverrides` |
+| `configEnv` | `{}` | path → value, rendered as `OPCUA__<path>` variables (`log.level: debug`) |
+| `args` | `[]` | server arguments, e.g. `["--set", "log.format=json"]` |
 | `secretEnv` | `{}` | environment variables the chart puts into a Secret (`token_env`, `password_env`) |
 | `existingSecret` | `""` | a Secret whose keys become environment variables |
 | `nodesets` | `{}` | NodeSet2 files, name → XML, mounted at `/var/lib/opcua-server/nodesets` |
@@ -103,7 +126,14 @@ Values files for the common variants are in
 | `resources` | 50m / 64Mi requests, 512Mi limit | |
 | `podSecurityContext`, `securityContext` | uid 10001, read-only root, no capabilities | |
 | `startupProbe`, `livenessProbe`, `readinessProbe` | TCP on 4840 | |
-| `extraEnv`, `extraVolumes`, `extraVolumeMounts` | | e.g. a certificate Secret for `security.cert_file` |
+| `extraEnv`, `extraEnvFrom`, `extraVolumes`, `extraVolumeMounts` | | e.g. a certificate Secret for `security.cert_file` |
+| `extraPorts`, `service.extraPorts` | `[]` | more container and Service ports (PubSub UDP, a second endpoint URL) |
+| `initContainers`, `extraContainers` | `[]` | e.g. a log shipper or a certificate fetcher; templated with `tpl` |
+| `lifecycle` | `{}` | e.g. a `preStop` hook |
+| `priorityClassName`, `runtimeClassName`, `schedulerName`, `topologySpreadConstraints`, `hostAliases` | | |
+| `podManagementPolicy`, `updateStrategy` | `Parallel`, — | StatefulSet behaviour |
+| `hostNetwork`, `dnsPolicy` | `false`, — | `hostNetwork: true` for PubSub UDP multicast or LDS on the node network (`dnsPolicy` defaults to `ClusterFirstWithHostNet` then) |
+| `service.labels` | `{}` | |
 | `podAnnotations`, `podLabels`, `nodeSelector`, `tolerations`, `affinity` | | |
 | `serviceAccount.create`, `name`, `annotations` | `true` | the token is not mounted |
 

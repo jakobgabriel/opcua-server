@@ -77,7 +77,7 @@ FROM alpine:${ALPINE_VERSION} AS runtime
 RUN apk add --no-cache \
     mbedtls openssl avahi-libs mosquitto-libs libxml2 \
     libwebsockets protobuf-c libcurl \
-    netcat-openbsd jq ca-certificates tini bash
+    netcat-openbsd ca-certificates tini bash
 
 # Fixed numeric ids so Kubernetes can enforce runAsNonRoot (USER must be numeric).
 RUN addgroup -S -g 10001 opcua \
