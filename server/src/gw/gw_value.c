@@ -225,8 +225,8 @@ static cJSON *coerce_scalar(const cJSON *v, gw_scalar s) {
     case GW_DT_FLOAT:
     case GW_DT_DOUBLE: {
         double d;
-        if (cJSON_IsNumber(v)) return cJSON_CreateNumber(v->valuedouble);
-        if (cJSON_IsString(v) && parse_float(v->valuestring, &d)) return cJSON_CreateNumber(d);
+        if (cJSON_IsNumber(v)) return gw_json_float(v->valuedouble);
+        if (cJSON_IsString(v) && parse_float(v->valuestring, &d)) return gw_json_float(d);
         return NULL;
     }
     case GW_DT_STRING:
@@ -301,7 +301,7 @@ cJSON *gw_coerce(const cJSON *in, gw_datatype dt, gw_err *err) {
 gw_datatype gw_infer_datatype(const cJSON *v) {
     gw_datatype dt = {GW_DT_JSON, false};
     if (cJSON_IsBool(v)) dt.scalar = GW_DT_BOOL;
-    else if (gw_json_is_int(v) && fabs(v->valuedouble) < 9.2e18) dt.scalar = GW_DT_INT64;
+    else if (gw_json_is_int(v) && !gw_json_is_float(v) && fabs(v->valuedouble) < 9.2e18) dt.scalar = GW_DT_INT64;
     else if (cJSON_IsNumber(v)) dt.scalar = GW_DT_DOUBLE;
     else if (cJSON_IsString(v)) dt.scalar = GW_DT_STRING;
     return dt;

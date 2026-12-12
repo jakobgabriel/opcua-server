@@ -98,6 +98,9 @@ then using the CJSON_API_VISIBILITY flag to "export" the same symbols the way CJ
 
 #define cJSON_IsReference 256
 #define cJSON_StringIsConst 512
+/* opcua-server addition: the number was written as a float (1.0, 1e3), so it
+ * keeps its float type through the gateway and prints as such. */
+#define cJSON_FloatHint 1024
 
 /* The cJSON structure: */
 typedef struct cJSON

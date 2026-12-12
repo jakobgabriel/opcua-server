@@ -318,6 +318,16 @@ bool gw_json_is_int(const cJSON *v) {
     return cJSON_IsNumber(v) && isfinite(v->valuedouble) && v->valuedouble == floor(v->valuedouble);
 }
 
+cJSON *gw_json_float(double d) {
+    cJSON *n = cJSON_CreateNumber(d);
+    if (n) n->type |= cJSON_FloatHint;
+    return n;
+}
+
+bool gw_json_is_float(const cJSON *v) {
+    return cJSON_IsNumber(v) && ((v->type & cJSON_FloatHint) || !gw_json_is_int(v));
+}
+
 char *gw_json_print(const cJSON *v) {
     if (!v) return strdup("null");
     char *s = cJSON_PrintUnformatted(v);

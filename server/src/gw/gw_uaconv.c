@@ -101,8 +101,8 @@ cJSON *gw_ua_jsonable_data(const void *p, const UA_DataType *t) {
     case UA_DATATYPEKIND_UINT32: return cJSON_CreateNumber(*(const UA_UInt32 *)p);
     case UA_DATATYPEKIND_INT64: return cJSON_CreateNumber((double)*(const UA_Int64 *)p);
     case UA_DATATYPEKIND_UINT64: return cJSON_CreateNumber((double)*(const UA_UInt64 *)p);
-    case UA_DATATYPEKIND_FLOAT: return cJSON_CreateNumber(*(const UA_Float *)p);
-    case UA_DATATYPEKIND_DOUBLE: return cJSON_CreateNumber(*(const UA_Double *)p);
+    case UA_DATATYPEKIND_FLOAT: return gw_json_float(*(const UA_Float *)p);
+    case UA_DATATYPEKIND_DOUBLE: return gw_json_float(*(const UA_Double *)p);
     case UA_DATATYPEKIND_ENUM: return cJSON_CreateNumber(*(const UA_Int32 *)p);
     case UA_DATATYPEKIND_STRING:
     case UA_DATATYPEKIND_XMLELEMENT: {

@@ -60,6 +60,13 @@ set(GW_SRC
     src/gw/gw.c
     src/gw/gw_api.c
     src/gw/gw_api_tags.c
+    src/gw/gw_conns.c
+    src/gw/gw_kinds.c
+    src/gw/gw_mqtt.c
+    src/gw/gw_kind_mqtt.c
+    src/gw/gw_kind_rest.c
+    src/gw/gw_api_connectors.c
+    src/gw/gw_routes.c
     src/gw/gw_stubs.c
 )
 

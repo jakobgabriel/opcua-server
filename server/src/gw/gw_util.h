@@ -54,6 +54,9 @@ const char *gw_json_str(const cJSON *obj, const char *key, const char *def);
 double gw_json_num(const cJSON *obj, const char *key, double def);
 bool gw_json_bool(const cJSON *obj, const char *key, bool def);
 bool gw_json_is_int(const cJSON *v);           /* a number with an integral value */
+/* Floats: numbers written with a fraction or exponent keep that (cJSON_FloatHint). */
+cJSON *gw_json_float(double d);
+bool gw_json_is_float(const cJSON *v);          /* float-hinted or non-integral */
 char *gw_json_print(const cJSON *v);           /* compact; never NULL */
 cJSON *gw_json_dup(const cJSON *v);             /* deep copy, NULL-safe */
 bool gw_json_equal(const cJSON *a, const cJSON *b);

@@ -311,6 +311,7 @@ static cJSON_bool parse_number(cJSON * const item, parse_buffer * const input_bu
     unsigned char number_c_string[64];
     unsigned char decimal_point = get_decimal_point();
     size_t i = 0;
+    cJSON_bool is_float = false;
 
     if ((input_buffer == NULL) || (input_buffer->content == NULL))
     {
@@ -339,10 +340,15 @@ static cJSON_bool parse_number(cJSON * const item, parse_buffer * const input_bu
             case 'e':
             case 'E':
                 number_c_string[i] = buffer_at_offset(input_buffer)[i];
+                if (number_c_string[i] == 'e' || number_c_string[i] == 'E')
+                {
+                    is_float = true;
+                }
                 break;
 
             case '.':
                 number_c_string[i] = decimal_point;
+                is_float = true;
                 break;
 
             default:
@@ -374,7 +380,7 @@ loop_end:
         item->valueint = (int)number;
     }
 
-    item->type = cJSON_Number;
+    item->type = cJSON_Number | (is_float ? cJSON_FloatHint : 0);
 
     input_buffer->offset += (size_t)(after_end - number_c_string);
     return true;
@@ -570,10 +576,16 @@ static cJSON_bool print_number(const cJSON * const item, printbuffer * const out
     {
         length = sprintf((char*)number_buffer, "null");
     }
-	else if(d == (double)item->valueint)
-	{
-		length = sprintf((char*)number_buffer, "%d", item->valueint);
-	}
+    else if ((item->type & cJSON_FloatHint) && (d == floor(d)) && (fabs(d) < 1e16))
+    {
+        /* opcua-server: a float with an integral value keeps its ".0" */
+        length = sprintf((char*)number_buffer, "%.1f", d);
+    }
+    else if (!(item->type & cJSON_FloatHint) && (d == floor(d)) && (fabs(d) < 1e19))
+    {
+        /* opcua-server: integers beyond INT_MAX print without an exponent */
+        length = sprintf((char*)number_buffer, "%.0f", d);
+    }
     else
     {
         /* Try 15 decimal places of precision to avoid nonsignificant nonzero digits */
