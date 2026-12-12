@@ -4,6 +4,7 @@ const sidebars = {
   docs: [
     'getting-started',
     'features',
+    'studio',
     {
       type: 'category',
       label: 'Concepts',

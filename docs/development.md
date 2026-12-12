@@ -86,7 +86,7 @@ Scripts in `ci/`:
 | `build.yml` | pushes to `main`, pull requests | builds the image |
 | `e2e.yml` | pushes to `main`, pull requests | `ci/e2e.sh` (30 s throughput), `ci/pod-smoke.sh`, `ci/k8s-check.sh`, `ci/kind-e2e.sh` |
 | `release.yml` | pushes to `main`, tags `v*.*.*` | pushes the image to GHCR; on tags also the Helm chart |
-| `docs.yml` | changes to `docs/` or `website/` | builds the site; on `main` deploys it to GitHub Pages |
+| `docs.yml` | pushes to `main`, pull requests that change `docs/` or `website/` | builds the site (fails on broken links); on `main` deploys it to GitHub Pages |
 
 ## Documentation site
 

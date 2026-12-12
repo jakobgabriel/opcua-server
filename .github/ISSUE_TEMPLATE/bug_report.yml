@@ -1,0 +1,74 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Security problems go through private reporting instead: see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The smallest steps, requests or configuration that show the problem.
+      placeholder: |
+        1. docker run ... ghcr.io/jakobgabriel/opcua-server:main
+        2. curl -X POST localhost:8080/api/v1/...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Image tag or commit (`opcua-server --version`, or the BuildInfo in the address space).
+      placeholder: ghcr.io/jakobgabriel/opcua-server:main (sha-1a2b3c4)
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: How do you run it?
+      options:
+        - Docker
+        - Docker Compose
+        - Kubernetes (Kustomize)
+        - Helm
+        - Built from source
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - OPC UA server
+        - Security / certificates / users
+        - REST or WebSocket API
+        - Connector (OPC UA, MQTT, Sparkplug B, Modbus, REST, WebSocket)
+        - Bridge
+        - Nodesets / method bindings
+        - Configuration
+        - Deployment (image, Compose, Kubernetes, Helm)
+        - Documentation
+  - type: textarea
+    id: config
+    attributes:
+      label: Configuration
+      description: The relevant part of your configuration (`--print-config` masks secrets).
+      render: jsonc
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Server log around the problem (`log.level` `debug` helps).
+      render: text

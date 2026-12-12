@@ -1,48 +1,68 @@
+<div align="center">
+
 # opcua-server
+
+**An open-source OPC UA server that starts with one command, with a built-in gateway to MQTT,
+Sparkplug B, Modbus, WebSocket, REST and other OPC UA servers, in both directions.**
 
 [![build](https://github.com/jakobgabriel/opcua-server/actions/workflows/build.yml/badge.svg)](https://github.com/jakobgabriel/opcua-server/actions/workflows/build.yml)
 [![e2e](https://github.com/jakobgabriel/opcua-server/actions/workflows/e2e.yml/badge.svg)](https://github.com/jakobgabriel/opcua-server/actions/workflows/e2e.yml)
 [![docs](https://github.com/jakobgabriel/opcua-server/actions/workflows/docs.yml/badge.svg)](https://jakobgabriel.github.io/opcua-server/)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![image](https://img.shields.io/badge/image-ghcr.io%2Fjakobgabriel%2Fopcua--server-2496ED?logo=docker&logoColor=white)](https://github.com/jakobgabriel/opcua-server/pkgs/container/opcua-server)
+[![open62541](https://img.shields.io/badge/built%20on-open62541%201.4-0a7bbb)](https://github.com/open62541/open62541)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](CONTRIBUTING.md)
 
-**An OPC UA server that starts with one command, plus a gateway that connects it to
-MQTT, Sparkplug B, WebSocket, HTTP and other OPC UA servers in both directions.**
+[**Documentation**](https://jakobgabriel.github.io/opcua-server/) ·
+[Quick start](#quick-start) ·
+[OPC UA Studio](#opc-ua-studio) ·
+[Features](#features) ·
+[Deployment](#deployment) ·
+[Contributing](#contributing)
 
-It is a single C binary built on [open62541](https://github.com/open62541/open62541) 1.4.
-One JSON document configures it, layered from files, a directory, environment variables and
-command-line overrides, and it ships as a small Alpine image with Docker Compose files,
-Kubernetes manifests and a Helm chart.
+![OPC UA Studio operating opcua-server](docs/media/studio-demo.gif)
 
-📖 **Documentation: <https://jakobgabriel.github.io/opcua-server/>**
+<sub>OPC UA Studio operating opcua-server: browse and call over OPC UA, load a NodeSet2 model at
+runtime, bind its method and call it. ▶ <a href="docs/media/studio-demo.mp4">MP4 version</a></sub>
 
-![Architecture](docs/architecture.png)
+</div>
 
 ---
 
-## Contents
+## Why opcua-server?
 
-- [Quickstart](#quickstart)
-- [What it does](#what-it-does)
-- [Protocols](#protocols)
-- [Using the gateway](#using-the-gateway)
-- [Deployment](#deployment)
-- [Configuration](#configuration)
-- [Building and testing](#building-and-testing)
-- [Repository layout](#repository-layout)
-- [Roadmap](#roadmap)
-- [License](#license)
+Most OPC UA servers are either SDK samples that need C code for every change, or large
+commercial products. opcua-server sits in between:
 
-## Quickstart
+- **One binary, one JSON document.** Endpoints, security, users, limits, simulators, nodesets,
+  PubSub and the gateway are configuration, not code. A JSON Schema validates it before the
+  server starts.
+- **Changes at runtime.** Tags, connectors, routes, bridges, NodeSet2 information models and the
+  implementations of their methods are created and changed over a REST and WebSocket API, with
+  no rebuild and no restart.
+- **A gateway in the same process.** Connect OPC UA to MQTT, Sparkplug B, Modbus TCP/RTU,
+  WebSocket, HTTP and other OPC UA servers, both ways, with write-back, methods, events and
+  quality.
+- **Ready for production.** A small non-root Alpine image with Docker Compose files, Kubernetes
+  manifests and a Helm chart. Security policies up to Aes256_Sha256_RsaPss, X.509 and username
+  logins, and secrets from environment variables.
+- **A UI for everything.** [OPC UA Studio](#opc-ua-studio) operates every part of the server
+  from the browser.
+- **Tested end to end.** Hundreds of checks run against a real MQTT broker; CI runs the image the
+  way the Kubernetes pod runs it and deploys the chart to a kind cluster.
+
+## Quick start
+
+**1. Run the demo server.** Anonymous, with simulated values, methods and events:
 
 ```bash
-# The demo server: opc.tcp://localhost:4840, anonymous, simulated values
 docker run --rm -p 4840:4840 ghcr.io/jakobgabriel/opcua-server:main
 ```
 
-Connect any OPC UA client to `opc.tcp://localhost:4840`, for example UaExpert or open62541.
-Then browse `Objects/Demo`.
+Connect any OPC UA client (UaExpert, OPC UA Studio, open62541, …) to
+`opc.tcp://localhost:4840` and browse `Objects/Demo`.
 
-To add the gateway, with its REST and WebSocket API on port 8080:
+**2. Turn on the gateway.** REST and WebSocket API on port 8080:
 
 ```bash
 git clone https://github.com/jakobgabriel/opcua-server && cd opcua-server
@@ -51,128 +71,122 @@ HUB_ADMIN_TOKEN=change-me docker compose \
 curl -s localhost:8080/readyz
 ```
 
-The API reference is served at <http://localhost:8080/api/v1/docs>. For a full walkthrough, see
-[Getting started](https://jakobgabriel.github.io/opcua-server/docs/).
+The interactive API reference is at <http://localhost:8080/api/v1/docs>.
 
-## What it does
+**3. Connect something.** A tag, an MQTT broker and a route from a topic into the tag:
 
-### The OPC UA server
+```bash
+export HUB=http://localhost:8080 AUTH="Authorization: Bearer change-me" J='Content-Type: application/json'
+curl -s -X POST $HUB/api/v1/tags -H "$AUTH" -H "$J" \
+  -d '{"name": "Line1/Speed", "datatype": "double", "unit": "m/min"}'
+curl -s -X POST $HUB/api/v1/connectors -H "$AUTH" -H "$J" \
+  -d '{"id": "broker1", "kind": "mqtt", "config": {"broker_url": "mqtt://mosquitto:1883"}}'
+curl -s -X POST $HUB/api/v1/routes -H "$AUTH" -H "$J" \
+  -d '{"id": "speed-in", "source": "broker1:plant/line1/speed", "target": "tag:Line1/Speed"}'
+```
 
-- **Configurable down to the last limit.** One JSON document sets listen addresses, security
-  policies and modes, trust lists, users, every session/subscription/operation limit, build
-  info, simulators (folders, datatypes, waveforms), PubSub, historizing, discovery, nodesets and
-  logging (text or JSON). Build it from layers: a base file, a `conf.d/` directory,
-  `OPCUA__endpoint__port=4841` variables and `--set log.level=debug`. A JSON Schema validates
-  the result; `--print-config` shows it with secrets masked.
-- **Secure when you need it.** It supports Basic256Sha256 and Aes128/Aes256 policies,
-  anonymous, username/password and X.509 logins, client certificate trust lists, encrypted-only
-  endpoints, and generates its certificate automatically. Passwords can come from environment variables (`password_env`), so they can
-  live in a Kubernetes Secret. If a referenced variable is missing, the server refuses to
-  start.
-- **Demo content included.** It has `Sine`, `Ramp`, `Counter` and `Random` variables, the
-  `Add(x, y)` and `Echo(s)` methods, periodic events, and configurable simulators.
-- **Your own information models.** List `nodeset2.xml` files in `nodeset_files` and the server
-  loads them at start-up, or upload them at runtime with `POST /api/v1/nodesets` (kept across
-  restarts). This works for companion specifications as well as your own models. Their methods
-  get an implementation through method bindings (a connector call, an MQTT/WebSocket/REST write,
-  or tags), also at runtime. See [docs/nodesets.md](docs/nodesets.md).
-- **The full open62541 feature set.** That covers subscriptions, methods, events, historizing,
-  PubSub over UDP, MQTT and Ethernet, LDS and mDNS discovery, and diagnostics.
+`Objects/Hub/Line1/Speed` now follows the MQTT topic. Or mirror the whole server to MQTT, with
+write-back on `<topic>/set`:
 
-### The gateway (in the same process)
+```bash
+curl -s -X POST $HUB/api/v1/bridges -H "$AUTH" -H "$J" -d @examples/bridges/opcua-to-mqtt.json
+```
 
-- **Tags** are OPC UA variables under `Objects/Hub`. You create them over REST or WebSocket,
-  they are persisted, and they keep their values across restarts.
-- **Connectors** are `opcua`, `mqtt`, `sparkplug`, `websocket` and `rest`. Each one runs on
-  its own I/O thread with reconnect and backoff, an offline write queue, statistics and secret
-  masking.
-- **Routes** move values from any source to any target, with transforms in between.
-- **Bridges** mirror whole trees between OPC UA and another protocol. They carry write-back,
-  methods, events, quality and metadata, in seven directions:
+The [Getting started](https://jakobgabriel.github.io/opcua-server/docs/) guide walks through it
+step by step.
 
-  | Bridge | Direction |
-  |---|---|
-  | `opcua-to-mqtt` / `mqtt-to-opcua` | OPC UA ⇄ MQTT 3.1.1/5 topic trees |
-  | `opcua-to-sparkplug` / `sparkplug-to-opcua` | OPC UA ⇄ Sparkplug B 3.0 (edge node / primary host) |
-  | `opcua-to-websocket` / `websocket-to-opcua` | OPC UA ⇄ WebSocket channels |
-  | `modbus-to-opcua` | Modbus TCP/RTU registers and coils → OPC UA variables (writable points write back) |
+## OPC UA Studio
 
-- **APIs** cover REST (`/api/v1`, with OpenAPI), WebSocket (`/api/v1/ws`), server-sent events
-  (`/api/v1/stream`), and health checks (`/healthz`, `/readyz`). Access uses bearer tokens
-  with `admin`, `operator` and `viewer` roles.
+[OPC UA Studio](https://github.com/jakobgabriel/opcua-studio) is the graphical client for
+opcua-server: a web app (one container, the whole team uses it in the browser) and a desktop app
+for Windows, macOS and Linux.
 
-A full list is on the [Features](https://jakobgabriel.github.io/opcua-server/docs/features)
-page.
+| OPC UA view | Hub view |
+|---|---|
+| ![OPC UA view](docs/media/studio-opcua.png) | ![Hub view](docs/media/studio-hub-overview.png) |
+| Discover endpoints, connect with any security policy, browse, read, write (arrays included), monitor, call methods, read history, subscribe to events and alarms. Works with any OPC UA server. | Tags, connectors of every protocol with a protocol console, routes, bridges, nodesets, method bindings, live values over WebSocket and a raw request console: everything the API can do. |
 
-## Protocols
+The [Studio guide](docs/studio.md) describes every view, the configuration and how to run it
+safely for a team.
+
+## Features
+
+<table>
+<tr><td width="50%" valign="top">
+
+**OPC UA server**
+
+- Security policies from None to Aes256_Sha256_RsaPss, modes Sign and SignAndEncrypt, a
+  certificate generated on first start
+- Anonymous, username/password and X.509 logins; client trust lists; passwords from
+  environment variables
+- Every session, subscription and operation limit configurable
+- Simulators (sine, ramp, counter, random, …), demo methods and events
+- NodeSet2 information models at startup or uploaded at runtime
+- Subscriptions, methods, events and alarms, historizing, PubSub (UDP, MQTT, Ethernet),
+  LDS and mDNS discovery, diagnostics
+
+</td><td width="50%" valign="top">
+
+**Gateway**
+
+- **Tags**: OPC UA variables created over the API, persisted with their values
+- **Connectors**: `opcua`, `mqtt`, `sparkplug`, `modbus`, `websocket`, `rest`, each on its own
+  thread with reconnect, backoff and an offline write queue
+- **Routes**: any address to any tag and back, with transforms
+- **Bridges**: whole trees between OPC UA and MQTT, Sparkplug B, WebSocket and Modbus, with
+  write-back, methods, events, quality and metadata
+- **Method bindings**: implement nodeset methods with a connector call, a write, or tags
+- **APIs**: REST with OpenAPI, WebSocket, Server-Sent Events, health checks; bearer tokens with
+  `viewer`, `operator` and `admin` roles
+
+</td></tr>
+</table>
+
+### Protocols
 
 | Protocol | Into OPC UA | Out of OPC UA |
 |---|---|---|
 | OPC UA (other servers) | `opcua` connector + routes | `opcua` connector + routes; any bridge can use a remote server as its source |
 | MQTT 3.1.1 / 5 | `mqtt-to-opcua` bridge, routes | `opcua-to-mqtt` bridge, routes, OPC UA PubSub over MQTT |
-| Sparkplug B 3.0 | `sparkplug-to-opcua` (host role) | `opcua-to-sparkplug` (edge role) |
-| WebSocket | `websocket-to-opcua`, routes, `/api/v1/ws` writes | `opcua-to-websocket`, routes, `/api/v1/ws` subscriptions |
-| Modbus TCP / RTU | `modbus-to-opcua` bridge (batched polling), `modbus` connector + routes | writes to coils and holding registers (bridge write-back, routes) |
-| HTTP / REST | REST API writes, `rest` connector (polling, webhooks) | REST API reads and history, SSE, `rest` connector (push) |
+| Sparkplug B 3.0 | `sparkplug-to-opcua` (primary host) | `opcua-to-sparkplug` (edge node) |
+| Modbus TCP / RTU | `modbus-to-opcua` bridge (batched polling), routes | writes to coils and holding registers |
+| WebSocket | `websocket-to-opcua`, routes, `/api/v1/ws` | `opcua-to-websocket`, routes, `/api/v1/ws` subscriptions |
+| HTTP / REST | REST API, `rest` connector (polling, webhooks) | REST API reads and history, SSE, `rest` connector (push) |
 
-Details of what crosses each direction are in [docs/protocols.md](docs/protocols.md). Which
-industrial protocols come next is covered in the [Roadmap](#roadmap).
+What crosses each direction is described in [Protocols](docs/protocols.md); the full list is on
+the [Features](https://jakobgabriel.github.io/opcua-server/docs/features) page.
 
-## Using the gateway
+### Architecture
 
-```bash
-export HUB=http://localhost:8080 AUTH="Authorization: Bearer $HUB_ADMIN_TOKEN"
-J='Content-Type: application/json'
+![Architecture](docs/architecture.png)
 
-# A tag: the OPC UA variable Objects/Hub/Line1/Speed
-curl -s -X POST $HUB/api/v1/tags -H "$AUTH" -H "$J" \
-  -d '{"name": "Line1/Speed", "datatype": "double", "unit": "m/min"}'
-
-# An MQTT broker, and a route from a topic into the tag
-curl -s -X POST $HUB/api/v1/connectors -H "$AUTH" -H "$J" \
-  -d '{"id": "broker1", "kind": "mqtt", "config": {"broker_url": "mqtt://mosquitto:1883"}}'
-curl -s -X POST $HUB/api/v1/routes -H "$AUTH" -H "$J" \
-  -d '{"id": "speed-in", "source": "broker1:plant/line1/speed", "target": "tag:Line1/Speed"}'
-
-# Or mirror the whole server to MQTT, with write-back on <topic>/set
-curl -s -X POST $HUB/api/v1/bridges -H "$AUTH" -H "$J" -d @examples/bridges/opcua-to-mqtt.json
-```
-
-For more, see [REST API](docs/rest-api.md), [connectors](docs/connectors.md),
-[bridges](docs/bridges.md), [methods and events](docs/methods.md) and
-[Sparkplug B](docs/sparkplug.md). Ready-made bridge definitions are in
-[examples/bridges](examples/bridges).
+The server and the gateway run in one process. Each connector has its own I/O thread; gateway
+values are written into the address space in batches on the server thread. Details in
+[Architecture](docs/architecture.md).
 
 ## Deployment
 
 | Target | Start with | Guide |
 |---|---|---|
 | Docker | `docker run -p 4840:4840 ghcr.io/jakobgabriel/opcua-server:main` | [Docker](docs/deployment/docker.md) |
-| Docker Compose | `docker compose -f compose/docker-compose.yml up -d`, plus the overlays `compose.hub.yml`, `compose.secure.yml` and `compose.pubsub-mqtt.yml` | [Compose](docs/deployment/docker-compose.md) |
-| Kubernetes | `kubectl apply -n opcua -k deploy/kubernetes/overlays/demo` (or the `gateway` and `secure` overlays) | [Kubernetes](docs/deployment/kubernetes.md) |
+| Docker Compose | `docker compose -f compose/docker-compose.yml up -d`, plus `compose.hub.yml`, `compose.secure.yml`, `compose.pubsub-mqtt.yml` | [Compose](docs/deployment/docker-compose.md) |
+| Kubernetes | `kubectl apply -n opcua -k deploy/kubernetes/overlays/demo` (or `gateway`, `secure`) | [Kubernetes](docs/deployment/kubernetes.md) |
 | Helm | `helm install opcua deploy/helm/opcua-server -n opcua --create-namespace` | [Helm](docs/deployment/helm.md) |
 
-The image runs as a non-root user (uid 10001) with a read-only root filesystem. On Kubernetes
-it runs as a single-replica StatefulSet, and a persistent volume holds the PKI and the gateway
-state. Images go to `ghcr.io/jakobgabriel/opcua-server`: `main` on every push to main, and
-`X.Y.Z` for release tags (amd64 and arm64). The chart goes to
-`oci://ghcr.io/jakobgabriel/charts/opcua-server` on release tags. Read the
-[production checklist](docs/deployment/production.md) before going live.
+The image runs as uid 10001 with a read-only root filesystem. Images are published to
+`ghcr.io/jakobgabriel/opcua-server`: `main` on every push to `main`, `X.Y.Z` for release tags
+(amd64 and arm64). The Helm chart is published to `oci://ghcr.io/jakobgabriel/charts/opcua-server`
+on release tags. Read the [production checklist](docs/deployment/production.md) before going live.
 
 ## Configuration
 
-The server reads one JSON document, built from layers (later ones win):
+One JSON document, built from layers. Later layers win:
 
-1. config files: each `--config PATH`, else `$OPCUA_CONFIG`, else `/etc/opcua-server/config.json`;
-2. every `*.json` in `--config-dir DIR` / `$OPCUA_CONFIG_DIR`, in file-name order;
+1. config files (`--config`, `$OPCUA_CONFIG`, `/etc/opcua-server/config.json`);
+2. every `*.json` in `--config-dir` / `$OPCUA_CONFIG_DIR`;
 3. `OPCUA__<path>` environment variables, e.g. `OPCUA__limits__max_sessions=500`;
-4. `--set <path>=<value>` arguments, e.g. `--set simulators.Sine.period_ms=2000`.
-
-Objects merge key by key, lists of named items merge by name (`"$delete": true` removes one), and
-strings may use `${VAR}` / `${VAR:-default}`. `--print-config` prints the result with secrets
-masked; `--validate` checks it without starting. Helm (`configOverrides`, `configEnv`, `args`),
-Kustomize (the `config-overrides` component) and Compose (`compose.overrides.yml`) expose the
-same layers. See [Configuration](docs/configuration.md).
+4. `--set <path>=<value>` arguments.
 
 ```jsonc
 {
@@ -187,65 +201,71 @@ same layers. See [Configuration](docs/configuration.md).
 }
 ```
 
-Ready-made profiles are in [config/](config): `default.json`, `secure.json`,
-`pubsub-mqtt.json` and `hub.json`. Every key is described in the
-[configuration reference](docs/config-reference.md), and [security](docs/security.md) covers
-certificates, users and tokens.
+`--print-config` shows the result with secrets masked; `--validate` checks it without starting.
+Ready-made profiles are in [`config/`](config). Every key is described in the
+[configuration reference](docs/config-reference.md).
 
-## Building and testing
+## Documentation
 
-You need CMake, a C compiler and open62541 1.4 installed with `cmake --install`. The gateway
-also needs libcurl and libmosquitto.
+| | |
+|---|---|
+| [Getting started](docs/getting-started.md) | From `docker run` to a connected MQTT broker |
+| [OPC UA Studio](docs/studio.md) | The web and desktop client, view by view |
+| [Nodesets and method bindings](docs/nodesets.md) | Information models and their methods, at runtime |
+| [Bridges](docs/bridges.md), [Connectors](docs/connectors.md), [Sparkplug B](docs/sparkplug.md) | The gateway |
+| [REST API](docs/rest-api.md) | Endpoints, roles, errors, the WebSocket protocol |
+| [Configuration](docs/configuration.md), [Security](docs/security.md) | Layers, every key, certificates, users and tokens |
+| [Deployment](docs/deployment/docker.md) | Docker, Compose, Kubernetes, Helm, production |
+| [Development](docs/development.md) | Building, tests, CI, the docs site |
+
+All of it is published at **<https://jakobgabriel.github.io/opcua-server/>**.
+
+## Building from source
+
+Dependencies: a C11 compiler, CMake ≥ 3.16 and open62541 1.4, plus libcurl, libmosquitto,
+libwebsockets, protobuf-c, libmodbus, mbedTLS and libxml2. The full recipe is in
+[Development](docs/development.md#build).
 
 ```bash
-cmake -S server -B server/build -G Ninja && cmake --build server/build
+cmake -S server -B server/build -G Ninja -DCMAKE_PREFIX_PATH=/opt/open62541
+cmake --build server/build
 ./server/build/opcua-server --config config/default.json
 
-# Unit tests (test_gw_core) and end-to-end tests against Mosquitto (test_e2e)
-(cd server/build && ctest --output-on-failure)
-
-# Container image, and the checks CI runs on it
-docker build -t opcua-server -f docker/Dockerfile .
-ci/e2e.sh && ci/pod-smoke.sh && ci/k8s-check.sh
-
-# Documentation site (http://localhost:3000/opcua-server/)
-cd website && npm ci && npm start
+(cd server/build && ctest --output-on-failure)        # unit + end-to-end tests
+docker build -t opcua-server -f docker/Dockerfile .   # the image
 ```
-
-The C client examples in [examples/client](examples/client) are built along with the server,
-as `example_browse_read`, `example_subscribe`, `example_call_method` and
-`example_secure_userpass`. For everything else, see [development](docs/development.md).
-
-## Repository layout
-
-| Path | Contents |
-|---|---|
-| [`server/`](server) | C sources: the server, the gateway (`src/gw`), the health probe and the tests |
-| [`config/`](config) | Config profiles and the JSON Schema |
-| [`docker/`](docker), [`compose/`](compose) | Dockerfile, entrypoint and Compose files |
-| [`deploy/`](deploy) | Kubernetes manifests (Kustomize) and the Helm chart |
-| [`examples/`](examples) | C client examples and bridge definitions |
-| [`nodesets/`](nodesets) | A drop-in directory for `nodeset2.xml` files |
-| [`docs/`](docs), [`website/`](website) | The documentation (Markdown) and the Docusaurus site |
-| [`openspec/`](openspec) | Specifications and change proposals |
-| [`ci/`](ci), [`.github/workflows/`](.github/workflows) | Test drivers and CI |
-
-The design is described in [architecture](docs/architecture.md).
 
 ## Roadmap
 
-[Industrial protocols](docs/industrial-protocols.md) evaluates which shop-floor protocols to
-integrate next. For each candidate it covers the C library, licence, maintenance status, effort,
-and how the protocol fits the connector interface. The recommended order is:
+[Industrial protocols](docs/industrial-protocols.md) compares the shop-floor protocols worth
+adding next: library, licence, maintenance, effort and fit.
 
-1. ~~Modbus TCP/RTU~~: done, the [`modbus` connector](docs/connectors.md#modbus).
-2. Companion-specification nodesets: EUROMAP 77, 83 and 84 / OPC 400xx.
-3. EtherNet/IP (CIP).
-4. Siemens S7.
+- [x] Modbus TCP/RTU ([`modbus` connector](docs/connectors.md#modbus), `modbus-to-opcua` bridge)
+- [x] NodeSet2 models and method bindings at runtime
+- [ ] Companion specifications out of the box: EUROMAP 77, 83, 84 / OPC 400xx
+- [ ] EtherNet/IP (CIP)
+- [ ] Siemens S7
+
+Ideas and requests are welcome as [issues](https://github.com/jakobgabriel/opcua-server/issues).
+
+## Contributing
+
+Contributions of every size are welcome: bug reports, documentation, connectors, tests.
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) covers the development setup, the tests and how changes
+  are proposed.
+- Bugs and feature requests go through the
+  [issue templates](https://github.com/jakobgabriel/opcua-server/issues/new/choose).
+- Security problems are reported privately, as described in [SECURITY.md](SECURITY.md).
+- Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+Notable changes are listed in the [changelog](CHANGELOG.md).
 
 ## License
 
-Apache-2.0. Third-party components are listed in
-[LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY): open62541 (MPL-2.0), cJSON (MIT), mbedTLS
-(Apache-2.0), Mosquitto (EPL/EDL), libcurl (curl), libmodbus (LGPL-2.1+, linked dynamically)
-and tini (MIT).
+opcua-server is licensed under the [Apache License 2.0](LICENSE).
+
+It builds on [open62541](https://github.com/open62541/open62541) (MPL-2.0), cJSON (MIT), mbedTLS
+(Apache-2.0), Mosquitto (EPL/EDL), libcurl (curl), libmodbus (LGPL-2.1+, linked dynamically) and
+tini (MIT); see [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY). OPC UA is a trademark of the
+OPC Foundation; this project is not affiliated with or certified by the OPC Foundation.

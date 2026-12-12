@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://jakobgabriel.github.io/opcua-server/
+    about: Guides for getting started, configuration, the API and deployment.
+  - name: Report a security vulnerability
+    url: https://github.com/jakobgabriel/opcua-server/security/advisories/new
+    about: Please report security problems privately, not as public issues.
