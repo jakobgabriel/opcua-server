@@ -50,11 +50,27 @@ WORKDIR /src/server/build
 RUN cmake .. -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DOPCUA_SERVER_TESTS=OFF \
+    -DOPCUA_SERVER_EXAMPLES=OFF \
     -DCMAKE_PREFIX_PATH=/opt/open62541 \
     -DCMAKE_INSTALL_PREFIX=/opt \
  && ninja \
  && ninja install \
  && strip /opt/bin/opcua-server /opt/bin/opcua-healthprobe
+
+# Tests and C client examples (ci/e2e.sh): docker build --target test -t opcua-server:e2e-tests .
+FROM builder AS test
+RUN apk add --no-cache mosquitto
+COPY examples/client /src/examples/client
+WORKDIR /src/server/build-test
+RUN cmake .. -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DOPCUA_SERVER_TESTS=ON \
+    -DOPCUA_SERVER_EXAMPLES=ON \
+    -DCMAKE_PREFIX_PATH=/opt/open62541 \
+ && ninja
+ENV LD_LIBRARY_PATH=/opt/open62541/lib \
+    MOSQUITTO=/usr/sbin/mosquitto
+CMD ["ctest", "--output-on-failure"]
 
 FROM alpine:${ALPINE_VERSION} AS runtime
 

@@ -116,6 +116,16 @@ target_link_libraries(opcua-server PRIVATE open62541::open62541 gw_core cjson_lo
 add_executable(opcua-healthprobe src/healthprobe.c)
 target_link_libraries(opcua-healthprobe PRIVATE open62541::open62541)
 
+# C client examples (examples/client), when the source tree has them.
+set(EXAMPLES_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../examples/client)
+option(OPCUA_SERVER_EXAMPLES "Build the C client examples" ON)
+if(OPCUA_SERVER_EXAMPLES AND EXISTS ${EXAMPLES_DIR}/common.h)
+    foreach(ex browse_read subscribe call_method secure_userpass)
+        add_executable(example_${ex} ${EXAMPLES_DIR}/${ex}.c)
+        target_link_libraries(example_${ex} PRIVATE open62541::open62541)
+    endforeach()
+endif()
+
 install(TARGETS opcua-server opcua-healthprobe
         RUNTIME DESTINATION bin)
 

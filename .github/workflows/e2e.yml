@@ -11,24 +11,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - uses: docker/setup-buildx-action@v3
-      - name: build image
-        run: docker build -t opcua-server:test -f docker/Dockerfile .
-      - name: run e2e
-        run: OPCUA_SERVER_IMAGE=opcua-server:test ci/e2e.sh
-
-  hub-e2e:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: docker/setup-buildx-action@v3
-      - name: server + hub + mosquitto e2e (incl. 1000 changes/s for 30 s)
-        run: ci/e2e-hub.sh
-        env:
-          E2E_THROUGHPUT_S: "30"
+      - name: build images
+        run: |
+          docker build -t opcua-server:test -f docker/Dockerfile .
+          docker build --target test -t opcua-server:e2e-tests -f docker/Dockerfile .
+      - name: run e2e (incl. 1000 changes/s for 30 s)
+        run: E2E_BUILD=0 E2E_THROUGHPUT_S=30 ci/e2e.sh

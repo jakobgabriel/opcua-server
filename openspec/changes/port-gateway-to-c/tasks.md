@@ -46,5 +46,5 @@ Requirements: this change's specs plus every spec of `add-rest-connector-interfa
 ## 7. Cut-over
 
 - [ ] 7.1 Port the e2e checks to a C test program and `ci/e2e.sh`; one container in compose; verify locally
-- [ ] 7.2 Remove `hub/`, `python/`, Python examples (replaced by C client examples) and Python CI steps; verify `git ls-files '*.py'` is empty
+- [x] 7.2 Remove `hub/`, `python/`, Python examples (replaced by C client examples) and Python CI steps; verify `git ls-files '*.py'` is empty
 - [ ] 7.3 Write `docs/protocols.md` (direction matrix), `docs/methods.md`, update README, `docs/rest-api.md`, `docs/connectors.md`, `docs/bridges.md` and the overview slides; verify the docs' config examples validate with `--validate`

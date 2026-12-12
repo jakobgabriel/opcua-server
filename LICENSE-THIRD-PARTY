@@ -36,10 +36,5 @@ Third-party components bundled or linked at runtime:
 
 - Eclipse Tahu Sparkplug B protobuf definition (https://github.com/eclipse-tahu/tahu)
   License: EPL-2.0
-  Used as: vendored hub/src/opcua_hub/connectors/sparkplug/sparkplug_b.proto and the Python
-  module generated from it (sparkplug_b_pb2.py), unmodified apart from the generator's
-  runtime-version check.
-
-- Protocol Buffers runtime (https://github.com/protocolbuffers/protobuf)
-  License: BSD-3-Clause
-  Used as: Python dependency of the hub (sparkplug connector).
+  Used as: vendored server/src/gw/sparkplug/sparkplug_b.proto (unmodified) and the
+  protobuf-c sources generated from it.

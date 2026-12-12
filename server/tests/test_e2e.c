@@ -4,6 +4,9 @@
  *
  *   test_e2e [path/to/opcua-server]
  *
+ * $E2E_ONLY=<part of a scenario name> runs a subset; $E2E_THROUGHPUT_S sets the
+ * length of the 1000 changes/s check (default 5, 0 skips it).
+ *
  * Each scenario writes a configuration, starts the binary on free ports and
  * plays the peers. A Mosquitto broker is started from $MOSQUITTO, or found on
  * the PATH or in /usr/sbin; without one the MQTT and Sparkplug scenarios are
@@ -19,6 +22,7 @@
 #include <open62541/client.h>
 #include <open62541/client_config_default.h>
 #include <open62541/client_highlevel.h>
+#include <open62541/client_subscriptions.h>
 #include <open62541/plugin/log_stdout.h>
 #include <poll.h>
 #include <pthread.h>
@@ -1094,7 +1098,129 @@ static void test_opcua_to_sparkplug(void) {
     stop(&server_pid);
 }
 
+
+/* ---- throughput: 1000 changes/s over 100 tags, MQTT -> route -> tag -> OPC UA subscription */
+
+#define LOAD_TAGS 100
+static int load_counts[LOAD_TAGS];
+
+static void on_load(UA_Client *c, UA_UInt32 sub, void *subctx, UA_UInt32 mon, void *monctx, UA_DataValue *dv) {
+    (void)c, (void)sub, (void)subctx, (void)mon;
+    if (dv->hasValue && UA_Variant_hasScalarType(&dv->value, &UA_TYPES[UA_TYPES_DOUBLE]) && *(UA_Double *)dv->value.data > 0)
+        load_counts[(intptr_t)monctx]++;
+}
+
+typedef struct {
+    peer *p;
+    int seconds, sent;
+    int64_t elapsed;
+} load_ctx;
+
+static void *load_publisher(void *arg) {
+    load_ctx *l = arg;
+    int per_tag = 1000 / LOAD_TAGS;
+    int64_t start = now_ms();
+    for (int tick = 0; tick < l->seconds * per_tag; tick++) {
+        char topic[32], val[32];
+        snprintf(val, sizeof val, "%d.0", tick + 1);
+        for (int i = 0; i < LOAD_TAGS; i++) {
+            snprintf(topic, sizeof topic, "e2e/load/T%03d", i);
+            mosquitto_publish_v5(l->p->m, NULL, topic, (int)strlen(val), val, 0, false, NULL);
+            l->sent++;
+        }
+        int64_t delay = start + (int64_t)(tick + 1) * 1000 / per_tag - now_ms();
+        if (delay > 0) sleep_ms((int)delay);
+    }
+    l->elapsed = now_ms() - start;
+    return NULL;
+}
+
+static void test_throughput(void) {
+    const char *env = getenv("E2E_THROUGHPUT_S");
+    int seconds = env ? atoi(env) : 5;
+    if (seconds <= 0) {
+        fprintf(stderr, "  skipped (E2E_THROUGHPUT_S=0)\n");
+        return;
+    }
+    char *c = cfg("\"demo\":{\"methods\":false,\"events\":false},\"hub\":{" HUB_AUTH
+                  "\"connectors\":[{\"id\":\"mq\",\"kind\":\"mqtt\",\"config\":{\"broker_url\":\"mqtt://127.0.0.1:%3$d\"}}]}}");
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) return;
+    for (int i = 0; i < LOAD_TAGS; i++) {
+        char body[96];
+        snprintf(body, sizeof body, "{\"name\":\"Load/T%03d\",\"datatype\":\"double\"}", i);
+        api("POST", "/tags", body, NULL);
+    }
+    long s = api("POST", "/routes", "{\"id\":\"load\",\"source\":\"mq:e2e/load/+\",\"target\":\"tag:Load\",\"tag_template\":\"{tag}/{1}\"}", NULL);
+    CHECKM(s == 201, "100 tags and a wildcard route (%ld)", s);
+    UA_Client *ua = ua_connect();
+    if (!ua) {
+        CHECKM(false, "OPC UA client connects");
+        stop(&server_pid);
+        return;
+    }
+    UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:hub");
+    UA_CreateSubscriptionRequest sreq = UA_CreateSubscriptionRequest_default();
+    sreq.requestedPublishingInterval = 100;
+    sreq.requestedMaxKeepAliveCount = 50;
+    sreq.maxNotificationsPerPublish = 0;
+    UA_CreateSubscriptionResponse sresp = UA_Client_Subscriptions_create(ua, sreq, NULL, NULL, NULL);
+    int monitored = 0;
+    for (int i = 0; i < LOAD_TAGS; i++) {
+        char id[32];
+        snprintf(id, sizeof id, "Load/T%03d", i);
+        UA_MonitoredItemCreateRequest m = UA_MonitoredItemCreateRequest_default(UA_NODEID_STRING(ns, id));
+        m.requestedParameters.samplingInterval = 0;
+        m.requestedParameters.queueSize = 50;
+        UA_MonitoredItemCreateResult r = UA_Client_MonitoredItems_createDataChange(
+            ua, sresp.subscriptionId, UA_TIMESTAMPSTORETURN_SOURCE, m, (void *)(intptr_t)i, on_load, NULL);
+        monitored += r.statusCode == UA_STATUSCODE_GOOD;
+    }
+    CHECKM(monitored == LOAD_TAGS, "100 monitored items");
+    const char *subs[] = {NULL};
+    peer *p = peer_new("e2e-load", NULL, subs);
+    int64_t settle = now_ms() + 1000;
+    while (now_ms() < settle) UA_Client_run_iterate(ua, 50);
+    memset(load_counts, 0, sizeof load_counts);
+    load_ctx l = {p, seconds, 0, 0};
+    pthread_t th;
+    pthread_create(&th, NULL, load_publisher, &l);
+    int64_t end = now_ms() + seconds * 1000 + 15000;
+    int expected = seconds * (1000 / LOAD_TAGS);
+    for (;;) {
+        UA_Client_run_iterate(ua, 50);
+        if (l.elapsed) {
+            bool all = true;
+            for (int i = 0; i < LOAD_TAGS && all; i++) all = load_counts[i] >= expected;
+            if (all || now_ms() > end) break;
+        }
+    }
+    pthread_join(th, NULL);
+    long received = 0, missing = 0;
+    for (int i = 0; i < LOAD_TAGS; i++) {
+        received += load_counts[i];
+        missing += load_counts[i] < expected ? expected - load_counts[i] : 0;
+    }
+    double rate = l.elapsed ? l.sent * 1000.0 / (double)l.elapsed : 0;
+    fprintf(stderr, "    sent %d in %.1f s (%.0f/s), received %ld over OPC UA\n", l.sent, (double)l.elapsed / 1000, rate, received);
+    CHECKM(rate >= 900, "published at 1000 changes/s (%.0f/s)", rate);
+    CHECKM(missing == 0, "every change reached the OPC UA subscription (%ld missing)", missing);
+    UA_Client_disconnect(ua);
+    UA_Client_delete(ua);
+    peer_free(p);
+    stop(&server_pid);
+}
+
 /* ================================================================== main */
+
+/* $E2E_ONLY: run only the scenarios whose name contains it */
+#define SCENARIO(fn)                                                         \
+    do {                                                                     \
+        const char *_only = getenv("E2E_ONLY");                             \
+        if (!_only || strstr(#fn, _only)) RUN(fn);                           \
+    } while (0)
 
 static void cleanup(void) {
     stop(&server_pid);
@@ -1127,12 +1253,13 @@ int main(int argc, char **argv) {
     mosquitto_lib_init();
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
     bool broker = start_broker();
-    RUN(test_websocket);
+    SCENARIO(test_websocket);
     if (broker) {
-        RUN(test_mqtt_to_opcua);
-        RUN(test_opcua_to_mqtt);
-        RUN(test_sparkplug_to_opcua);
-        RUN(test_opcua_to_sparkplug);
+        SCENARIO(test_mqtt_to_opcua);
+        SCENARIO(test_opcua_to_mqtt);
+        SCENARIO(test_sparkplug_to_opcua);
+        SCENARIO(test_opcua_to_sparkplug);
+        SCENARIO(test_throughput);
     } else {
         fprintf(stderr, "SKIP MQTT and Sparkplug scenarios: no mosquitto (set $MOSQUITTO)\n");
     }

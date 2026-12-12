@@ -12,8 +12,7 @@
   "auth": {
     "anonymous": true,
     "username_password": [
-      {"user": "operator", "password": "operator"},
-      {"user": "hub", "password": "change-me-hub", "role": "hub"}
+      {"user": "operator", "password": "operator"}
     ],
     "x509": false
   },
@@ -29,15 +28,6 @@
   "log": {"level": "info"},
   "hub": {
     "listen": "0.0.0.0:8080",
-    "server": {
-      "endpoint": "opc.tcp://opcua-server:4840",
-      "user": "hub",
-      "password_env": "HUB_OPCUA_PASSWORD",
-      "security_policy": "Basic256Sha256",
-      "security_mode": "SignAndEncrypt",
-      "client_cert": "/var/lib/opcua-server/hub/pki/server.der",
-      "client_key": "/var/lib/opcua-server/hub/pki/server.key.pem"
-    },
     "auth": {
       "tokens": [
         {"name": "admin", "role": "admin", "token_env": "HUB_ADMIN_TOKEN"}
