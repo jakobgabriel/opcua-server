@@ -30,6 +30,7 @@ conform() { kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" "$1"
 validate_config() {
     local layers
     layers=$(mktemp -d -p "$OUT")  # fresh per call: the doc examples reuse one output name
+    chmod 0755 "$layers"           # mktemp makes it 0700; the image reads it as uid 10001
     python3 - "$1" "$2" "$layers" <<'EOF'
 import sys, yaml
 found = False
