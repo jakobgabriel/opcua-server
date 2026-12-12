@@ -37,8 +37,10 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
+#include "gw_snap7.h"
 #include "gw_sp_codec.h"
 #include "gw_test.h"
 #include "gw_util.h"
@@ -52,7 +54,7 @@
 
 static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
-static int base_port, ua_port, http_port, mq_port, mb_port;
+static int base_port, ua_port, http_port, mq_port, mb_port, s7_port;
 static pid_t broker_pid, server_pid;
 static int scenario_no;
 
@@ -1181,6 +1183,190 @@ static void test_modbus_rtu(void) {
 /* ---- opcua-to-mqtt */
 
 /* Routes from a subscription source: the broker goes away and comes back. */
+/* ---- s7: a snap7 server (an emulated S7 CPU) in a child process, its memory
+ * shared with the test. Stopping it is a SIGKILL, like a PLC that loses power
+ * (snap7's own Srv_Stop can leave a connection accepted during the stop). */
+
+typedef struct {
+    uint8_t db1[64], db2[16], mk[16], pa[8], pe[8];
+    volatile int cpu;     /* S7_CPU_RUN / S7_CPU_STOP, applied by the child */
+    volatile int started; /* 1 listening, -1 failed */
+} s7_mem;
+
+typedef struct {
+    const gw_snap7_api *api;
+    s7_mem *m;
+    pid_t pid;
+} s7_server;
+
+static bool s7_server_start(s7_server *s) {
+    s->m->started = 0;
+    pid_t pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        const gw_snap7_api *api = s->api;
+        uint16_t port = (uint16_t)s7_port;
+        s7obj srv = api->Srv_Create();
+        api->Srv_SetParam(srv, S7P_LOCAL_PORT, &port);
+        api->Srv_RegisterArea(srv, S7SRV_DB, 1, s->m->db1, sizeof s->m->db1);
+        api->Srv_RegisterArea(srv, S7SRV_DB, 2, s->m->db2, sizeof s->m->db2);
+        api->Srv_RegisterArea(srv, S7SRV_MK, 0, s->m->mk, sizeof s->m->mk);
+        api->Srv_RegisterArea(srv, S7SRV_PA, 0, s->m->pa, sizeof s->m->pa);
+        api->Srv_RegisterArea(srv, S7SRV_PE, 0, s->m->pe, sizeof s->m->pe);
+        int rc = api->Srv_StartTo(srv, "127.0.0.1");
+        s->m->started = rc ? -1 : 1;
+        if (rc) _exit(1);
+        for (;;) {
+            api->Srv_SetCpuStatus(srv, s->m->cpu);
+            usleep(20000);
+        }
+    }
+    int64_t until = now_ms() + 3000;
+    while (!s->m->started && now_ms() < until) sleep_ms(10);
+    if (s->m->started != 1) {
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+        return false;
+    }
+    s->pid = pid;
+    return true;
+}
+
+static void s7_server_stop(s7_server *s) {
+    if (s->pid <= 0) return;
+    kill(s->pid, SIGKILL);
+    waitpid(s->pid, NULL, 0);
+    s->pid = 0;
+}
+
+static void s7_poke(s7_server *s, uint8_t *at, const void *bytes, size_t n) {
+    (void)s;
+    memcpy(at, bytes, n);
+}
+
+static void test_s7(void) {
+    const char *why = NULL;
+    s7_server srv = {.api = gw_snap7(&why)};
+    if (!srv.api) {
+        fprintf(stderr, "SKIP test_s7: %s\n", why);
+        return;
+    }
+    srv.m = mmap(NULL, sizeof *srv.m, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (srv.m == MAP_FAILED) return;
+    srv.m->cpu = S7_CPU_RUN;
+    memcpy(srv.m->db1 + 0, (uint8_t[]){0x41, 0xAC, 0, 0}, 4);          /* DBD0 real 21.5 */
+    memcpy(srv.m->db1 + 4, (uint8_t[]){0xFF, 0xFB}, 2);                /* DBW4 int -5 */
+    srv.m->db1[6] = 0x02;                                              /* DBX6.1 */
+    memcpy(srv.m->db1 + 8, (uint8_t[]){10, 5, 'P', 'u', 'm', 'p', '1'}, 7); /* DBB8 string[10] */
+    memcpy(srv.m->db1 + 20, (uint8_t[]){0x07, 0xE8, 2, 29, 5, 13, 45, 30, 0x07, 0x54, 0xD4, 0xC0}, 12); /* DTL */
+    srv.m->mk[0] = 0x01;                                               /* M0.0 */
+    bool listening = s7_server_start(&srv);
+    CHECKM(listening, "snap7 test server listens on %d", s7_port);
+    if (!listening) {
+        munmap(srv.m, sizeof *srv.m);
+        return;
+    }
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"S7/Temp\",\"datatype\":\"double\"},{\"name\":\"S7/Count\",\"datatype\":\"int16\"},"
+        "{\"name\":\"S7/Run\",\"datatype\":\"bool\"},{\"name\":\"S7/Name\",\"datatype\":\"string\"},"
+        "{\"name\":\"S7/Flag\",\"datatype\":\"bool\"},{\"name\":\"S7/Stamp\",\"datatype\":\"datetime\"},"
+        "{\"name\":\"S7/Setpoint\",\"datatype\":\"double\"}],"
+        "\"connectors\":[{\"id\":\"plc\",\"kind\":\"s7\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"rack\":0,\"slot\":2,\"timeout_ms\":500,\"poll_interval_ms\":100,\"cpu_state_check_ms\":200,"
+        "\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}}],"
+        "\"routes\":[{\"id\":\"temp\",\"source\":\"plc:DB1.DBD0:real\",\"target\":\"tag:S7/Temp\"},"
+        "{\"id\":\"count\",\"source\":\"plc:DB1.DBW4:int\",\"target\":\"tag:S7/Count\",\"source_loss\":\"bad\"},"
+        "{\"id\":\"run\",\"source\":\"plc:DB1.DBX6.1\",\"target\":\"tag:S7/Run\"},"
+        "{\"id\":\"name\",\"source\":\"plc:DB1.DBB8:string[10]\",\"target\":\"tag:S7/Name\"},"
+        "{\"id\":\"flag\",\"source\":\"plc:M0.0\",\"target\":\"tag:S7/Flag\"},"
+        "{\"id\":\"stamp\",\"source\":\"plc:DB1.DBB20:dtl\",\"target\":\"tag:S7/Stamp\"},"
+        "{\"id\":\"sp\",\"source\":\"tag:S7/Setpoint\",\"target\":\"plc:DB2.DBD0:real\"}]}}",
+        HUB_AUTH, s7_port);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running"), 5000), "s7 connector connects");
+    CHECKM(WAIT_FOR(tag_num("S7/Temp") == 21.5, 4000), "DBD0 real -> tag (%g)", tag_num("S7/Temp"));
+    CHECKM(WAIT_FOR(tag_num("S7/Count") == -5, 2000), "DBW4 int -> tag");
+    CHECKM(WAIT_FOR(tag_value_json("S7/Run", "true"), 2000), "DBX6.1 -> bool tag");
+    CHECKM(WAIT_FOR(tag_value_json("S7/Name", "\"Pump1\""), 2000), "STRING[10] -> string tag");
+    CHECKM(WAIT_FOR(tag_value_json("S7/Flag", "true"), 2000), "M0.0 -> bool tag");
+    CHECKM(WAIT_FOR(tag_value_json("S7/Stamp", "\"2024-02-29T13:45:30.123Z\""), 2000), "DTL -> datetime tag");
+    s7_poke(&srv, srv.m->db1, (uint8_t[]){0x41, 0xF0, 0, 0}, 4); /* 30.0 */
+    CHECKM(WAIT_FOR(tag_num("S7/Temp") == 30, 2000), "a changed value is polled into the tag");
+
+    cJSON *res = NULL;
+    long st = api("POST", "/connectors/plc/read",
+                  "{\"addresses\":[\"DB1.DBW4:int\",\"DB1.DBD0:real\",\"DB99.DBW0\",\"DB1.DBB62:int\",\"QB0\",\"DB1.DBB8:string[10]\","
+                  "\"MW0\",\"DB2.DBW100\",\"DB1.DBX6.1\",\"DB1.DBX6.0\"]}",
+                  &res);
+    CHECKM(st == 200, "batched read (%ld)", st);
+    CHECKM(read_item_is(res, 0, "good", "-5") && read_item_is(res, 1, "good", "30") && read_item_is(res, 5, "good", "\"Pump1\""),
+           "nearby addresses in one range");
+    CHECKM(read_item_is(res, 2, "bad", NULL), "an unknown data block -> bad");
+    CHECKM(read_item_is(res, 3, "good", "0") && read_item_is(res, 4, "good", "0") && read_item_is(res, 6, "good", "256"),
+           "the other ranges of the request are good");
+    CHECKM(read_item_is(res, 7, "bad", NULL), "past the end of a data block -> bad");
+    CHECKM(read_item_is(res, 8, "good", "true") && read_item_is(res, 9, "good", "false"), "bits of the same byte");
+    cJSON_Delete(res);
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"DB1.DBW0:real\"]}", NULL);
+    CHECKM(st == 422, "invalid address refused (%ld)", st);
+    st = api("GET", "/connectors/plc/node?address=DB1.DBD0:real", NULL, &res);
+    CHECKM(st == 200 && gw_json_num(res, "size", 0) == 4 && !strcmp(gw_json_str(res, "datatype", ""), "float") &&
+               !strcmp(gw_json_str(cJSON_GetObjectItem(res, "cpu"), "state", ""), "run"),
+           "describe: the address and the CPU (%ld)", st);
+    cJSON_Delete(res);
+    st = api("GET", "/connectors/plc/browse", NULL, &res);
+    char *br = res ? cJSON_PrintUnformatted(res) : NULL;
+    CHECKM(st == 200 && br && strstr(br, "\"DB1.DBB0\"") && strstr(br, "\"MB0\""), "browse lists data blocks and areas (%ld)", st);
+    free(br);
+    cJSON_Delete(res);
+
+    put_value("S7/Setpoint", "12.5");
+    CHECKM(WAIT_FOR(srv.m->db2[0] == 0x41 && srv.m->db2[1] == 0x48, 3000), "tag write -> DB2.DBD0 real (%02x %02x)", srv.m->db2[0],
+           srv.m->db2[1]);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"DB1.DBX6.3\",\"value\":true}", NULL);
+    CHECKM(st == 200 && srv.m->db1[6] == 0x0A, "API write of one bit keeps the others (%ld, %02x)", st, srv.m->db1[6]);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"DB1.DBB40:string[8]\",\"value\":\"abc\"}", NULL);
+    CHECKM(st == 200 && srv.m->db1[40] == 8 && srv.m->db1[41] == 3 && srv.m->db1[42] == 'a', "API write STRING[8] (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"QW2:int\",\"value\":-300}", NULL);
+    CHECKM(st == 200 && srv.m->pa[2] == 0xFE && srv.m->pa[3] == 0xD4, "API write QW2 (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"DB1.DBW4:int\",\"value\":40000}", NULL);
+    CHECKM(st == 422, "out-of-range value refused (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"I0.0\",\"value\":true}", NULL);
+    CHECKM(st == 422, "inputs are not writable (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"DB99.DBW0\",\"value\":1}", NULL);
+    CHECKM(st == 502, "a write the PLC refuses -> 502 (%ld)", st);
+    CHECKM(connector_state_is("plc", "running"), "a refused item does not drop the connection");
+
+    srv.m->cpu = S7_CPU_STOP;
+    CHECKM(WAIT_FOR(connector_state_is("plc", "degraded"), 3000), "CPU STOP -> degraded");
+    CHECKM(WAIT_FOR(tag_field_is("S7/Temp", "quality", "uncertain"), 3000), "values read in STOP are uncertain");
+    srv.m->cpu = S7_CPU_RUN;
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running"), 3000), "CPU RUN -> running");
+    CHECKM(WAIT_FOR(tag_field_is("S7/Temp", "quality", "good"), 3000), "values good again");
+
+    s7_server_stop(&srv);
+    CHECKM(WAIT_FOR(!connector_state_is("plc", "running"), 4000), "PLC gone -> connector reconnects");
+    CHECKM(WAIT_FOR(tag_field_is("S7/Temp", "quality", "uncertain"), 3000), "source lost -> last value uncertain");
+    CHECKM(WAIT_FOR(tag_field_is("S7/Count", "quality", "bad"), 3000), "source_loss bad -> bad");
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"DB1.DBW4\",\"value\":1}", NULL);
+    CHECKM(st == 503, "writes while reconnecting fail with 503 (%ld)", st);
+    srv.m->db1[0] = 0x41, srv.m->db1[1] = 0x20; /* 10.0 */
+    CHECKM(s7_server_start(&srv), "snap7 test server restarts");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running"), 5000), "connector reconnects");
+    CHECKM(WAIT_FOR(tag_num("S7/Temp") == 10, 3000), "polling resumes");
+    CHECKM(WAIT_FOR(tag_field_is("S7/Count", "quality", "good"), 3000), "an unchanged value is good again");
+    stop(&server_pid);
+out:
+    s7_server_stop(&srv);
+    munmap(srv.m, sizeof *srv.m);
+}
+
 static void test_source_loss(void) {
     char *c = cfg("\"demo\":{\"methods\":false,\"events\":false},\"hub\":{" HUB_AUTH
                   "\"connectors\":[{\"id\":\"mq\",\"kind\":\"mqtt\",\"config\":{\"broker_url\":\"mqtt://127.0.0.1:%3$d\",\"reconnect\":{\"initial_ms\":200,\"max_ms\":500}}}],"
@@ -2400,6 +2586,7 @@ int main(int argc, char **argv) {
     http_port = base_port + 1;
     mq_port = base_port + 2;
     mb_port = base_port + 3;
+    s7_port = base_port + 5;
     curl_global_init(CURL_GLOBAL_DEFAULT);
     mosquitto_lib_init();
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
@@ -2416,6 +2603,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_modbus);
     SCENARIO(test_modbus_bridge);
     SCENARIO(test_modbus_rtu);
+    SCENARIO(test_s7);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);
         SCENARIO(test_opcua_to_mqtt);
