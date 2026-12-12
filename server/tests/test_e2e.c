@@ -726,11 +726,12 @@ static void test_mqtt_to_opcua(void) {
     pubs(p, "plant/secret", "1");
     pubs(p, "ext/a", "{\"data\":{\"v\":true}}");
     CHECKM(WAIT_FOR(tag_num("MQTT/plant/line1/temp") == 21.5, 4000), "JSON number -> double tag");
-    CHECKM(tag_field_is("MQTT/plant/line1/count", "datatype", "int32"), "types glob -> int32");
-    CHECKM(tag_field_is("MQTT/plant/line1/label", "datatype", "string"), "raw text -> string");
-    CHECKM(tag_field_is("MQTT/plant/line1/state", "quality", "uncertain"), "envelope quality");
+    /* the messages arrive in order per topic only: wait for each one */
+    CHECKM(WAIT_FOR(tag_field_is("MQTT/plant/line1/count", "datatype", "int32"), 3000), "types glob -> int32");
+    CHECKM(WAIT_FOR(tag_field_is("MQTT/plant/line1/label", "datatype", "string"), 3000), "raw text -> string");
+    CHECKM(WAIT_FOR(tag_field_is("MQTT/plant/line1/state", "quality", "uncertain"), 3000), "envelope quality");
+    CHECKM(WAIT_FOR(tag_value_json("MQTT/ext/a", "true"), 3000), "extract pointer");
     CHECKM(!tag_exists("MQTT/plant/secret"), "exclude");
-    CHECKM(tag_value_json("MQTT/ext/a", "true"), "extract pointer");
     pubs(p, "plant/line1/count", "not a number");
     sleep_ms(300);
     CHECKM(tag_num("MQTT/plant/line1/count") == 7, "non-convertible value dropped");
