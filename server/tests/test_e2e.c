@@ -345,7 +345,7 @@ static void on_message(struct mosquitto *mo, void *ud, const struct mosquitto_me
     (void)mo;
     peer *p = ud;
     msg m = {now_ms(), strdup(mm->topic), malloc((size_t)mm->payloadlen + 1), mm->payloadlen, mm->retain, NULL};
-    memcpy(m.payload, mm->payload, (size_t)mm->payloadlen);
+    if (mm->payloadlen) memcpy(m.payload, mm->payload, (size_t)mm->payloadlen); /* empty: payload is NULL */
     m.payload[mm->payloadlen] = 0;
     void *cd = NULL;
     uint16_t cdl = 0;

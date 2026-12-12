@@ -706,7 +706,7 @@ static void host_dispatch(sp *s, const char *topic, const uint8_t *payload, size
     if (!gw_sp_parse_topic(topic, &t)) return;
     if (!strcmp(t.type, "STATE")) {
         if (!strcmp(t.host_id, s->host_id)) {
-            char *txt = strndup((const char *)payload, len);
+            char *txt = gw_bytes_str((const char *)payload, len);
             cJSON *doc = cJSON_Parse(txt);
             free(txt);
             if (doc && !cJSON_IsTrue(cJSON_GetObjectItem(doc, "online"))) publish_state(s, true, s->online_ts, false);
@@ -995,7 +995,7 @@ static bool edge_connect(sp *s, gw_err *err);
 static void edge_disconnect(sp *s, bool announce);
 
 static void edge_on_primary_state(sp *s, const uint8_t *payload, size_t len) {
-    char *txt = strndup((const char *)payload, len);
+    char *txt = gw_bytes_str((const char *)payload, len);
     cJSON *doc = cJSON_Parse(txt);
     free(txt);
     if (!cJSON_IsObject(doc)) {

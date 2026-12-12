@@ -174,7 +174,7 @@ static void on_client_write(UA_Server *server, const UA_NodeId *sessionId, void 
     if (!data->hasValue || !data->value.type) return;
     client_write *w = calloc(1, sizeof *w);
     w->gw = ua->gw;
-    w->name = strndup((const char *)nodeId->identifier.string.data, nodeId->identifier.string.length);
+    w->name = gw_bytes_str((const char *)nodeId->identifier.string.data, nodeId->identifier.string.length);
     w->value = gw_ua_jsonable(&data->value);
     w->quality = gw_ua_quality(data->hasStatus ? data->status : UA_STATUSCODE_GOOD);
     w->source_ts = data->hasSourceTimestamp ? gw_ua_ms(data->sourceTimestamp)

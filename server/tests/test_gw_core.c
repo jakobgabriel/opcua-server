@@ -911,6 +911,30 @@ static void test_nodeset_scan(void) {
     gw_err_clear(&err);
 }
 
+/* Inputs the fuzzers (tests/fuzz) found that crashed or hit undefined behaviour. */
+static void test_fuzz_regressions(void) {
+    char b[32];
+    /* out-of-range timestamps (epoch numbers from outside) clamp instead of overflowing */
+    CHECK_STR(gw_ts_format(INT64_MIN, b), "0001-01-01T00:00:00.000Z");
+    CHECK_STR(gw_ts_format(INT64_MAX, b), "9999-12-31T23:59:59.999Z");
+    /* NaN doubles (Sparkplug, OPC UA) become JSON numbers without undefined casts and print as null */
+    cJSON *nan_num = gw_json_float(NAN);
+    CHECK(nan_num && nan_num->valueint == 0);
+    char *p = cJSON_PrintUnformatted(nan_num);
+    CHECK_STR(p, "null");
+    free(p);
+    cJSON_Delete(nan_num);
+    /* an overlay that "$replace"s an identified array element with a scalar, then merges again */
+    cJSON *base = cJSON_Parse("{\"tags\":[{\"id\":\"a\",\"x\":1},{\"id\":\"b\"}]}");
+    cJSON *over = cJSON_Parse("{\"tags\":[{\"id\":\"a\",\"$replace\":5},{\"id\":\"b\",\"y\":2}]}");
+    cJSON *m = gw_cfg_merge(base, over);
+    CHECK(cJSON_IsArray(cJSON_GetObjectItem(m, "tags")));
+    cJSON *again = gw_cfg_merge(m, over);
+    CHECK(again != NULL);
+    cJSON_Delete(again);
+    cJSON_Delete(over);
+}
+
 int main(void) {
     RUN(test_repo_configs_validate);
     RUN(test_docs_examples_validate);
@@ -927,5 +951,6 @@ int main(void) {
     RUN(test_sparkplug_codec);
     RUN(test_modbus);
     RUN(test_nodeset_scan);
+    RUN(test_fuzz_regressions);
     TEST_MAIN_END();
 }

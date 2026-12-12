@@ -139,7 +139,7 @@ static bool map_type(const UA_Argument *a, gw_datatype *dt) {
 
 static cJSON *arg_info(const UA_Argument *a, const gw_datatype *dt) {
     cJSON *o = cJSON_CreateObject();
-    char *name = gw_strndup((const char *)a->name.data, a->name.length);
+    char *name = gw_bytes_str(a->name.data, a->name.length);
     cJSON_AddStringToObject(o, "name", name);
     free(name);
     if (dt) {
@@ -395,7 +395,7 @@ static void try_bind(gw_gateway *gw, binding *b) {
     }
     UA_QualifiedName bn;
     if (UA_Server_readBrowseName(gw->server, id, &bn) == UA_STATUSCODE_GOOD) {
-        b->method_name = gw_strndup((const char *)bn.name.data, bn.name.length);
+        b->method_name = gw_bytes_str(bn.name.data, bn.name.length);
         UA_QualifiedName_clear(&bn);
     }
     b->node_nsu = gw_nodeid_nsu(gw, &id);
@@ -406,7 +406,7 @@ static void try_bind(gw_gateway *gw, binding *b) {
     b->in_info = cJSON_CreateArray();
     b->out_info = cJSON_CreateArray();
     for (size_t i = 0; i < nin; i++) {
-        char *nm = gw_strndup((const char *)in[i].name.data, in[i].name.length);
+        char *nm = gw_bytes_str(in[i].name.data, in[i].name.length);
         gw_strv_push(&b->in_names, nm);
         free(nm);
         gw_datatype dt;
@@ -415,7 +415,7 @@ static void try_bind(gw_gateway *gw, binding *b) {
     b->out_types = calloc(nout ? nout : 1, sizeof *b->out_types);
     char *problem = NULL;
     for (size_t i = 0; i < nout; i++) {
-        char *nm = gw_strndup((const char *)out[i].name.data, out[i].name.length);
+        char *nm = gw_bytes_str(out[i].name.data, out[i].name.length);
         gw_strv_push(&b->out_names, nm);
         bool ok = map_type(&out[i], &b->out_types[i]);
         cJSON_AddItemToArray(b->out_info, arg_info(&out[i], ok ? &b->out_types[i] : NULL));

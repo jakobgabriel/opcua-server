@@ -88,6 +88,15 @@ static void conn_unref(conn *c) {
     gw_http *h = c->h;
     pthread_mutex_lock(&h->mu);
     bool free_it = --c->refs == 0;
+    if (free_it && c->pending) {
+        /* woken (a response or message queued) and closed before the service thread got to it */
+        for (conn **pp = &h->pending; *pp; pp = &(*pp)->next_pending)
+            if (*pp == c) {
+                *pp = c->next_pending;
+                break;
+            }
+        c->pending = false;
+    }
     pthread_mutex_unlock(&h->mu);
     if (!free_it) return;
     while (c->qh) {

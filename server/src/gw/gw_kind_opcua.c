@@ -341,7 +341,7 @@ static bool check_server_cert(uac *u, const char *policy, UA_MessageSecurityMode
     UA_EndpointDescription *match = NULL;
     gw_sb offered = {0};
     for (size_t i = 0; i < n; i++) {
-        char *uri = strndup((const char *)eps[i].securityPolicyUri.data, eps[i].securityPolicyUri.length);
+        char *uri = gw_bytes_str((const char *)eps[i].securityPolicyUri.data, eps[i].securityPolicyUri.length);
         if (!match && !strcmp(uri, want) && eps[i].securityMode == mode) match = &eps[i];
         const char *h = strrchr(uri, '#');
         if (offered.len) gw_sb_add(&offered, ", ");
@@ -390,7 +390,7 @@ static bool read_namespaces(uac *u) {
     gw_strv_free(&u->ns);
     UA_String *s = v.data;
     for (size_t i = 0; i < v.arrayLength; i++) {
-        char *x = strndup((const char *)s[i].data, s[i].length);
+        char *x = gw_bytes_str((const char *)s[i].data, s[i].length);
         gw_strv_push(&u->ns, x);
         free(x);
     }
@@ -1059,8 +1059,8 @@ static cJSON *browse(void *d, const char *node, gw_err *err) {
         UA_ReferenceDescription *r = &refs[i];
         const char *nc = node_class_name(r->nodeClass);
         char *addr = stable_address(u, &r->nodeId.nodeId), *nidstr = gw_ua_nodeid_str(&r->nodeId.nodeId);
-        char *name = strndup((const char *)r->browseName.name.data, r->browseName.name.length);
-        char *dn = strndup((const char *)r->displayName.text.data, r->displayName.text.length);
+        char *name = gw_bytes_str((const char *)r->browseName.name.data, r->browseName.name.length);
+        char *dn = gw_bytes_str((const char *)r->displayName.text.data, r->displayName.text.length);
         bool kids = nc && (!strcmp(nc, "Object") || !strcmp(nc, "ObjectType") || !strcmp(nc, "View") || !strcmp(nc, "Variable"));
         cJSON *it = gw_browse_item(addr, name, dn, nc, NULL, kids);
         cJSON_AddStringToObject(it, "node_id", nidstr);
@@ -1214,7 +1214,7 @@ static cJSON *select_nodes(void *d, const cJSON *request, gw_err *err) {
             break;
         }
         const UA_QualifiedName *qn = bn.value.data;
-        char *root_name = strndup((const char *)qn->name.data, qn->name.length);
+        char *root_name = gw_bytes_str((const char *)qn->name.data, qn->name.length);
         UA_DataValue_clear(&bn);
         gw_map *visited = gw_map_new();
         char *rk = gw_ua_nodeid_str(&rid);
@@ -1237,7 +1237,7 @@ static cJSON *select_nodes(void *d, const cJSON *request, gw_err *err) {
             }
             for (size_t i = 0; i < n && ok; i++) {
                 UA_ReferenceDescription *r = &refs[i];
-                char *name = strndup((const char *)r->browseName.name.data, r->browseName.name.length);
+                char *name = gw_bytes_str((const char *)r->browseName.name.data, r->browseName.name.length);
                 bool is_prop = r->referenceTypeId.namespaceIndex == 0 &&
                                r->referenceTypeId.identifierType == UA_NODEIDTYPE_NUMERIC &&
                                r->referenceTypeId.identifier.numeric == UA_NS0ID_HASPROPERTY;
@@ -1338,7 +1338,7 @@ static cJSON *select_nodes(void *d, const cJSON *request, gw_err *err) {
             if (dv_good(&v[3]) && UA_Variant_hasScalarType(&v[3].value, &UA_TYPES[UA_TYPES_LOCALIZEDTEXT])) {
                 const UA_LocalizedText *lt = v[3].value.data;
                 if (lt->text.length) {
-                    char *t = strndup((const char *)lt->text.data, lt->text.length);
+                    char *t = gw_bytes_str((const char *)lt->text.data, lt->text.length);
                     cJSON_AddStringToObject(o, "description", t);
                     free(t);
                 }
@@ -1389,7 +1389,7 @@ static cJSON *select_nodes(void *d, const cJSON *request, gw_err *err) {
             if (props[i].unit && UA_Variant_hasScalarType(&dv[i].value, &UA_TYPES[UA_TYPES_EUINFORMATION])) {
                 const UA_EUInformation *eu = dv[i].value.data;
                 if (eu->displayName.text.length) {
-                    char *t = strndup((const char *)eu->displayName.text.data, eu->displayName.text.length);
+                    char *t = gw_bytes_str((const char *)eu->displayName.text.data, eu->displayName.text.length);
                     cJSON_AddStringToObject(o, "unit", t);
                     free(t);
                 }
@@ -1451,7 +1451,7 @@ static UA_Variant method_args(uac *u, const UA_NodeId *method, const char *prop)
 
 static size_t nargs(const UA_Variant *v) { return UA_Variant_isEmpty(v) ? 0 : UA_Variant_isScalar(v) ? 1 : v->arrayLength; }
 static UA_Argument *arg_at(const UA_Variant *v, size_t i) { return &((UA_Argument *)v->data)[i]; }
-static char *ua_str(const UA_String *s) { return strndup((const char *)s->data, s->length); }
+static char *ua_str(const UA_String *s) { return gw_bytes_str((const char *)s->data, s->length); }
 
 static cJSON *call(void *d, const char *method, const char *object, const cJSON *args, const cJSON *options, gw_err *err) {
     uac *u = d;

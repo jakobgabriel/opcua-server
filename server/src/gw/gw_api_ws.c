@@ -202,6 +202,7 @@ static void op_unsubscribe(ws_client *c, const cJSON *id, const cJSON *msg) {
     gw_err err = {0};
     gw_strv removed = {0};
     if (!string_list(msg, "tags", false, &removed, &err)) {
+        gw_strv_free(&removed); /* the valid entries before the bad one */
         send_error(c, id, &err);
         return;
     }

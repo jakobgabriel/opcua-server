@@ -389,7 +389,11 @@ loop_end:
 /* don't ask me, but the original cJSON_SetNumberValue returns an integer or double */
 CJSON_PUBLIC(double) cJSON_SetNumberHelper(cJSON *object, double number)
 {
-    if (number >= INT_MAX)
+    if (number != number) /* NaN (local patch) */
+    {
+        object->valueint = 0;
+    }
+    else if (number >= INT_MAX)
     {
         object->valueint = INT_MAX;
     }
@@ -2470,7 +2474,11 @@ CJSON_PUBLIC(cJSON *) cJSON_CreateNumber(double num)
         item->valuedouble = num;
 
         /* use saturation in case of overflow */
-        if (num >= INT_MAX)
+        if (num != num) /* NaN: casting it to int is undefined (local patch) */
+        {
+            item->valueint = 0;
+        }
+        else if (num >= INT_MAX)
         {
             item->valueint = INT_MAX;
         }

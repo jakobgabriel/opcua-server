@@ -19,6 +19,7 @@ bool gw_ts_parse(const cJSON *v, int64_t *ms);
 /* ---- strings ---- */
 char *gw_strdup(const char *s);                 /* NULL-safe */
 char *gw_strndup(const char *s, size_t n);
+char *gw_bytes_str(const void *data, size_t len);
 char *gw_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 bool gw_str_eq(const char *a, const char *b);   /* NULL-safe */
 bool gw_starts_with(const char *s, const char *prefix);

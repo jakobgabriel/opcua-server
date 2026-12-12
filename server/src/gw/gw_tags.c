@@ -341,7 +341,7 @@ bool gw_paginate(const char *const *names, size_t n, int limit, const char *curs
             free(idx);
             return gw_fail(err, "invalid_request", 422, "bad cursor");
         }
-        char *a = strndup((const char *)after, len);
+        char *a = gw_bytes_str((const char *)after, len);
         free(after);
         while (start < m && strcmp(names[idx[start]], a) <= 0) start++;
         free(a);
