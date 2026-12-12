@@ -127,4 +127,13 @@ if(OPCUA_SERVER_TESTS)
     target_link_libraries(test_gw_core PRIVATE gw_core)
     target_compile_definitions(test_gw_core PRIVATE SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     add_test(NAME gw_core COMMAND test_gw_core)
+
+    # End-to-end: the binary against Mosquitto and scripted peers (needs mosquitto).
+    add_executable(test_e2e tests/test_e2e.c)
+    target_include_directories(test_e2e PRIVATE tests)
+    target_link_libraries(test_e2e PRIVATE gw_core)
+    target_compile_definitions(test_e2e PRIVATE OPCUA_SERVER_BIN="$<TARGET_FILE:opcua-server>")
+    add_dependencies(test_e2e opcua-server)
+    add_test(NAME e2e COMMAND test_e2e $<TARGET_FILE:opcua-server>)
+    set_tests_properties(e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 endif()

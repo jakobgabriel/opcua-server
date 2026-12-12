@@ -38,10 +38,10 @@ Requirements: this change's specs plus every spec of `add-rest-connector-interfa
 ## 6. Bridges, methods and events
 
 - [ ] 6.1 Port the bridge framework (selectors, name mapper with persisted suffixes, items, rescan/grace, limits, write-back, statistics) and `/api/v1/bridges`; verify unit and API tests
-- [ ] 6.2 Port `opcua-to-mqtt` and `mqtt-to-opcua` on a topic-transport interface, and add `opcua-to-websocket` and `websocket-to-opcua` on it; verify integration tests for all four
-- [ ] 6.3 Port `sparkplug-to-opcua` and `opcua-to-sparkplug`; verify integration tests
-- [ ] 6.4 Port methods (MQTT `$call`, Sparkplug command metrics, MQTT/WebSocket `commands`, `Rebirth()`) as in-process async methods, and events; verify integration tests
-- [ ] 6.5 Remove `Hub/_Calls`, the hub-role client path for the gateway and `srv_hub_methods`' event protocol; verify the server tests still pass
+- [x] 6.2 Port `opcua-to-mqtt` and `mqtt-to-opcua` on a topic-transport interface, and add `opcua-to-websocket` and `websocket-to-opcua` on it; verify integration tests for all four
+- [x] 6.3 Port `sparkplug-to-opcua` and `opcua-to-sparkplug`; verify integration tests
+- [x] 6.4 Port methods (MQTT `$call`, Sparkplug command metrics, MQTT/WebSocket `commands`, `Rebirth()`) as in-process async methods, and events; verify integration tests
+- [x] 6.5 Remove `Hub/_Calls`, the hub-role client path for the gateway and `srv_hub_methods`' event protocol; verify the server tests still pass
 
 ## 7. Cut-over
 
