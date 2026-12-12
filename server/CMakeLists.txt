@@ -25,7 +25,6 @@ set(SRV_SRC
     src/srv_log.c
     src/srv_security.c
     src/srv_hub_access.c
-    src/srv_hub_methods.c
     src/srv_demo_nodes.c
     src/srv_demo_methods.c
     src/srv_demo_events.c
@@ -52,6 +51,16 @@ set(GW_SRC
     src/gw/gw_loop.c
     src/gw/gw_schema.c
     src/gw/gw_config.c
+    src/gw/gw_tags.c
+    src/gw/gw_uaconv.c
+    src/gw/gw_ua.c
+    src/gw/gw_bus.c
+    src/gw/gw_http.c
+    src/gw/gw_state.c
+    src/gw/gw.c
+    src/gw/gw_api.c
+    src/gw/gw_api_tags.c
+    src/gw/gw_stubs.c
 )
 
 # Schemas and the OpenAPI document are compiled into the binary.

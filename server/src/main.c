@@ -9,11 +9,14 @@
 #include "srv_nodeset_loader.h"
 #include "srv_pubsub.h"
 #include "srv_historizing.h"
-#include "srv_hub_methods.h"
 
 #include <open62541/server.h>
 #include <open62541/server_config_default.h>
 #include <open62541/types.h>
+
+#include "gw.h"
+#include "gw_config.h"
+#include "gw_util.h"
 
 #include <getopt.h>
 #include <signal.h>
@@ -33,7 +36,10 @@ static void sig_stop(int sig) {
 static void usage(const char *prog) {
     fprintf(stderr,
         "OPC UA Server " OPCUA_SERVER_VERSION " (open62541-based)\n"
-        "Usage: %s [--config PATH] [--version] [--help]\n"
+        "Usage: %s [--config PATH] [--validate PATH] [--version] [--help]\n"
+        "\n"
+        "  --validate PATH  check a config file against the schema (incl. connector\n"
+        "                   configs) and print every error with its JSON pointer\n"
         "\n"
         "Config path precedence: --config > $OPCUA_CONFIG > /etc/opcua-server/config.json\n",
         prog);
@@ -97,11 +103,34 @@ static void apply_diagnostics(UA_ServerConfig *cfg, const SrvDiagnostics *d) {
     (void)d;
 }
 
+/* --validate: 0 when valid, 1 with one "pointer: message" line per error. */
+static int validate_file(const char *path) {
+    cJSON *doc = NULL;
+    gw_err err = {0};
+    if (!gw_config_load_file(path, &doc, &err)) {
+        fprintf(stderr, "%s: %s\n", path, err.message);
+        gw_err_clear(&err);
+        return 1;
+    }
+    cJSON *errors = gw_config_validate(doc);
+    int n = cJSON_GetArraySize(errors);
+    const cJSON *e;
+    cJSON_ArrayForEach(e, errors) {
+        const char *ptr = gw_json_str(e, "pointer", "");
+        printf("%s: %s\n", *ptr ? ptr : "/", gw_json_str(e, "message", ""));
+    }
+    if (!n) printf("%s: valid\n", path);
+    cJSON_Delete(errors);
+    cJSON_Delete(doc);
+    return n ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     const char *cli_config = NULL;
 
     static struct option opts[] = {
         {"config",  required_argument, 0, 'c'},
+        {"validate", required_argument, 0, 'V'},
         {"version", no_argument,       0, 'v'},
         {"help",    no_argument,       0, 'h'},
         {0, 0, 0, 0}
@@ -112,6 +141,7 @@ int main(int argc, char **argv) {
     while ((c = getopt_long(argc, argv, "c:vh", opts, &idx)) != -1) {
         switch (c) {
             case 'c': cli_config = optarg; break;
+            case 'V': return validate_file(optarg);
             case 'v': printf("opcua-server %s\n", OPCUA_SERVER_VERSION); return 0;
             case 'h': usage(argv[0]); return 0;
             default:  usage(argv[0]); return 2;
@@ -123,6 +153,30 @@ int main(int argc, char **argv) {
 
     const char *config_path = resolve_config_path(cli_config);
     fprintf(stderr, "opcua-server " OPCUA_SERVER_VERSION " starting; config=%s\n", config_path);
+
+    /* The whole file is validated first; an invalid file stops the server. */
+    cJSON *doc = NULL;
+    {
+        gw_err err = {0};
+        FILE *probe = fopen(config_path, "rb");
+        if (probe) {
+            fclose(probe);
+            if (!gw_config_load_file(config_path, &doc, &err)) {
+                fprintf(stderr, "%s\n", err.message);
+                return 1;
+            }
+            cJSON *errors = gw_config_validate(doc);
+            const cJSON *e;
+            cJSON_ArrayForEach(e, errors)
+                fprintf(stderr, "config error at %s: %s\n", gw_json_str(e, "pointer", "/"), gw_json_str(e, "message", ""));
+            int nerr = cJSON_GetArraySize(errors);
+            cJSON_Delete(errors);
+            if (nerr) {
+                cJSON_Delete(doc);
+                return 1;
+            }
+        }
+    }
 
     SrvConfig cfg;
     if (srv_config_load(config_path, &cfg) != 0) {
@@ -160,11 +214,26 @@ int main(int argc, char **argv) {
         fprintf(stderr, "demo nodes init failed\n");
     }
 
-    /* Registered right after the demo namespace so its index is stable;
-     * the hub service creates its nodes here. */
-    UA_Server_addNamespace(server, SRV_HUB_NS_URI);
-    if (srv_hub_methods_install(server, cfg.hub_method_timeout_ms) != UA_STATUSCODE_GOOD) {
-        fprintf(stderr, "hub methods setup failed\n");
+    /* The gateway (tags, connectors, routes, bridges, REST/WebSocket API) owns
+     * namespace urn:opcua-server:hub, registered right after the demo namespace
+     * so its index is stable. */
+    gw_gateway *gw = NULL;
+    {
+        bool enabled = doc && gw_json_bool(cJSON_GetObjectItem(doc, "hub"), "enabled", true) &&
+                       cJSON_IsObject(cJSON_GetObjectItem(doc, "hub"));
+        if (enabled) {
+            gw_err err = {0};
+            gw = gw_create(server, doc, config_path, &err);
+            doc = NULL;
+            if (!gw) {
+                fprintf(stderr, "gateway: %s\n", err.message ? err.message : "cannot start");
+                gw_err_clear(&err);
+            }
+        } else {
+            UA_Server_addNamespace(server, SRV_HUB_NS_URI);
+        }
+        cJSON_Delete(doc);
+        doc = NULL;
     }
 
     if (cfg.demo.methods) srv_demo_methods_add(server, ns_idx, &demo_folder);
@@ -190,11 +259,27 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    if (gw) {
+        gw_err err = {0};
+        if (!gw_start(gw, &err)) {
+            fprintf(stderr, "gateway: %s\n", err.message ? err.message : "cannot start");
+            if (err.errors) {
+                char *s = gw_json_print(err.errors);
+                fprintf(stderr, "  %s\n", s);
+                free(s);
+            }
+            gw_err_clear(&err);
+            g_running = false;
+        }
+    }
+
     while (g_running) {
         UA_Server_run_iterate(server, true);
     }
 
+    if (gw) gw_stop(gw);
     UA_Server_run_shutdown(server);
+    gw_free(gw);
     UA_Server_delete(server);
     srv_config_free(&cfg);
     fprintf(stderr, "opcua-server stopped\n");

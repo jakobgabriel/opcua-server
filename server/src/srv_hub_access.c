@@ -1,5 +1,4 @@
 #include "srv_hub_access.h"
-#include "srv_hub_methods.h"
 
 #include <open62541/plugin/accesscontrol.h>
 #include <open62541/types.h>
@@ -123,7 +122,6 @@ static UA_Boolean hub_allowAddNode(UA_Server *server, UA_AccessControl *ac,
     if (!session_is_hub(server, sessionId)) return false;
     if (!in_hub_ns(server, item->requestedNewNodeId.nodeId.namespaceIndex)) return false;
 
-    if (item->nodeClass == UA_NODECLASS_METHOD) srv_hub_methods_method_added(&item->requestedNewNodeId.nodeId);
 
     /* Remember variables requested as read-only for other users. */
     if (item->nodeClass == UA_NODECLASS_VARIABLE &&
