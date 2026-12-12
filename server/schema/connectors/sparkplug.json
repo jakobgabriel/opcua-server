@@ -1,0 +1,149 @@
+{
+  "id": "sparkplug",
+  "title": "Sparkplug B 3.0 (host application and/or edge node)",
+  "version": "1.0.0",
+  "capabilities": [
+    "browse",
+    "read",
+    "subscribe",
+    "write"
+  ],
+  "address_syntax": "<group>/<edge node>[/<device>]:<metric>; sources may use + for an id and # (or a trailing /#) for metrics",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "broker_url",
+      "role"
+    ],
+    "properties": {
+      "broker_url": {
+        "type": "string",
+        "pattern": "^mqtts?://[^/:]+(:[0-9]{1,5})?/?$",
+        "examples": [
+          "mqtt://mosquitto:1883"
+        ]
+      },
+      "client_id": {
+        "type": "string",
+        "maxLength": 128,
+        "description": "Default: opcua-hub-<connector id>"
+      },
+      "username": {
+        "type": "string"
+      },
+      "password": {
+        "type": "string",
+        "x-secret": true
+      },
+      "tls": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ca_file": {
+            "type": "string"
+          },
+          "client_cert": {
+            "type": "string"
+          },
+          "client_key": {
+            "type": "string"
+          },
+          "insecure_skip_verify": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "keepalive_s": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "default": 30
+      },
+      "connect_timeout_s": {
+        "type": "number",
+        "minimum": 0.1,
+        "default": 10
+      },
+      "protocol_version": {
+        "enum": [
+          "3.1.1",
+          "5"
+        ],
+        "default": "3.1.1"
+      },
+      "role": {
+        "enum": [
+          "host",
+          "edge",
+          "both"
+        ]
+      },
+      "host_id": {
+        "type": "string",
+        "description": "Host application id (role host/both)"
+      },
+      "groups": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Groups the host consumes (default: all)"
+      },
+      "group_id": {
+        "type": "string",
+        "description": "Group of the hub's edge node (role edge/both)"
+      },
+      "edge_node_id": {
+        "type": "string",
+        "description": "Edge node id of the hub (role edge/both)"
+      },
+      "primary_host_id": {
+        "type": "string",
+        "description": "Edge: publish NBIRTH only while this host is online"
+      },
+      "reorder_timeout_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 2000
+      },
+      "rebirth_min_interval_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 5000
+      },
+      "quality_property": {
+        "type": "string",
+        "default": "Quality"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2
+          }
+        }
+      }
+    }
+  }
+}

@@ -9,6 +9,7 @@ RUN apk add --no-cache \
     build-base cmake ninja git python3 \
     mbedtls-dev mbedtls-static openssl-dev \
     avahi-dev mosquitto-dev libxml2-dev \
+    libwebsockets-dev protobuf-c-dev curl-dev \
     linux-headers
 
 WORKDIR /src
@@ -44,9 +45,11 @@ RUN cmake .. -G Ninja \
  && ninja install
 
 COPY server /src/server
+COPY config/schema /src/config/schema
 WORKDIR /src/server/build
 RUN cmake .. -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
+    -DOPCUA_SERVER_TESTS=OFF \
     -DCMAKE_PREFIX_PATH=/opt/open62541 \
     -DCMAKE_INSTALL_PREFIX=/opt \
  && ninja \
@@ -57,6 +60,7 @@ FROM alpine:${ALPINE_VERSION} AS runtime
 
 RUN apk add --no-cache \
     mbedtls openssl avahi-libs mosquitto-libs libxml2 \
+    libwebsockets protobuf-c libcurl \
     netcat-openbsd jq ca-certificates tini bash
 
 RUN addgroup -S opcua \
@@ -86,7 +90,7 @@ ENV OPCUA_CONFIG=/etc/opcua-server/config.json \
     OPCUA_PORT=4840 \
     LD_LIBRARY_PATH=/usr/local/lib
 
-EXPOSE 4840/tcp 4840/udp 5353/udp
+EXPOSE 4840/tcp 4840/udp 5353/udp 8080/tcp
 
 USER opcua:opcua
 

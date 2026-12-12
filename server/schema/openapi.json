@@ -1,0 +1,4244 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "opcua-server hub API",
+  "description": "REST control plane for the opcua-server OPC UA server: tags, connectors, routes.",
+  "version": "0.1.0"
+ },
+ "paths": {
+  "/healthz": {
+   "get": {
+    "tags": [
+     "health"
+    ],
+    "summary": "Healthz",
+    "operationId": "healthz_healthz_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": {
+          "type": "string"
+         },
+         "type": "object",
+         "title": "Response Healthz Healthz Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/readyz": {
+   "get": {
+    "tags": [
+     "health"
+    ],
+    "summary": "Readyz",
+    "operationId": "readyz_readyz_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connector-kinds": {
+   "get": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "List Kinds",
+    "operationId": "list_kinds_api_v1_connector_kinds_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "type": "object",
+         "title": "Response List Kinds Api V1 Connector Kinds Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connector-kinds/{kind}": {
+   "get": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Get Kind",
+    "operationId": "get_kind_api_v1_connector_kinds__kind__get",
+    "parameters": [
+     {
+      "name": "kind",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Kind"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Kind Api V1 Connector Kinds  Kind  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors": {
+   "get": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "List Connectors",
+    "operationId": "list_connectors_api_v1_connectors_get",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 100,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     },
+     {
+      "name": "prefix",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Prefix"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response List Connectors Api V1 Connectors Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Create Connector",
+    "operationId": "create_connector_api_v1_connectors_post",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConnectorIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Create Connector Api V1 Connectors Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}": {
+   "get": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Get Connector",
+    "operationId": "get_connector_api_v1_connectors__cid__get",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Connector Api V1 Connectors  Cid  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Replace Connector",
+    "operationId": "replace_connector_api_v1_connectors__cid__put",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConnectorReplace"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Replace Connector Api V1 Connectors  Cid  Put"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Patch Connector",
+    "operationId": "patch_connector_api_v1_connectors__cid__patch",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ConnectorPatch"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Patch Connector Api V1 Connectors  Cid  Patch"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Delete Connector",
+    "operationId": "delete_connector_api_v1_connectors__cid__delete",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     },
+     {
+      "name": "cascade",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Cascade"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}/start": {
+   "post": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Start Connector",
+    "operationId": "start_connector_api_v1_connectors__cid__start_post",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Start Connector Api V1 Connectors  Cid  Start Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}/stop": {
+   "post": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Stop Connector",
+    "operationId": "stop_connector_api_v1_connectors__cid__stop_post",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Stop Connector Api V1 Connectors  Cid  Stop Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}/status": {
+   "get": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Connector Status",
+    "operationId": "connector_status_api_v1_connectors__cid__status_get",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Connector Status Api V1 Connectors  Cid  Status Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}/browse": {
+   "get": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Browse",
+    "operationId": "browse_api_v1_connectors__cid__browse_get",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     },
+     {
+      "name": "node",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Node"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Browse Api V1 Connectors  Cid  Browse Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}/read": {
+   "post": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Read",
+    "operationId": "read_api_v1_connectors__cid__read_post",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReadIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Read Api V1 Connectors  Cid  Read Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}/write": {
+   "post": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Write",
+    "operationId": "write_api_v1_connectors__cid__write_post",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WriteIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Write Api V1 Connectors  Cid  Write Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}/call": {
+   "post": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Call",
+    "description": "Invoke a method (capability ``call``); ``args`` by position or by argument name.",
+    "operationId": "call_api_v1_connectors__cid__call_post",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CallIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Call Api V1 Connectors  Cid  Call Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}/node": {
+   "get": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Describe",
+    "description": "Attributes of one node; for methods also the input and output arguments.",
+    "operationId": "describe_api_v1_connectors__cid__node_get",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     },
+     {
+      "name": "address",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Address"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Describe Api V1 Connectors  Cid  Node Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}/history": {
+   "get": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Connector History",
+    "description": "Raw history of any node the connector reaches (capability ``history``).",
+    "operationId": "connector_history_api_v1_connectors__cid__history_get",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     },
+     {
+      "name": "address",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Address"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "From"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "To"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 10000,
+       "minimum": 1,
+       "default": 1000,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Connector History Api V1 Connectors  Cid  History Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}/events": {
+   "get": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Connector Events",
+    "description": "Server-Sent Events (``event: opcua-event``) for the events of ``node`` (default: the Server object).",
+    "operationId": "connector_events_api_v1_connectors__cid__events_get",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     },
+     {
+      "name": "node",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "i=2253",
+       "title": "Node"
+      }
+     },
+     {
+      "name": "min_severity",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 0,
+       "title": "Min Severity"
+      }
+     },
+     {
+      "name": "heartbeat_s",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "number",
+       "default": 15.0,
+       "title": "Heartbeat S"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "text/event-stream": {}
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}/inbound/{path}": {
+   "post": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Inbound",
+    "description": "Webhook for connectors with the ``inbound`` capability; authenticated by ``X-Hub-Token``.",
+    "operationId": "inbound_api_v1_connectors__cid__inbound__path__post",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Cid"
+      }
+     },
+     {
+      "name": "path",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Path"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Inbound Api V1 Connectors  Cid  Inbound  Path  Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/tags": {
+   "get": {
+    "tags": [
+     "tags"
+    ],
+    "summary": "List Tags",
+    "operationId": "list_tags_api_v1_tags_get",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 100,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     },
+     {
+      "name": "prefix",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Prefix"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response List Tags Api V1 Tags Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "tags"
+    ],
+    "summary": "Create Tag",
+    "operationId": "create_tag_api_v1_tags_post",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TagIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Create Tag Api V1 Tags Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/tags/values": {
+   "post": {
+    "tags": [
+     "tags"
+    ],
+    "summary": "Batch",
+    "operationId": "batch_api_v1_tags_values_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BatchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "207": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "type": "object",
+         "title": "Response Batch Api V1 Tags Values Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/tags/{name}/value": {
+   "get": {
+    "tags": [
+     "tags"
+    ],
+    "summary": "Get Value",
+    "operationId": "get_value_api_v1_tags__name__value_get",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Name"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Value Api V1 Tags  Name  Value Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "tags"
+    ],
+    "summary": "Put Value",
+    "operationId": "put_value_api_v1_tags__name__value_put",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Name"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ValueIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Put Value Api V1 Tags  Name  Value Put"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/tags/{name}/history": {
+   "get": {
+    "tags": [
+     "tags"
+    ],
+    "summary": "History",
+    "operationId": "history_api_v1_tags__name__history_get",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Name"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "From"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "To"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 10000,
+       "minimum": 1,
+       "default": 1000,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response History Api V1 Tags  Name  History Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/tags/{name}": {
+   "get": {
+    "tags": [
+     "tags"
+    ],
+    "summary": "Get Tag",
+    "operationId": "get_tag_api_v1_tags__name__get",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Name"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Tag Api V1 Tags  Name  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "tags"
+    ],
+    "summary": "Replace Tag",
+    "operationId": "replace_tag_api_v1_tags__name__put",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Name"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TagUpdate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Replace Tag Api V1 Tags  Name  Put"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "tags"
+    ],
+    "summary": "Delete Tag",
+    "operationId": "delete_tag_api_v1_tags__name__delete",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Name"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/routes": {
+   "get": {
+    "tags": [
+     "routes"
+    ],
+    "summary": "List Routes",
+    "operationId": "list_routes_api_v1_routes_get",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 100,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     },
+     {
+      "name": "prefix",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Prefix"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response List Routes Api V1 Routes Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "routes"
+    ],
+    "summary": "Create Route",
+    "operationId": "create_route_api_v1_routes_post",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RouteIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Create Route Api V1 Routes Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/routes/{rid}": {
+   "get": {
+    "tags": [
+     "routes"
+    ],
+    "summary": "Get Route",
+    "operationId": "get_route_api_v1_routes__rid__get",
+    "parameters": [
+     {
+      "name": "rid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Rid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Route Api V1 Routes  Rid  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "routes"
+    ],
+    "summary": "Replace Route",
+    "operationId": "replace_route_api_v1_routes__rid__put",
+    "parameters": [
+     {
+      "name": "rid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Rid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RouteIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Replace Route Api V1 Routes  Rid  Put"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "routes"
+    ],
+    "summary": "Delete Route",
+    "operationId": "delete_route_api_v1_routes__rid__delete",
+    "parameters": [
+     {
+      "name": "rid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Rid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/bridges": {
+   "get": {
+    "tags": [
+     "bridges"
+    ],
+    "summary": "List Bridges",
+    "operationId": "list_bridges_api_v1_bridges_get",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 100,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     },
+     {
+      "name": "prefix",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Prefix"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response List Bridges Api V1 Bridges Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "bridges"
+    ],
+    "summary": "Create Bridge",
+    "operationId": "create_bridge_api_v1_bridges_post",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "A bridge definition (schema `Bridge` in components)",
+        "examples": [
+         {
+          "id": "uns-out",
+          "type": "opcua-to-mqtt",
+          "source": {
+           "connector": "local",
+           "roots": [
+            "nsu=urn:opcua-server:demo;s=Demo"
+           ]
+          },
+          "target": {
+           "connector": "broker1",
+           "prefix": "acme/plant1"
+          }
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Create Bridge Api V1 Bridges Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/bridges/{bid}": {
+   "get": {
+    "tags": [
+     "bridges"
+    ],
+    "summary": "Get Bridge",
+    "operationId": "get_bridge_api_v1_bridges__bid__get",
+    "parameters": [
+     {
+      "name": "bid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Bid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Bridge Api V1 Bridges  Bid  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "bridges"
+    ],
+    "summary": "Replace Bridge",
+    "operationId": "replace_bridge_api_v1_bridges__bid__put",
+    "parameters": [
+     {
+      "name": "bid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Bid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "A bridge definition (schema `Bridge` in components)",
+        "examples": [
+         {
+          "id": "uns-out",
+          "type": "opcua-to-mqtt",
+          "source": {
+           "connector": "local",
+           "roots": [
+            "nsu=urn:opcua-server:demo;s=Demo"
+           ]
+          },
+          "target": {
+           "connector": "broker1",
+           "prefix": "acme/plant1"
+          }
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Replace Bridge Api V1 Bridges  Bid  Put"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "bridges"
+    ],
+    "summary": "Delete Bridge",
+    "operationId": "delete_bridge_api_v1_bridges__bid__delete",
+    "parameters": [
+     {
+      "name": "bid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Bid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/bridges/{bid}/resync": {
+   "post": {
+    "tags": [
+     "bridges"
+    ],
+    "summary": "Resync Bridge",
+    "operationId": "resync_bridge_api_v1_bridges__bid__resync_post",
+    "parameters": [
+     {
+      "name": "bid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Bid"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Resync Bridge Api V1 Bridges  Bid  Resync Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/bridges/{bid}/items": {
+   "get": {
+    "tags": [
+     "bridges"
+    ],
+    "summary": "Bridge Items",
+    "operationId": "bridge_items_api_v1_bridges__bid__items_get",
+    "parameters": [
+     {
+      "name": "bid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Bid"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 100,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     },
+     {
+      "name": "prefix",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Prefix"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Bridge Items Api V1 Bridges  Bid  Items Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/stream": {
+   "get": {
+    "tags": [
+     "stream"
+    ],
+    "summary": "Stream",
+    "description": "Server-Sent Events: ``tag`` events for value changes, ``connector`` and ``bridge`` events for\nstate changes (a ``bridge`` event with a ``warning`` key reports e.g. ``write_failed``).\n\n``tags`` is a comma-separated list of names; a trailing ``*`` matches a prefix.",
+    "operationId": "stream_api_v1_stream_get",
+    "parameters": [
+     {
+      "name": "tags",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Tags"
+      }
+     },
+     {
+      "name": "heartbeat_s",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "number",
+       "default": 15.0,
+       "title": "Heartbeat S"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "text/event-stream": {}
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "BatchIn": {
+    "properties": {
+     "reads": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Reads"
+     },
+     "writes": {
+      "items": {
+       "$ref": "#/components/schemas/BatchWrite"
+      },
+      "type": "array",
+      "title": "Writes"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "BatchIn"
+   },
+   "BatchWrite": {
+    "properties": {
+     "value": {
+      "title": "Value"
+     },
+     "quality": {
+      "type": "string",
+      "enum": [
+       "good",
+       "uncertain",
+       "bad"
+      ],
+      "title": "Quality",
+      "default": "good"
+     },
+     "source_ts": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Ts",
+      "description": "RFC 3339; defaults to the time of receipt"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "value",
+     "name"
+    ],
+    "title": "BatchWrite"
+   },
+   "CallIn": {
+    "properties": {
+     "method": {
+      "type": "string",
+      "title": "Method",
+      "examples": [
+       "nsu=urn:opcua-server:demo;s=Add"
+      ]
+     },
+     "object": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Object",
+      "description": "Object the method is called on; default: its parent"
+     },
+     "args": {
+      "anyOf": [
+       {
+        "items": {},
+        "type": "array"
+       },
+       {
+        "additionalProperties": true,
+        "type": "object"
+       }
+      ],
+      "title": "Args",
+      "description": "By position, or by argument name",
+      "examples": [
+       {
+        "a": 2,
+        "b": 3.5
+       }
+      ]
+     },
+     "timeout_ms": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 600000.0,
+        "minimum": 100.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timeout Ms"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "method"
+    ],
+    "title": "CallIn"
+   },
+   "ConnectorIn": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "examples": [
+       "broker1"
+      ]
+     },
+     "kind": {
+      "type": "string",
+      "title": "Kind",
+      "examples": [
+       "mqtt"
+      ]
+     },
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled",
+      "default": true
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "config": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Config",
+      "description": "Validated against the kind's config_schema (GET /connector-kinds/{kind})"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "id",
+     "kind"
+    ],
+    "title": "ConnectorIn"
+   },
+   "ConnectorPatch": {
+    "properties": {
+     "enabled": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Enabled"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "config": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Config",
+      "description": "Merged into the current config (top-level keys)"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "ConnectorPatch"
+   },
+   "ConnectorReplace": {
+    "properties": {
+     "kind": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kind"
+     },
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled",
+      "default": true
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "config": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Config"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "ConnectorReplace"
+   },
+   "EURange": {
+    "properties": {
+     "low": {
+      "type": "number",
+      "title": "Low"
+     },
+     "high": {
+      "type": "number",
+      "title": "High"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "low",
+     "high"
+    ],
+    "title": "EURange",
+    "description": "Engineering range of a value (the OPC UA EURange property)."
+   },
+   "HTTPValidationError": {
+    "properties": {
+     "detail": {
+      "items": {
+       "$ref": "#/components/schemas/ValidationError"
+      },
+      "type": "array",
+      "title": "Detail"
+     }
+    },
+    "type": "object",
+    "title": "HTTPValidationError"
+   },
+   "ReadIn": {
+    "properties": {
+     "addresses": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 1000,
+      "minItems": 1,
+      "title": "Addresses"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "addresses"
+    ],
+    "title": "ReadIn"
+   },
+   "RouteIn": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "examples": [
+       "speed-in"
+      ]
+     },
+     "source": {
+      "type": "string",
+      "title": "Source",
+      "examples": [
+       "broker1:plant/line1/speed"
+      ]
+     },
+     "target": {
+      "type": "string",
+      "title": "Target",
+      "examples": [
+       "tag:Line1/Speed"
+      ]
+     },
+     "enabled": {
+      "type": "boolean",
+      "title": "Enabled",
+      "default": true
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "mode": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "subscribe",
+         "poll"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mode"
+     },
+     "poll_interval_ms": {
+      "type": "integer",
+      "title": "Poll Interval Ms",
+      "default": 1000
+     },
+     "create_tag": {
+      "type": "boolean",
+      "title": "Create Tag",
+      "default": true
+     },
+     "tag_template": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tag Template"
+     },
+     "extract": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Extract",
+      "description": "JSON pointer into object values"
+     },
+     "scale": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "number"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scale",
+      "description": "{factor, offset}"
+     },
+     "deadband": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "number"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Deadband",
+      "description": "{absolute: n} or {percent: n}"
+     },
+     "min_interval_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Min Interval Ms"
+     }
+    },
+    "additionalProperties": true,
+    "type": "object",
+    "required": [
+     "id",
+     "source",
+     "target"
+    ],
+    "title": "RouteIn",
+    "description": "A route. Keys not listed here (``qos``, ``retain``, ``format``, ``body``...) go to the connector."
+   },
+   "TagIn": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name",
+      "description": "Path-like name: segments of [A-Za-z0-9_-] joined by '/'",
+      "examples": [
+       "Line1/Speed"
+      ]
+     },
+     "datatype": {
+      "type": "string",
+      "title": "Datatype",
+      "description": "bool, int8..int64, uint8..uint64, float, double, string, datetime, guid, bytes, json, or an array '<type>[]'",
+      "examples": [
+       "double"
+      ]
+     },
+     "access": {
+      "type": "string",
+      "enum": [
+       "read",
+       "readwrite"
+      ],
+      "title": "Access",
+      "default": "readwrite"
+     },
+     "unit": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Unit"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "display_path": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Display Path",
+      "description": "Original names per segment for OPC UA display"
+     },
+     "eu_range": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EURange"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "value": {
+      "title": "Value",
+      "description": "Optional initial value"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "name",
+     "datatype"
+    ],
+    "title": "TagIn"
+   },
+   "TagUpdate": {
+    "properties": {
+     "datatype": {
+      "type": "string",
+      "title": "Datatype"
+     },
+     "access": {
+      "type": "string",
+      "enum": [
+       "read",
+       "readwrite"
+      ],
+      "title": "Access",
+      "default": "readwrite"
+     },
+     "unit": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Unit"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "display_path": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Display Path"
+     },
+     "eu_range": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/EURange"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "datatype"
+    ],
+    "title": "TagUpdate"
+   },
+   "ValidationError": {
+    "properties": {
+     "loc": {
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "type": "array",
+      "title": "Location"
+     },
+     "msg": {
+      "type": "string",
+      "title": "Message"
+     },
+     "type": {
+      "type": "string",
+      "title": "Error Type"
+     },
+     "input": {
+      "title": "Input"
+     },
+     "ctx": {
+      "type": "object",
+      "title": "Context"
+     }
+    },
+    "type": "object",
+    "required": [
+     "loc",
+     "msg",
+     "type"
+    ],
+    "title": "ValidationError"
+   },
+   "ValueIn": {
+    "properties": {
+     "value": {
+      "title": "Value"
+     },
+     "quality": {
+      "type": "string",
+      "enum": [
+       "good",
+       "uncertain",
+       "bad"
+      ],
+      "title": "Quality",
+      "default": "good"
+     },
+     "source_ts": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Ts",
+      "description": "RFC 3339; defaults to the time of receipt"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "value"
+    ],
+    "title": "ValueIn"
+   },
+   "WriteIn": {
+    "properties": {
+     "value": {
+      "title": "Value"
+     },
+     "quality": {
+      "type": "string",
+      "enum": [
+       "good",
+       "uncertain",
+       "bad"
+      ],
+      "title": "Quality",
+      "default": "good"
+     },
+     "source_ts": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Ts",
+      "description": "RFC 3339; defaults to the time of receipt"
+     },
+     "address": {
+      "type": "string",
+      "title": "Address"
+     },
+     "options": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Options"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "value",
+     "address"
+    ],
+    "title": "WriteIn"
+   },
+   "ConnectorConfig_mqtt": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "broker_url"
+    ],
+    "properties": {
+     "broker_url": {
+      "type": "string",
+      "pattern": "^mqtts?://[^/:]+(:[0-9]{1,5})?/?$",
+      "examples": [
+       "mqtt://mosquitto:1883"
+      ]
+     },
+     "client_id": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "Default: opcua-hub-<connector id>"
+     },
+     "username": {
+      "type": "string"
+     },
+     "password": {
+      "type": "string",
+      "x-secret": true
+     },
+     "tls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "ca_file": {
+        "type": "string"
+       },
+       "client_cert": {
+        "type": "string"
+       },
+       "client_key": {
+        "type": "string"
+       },
+       "insecure_skip_verify": {
+        "type": "boolean",
+        "default": false
+       }
+      }
+     },
+     "keepalive_s": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 30
+     },
+     "connect_timeout_s": {
+      "type": "number",
+      "minimum": 0.1,
+      "default": 10
+     },
+     "protocol_version": {
+      "enum": [
+       "3.1.1",
+       "5"
+      ],
+      "default": "5"
+     },
+     "clean_start": {
+      "type": "boolean",
+      "default": true
+     },
+     "default_qos": {
+      "type": "integer",
+      "enum": [
+       0,
+       1,
+       2
+      ],
+      "default": 1
+     },
+     "max_queue": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 10000,
+      "description": "Messages kept while reconnecting; the oldest are dropped beyond this"
+     },
+     "last_will": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "topic",
+       "payload"
+      ],
+      "properties": {
+       "topic": {
+        "type": "string"
+       },
+       "payload": {
+        "type": "string"
+       },
+       "qos": {
+        "type": "integer",
+        "enum": [
+         0,
+         1,
+         2
+        ],
+        "default": 1
+       },
+       "retain": {
+        "type": "boolean",
+        "default": false
+       }
+      }
+     },
+     "reconnect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "initial_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 1000
+       },
+       "factor": {
+        "type": "number",
+        "minimum": 1,
+        "default": 2
+       },
+       "max_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 60000
+       },
+       "jitter": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "default": 0.2
+       }
+      }
+     }
+    }
+   },
+   "ConnectorConfig_opcua": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "endpoint_url"
+    ],
+    "properties": {
+     "endpoint_url": {
+      "type": "string",
+      "pattern": "^opc\\.tcp://",
+      "examples": [
+       "opc.tcp://plc1:4840"
+      ]
+     },
+     "security_policy": {
+      "enum": [
+       "None",
+       "Basic256Sha256",
+       "Aes128_Sha256_RsaOaep",
+       "Aes256_Sha256_RsaPss"
+      ],
+      "default": "None"
+     },
+     "security_mode": {
+      "enum": [
+       "None",
+       "Sign",
+       "SignAndEncrypt"
+      ],
+      "default": "None"
+     },
+     "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "type": {
+        "enum": [
+         "anonymous",
+         "username",
+         "certificate"
+        ],
+        "default": "anonymous"
+       },
+       "username": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "password": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "x-secret": true
+       }
+      }
+     },
+     "client_certificate": {
+      "type": "string",
+      "description": "Path to the hub's client certificate (DER or PEM)"
+     },
+     "client_private_key": {
+      "type": "string",
+      "description": "Path to its private key"
+     },
+     "application_uri": {
+      "type": "string",
+      "default": "urn:opcua-server:hub"
+     },
+     "trust_server_cert": {
+      "type": "boolean",
+      "default": false,
+      "description": "Accept any server certificate. Otherwise it must be listed in trusted_server_certs."
+     },
+     "trusted_server_certs": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Paths to trusted server certificates, or directories of them"
+     },
+     "session_timeout_ms": {
+      "type": "integer",
+      "minimum": 1000,
+      "default": 60000
+     },
+     "publishing_interval_ms": {
+      "type": "integer",
+      "minimum": 10,
+      "default": 500
+     },
+     "request_timeout_ms": {
+      "type": "integer",
+      "minimum": 100,
+      "default": 10000
+     },
+     "call_timeout_ms": {
+      "type": "integer",
+      "minimum": 100,
+      "default": 10000
+     },
+     "reconnect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "initial_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 1000
+       },
+       "factor": {
+        "type": "number",
+        "minimum": 1,
+        "default": 2
+       },
+       "max_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 60000
+       },
+       "jitter": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "default": 0.2
+       }
+      }
+     }
+    }
+   },
+   "ConnectorConfig_rest": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "base_url": {
+      "type": "string",
+      "pattern": "^https?://",
+      "examples": [
+       "https://mes.example.com"
+      ]
+     },
+     "headers": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "type": {
+        "enum": [
+         "none",
+         "basic",
+         "bearer",
+         "api_key"
+        ],
+        "default": "none"
+       },
+       "username": {
+        "type": "string"
+       },
+       "password": {
+        "type": "string",
+        "x-secret": true
+       },
+       "token": {
+        "type": "string",
+        "x-secret": true
+       },
+       "header": {
+        "type": "string",
+        "default": "X-API-Key"
+       },
+       "value": {
+        "type": "string",
+        "x-secret": true
+       }
+      }
+     },
+     "timeout_ms": {
+      "type": "integer",
+      "minimum": 100,
+      "default": 5000
+     },
+     "retries": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10,
+      "default": 2
+     },
+     "tls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "ca_file": {
+        "type": "string"
+       },
+       "client_cert": {
+        "type": "string"
+       },
+       "client_key": {
+        "type": "string"
+       },
+       "insecure_skip_verify": {
+        "type": "boolean",
+        "default": false
+       }
+      }
+     },
+     "inbound": {
+      "type": "boolean",
+      "default": false,
+      "description": "Accept webhooks at /api/v1/connectors/<id>/inbound/<path>"
+     },
+     "inbound_token": {
+      "type": "string",
+      "x-secret": true,
+      "description": "Required in X-Hub-Token on webhooks; without it webhooks are open"
+     },
+     "reconnect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "initial_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 1000
+       },
+       "factor": {
+        "type": "number",
+        "minimum": 1,
+        "default": 2
+       },
+       "max_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 60000
+       },
+       "jitter": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "default": 0.2
+       }
+      }
+     }
+    }
+   },
+   "ConnectorConfig_sparkplug": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "broker_url",
+     "role"
+    ],
+    "properties": {
+     "broker_url": {
+      "type": "string",
+      "pattern": "^mqtts?://[^/:]+(:[0-9]{1,5})?/?$",
+      "examples": [
+       "mqtt://mosquitto:1883"
+      ]
+     },
+     "client_id": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "Default: opcua-hub-<connector id>"
+     },
+     "username": {
+      "type": "string"
+     },
+     "password": {
+      "type": "string",
+      "x-secret": true
+     },
+     "tls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "ca_file": {
+        "type": "string"
+       },
+       "client_cert": {
+        "type": "string"
+       },
+       "client_key": {
+        "type": "string"
+       },
+       "insecure_skip_verify": {
+        "type": "boolean",
+        "default": false
+       }
+      }
+     },
+     "keepalive_s": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 30
+     },
+     "connect_timeout_s": {
+      "type": "number",
+      "minimum": 0.1,
+      "default": 10
+     },
+     "protocol_version": {
+      "enum": [
+       "3.1.1",
+       "5"
+      ],
+      "default": "3.1.1"
+     },
+     "role": {
+      "enum": [
+       "host",
+       "edge",
+       "both"
+      ]
+     },
+     "host_id": {
+      "type": "string",
+      "description": "Host application id (role host/both)"
+     },
+     "groups": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Groups the host consumes (default: all)"
+     },
+     "group_id": {
+      "type": "string",
+      "description": "Group of the hub's edge node (role edge/both)"
+     },
+     "edge_node_id": {
+      "type": "string",
+      "description": "Edge node id of the hub (role edge/both)"
+     },
+     "primary_host_id": {
+      "type": "string",
+      "description": "Edge: publish NBIRTH only while this host is online"
+     },
+     "reorder_timeout_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 2000
+     },
+     "rebirth_min_interval_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 5000
+     },
+     "quality_property": {
+      "type": "string",
+      "default": "Quality"
+     },
+     "reconnect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "initial_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 1000
+       },
+       "factor": {
+        "type": "number",
+        "minimum": 1,
+        "default": 2
+       },
+       "max_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 60000
+       },
+       "jitter": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "default": 0.2
+       }
+      }
+     }
+    }
+   },
+   "bridge_write_back": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "enabled": {
+      "type": "boolean",
+      "default": false
+     },
+     "allow": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Glob patterns on the item's source name; '*' matches across '/'"
+     },
+     "timeout_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 5000
+     },
+     "topic_suffix": {
+      "enum": [
+       "",
+       "/set"
+      ],
+      "default": "",
+      "description": "mqtt-to-opcua: publish writes to <topic><suffix>"
+     }
+    }
+   },
+   "bridge_browse_source": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "connector",
+     "roots"
+    ],
+    "properties": {
+     "connector": {
+      "type": "string",
+      "description": "An opcua connector (e.g. 'local')"
+     },
+     "roots": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "minItems": 1,
+      "description": "NodeIds or nsu= addresses to browse from"
+     },
+     "max_depth": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 64,
+      "default": 10
+     },
+     "include": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "exclude": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "max_nodes_per_browse": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000,
+      "default": 1000
+     }
+    }
+   },
+   "bridge_deadband": {
+    "type": "object",
+    "minProperties": 1,
+    "maxProperties": 1,
+    "properties": {
+     "absolute": {
+      "type": "number",
+      "minimum": 0
+     },
+     "percent": {
+      "type": "number",
+      "minimum": 0
+     }
+    },
+    "additionalProperties": false
+   },
+   "bridge_methods": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "allow": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Browse-path globs of methods to expose (default none)"
+     },
+     "timeout_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 10000
+     },
+     "max_concurrent": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 4
+     }
+    }
+   },
+   "bridge_events": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "notifiers": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "NodeIds of event notifiers (e.g. i=2253 for Server)"
+     },
+     "fields": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "min_severity": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000,
+      "default": 0
+     },
+     "qos": {
+      "type": "integer",
+      "enum": [
+       0,
+       1,
+       2
+      ],
+      "default": 1
+     },
+     "max_queue": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 1000
+     },
+     "device": {
+      "type": "string",
+      "default": "Events",
+      "description": "opcua-to-sparkplug: the device carrying the Events/<notifier> metrics"
+     }
+    }
+   },
+   "bridge": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "type",
+     "source"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9\\-_]{0,62}$"
+     },
+     "type": {
+      "enum": [
+       "opcua-to-mqtt",
+       "mqtt-to-opcua",
+       "sparkplug-to-opcua",
+       "opcua-to-sparkplug"
+      ]
+     },
+     "enabled": {
+      "type": "boolean",
+      "default": true
+     },
+     "description": {
+      "type": "string"
+     },
+     "source": {
+      "type": "object"
+     },
+     "target": {
+      "type": "object"
+     },
+     "options": {
+      "type": "object"
+     }
+    },
+    "allOf": [
+     {
+      "if": {
+       "properties": {
+        "type": {
+         "const": "opcua-to-mqtt"
+        }
+       }
+      },
+      "then": {
+       "properties": {
+        "source": {
+         "$ref": "#/components/schemas/bridge_browse_source"
+        },
+        "target": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "connector": {
+           "type": "string",
+           "description": "An mqtt connector"
+          },
+          "prefix": {
+           "type": "string",
+           "default": "opcua"
+          },
+          "name_template": {
+           "type": "string",
+           "default": "{prefix}/{path}"
+          },
+          "format": {
+           "enum": [
+            "json",
+            "raw"
+           ],
+           "default": "json"
+          },
+          "qos": {
+           "type": "integer",
+           "enum": [
+            0,
+            1,
+            2
+           ],
+           "default": 1
+          },
+          "retain": {
+           "type": "boolean",
+           "default": true
+          }
+         },
+         "required": [
+          "connector"
+         ]
+        },
+        "options": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "rescan_interval_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 300
+          },
+          "remove_grace_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 60
+          },
+          "max_items": {
+           "type": "integer",
+           "minimum": 1,
+           "default": 10000
+          },
+          "write_back": {
+           "$ref": "#/components/schemas/bridge_write_back"
+          },
+          "sampling_interval_ms": {
+           "type": "number",
+           "minimum": 0,
+           "default": 0
+          },
+          "deadband": {
+           "$ref": "#/components/schemas/bridge_deadband"
+          },
+          "min_interval_ms": {
+           "type": "integer",
+           "minimum": 0
+          },
+          "methods": {
+           "$ref": "#/components/schemas/bridge_methods"
+          },
+          "events": {
+           "$ref": "#/components/schemas/bridge_events"
+          },
+          "metadata": {
+           "type": "boolean",
+           "default": true
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "type": {
+         "const": "mqtt-to-opcua"
+        }
+       }
+      },
+      "then": {
+       "properties": {
+        "source": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "connector": {
+           "type": "string",
+           "description": "An mqtt connector"
+          },
+          "topics": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "oneOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+               "filter": {
+                "type": "string"
+               },
+               "extract": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "filter"
+              ]
+             }
+            ]
+           }
+          },
+          "exclude": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "format": {
+           "enum": [
+            "auto",
+            "json",
+            "raw"
+           ],
+           "default": "auto"
+          },
+          "types": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string",
+            "pattern": "^(bool|u?int(8|16|32|64)|float|double|string|datetime|guid|bytes|json)(\\[\\])?$"
+           },
+           "description": "Topic glob -> datatype"
+          }
+         },
+         "required": [
+          "connector",
+          "topics"
+         ]
+        },
+        "target": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "root": {
+           "type": "string",
+           "default": "MQTT"
+          },
+          "name_template": {
+           "type": "string",
+           "default": "{root}/{topic}"
+          },
+          "connector": {
+           "type": "string",
+           "description": "Optional remote opcua connector to write into (with map)"
+          },
+          "map": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           },
+           "description": "Topic -> NodeId (with connector)"
+          }
+         }
+        },
+        "options": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "rescan_interval_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 300
+          },
+          "remove_grace_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 60
+          },
+          "max_items": {
+           "type": "integer",
+           "minimum": 1,
+           "default": 10000
+          },
+          "write_back": {
+           "$ref": "#/components/schemas/bridge_write_back"
+          },
+          "expire_silent": {
+           "type": "boolean",
+           "default": false
+          },
+          "stale_after_s": {
+           "type": "number",
+           "exclusiveMinimum": 0
+          },
+          "commands": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "name": {
+              "type": "string",
+              "description": "Method path under the bridge root, e.g. Line1/Mixer/Start"
+             },
+             "inputs": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "additionalProperties": false,
+               "properties": {
+                "name": {
+                 "type": "string"
+                },
+                "datatype": {
+                 "type": "string",
+                 "pattern": "^(bool|u?int(8|16|32|64)|float|double|string|datetime|guid|bytes|json)(\\[\\])?$"
+                },
+                "description": {
+                 "type": "string"
+                }
+               },
+               "required": [
+                "name",
+                "datatype"
+               ]
+              }
+             },
+             "outputs": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "additionalProperties": false,
+               "properties": {
+                "name": {
+                 "type": "string"
+                },
+                "datatype": {
+                 "type": "string",
+                 "pattern": "^(bool|u?int(8|16|32|64)|float|double|string|datetime|guid|bytes|json)(\\[\\])?$"
+                },
+                "description": {
+                 "type": "string"
+                }
+               },
+               "required": [
+                "name",
+                "datatype"
+               ]
+              }
+             },
+             "request_topic": {
+              "type": "string"
+             },
+             "response_topic": {
+              "type": "string"
+             },
+             "timeout_ms": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 10000
+             },
+             "qos": {
+              "type": "integer",
+              "enum": [
+               0,
+               1,
+               2
+              ],
+              "default": 1
+             },
+             "description": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "name",
+             "request_topic"
+            ]
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "type": {
+         "const": "sparkplug-to-opcua"
+        }
+       }
+      },
+      "then": {
+       "properties": {
+        "source": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "connector": {
+           "type": "string",
+           "description": "A sparkplug connector with role host or both"
+          },
+          "include": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "exclude": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         },
+         "required": [
+          "connector"
+         ]
+        },
+        "target": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "root": {
+           "type": "string",
+           "default": "Sparkplug"
+          },
+          "name_template": {
+           "type": "string",
+           "default": "{root}/{group}/{node}/{device}/{metric}"
+          }
+         }
+        },
+        "options": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "rescan_interval_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 300
+          },
+          "remove_grace_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 60
+          },
+          "max_items": {
+           "type": "integer",
+           "minimum": 1,
+           "default": 10000
+          },
+          "write_back": {
+           "$ref": "#/components/schemas/bridge_write_back"
+          },
+          "include_control": {
+           "type": "boolean",
+           "default": false
+          },
+          "eng_unit_property": {
+           "type": "string",
+           "default": "engUnit"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "type": {
+         "const": "opcua-to-sparkplug"
+        }
+       }
+      },
+      "then": {
+       "properties": {
+        "source": {
+         "$ref": "#/components/schemas/bridge_browse_source"
+        },
+        "target": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "connector": {
+           "type": "string",
+           "description": "A sparkplug connector with role edge or both"
+          },
+          "devices": {
+           "oneOf": [
+            {
+             "const": "per_root"
+            },
+            {
+             "type": "object",
+             "additionalProperties": false,
+             "properties": {
+              "per_folder": {
+               "type": "integer",
+               "minimum": 1
+              }
+             },
+             "required": [
+              "per_folder"
+             ]
+            },
+            {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+               "device_id": {
+                "type": "string"
+               },
+               "include": {
+                "type": "array",
+                "items": {
+                 "type": "string"
+                }
+               }
+              },
+              "required": [
+               "device_id",
+               "include"
+              ]
+             }
+            }
+           ],
+           "default": "per_root"
+          }
+         },
+         "required": [
+          "connector"
+         ]
+        },
+        "options": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "rescan_interval_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 300
+          },
+          "remove_grace_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 60
+          },
+          "max_items": {
+           "type": "integer",
+           "minimum": 1,
+           "default": 10000
+          },
+          "write_back": {
+           "$ref": "#/components/schemas/bridge_write_back"
+          },
+          "sampling_interval_ms": {
+           "type": "number",
+           "minimum": 0,
+           "default": 0
+          },
+          "deadband": {
+           "$ref": "#/components/schemas/bridge_deadband"
+          },
+          "min_interval_ms": {
+           "type": "integer",
+           "minimum": 0
+          },
+          "methods": {
+           "$ref": "#/components/schemas/bridge_methods"
+          },
+          "events": {
+           "$ref": "#/components/schemas/bridge_events"
+          },
+          "batch_ms": {
+           "type": "integer",
+           "minimum": 0,
+           "default": 100
+          },
+          "eng_unit_property": {
+           "type": "string",
+           "default": "engUnit"
+          }
+         }
+        }
+       }
+      }
+     }
+    ]
+   },
+   "Bridge": {
+    "$ref": "#/components/schemas/bridge"
+   }
+  },
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer"
+   }
+  }
+ },
+ "security": [
+  {
+   "bearer": []
+  }
+ ]
+}

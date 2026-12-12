@@ -1,0 +1,60 @@
+{
+  "id": "websocket",
+  "title": "WebSocket (client or server)",
+  "version": "1.0.0",
+  "capabilities": ["inbound", "publish", "subscribe", "write"],
+  "address_syntax": "Channel: '/'-separated levels; sources may use + and # wildcards (whole levels); '' is the channel of raw messages",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "mode": {"enum": ["client", "server"], "default": "client",
+               "description": "client: connect to an external WebSocket server; server: accept clients at /api/v1/connectors/{id}/ws"},
+      "url": {"type": "string", "pattern": "^wss?://", "examples": ["wss://scada.example.com/ws"]},
+      "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+      "subprotocol": {"type": "string"},
+      "auth": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type"],
+        "properties": {
+          "type": {"enum": ["none", "bearer", "basic"]},
+          "token": {"type": "string", "x-secret": true},
+          "username": {"type": "string"},
+          "password": {"type": "string", "x-secret": true}
+        }
+      },
+      "tls": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ca_file": {"type": "string"},
+          "client_cert": {"type": "string"},
+          "client_key": {"type": "string"},
+          "insecure_skip_verify": {"type": "boolean", "default": false}
+        }
+      },
+      "on_connect": {"type": "array", "items": {}, "description": "JSON messages sent after every (re)connect, e.g. a subscribe request"},
+      "ping_interval_s": {"type": "integer", "minimum": 0, "default": 30},
+      "inbound_token": {"type": "string", "minLength": 8, "x-secret": true},
+      "max_clients": {"type": "integer", "minimum": 1, "maximum": 1024, "default": 32},
+      "format": {"enum": ["json", "raw"], "default": "json"},
+      "topic_pointer": {"type": "string", "default": "/topic"},
+      "value_pointer": {"type": "string"},
+      "max_queue": {"type": "integer", "minimum": 1, "default": 10000},
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {"type": "integer", "minimum": 10, "default": 1000},
+          "factor": {"type": "number", "minimum": 1, "default": 2},
+          "max_ms": {"type": "integer", "minimum": 10, "default": 60000},
+          "jitter": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.2}
+        }
+      }
+    },
+    "if": {"properties": {"mode": {"const": "server"}}, "required": ["mode"]},
+    "then": {"required": ["inbound_token"]},
+    "else": {"required": ["url"]}
+  }
+}

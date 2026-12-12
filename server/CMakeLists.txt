@@ -35,12 +35,69 @@ set(SRV_SRC
     src/srv_historizing.c
 )
 
+find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
+pkg_check_modules(LWS REQUIRED IMPORTED_TARGET libwebsockets)
+pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)
+pkg_check_modules(PROTOBUFC REQUIRED IMPORTED_TARGET libprotobuf-c)
+pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
+
+# The gateway (tags, connectors, routes, bridges, REST/WebSocket API) runs in the
+# same process as the OPC UA server; its core is a static library so the unit
+# tests link it too.
+set(GW_SRC
+    src/gw/gw_util.c
+    src/gw/gw_err.c
+    src/gw/gw_value.c
+    src/gw/gw_loop.c
+    src/gw/gw_schema.c
+    src/gw/gw_config.c
+)
+
+# Schemas and the OpenAPI document are compiled into the binary.
+set(GW_RESOURCES
+    "main_schema|${CMAKE_CURRENT_SOURCE_DIR}/../config/schema/opcua-server.schema.json"
+    "openapi|${CMAKE_CURRENT_SOURCE_DIR}/schema/openapi.json"
+    "kind_opcua|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/opcua.json"
+    "kind_mqtt|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/mqtt.json"
+    "kind_rest|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/rest.json"
+    "kind_sparkplug|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/sparkplug.json"
+    "kind_websocket|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/websocket.json"
+)
+foreach(res ${GW_RESOURCES})
+    string(REPLACE "|" ";" parts "${res}")
+    list(GET parts 0 sym)
+    list(GET parts 1 input)
+    set(out ${CMAKE_CURRENT_BINARY_DIR}/res_${sym}.c)
+    add_custom_command(OUTPUT ${out}
+        COMMAND ${CMAKE_COMMAND} -DINPUT=${input} -DOUTPUT=${out} -DSYMBOL=gw_res_${sym}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+        DEPENDS ${input} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+        COMMENT "Embedding ${sym}")
+    list(APPEND GW_SRC ${out})
+endforeach()
+
+add_library(gw_core STATIC ${GW_SRC})
+target_include_directories(gw_core PUBLIC src/gw ${CJSON_DIR})
+target_link_libraries(gw_core PUBLIC open62541::open62541 cjson_local
+    PkgConfig::LWS PkgConfig::MOSQ PkgConfig::PROTOBUFC PkgConfig::CURL Threads::Threads m)
+
 add_executable(opcua-server ${SRV_SRC})
 target_include_directories(opcua-server PRIVATE include ${CJSON_DIR})
-target_link_libraries(opcua-server PRIVATE open62541::open62541 cjson_local m)
+target_link_libraries(opcua-server PRIVATE open62541::open62541 gw_core cjson_local m)
 
 add_executable(opcua-healthprobe src/healthprobe.c)
 target_link_libraries(opcua-healthprobe PRIVATE open62541::open62541)
 
 install(TARGETS opcua-server opcua-healthprobe
         RUNTIME DESTINATION bin)
+
+option(OPCUA_SERVER_TESTS "Build the gateway tests" ON)
+if(OPCUA_SERVER_TESTS)
+    enable_testing()
+    add_executable(test_gw_core tests/test_gw_core.c)
+    target_include_directories(test_gw_core PRIVATE tests)
+    target_link_libraries(test_gw_core PRIVATE gw_core)
+    target_compile_definitions(test_gw_core PRIVATE SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    add_test(NAME gw_core COMMAND test_gw_core)
+endif()

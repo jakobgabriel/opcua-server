@@ -1,0 +1,131 @@
+{
+  "id": "rest",
+  "title": "REST / HTTP JSON",
+  "version": "1.0.0",
+  "capabilities": [
+    "inbound",
+    "read",
+    "write"
+  ],
+  "address_syntax": "[METHOD ]/path[#/json/pointer]  e.g. GET /api/orders/current#/quantity",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "base_url": {
+        "type": "string",
+        "pattern": "^https?://",
+        "examples": [
+          "https://mes.example.com"
+        ]
+      },
+      "headers": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "auth": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "enum": [
+              "none",
+              "basic",
+              "bearer",
+              "api_key"
+            ],
+            "default": "none"
+          },
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "x-secret": true
+          },
+          "token": {
+            "type": "string",
+            "x-secret": true
+          },
+          "header": {
+            "type": "string",
+            "default": "X-API-Key"
+          },
+          "value": {
+            "type": "string",
+            "x-secret": true
+          }
+        }
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 100,
+        "default": 5000
+      },
+      "retries": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10,
+        "default": 2
+      },
+      "tls": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ca_file": {
+            "type": "string"
+          },
+          "client_cert": {
+            "type": "string"
+          },
+          "client_key": {
+            "type": "string"
+          },
+          "insecure_skip_verify": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "inbound": {
+        "type": "boolean",
+        "default": false,
+        "description": "Accept webhooks at /api/v1/connectors/<id>/inbound/<path>"
+      },
+      "inbound_token": {
+        "type": "string",
+        "x-secret": true,
+        "description": "Required in X-Hub-Token on webhooks; without it webhooks are open"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2
+          }
+        }
+      }
+    }
+  }
+}

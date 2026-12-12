@@ -110,16 +110,19 @@
     "hub": {
       "type": "object",
       "additionalProperties": false,
-      "description": "REST API + connector hub (opcua-hub). The C server reads only method_timeout_ms.",
+      "description": "REST/WebSocket API and protocol gateway (connectors, tags, routes, bridges); runs inside the opcua-server process.",
       "properties": {
         "enabled": {"type": "boolean", "default": true},
         "method_timeout_ms": {"type": "integer", "minimum": 100, "maximum": 600000, "default": 15000,
-                              "description": "C server: how long a call of a hub-implemented method waits for the hub before it returns BadTimeout."},
+                              "description": "How long a call of a gateway-implemented method (bridge commands, Rebirth) waits for its peer before it returns BadTimeout."},
+        "write_batch_ms": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 20,
+                           "description": "How often changed tag values are written into the address space, in milliseconds."},
         "listen":  {"type": "string", "pattern": "^[^:]*:[0-9]{1,5}$", "default": "0.0.0.0:8080"},
         "docs_ui": {"type": "boolean", "default": true},
         "server": {
           "type": "object",
           "additionalProperties": false,
+          "description": "Deprecated and ignored (the gateway runs in the server process); a warning is logged when set.",
           "properties": {
             "endpoint":        {"type": "string", "pattern": "^opc\\.tcp://"},
             "user":            {"type": "string"},
