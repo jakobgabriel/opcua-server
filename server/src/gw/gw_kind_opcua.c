@@ -1048,6 +1048,325 @@ static cJSON *browse(void *d, const char *node, gw_err *err) {
     return items;
 }
 
+
+/* ---------------------------------------------------------------- select */
+
+/* Batched recursive browse for bridges (design D2). request: {roots, max_depth,
+ * include, exclude, methods}. Result: {"nodes": [...]} with the variables (and
+ * methods) below the roots; include/exclude match the path below the root.
+ * Properties are not items: EngineeringUnits and EURange become unit and
+ * eu_range of their variable. */
+
+typedef struct {
+    UA_NodeId nid;
+    gw_strv rel;
+    int depth;
+    int node; /* index in out of the selected variable, -1 */
+    bool props_only;
+} sel_pending;
+
+typedef struct {
+    int node;
+    bool unit; /* else EURange */
+    UA_NodeId nid;
+} sel_prop;
+
+static const char *tag_scalar_of(const UA_DataType *t) {
+    if (!t) return NULL;
+    switch (t->typeKind) {
+    case UA_DATATYPEKIND_BOOLEAN: return "bool";
+    case UA_DATATYPEKIND_SBYTE: return "int8";
+    case UA_DATATYPEKIND_INT16: return "int16";
+    case UA_DATATYPEKIND_INT32: return "int32";
+    case UA_DATATYPEKIND_INT64: return "int64";
+    case UA_DATATYPEKIND_BYTE: return "uint8";
+    case UA_DATATYPEKIND_UINT16: return "uint16";
+    case UA_DATATYPEKIND_UINT32: return "uint32";
+    case UA_DATATYPEKIND_UINT64: return "uint64";
+    case UA_DATATYPEKIND_FLOAT: return "float";
+    case UA_DATATYPEKIND_DOUBLE: return "double";
+    case UA_DATATYPEKIND_STRING: return "string";
+    case UA_DATATYPEKIND_DATETIME: return "datetime";
+    case UA_DATATYPEKIND_GUID: return "guid";
+    case UA_DATATYPEKIND_BYTESTRING: return "bytes";
+    case UA_DATATYPEKIND_LOCALIZEDTEXT:
+    case UA_DATATYPEKIND_QUALIFIEDNAME:
+    case UA_DATATYPEKIND_NODEID: return "string";
+    case UA_DATATYPEKIND_STATUSCODE: return "uint32";
+    case UA_DATATYPEKIND_ENUM: return "int32";
+    default: return NULL;
+    }
+}
+
+/* Reads (node, attribute) pairs in batches of 500; out has n DataValues (caller clears). */
+static void read_attrs(uac *u, const UA_NodeId *nodes, const UA_UInt32 *attrs, size_t n, UA_DataValue *out) {
+    for (size_t off = 0; off < n; off += 500) {
+        size_t m = n - off < 500 ? n - off : 500;
+        UA_ReadValueId *ids = calloc(m, sizeof *ids);
+        for (size_t i = 0; i < m; i++) {
+            UA_ReadValueId_init(&ids[i]);
+            ids[i].nodeId = nodes[off + i]; /* borrowed */
+            ids[i].attributeId = attrs[off + i];
+        }
+        UA_ReadRequest req;
+        UA_ReadRequest_init(&req);
+        req.nodesToRead = ids;
+        req.nodesToReadSize = m;
+        UA_ReadResponse resp = UA_Client_Service_read(u->client, req);
+        for (size_t i = 0; i < m; i++) {
+            UA_DataValue_init(&out[off + i]);
+            if (i < resp.resultsSize) {
+                out[off + i] = resp.results[i];
+                UA_DataValue_init(&resp.results[i]);
+            } else {
+                out[off + i].hasStatus = true;
+                out[off + i].status = resp.responseHeader.serviceResult ? resp.responseHeader.serviceResult
+                                                                        : UA_STATUSCODE_BADINTERNALERROR;
+            }
+        }
+        UA_ReadResponse_clear(&resp);
+        free(ids);
+    }
+}
+
+static bool dv_good(const UA_DataValue *dv) { return dv->hasValue && (!dv->hasStatus || dv->status == UA_STATUSCODE_GOOD); }
+
+static cJSON *select_nodes(void *d, const cJSON *request, gw_err *err) {
+    uac *u = d;
+    int max_depth = (int)gw_json_num(request, "max_depth", 10);
+    const cJSON *inc = cJSON_GetObjectItem(request, "include"), *exc = cJSON_GetObjectItem(request, "exclude");
+    bool methods = gw_json_bool(request, "methods", false);
+    cJSON *out = cJSON_CreateArray();
+    UA_NodeId *onids = NULL; /* NodeId of each out entry */
+    size_t nout = 0;
+    sel_prop *props = NULL;
+    size_t nprops = 0;
+    bool ok = true;
+    const cJSON *root;
+    cJSON_ArrayForEach(root, cJSON_GetObjectItem(request, "roots")) {
+        if (!cJSON_IsString(root)) continue;
+        UA_NodeId rid;
+        if (!node_id(u, root->valuestring, &rid)) {
+            ok = gw_fail(err, "invalid_address", 422, "root %s: unknown namespace", root->valuestring);
+            break;
+        }
+        UA_UInt32 bn_attr = UA_ATTRIBUTEID_BROWSENAME;
+        UA_DataValue bn;
+        read_attrs(u, &rid, &bn_attr, 1, &bn);
+        if (!dv_good(&bn) || !UA_Variant_hasScalarType(&bn.value, &UA_TYPES[UA_TYPES_QUALIFIEDNAME])) {
+            UA_StatusCode st = bn.hasStatus ? bn.status : UA_STATUSCODE_BADNODEIDUNKNOWN;
+            ok = gw_fail(err, st == UA_STATUSCODE_BADNODEIDUNKNOWN ? "not_found" : GW_E_IO,
+                         st == UA_STATUSCODE_BADNODEIDUNKNOWN ? 404 : 0, "root %s: %s", root->valuestring,
+                         UA_StatusCode_name(st));
+            UA_DataValue_clear(&bn);
+            UA_NodeId_clear(&rid);
+            break;
+        }
+        const UA_QualifiedName *qn = bn.value.data;
+        char *root_name = strndup((const char *)qn->name.data, qn->name.length);
+        UA_DataValue_clear(&bn);
+        gw_map *visited = gw_map_new();
+        char *rk = gw_ua_nodeid_str(&rid);
+        gw_map_set(visited, rk, visited);
+        free(rk);
+        sel_pending *front = calloc(1, sizeof *front);
+        size_t nfront = 1, cap = 1;
+        front[0] = (sel_pending){.nid = rid, .depth = 0, .node = -1};
+        for (size_t fi = 0; fi < nfront && ok; fi++) {
+            sel_pending *pp = &front[fi];
+            UA_ReferenceDescription *refs;
+            size_t n;
+            UA_StatusCode rc = browse_refs(u, &pp->nid, UA_NS0ID_HIERARCHICALREFERENCES, UA_BROWSEDIRECTION_FORWARD,
+                                           &refs, &n);
+            if (rc != UA_STATUSCODE_GOOD) {
+                if (rc == UA_STATUSCODE_BADCONNECTIONCLOSED || rc == UA_STATUSCODE_BADSESSIONIDINVALID ||
+                    rc == UA_STATUSCODE_BADSERVERNOTCONNECTED || rc == UA_STATUSCODE_BADTIMEOUT)
+                    ok = gw_fail(err, GW_E_IO, 0, "browse failed: %s", UA_StatusCode_name(rc));
+                continue;
+            }
+            for (size_t i = 0; i < n && ok; i++) {
+                UA_ReferenceDescription *r = &refs[i];
+                char *name = strndup((const char *)r->browseName.name.data, r->browseName.name.length);
+                bool is_prop = r->referenceTypeId.namespaceIndex == 0 &&
+                               r->referenceTypeId.identifierType == UA_NODEIDTYPE_NUMERIC &&
+                               r->referenceTypeId.identifier.numeric == UA_NS0ID_HASPROPERTY;
+                if (is_prop) {
+                    if (pp->node >= 0 && (!strcmp(name, "EngineeringUnits") || !strcmp(name, "EURange"))) {
+                        props = realloc(props, (nprops + 1) * sizeof *props);
+                        props[nprops].node = pp->node;
+                        props[nprops].unit = !strcmp(name, "EngineeringUnits");
+                        UA_NodeId_copy(&r->nodeId.nodeId, &props[nprops].nid);
+                        nprops++;
+                    }
+                    free(name);
+                    continue;
+                }
+                bool cls_ok = r->nodeClass == UA_NODECLASS_OBJECT || r->nodeClass == UA_NODECLASS_VARIABLE ||
+                              r->nodeClass == UA_NODECLASS_METHOD;
+                char *key = gw_ua_nodeid_str(&r->nodeId.nodeId);
+                if (pp->props_only || !cls_ok || r->nodeId.serverIndex || gw_map_has(visited, key)) {
+                    free(key);
+                    free(name);
+                    continue;
+                }
+                gw_map_set(visited, key, visited);
+                free(key);
+                gw_strv rel = {0};
+                for (size_t k = 0; k < pp->rel.n; k++) gw_strv_push(&rel, pp->rel.v[k]);
+                gw_strv_push(&rel, name);
+                free(name);
+                char *relp = gw_join(&rel, "/");
+                int node = -1;
+                bool var = r->nodeClass == UA_NODECLASS_VARIABLE, meth = r->nodeClass == UA_NODECLASS_METHOD;
+                if ((var || (meth && methods)) && gw_selected(relp, inc, exc)) {
+                    cJSON *o = cJSON_CreateObject();
+                    cJSON_AddStringToObject(o, "root", root->valuestring);
+                    cJSON_AddStringToObject(o, "root_name", root_name);
+                    cJSON *path = cJSON_AddArrayToObject(o, "path");
+                    cJSON_AddItemToArray(path, cJSON_CreateString(root_name));
+                    for (size_t k = 0; k < rel.n; k++) cJSON_AddItemToArray(path, cJSON_CreateString(rel.v[k]));
+                    char *addr = stable_address(u, &r->nodeId.nodeId), *par = stable_address(u, &pp->nid);
+                    cJSON_AddStringToObject(o, "address", addr);
+                    cJSON_AddStringToObject(o, "parent", par);
+                    free(addr);
+                    free(par);
+                    cJSON_AddStringToObject(o, "node_class", var ? "Variable" : "Method");
+                    cJSON_AddItemToArray(out, o);
+                    onids = realloc(onids, (nout + 1) * sizeof *onids);
+                    UA_NodeId_copy(&r->nodeId.nodeId, &onids[nout]);
+                    node = (int)nout++;
+                }
+                free(relp);
+                if (meth) {
+                    gw_strv_free(&rel);
+                    continue;
+                }
+                int depth = pp->depth + 1;
+                if (depth < max_depth || node >= 0) {
+                    if (nfront == cap) {
+                        cap *= 2;
+                        size_t off = (size_t)(pp - front);
+                        front = realloc(front, cap * sizeof *front);
+                        pp = &front[off];
+                    }
+                    sel_pending np = {.rel = rel, .depth = depth, .node = node, .props_only = depth >= max_depth};
+                    UA_NodeId_copy(&r->nodeId.nodeId, &np.nid);
+                    front[nfront++] = np;
+                } else {
+                    gw_strv_free(&rel);
+                }
+            }
+            UA_Array_delete(refs, n, &UA_TYPES[UA_TYPES_REFERENCEDESCRIPTION]);
+        }
+        for (size_t fi = 0; fi < nfront; fi++) {
+            UA_NodeId_clear(&front[fi].nid);
+            gw_strv_free(&front[fi].rel);
+        }
+        free(front);
+        gw_map_free(visited);
+        free(root_name);
+        if (!ok) break;
+    }
+    if (ok && nout) { /* attributes: DataType, ValueRank, UserAccessLevel, Description */
+        static const UA_UInt32 A[] = {UA_ATTRIBUTEID_DATATYPE, UA_ATTRIBUTEID_VALUERANK, UA_ATTRIBUTEID_USERACCESSLEVEL,
+                                      UA_ATTRIBUTEID_DESCRIPTION};
+        size_t n = nout * 4;
+        UA_NodeId *nodes = calloc(n, sizeof *nodes);
+        UA_UInt32 *attrs = calloc(n, sizeof *attrs);
+        for (size_t i = 0; i < nout; i++)
+            for (size_t k = 0; k < 4; k++) {
+                nodes[i * 4 + k] = onids[i];
+                attrs[i * 4 + k] = A[k];
+            }
+        UA_DataValue *dv = calloc(n, sizeof *dv);
+        read_attrs(u, nodes, attrs, n, dv);
+        for (size_t i = 0; i < nout; i++) {
+            cJSON *o = cJSON_GetArrayItem(out, (int)i);
+            UA_DataValue *v = &dv[i * 4];
+            bool var = gw_str_eq(gw_json_str(o, "node_class", ""), "Variable");
+            if (dv_good(&v[3]) && UA_Variant_hasScalarType(&v[3].value, &UA_TYPES[UA_TYPES_LOCALIZEDTEXT])) {
+                const UA_LocalizedText *lt = v[3].value.data;
+                if (lt->text.length) {
+                    char *t = strndup((const char *)lt->text.data, lt->text.length);
+                    cJSON_AddStringToObject(o, "description", t);
+                    free(t);
+                }
+            }
+            if (!var) continue;
+            int rank = -1;
+            if (dv_good(&v[1]) && UA_Variant_hasScalarType(&v[1].value, &UA_TYPES[UA_TYPES_INT32]))
+                rank = *(UA_Int32 *)v[1].value.data;
+            cJSON_AddNumberToObject(o, "value_rank", rank);
+            const char *base = NULL;
+            if (dv_good(&v[0]) && UA_Variant_hasScalarType(&v[0].value, &UA_TYPES[UA_TYPES_NODEID])) {
+                char *tn = type_name(u, v[0].value.data);
+                cJSON_AddStringToObject(o, "ua_datatype", tn);
+                free(tn);
+                bool rok;
+                base = tag_scalar_of(datatype_builtin(u, v[0].value.data, &rok));
+            } else {
+                cJSON_AddNullToObject(o, "ua_datatype");
+            }
+            char *dt = gw_printf("%s%s", base ? base : "json", base && rank >= 1 ? "[]" : "");
+            cJSON_AddStringToObject(o, "datatype", dt);
+            free(dt);
+            unsigned mask = 0;
+            if (dv_good(&v[2]) && UA_Variant_hasScalarType(&v[2].value, &UA_TYPES[UA_TYPES_BYTE]))
+                mask = *(UA_Byte *)v[2].value.data;
+            cJSON *acc = cJSON_AddArrayToObject(o, "access");
+            if (mask & 1) cJSON_AddItemToArray(acc, cJSON_CreateString("read"));
+            if (mask & 2) cJSON_AddItemToArray(acc, cJSON_CreateString("write"));
+            if (mask & 4) cJSON_AddItemToArray(acc, cJSON_CreateString("history"));
+        }
+        for (size_t i = 0; i < n; i++) UA_DataValue_clear(&dv[i]);
+        free(dv);
+        free(nodes);
+        free(attrs);
+    }
+    if (ok && nprops) {
+        UA_NodeId *nodes = calloc(nprops, sizeof *nodes);
+        UA_UInt32 *attrs = calloc(nprops, sizeof *attrs);
+        for (size_t i = 0; i < nprops; i++) {
+            nodes[i] = props[i].nid;
+            attrs[i] = UA_ATTRIBUTEID_VALUE;
+        }
+        UA_DataValue *dv = calloc(nprops, sizeof *dv);
+        read_attrs(u, nodes, attrs, nprops, dv);
+        for (size_t i = 0; i < nprops; i++) {
+            cJSON *o = cJSON_GetArrayItem(out, props[i].node);
+            if (!dv_good(&dv[i])) continue;
+            if (props[i].unit && UA_Variant_hasScalarType(&dv[i].value, &UA_TYPES[UA_TYPES_EUINFORMATION])) {
+                const UA_EUInformation *eu = dv[i].value.data;
+                if (eu->displayName.text.length) {
+                    char *t = strndup((const char *)eu->displayName.text.data, eu->displayName.text.length);
+                    cJSON_AddStringToObject(o, "unit", t);
+                    free(t);
+                }
+            } else if (!props[i].unit && UA_Variant_hasScalarType(&dv[i].value, &UA_TYPES[UA_TYPES_RANGE])) {
+                const UA_Range *rg = dv[i].value.data;
+                cJSON *e = cJSON_AddObjectToObject(o, "eu_range");
+                cJSON_AddNumberToObject(e, "low", rg->low);
+                cJSON_AddNumberToObject(e, "high", rg->high);
+            }
+        }
+        for (size_t i = 0; i < nprops; i++) UA_DataValue_clear(&dv[i]);
+        free(dv);
+        free(nodes);
+        free(attrs);
+    }
+    for (size_t i = 0; i < nprops; i++) UA_NodeId_clear(&props[i].nid);
+    free(props);
+    for (size_t i = 0; i < nout; i++) UA_NodeId_clear(&onids[i]);
+    free(onids);
+    if (!ok) {
+        cJSON_Delete(out);
+        return NULL;
+    }
+    cJSON *res = cJSON_CreateObject();
+    cJSON_AddItemToObject(res, "nodes", out);
+    return res;
+}
+
 /* ---------------------------------------------------------------- methods */
 
 /* InputArguments / OutputArguments of a method (empty when absent). */
@@ -1421,6 +1740,7 @@ const gw_conn_kind gw_kind_opcua = {
     .call = call,
     .history = history,
     .describe = describe,
+    .select = select_nodes,
 };
 
 /* ------------------------------------------------- the builtin "local" one */

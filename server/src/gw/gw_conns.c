@@ -977,6 +977,11 @@ static void io_run(void *arg) {
             else if (!(op->result = k->describe(d, op->address, err)) && !err->code)
                 gw_fail(err, GW_E_IO, 502, "describe failed");
             break;
+        case GW_OP_SELECT:
+            if (!k->select) gw_fail(err, "capability_not_supported", 409, "select is not implemented");
+            else if (!(op->result = k->select(d, op->args, err)) && !err->code)
+                gw_fail(err, GW_E_IO, 502, "select failed");
+            break;
         case GW_OP_INBOUND:
             if (!k->inbound) gw_fail(err, "capability_not_supported", 409, "inbound is not implemented");
             else if (!k->inbound(d, op->address, op->body, op->headers, err) && !err->code)
@@ -1068,7 +1073,7 @@ void gw_conn_run(gw_conn *c, gw_op *op) {
     op->conn_uid = c->uid;
     op->gen = c->gen;
     static const unsigned need[] = {GW_CAP_READ, GW_CAP_WRITE | GW_CAP_PUBLISH, GW_CAP_BROWSE, GW_CAP_CALL,
-                                    GW_CAP_HISTORY, GW_CAP_BROWSE, GW_CAP_INBOUND};
+                                    GW_CAP_HISTORY, GW_CAP_BROWSE, GW_CAP_INBOUND, GW_CAP_BROWSE};
     if (!gw_conn_require(c, need[op->type], &op->err)) {
         finish(c->gw, op);
         return;

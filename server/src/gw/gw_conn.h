@@ -104,6 +104,8 @@ typedef struct gw_conn_kind {
     bool (*history)(void *d, const char *address, int64_t start, int64_t end, int limit, gw_value **out,
                     size_t *n, gw_err *err);
     cJSON *(*describe)(void *d, const char *address, gw_err *err);
+    /* bridges: batched recursive browse, request {roots, max_depth, include, exclude, methods} -> {nodes} */
+    cJSON *(*select)(void *d, const cJSON *request, gw_err *err);
     bool (*inbound)(void *d, const char *path, const cJSON *body, const cJSON *headers, gw_err *err);
 } gw_conn_kind;
 
@@ -163,7 +165,7 @@ void gw_conn_unsubscribe(gw_gateway *gw, uint64_t key); /* key may belong to a d
  * finished op (op->err.code set on failure), unless the connector was deleted
  * meanwhile (then op->err is connector_unavailable). The op is freed after. */
 typedef enum {
-    GW_OP_READ, GW_OP_WRITE, GW_OP_BROWSE, GW_OP_CALL, GW_OP_HISTORY, GW_OP_DESCRIBE, GW_OP_INBOUND
+    GW_OP_READ, GW_OP_WRITE, GW_OP_BROWSE, GW_OP_CALL, GW_OP_HISTORY, GW_OP_DESCRIBE, GW_OP_INBOUND, GW_OP_SELECT
 } gw_op_type;
 
 typedef struct gw_op gw_op;
@@ -176,7 +178,7 @@ struct gw_op {
     char *object;               /* call */
     gw_value value;             /* write */
     cJSON *options;             /* write, call */
-    cJSON *args;                /* call */
+    cJSON *args;                /* call; select: the request */
     cJSON *body, *headers;      /* inbound */
     int64_t start, end;         /* history (0 = open) */
     int limit;

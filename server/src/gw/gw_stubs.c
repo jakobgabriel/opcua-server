@@ -8,6 +8,4 @@ static bool not_yet(gw_gateway *gw, const cJSON *spec, gw_err *err) {
 }
 
 #define STUB(NAME, TYPE) const gw_bridge_type NAME = {.type = TYPE, .validate = not_yet}
-STUB(gw_bridge_ua_mqtt, "opcua-to-mqtt");
-STUB(gw_bridge_ua_ws, "opcua-to-websocket");
 STUB(gw_bridge_ua_sp, "opcua-to-sparkplug");
