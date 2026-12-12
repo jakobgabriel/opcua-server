@@ -82,6 +82,7 @@ typedef struct gw_conn_kind {
 
     /* ---- pure functions of the (validated) config; gateway thread */
     unsigned (*caps)(const cJSON *config); /* NULL: the kind's declared capabilities */
+    bool empty_address_ok;                 /* "<id>:" is a valid address (websocket raw channel) */
     cJSON *(*check_config)(const cJSON *config); /* extra [{pointer, message}] or NULL */
     bool (*validate_address)(const cJSON *config, const char *address, gw_addr_role role, gw_err *err);
     bool (*matches)(const cJSON *config, const char *pattern, const char *address); /* NULL: equality */

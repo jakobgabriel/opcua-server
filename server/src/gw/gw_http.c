@@ -14,6 +14,7 @@
 typedef struct outmsg {
     char *buf; /* LWS_PRE bytes of headroom, then data */
     size_t len;
+    bool lossy; /* may be evicted when the queue is full (tag updates) */
     struct outmsg *next;
 } outmsg;
 
@@ -181,44 +182,56 @@ void gw_http_respond_err(gw_req *r, gw_err *err) {
 
 /* ------------------------------------------------------------ queues */
 
-static bool enqueue(conn *c, const char *data, size_t len, bool drop_oldest) {
+typedef enum { Q_REJECT, Q_DROP_OLDEST, Q_LOSSY } qmode;
+
+/* -1 closed, 0 rejected (full), 1 queued, 2 queued after evicting one message */
+static int enqueue(conn *c, const char *data, size_t len, qmode mode) {
     gw_http *h = c->h;
     outmsg *m = malloc(sizeof *m);
     m->buf = malloc(LWS_PRE + len + 1);
     memcpy(m->buf + LWS_PRE, data, len);
     m->len = len;
+    m->lossy = mode == Q_LOSSY;
     m->next = NULL;
-    bool ok = true;
+    int rc = 1;
+    outmsg *evicted = NULL;
     pthread_mutex_lock(&h->mu);
     if (c->closed || c->want_close) {
-        ok = false;
-    } else {
-        if (c->qmax && c->qn >= c->qmax) {
-            ok = false;
-            if (drop_oldest) { /* slow consumer: drop its oldest event */
-                outmsg *o = c->qh;
-                c->qh = o->next;
-                if (!c->qh) c->qt = NULL;
-                c->qn--;
-                free(o->buf);
-                free(o);
-            }
-        }
-        if (ok || drop_oldest) {
-            if (c->qt) c->qt->next = m;
-            else c->qh = m;
-            c->qt = m;
-            c->qn++;
-            m = NULL;
-            wake(c);
+        rc = -1;
+    } else if (c->qmax && c->qn >= c->qmax) {
+        /* slow consumer: drop its oldest event (SSE) or oldest lossy message (WebSocket) */
+        outmsg *prev = NULL, *o = c->qh;
+        if (mode == Q_LOSSY)
+            while (o && !o->lossy) prev = o, o = o->next;
+        if (mode == Q_REJECT || !o) {
+            rc = 0;
+        } else {
+            if (prev) prev->next = o->next;
+            else c->qh = o->next;
+            if (c->qt == o) c->qt = prev;
+            c->qn--;
+            evicted = o;
+            rc = 2;
         }
     }
+    if (rc > 0) {
+        if (c->qt) c->qt->next = m;
+        else c->qh = m;
+        c->qt = m;
+        c->qn++;
+        m = NULL;
+        wake(c);
+    }
     pthread_mutex_unlock(&h->mu);
+    if (evicted) {
+        free(evicted->buf);
+        free(evicted);
+    }
     if (m) {
         free(m->buf);
         free(m);
     }
-    return ok;
+    return rc;
 }
 
 static outmsg *dequeue(conn *c) {
@@ -258,7 +271,7 @@ gw_stream *gw_http_stream(gw_req *r, int heartbeat_s, size_t max_queue, void (*o
 bool gw_stream_send(gw_stream *s, const char *event, const char *data) {
     conn *c = (conn *)s;
     char *msg = event ? gw_printf("event: %s\ndata: %s\n\n", event, data) : gw_printf("%s\n\n", data);
-    bool ok = enqueue(c, msg, strlen(msg), true);
+    bool ok = enqueue(c, msg, strlen(msg), Q_DROP_OLDEST) == 1;
     free(msg);
     return ok;
 }
@@ -275,7 +288,16 @@ void gw_stream_close(gw_stream *s) {
 
 /* ---------------------------------------------------------------- WebSocket */
 
-bool gw_ws_send(gw_wsconn *wc, const char *text, size_t len) { return enqueue((conn *)wc, text, len, false); }
+bool gw_ws_send(gw_wsconn *wc, const char *text, size_t len) { return enqueue((conn *)wc, text, len, Q_REJECT) > 0; }
+
+int gw_ws_send_lossy(gw_wsconn *wc, const char *text, size_t len) { return enqueue((conn *)wc, text, len, Q_LOSSY); }
+
+void gw_ws_set_max_queue(gw_wsconn *wc, size_t n) {
+    conn *c = (conn *)wc;
+    pthread_mutex_lock(&c->h->mu);
+    c->qmax = n;
+    pthread_mutex_unlock(&c->h->mu);
+}
 
 size_t gw_ws_queued(gw_wsconn *wc) {
     conn *c = (conn *)wc;
@@ -612,12 +634,19 @@ static int callback(struct lws *wsi, enum lws_callback_reasons reason, void *use
             char body[160];
             int n = snprintf(body, sizeof body,
                              "{\"type\":\"about:blank\",\"title\":\"upgrade refused\",\"status\":%d,\"code\":\"%s\"}",
-                             a.status, a.status == 401 ? "unauthorized" : a.status == 403 ? "forbidden" : "not_found");
-            unsigned char buf[LWS_PRE + 512], *start = buf + LWS_PRE, *p = start, *end = buf + sizeof buf;
-            if (lws_add_http_common_headers(wsi, (unsigned int)a.status, "application/problem+json", (lws_filepos_t)n, &p, end) ||
-                lws_finalize_write_http_header(wsi, start, &p, end))
-                return -1;
-            lws_write(wsi, (unsigned char *)body, (size_t)n, LWS_WRITE_HTTP_FINAL);
+                             a.status, a.status == 401   ? "unauthorized"
+                             : a.status == 403 ? "forbidden"
+                             : a.status == 503 ? "connector_unavailable"
+                                               : "not_found");
+            /* an explicit HTTP/1.1 status line: lws would answer 1.0 at this stage */
+            const char *phrase = a.status == 401 ? "Unauthorized" : a.status == 403 ? "Forbidden"
+                                 : a.status == 503 ? "Service Unavailable" : "Not Found";
+            unsigned char buf[LWS_PRE + 768];
+            int hn = snprintf((char *)buf + LWS_PRE, sizeof buf - LWS_PRE,
+                              "HTTP/1.1 %d %s\r\ncontent-type: application/problem+json\r\ncontent-length: %d\r\n"
+                              "connection: close\r\n\r\n%s",
+                              a.status, phrase, n, body);
+            lws_write(wsi, buf + LWS_PRE, (size_t)hn, LWS_WRITE_HTTP_HEADERS);
             return 1;
         }
         c->kind = C_WS;
@@ -692,7 +721,7 @@ static int callback(struct lws *wsi, enum lws_callback_reasons reason, void *use
         break;
     case LWS_CALLBACK_TIMER:
         if (c && c->kind == C_SSE && !c->closed) {
-            enqueue(c, ": keep-alive\n\n", 14, true);
+            enqueue(c, ": keep-alive\n\n", 14, Q_DROP_OLDEST);
             lws_set_timer_usecs(wsi, (lws_usec_t)c->heartbeat_s * LWS_USEC_PER_SEC);
         }
         break;

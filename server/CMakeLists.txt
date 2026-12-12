@@ -66,6 +66,8 @@ set(GW_SRC
     src/gw/gw_kind_mqtt.c
     src/gw/gw_kind_rest.c
     src/gw/gw_kind_opcua.c
+    src/gw/gw_kind_ws.c
+    src/gw/gw_api_ws.c
     src/gw/gw_api_connectors.c
     src/gw/gw_routes.c
     src/gw/gw_stubs.c

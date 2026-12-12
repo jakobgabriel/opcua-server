@@ -120,9 +120,11 @@ static bool endpoint_parse(const cJSON *raw, const char *pointer, endpoint *e, g
     if (!cJSON_IsString(raw) || !strchr(raw->valuestring, ':'))
         return invalid_route(err, pointer, "an endpoint is 'tag:<name>' or '<connector-id>:<address>'");
     const char *s = raw->valuestring, *colon = strchr(s, ':');
-    if (!colon[1]) return invalid_route(err, pointer, "endpoint address is empty");
+    bool is_tag = (size_t)(colon - s) == 3 && !strncmp(s, "tag", 3);
+    /* an empty connector address is up to the kind (websocket: raw messages) */
+    if (!colon[1] && is_tag) return invalid_route(err, pointer, "endpoint address is empty");
     e->raw = strdup(s);
-    if ((size_t)(colon - s) == 3 && !strncmp(s, "tag", 3)) {
+    if (is_tag) {
         e->tag = strdup(colon + 1);
     } else {
         e->conn = strndup(s, (size_t)(colon - s));

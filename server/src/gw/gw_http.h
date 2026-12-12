@@ -58,6 +58,11 @@ void gw_stream_close(gw_stream *s);  /* release the handle (gateway thread); on_
 /* ---- WebSocket connections (any thread) */
 /* Queue a text message; false when the queue is full (message dropped) or closed. */
 bool gw_ws_send(gw_wsconn *c, const char *text, size_t len);
+/* Queue a message that may be evicted later: when the queue is full the oldest
+ * lossy message is dropped. -1 closed, 0 full of non-lossy messages (dropped),
+ * 1 queued, 2 queued after evicting one. */
+int gw_ws_send_lossy(gw_wsconn *c, const char *text, size_t len);
+void gw_ws_set_max_queue(gw_wsconn *c, size_t n); /* default 1000 */
 size_t gw_ws_queued(gw_wsconn *c);
 void gw_ws_close(gw_wsconn *c, int code, const char *reason);
 

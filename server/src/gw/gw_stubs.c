@@ -11,4 +11,3 @@ void gw_bridges_shutdown(gw_gateway *gw) {}
 cJSON *gw_bridges_using_connector(gw_gateway *gw, const char *id) { return cJSON_CreateArray(); }
 bool gw_bridges_delete(gw_gateway *gw, const char *id, bool force, gw_err *err) { return true; }
 const gw_api_route gw_api_bridge_routes[] = {{NULL, NULL, 0, NULL}};
-const gw_ws_handler *gw_api_ws_route(gw_gateway *gw, const char *path) { return NULL; }

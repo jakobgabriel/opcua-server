@@ -766,7 +766,8 @@ void gw_conn_log(gw_conn_ctx *x, gw_log_level l, const char *fmt, ...) {
 /* ------------------------------------------------------------- addresses */
 
 bool gw_conn_validate_address(gw_conn *c, const char *address, gw_addr_role role, gw_err *err) {
-    if (!address || !*address) return gw_invalid_address(err, address ? address : "", "empty address");
+    if (!address || (!*address && !c->kind->empty_address_ok))
+        return gw_invalid_address(err, address ? address : "", "empty address");
     return c->kind->validate_address ? c->kind->validate_address(c->config, address, role, err) : true;
 }
 
