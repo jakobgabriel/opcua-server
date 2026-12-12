@@ -72,7 +72,10 @@ The API reference is served at <http://localhost:8080/api/v1/docs>. For a full w
 - **Demo content included.** It has `Sine`, `Ramp`, `Counter` and `Random` variables, the
   `Add(x, y)` and `Echo(s)` methods, periodic events, and configurable simulators.
 - **Your own information models.** List `nodeset2.xml` files in `nodeset_files` and the server
-  loads them at start-up. This works for companion specifications as well as your own models.
+  loads them at start-up, or upload them at runtime with `POST /api/v1/nodesets` (kept across
+  restarts). This works for companion specifications as well as your own models. Their methods
+  get an implementation through method bindings (a connector call, an MQTT/WebSocket/REST write,
+  or tags), also at runtime. See [docs/nodesets.md](docs/nodesets.md).
 - **The full open62541 feature set.** That covers subscriptions, methods, events, historizing,
   PubSub over UDP, MQTT and Ethernet, LDS and mDNS discovery, and diagnostics.
 
@@ -85,13 +88,14 @@ The API reference is served at <http://localhost:8080/api/v1/docs>. For a full w
   masking.
 - **Routes** move values from any source to any target, with transforms in between.
 - **Bridges** mirror whole trees between OPC UA and another protocol. They carry write-back,
-  methods, events, quality and metadata, in six directions:
+  methods, events, quality and metadata, in seven directions:
 
   | Bridge | Direction |
   |---|---|
   | `opcua-to-mqtt` / `mqtt-to-opcua` | OPC UA ⇄ MQTT 3.1.1/5 topic trees |
   | `opcua-to-sparkplug` / `sparkplug-to-opcua` | OPC UA ⇄ Sparkplug B 3.0 (edge node / primary host) |
   | `opcua-to-websocket` / `websocket-to-opcua` | OPC UA ⇄ WebSocket channels |
+  | `modbus-to-opcua` | Modbus TCP/RTU registers and coils → OPC UA variables (writable points write back) |
 
 - **APIs** cover REST (`/api/v1`, with OpenAPI), WebSocket (`/api/v1/ws`), server-sent events
   (`/api/v1/stream`), and health checks (`/healthz`, `/readyz`). Access uses bearer tokens
@@ -108,6 +112,7 @@ page.
 | MQTT 3.1.1 / 5 | `mqtt-to-opcua` bridge, routes | `opcua-to-mqtt` bridge, routes, OPC UA PubSub over MQTT |
 | Sparkplug B 3.0 | `sparkplug-to-opcua` (host role) | `opcua-to-sparkplug` (edge role) |
 | WebSocket | `websocket-to-opcua`, routes, `/api/v1/ws` writes | `opcua-to-websocket`, routes, `/api/v1/ws` subscriptions |
+| Modbus TCP / RTU | `modbus-to-opcua` bridge (batched polling), `modbus` connector + routes | writes to coils and holding registers (bridge write-back, routes) |
 | HTTP / REST | REST API writes, `rest` connector (polling, webhooks) | REST API reads and history, SSE, `rest` connector (push) |
 
 Details of what crosses each direction are in [docs/protocols.md](docs/protocols.md). Which
@@ -233,7 +238,7 @@ The design is described in [architecture](docs/architecture.md).
 integrate next. For each candidate it covers the C library, licence, maintenance status, effort,
 and how the protocol fits the connector interface. The recommended order is:
 
-1. Modbus TCP/RTU.
+1. ~~Modbus TCP/RTU~~: done, the [`modbus` connector](docs/connectors.md#modbus).
 2. Companion-specification nodesets: EUROMAP 77, 83 and 84 / OPC 400xx.
 3. EtherNet/IP (CIP).
 4. Siemens S7.
@@ -242,4 +247,5 @@ and how the protocol fits the connector interface. The recommended order is:
 
 Apache-2.0. Third-party components are listed in
 [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY): open62541 (MPL-2.0), cJSON (MIT), mbedTLS
-(Apache-2.0), Mosquitto (EPL/EDL), libcurl (curl) and tini (MIT).
+(Apache-2.0), Mosquitto (EPL/EDL), libcurl (curl), libmodbus (LGPL-2.1+, linked dynamically)
+and tini (MIT).

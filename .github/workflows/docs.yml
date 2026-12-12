@@ -1,12 +1,13 @@
 name: docs
 
 # Builds the documentation site (website/, content from docs/) on pull requests
-# and deploys it to GitHub Pages from main. Enable Pages with "GitHub Actions"
-# as the source in the repository settings.
+# and deploys it to GitHub Pages on every push to main (no path filter there, so
+# the live site always matches main). Repository settings: Pages -> Source
+# "GitHub Actions", and main as the default branch (the github-pages environment
+# lets only allowed branches deploy).
 on:
   push:
     branches: [main]
-    paths: ["docs/**", "website/**", ".github/workflows/docs.yml"]
   pull_request:
     paths: ["docs/**", "website/**", ".github/workflows/docs.yml"]
   workflow_dispatch:
@@ -33,6 +34,8 @@ jobs:
         run: |
           npm ci
           npm run build
+      - uses: actions/configure-pages@v5
+        if: github.event_name != 'pull_request'
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:

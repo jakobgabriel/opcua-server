@@ -105,6 +105,10 @@ docker run --rm -e OPCUA__log__level=debug opcua-server --print-config
 
 # check a configuration without starting
 docker run --rm -v "$PWD/my.json:/c.json:ro" opcua-server --validate /c.json
+
+# Modbus RTU: pass the serial adapter in and grant its group to user 10001
+docker run -d --device /dev/ttyUSB0 --group-add "$(stat -c %g /dev/ttyUSB0)" \
+  -v "$PWD/rtu.json:/etc/opcua-server/config.json:ro" -p 4840:4840 opcua-server
 ```
 
 ## Hardened run

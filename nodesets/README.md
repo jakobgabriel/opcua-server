@@ -15,10 +15,16 @@ at startup.
 In compose, the host `nodesets/` directory is mounted read-only into the
 container at `/var/lib/opcua-server/nodesets`.
 
+Nodesets can also be uploaded while the server runs (`POST /api/v1/nodesets`),
+and their methods implemented with method bindings; see
+[docs/nodesets.md](../docs/nodesets.md).
+
 ## Requirements
 
-- The server must be built with `UA_ENABLE_NODESETLOADER=ON` and linked
-  against libxml2 — both are enabled in the shipped Dockerfile.
+- open62541 must be built with `UA_ENABLE_NODESETLOADER=ON` and linked
+  against libxml2 — both are enabled in the shipped Dockerfile. The server's
+  CMake run reports whether it found the loader (`UA_Server_loadNodeset -
+  found`); without it the files are skipped with a log line.
 - The XML must reference a valid Namespace0 baseline (the default build uses
   `UA_NAMESPACE_ZERO=FULL`).
 

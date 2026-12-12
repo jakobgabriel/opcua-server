@@ -26,7 +26,8 @@ Source: [architecture.mmd](architecture.mmd) (Mermaid).
    |     gw_routes.c          routes                                  |
    |     gw_bridges.c, gw_bridge_*.c  the six bridge directions       |
    |     gw_conns.c           connector runtime                       |
-   |     gw_kind_*.c          opcua, mqtt, sparkplug, websocket, rest |
+   |     gw_kind_*.c          opcua, mqtt, sparkplug, websocket,      |
+   |                          rest, modbus                            |
    |                                                                  |
    |  opcua-healthprobe (small UA_Client -> 4840)                     |
    +-------+---------------+----------------+---------------+---------+
@@ -46,7 +47,7 @@ open62541's server API, so there is no client session and no second process.
   Gateway values are written into the address space in batches
   (`hub.write_batch_ms`); writes by OPC UA clients come back as callbacks.
 - **Connectors** are instances of a kind (`opcua`, `mqtt`, `sparkplug`,
-  `websocket`, `rest`). Each runs its I/O on its own thread; the runtime gives
+  `websocket`, `rest`, `modbus`). Each runs its I/O on its own thread; the runtime gives
   every kind the same lifecycle, reconnect backoff, re-subscription, offline
   queue, counters and secret masking. See [connectors.md](connectors.md).
 - **Routes** connect a connector address and a tag, in either direction. Each

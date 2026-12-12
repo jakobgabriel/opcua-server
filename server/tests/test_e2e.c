@@ -5,7 +5,8 @@
  *   test_e2e [path/to/opcua-server]
  *
  * $E2E_ONLY=<part of a scenario name> runs a subset; $E2E_THROUGHPUT_S sets the
- * length of the 1000 changes/s check (default 5, 0 skips it).
+ * length of the 1000 changes/s check (default 5, 0 skips it); $E2E_START_TIMEOUT_MS
+ * how long a server may take to start (default 10000, e.g. 60000 under valgrind).
  *
  * Each scenario writes a configuration, starts the binary on free ports and
  * plays the peers. A Mosquitto broker is started from $MOSQUITTO, or found on
@@ -16,6 +17,7 @@
 #include <curl/curl.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <modbus.h>
 #include <mosquitto.h>
 #include <mqtt_protocol.h>
 #include <netinet/in.h>
@@ -50,7 +52,7 @@
 
 static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
-static int base_port, ua_port, http_port, mq_port;
+static int base_port, ua_port, http_port, mq_port, mb_port;
 static pid_t broker_pid, server_pid;
 static int scenario_no;
 
@@ -145,7 +147,8 @@ static bool start_server(const char *fmt) {
     fclose(f);
     char *argv[] = {(char *)server_bin, "--config", path, NULL};
     server_pid = spawn(argv, log);
-    bool ok = WAIT_FOR(port_open(http_port) && port_open(ua_port), 10000);
+    const char *wait = getenv("E2E_START_TIMEOUT_MS"); /* longer under valgrind */
+    bool ok = WAIT_FOR(port_open(http_port) && port_open(ua_port), wait ? atoi(wait) : 10000);
     if (!ok) fprintf(stderr, "  server did not start, see %s\n", log);
     sleep_ms(500); /* bridges set up */
     return ok;
@@ -769,6 +772,401 @@ static void test_mqtt_to_opcua(void) {
     CHECKM(s == 422, "websocket bridge on an mqtt connector refused (%ld)", s);
     peer_free(p);
     stop(&server_pid);
+}
+
+static bool connector_state_is(const char *id, const char *want);
+
+/* ---- modbus: a libmodbus TCP server (one client at a time) in a thread */
+
+typedef struct {
+    modbus_t *ctx;
+    modbus_mapping_t *map;
+    pthread_mutex_t mu;
+    pthread_t th;
+    int listen_fd;
+    volatile bool stop;
+    volatile bool mute; /* receive requests, answer none */
+    bool running;
+    int requests[256];  /* per unit id */
+} mb_server;
+
+static void *mb_server_run(void *arg) {
+    mb_server *s = arg;
+    uint8_t q[MODBUS_TCP_MAX_ADU_LENGTH];
+    while (!s->stop) {
+        struct pollfd pf = {.fd = s->listen_fd, .events = POLLIN};
+        if (poll(&pf, 1, 100) <= 0) continue;
+        if (modbus_tcp_accept(s->ctx, &s->listen_fd) < 0) continue;
+        modbus_set_indication_timeout(s->ctx, 0, 100000);
+        while (!s->stop) {
+            int rc = modbus_receive(s->ctx, q);
+            if (rc == 0) continue;
+            if (rc < 0) {
+                if (errno == ETIMEDOUT) continue;
+                break;
+            }
+            pthread_mutex_lock(&s->mu);
+            s->requests[q[modbus_get_header_length(s->ctx) - 1]]++;
+            pthread_mutex_unlock(&s->mu);
+            if (s->mute) continue;
+            pthread_mutex_lock(&s->mu);
+            modbus_reply(s->ctx, q, rc, s->map);
+            pthread_mutex_unlock(&s->mu);
+        }
+        modbus_close(s->ctx);
+    }
+    return NULL;
+}
+
+static bool mb_server_start(mb_server *s) {
+    s->ctx = modbus_new_tcp("127.0.0.1", mb_port);
+    s->listen_fd = modbus_tcp_listen(s->ctx, 1);
+    if (s->listen_fd < 0) {
+        modbus_free(s->ctx);
+        return false;
+    }
+    s->stop = false;
+    s->running = pthread_create(&s->th, NULL, mb_server_run, s) == 0;
+    return s->running;
+}
+
+static void mb_server_stop(mb_server *s) {
+    if (!s->running) return;
+    s->stop = true;
+    pthread_join(s->th, NULL);
+    close(s->listen_fd);
+    modbus_free(s->ctx);
+    s->running = false;
+}
+
+static uint16_t mb_hr(mb_server *s, int i) {
+    pthread_mutex_lock(&s->mu);
+    uint16_t v = s->map->tab_registers[i];
+    pthread_mutex_unlock(&s->mu);
+    return v;
+}
+
+static void mb_set_hr(mb_server *s, int i, uint16_t v) {
+    pthread_mutex_lock(&s->mu);
+    s->map->tab_registers[i] = v;
+    pthread_mutex_unlock(&s->mu);
+}
+
+static uint8_t mb_coil(mb_server *s, int i) {
+    pthread_mutex_lock(&s->mu);
+    uint8_t v = s->map->tab_bits[i];
+    pthread_mutex_unlock(&s->mu);
+    return v;
+}
+
+/* The quality and value of item i of a connector read. */
+static bool read_item_is(cJSON *res, int i, const char *quality, const char *value_json) {
+    cJSON *it = cJSON_GetArrayItem(cJSON_GetObjectItem(res, "items"), i);
+    if (!gw_str_eq(gw_json_str(it, "quality", NULL), quality)) return false;
+    if (!value_json) return true;
+    cJSON *w = cJSON_Parse(value_json);
+    bool ok = cJSON_Compare(cJSON_GetObjectItem(it, "value"), w, true);
+    cJSON_Delete(w);
+    return ok;
+}
+
+static void test_modbus(void) {
+    mb_server srv = {.map = modbus_mapping_new(100, 100, 100, 100)};
+    pthread_mutex_init(&srv.mu, NULL);
+    uint16_t *hr = srv.map->tab_registers;
+    hr[0] = 1234;
+    hr[10] = 0x41AC; /* 21.5f, abcd */
+    hr[11] = 0x0000;
+    hr[20] = 0xFFFB; /* -5 as int32, cdab */
+    hr[21] = 0xFFFF;
+    hr[30] = 0x4142; /* "ABCDE" */
+    hr[31] = 0x4344;
+    hr[32] = 0x4500;
+    srv.map->tab_bits[3] = 1;
+    srv.map->tab_input_bits[1] = 1;
+    srv.map->tab_input_registers[5] = 777;
+    bool listening = mb_server_start(&srv);
+    CHECKM(listening, "Modbus test server listens on %d", mb_port);
+    if (!listening) {
+        modbus_mapping_free(srv.map);
+        return;
+    }
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"MB/Speed\",\"datatype\":\"double\"},{\"name\":\"MB/Count\",\"datatype\":\"int32\"},"
+        "{\"name\":\"MB/Run\",\"datatype\":\"bool\"},{\"name\":\"MB/Label\",\"datatype\":\"string\"},"
+        "{\"name\":\"MB/Raw\",\"datatype\":\"int32\"},{\"name\":\"MB/Setpoint\",\"datatype\":\"double\"}],"
+        "\"connectors\":[{\"id\":\"mb\",\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"reconnect_after_timeouts\":4,"
+        "\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}}],"
+        "\"routes\":[{\"id\":\"speed\",\"source\":\"mb:1/hr/10:float32\",\"target\":\"tag:MB/Speed\",\"poll_interval_ms\":100},"
+        "{\"id\":\"count\",\"source\":\"mb:hr/20:int32:cdab\",\"target\":\"tag:MB/Count\",\"poll_interval_ms\":100},"
+        "{\"id\":\"run\",\"source\":\"mb:1/coil/3\",\"target\":\"tag:MB/Run\",\"poll_interval_ms\":100},"
+        "{\"id\":\"label\",\"source\":\"mb:1/hr/30:string5\",\"target\":\"tag:MB/Label\"},"
+        "{\"id\":\"raw\",\"source\":\"mb:1/ir/5\",\"target\":\"tag:MB/Raw\"},"
+        "{\"id\":\"sp\",\"source\":\"tag:MB/Setpoint\",\"target\":\"mb:1/hr/40:float32:cdab\"}]}}",
+        HUB_AUTH, mb_port);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("mb", "running"), 5000), "modbus connector connects");
+    CHECKM(WAIT_FOR(tag_num("MB/Speed") == 21.5, 4000), "hr float32 abcd -> tag (%g)", tag_num("MB/Speed"));
+    CHECKM(WAIT_FOR(tag_num("MB/Count") == -5, 2000), "hr int32 cdab -> tag");
+    CHECKM(WAIT_FOR(tag_value_json("MB/Run", "true"), 2000), "coil -> bool tag");
+    CHECKM(WAIT_FOR(tag_value_json("MB/Label", "\"ABCDE\""), 2000), "hr string5 -> string tag");
+    CHECKM(WAIT_FOR(tag_num("MB/Raw") == 777, 2000), "input register -> tag (connector poll_interval_ms)");
+    mb_set_hr(&srv, 10, 0x41F0); /* 30.0f */
+    CHECKM(WAIT_FOR(tag_num("MB/Speed") == 30, 2000), "a changed register is polled into the tag");
+
+    cJSON *res = NULL;
+    long st = api("POST", "/connectors/mb/read",
+                  "{\"addresses\":[\"1/hr/0\",\"1/hr/1\",\"1/di/1\",\"1/hr/98\",\"1/hr/99\",\"1/hr/100\",\"1/hr/500\"]}", &res);
+    CHECKM(st == 200, "batched read (%ld)", st);
+    CHECKM(read_item_is(res, 0, "good", "1234") && read_item_is(res, 1, "good", "0"), "adjacent registers in one batch");
+    CHECKM(read_item_is(res, 2, "good", "true"), "discrete input");
+    CHECKM(read_item_is(res, 3, "good", "0") && read_item_is(res, 4, "good", "0") && read_item_is(res, 5, "bad", NULL),
+           "an exception in a batch fails only the bad address");
+    CHECKM(read_item_is(res, 6, "bad", NULL), "illegal address -> bad quality");
+    cJSON_Delete(res);
+    st = api("POST", "/connectors/mb/read", "{\"addresses\":[\"1/hr/1:bool\"]}", NULL);
+    CHECKM(st == 422, "invalid address refused (%ld)", st);
+    st = api("POST", "/connectors/mb/read", "{\"addresses\":[\"250/hr/1\"]}", NULL);
+    CHECKM(st == 422, "TCP unit 250 refused (%ld)", st);
+    st = api("POST", "/connectors/mb/read", "{\"addresses\":[\"255/hr/0\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "1234"), "TCP unit 255 accepted (%ld)", st);
+    cJSON_Delete(res);
+
+    put_value("MB/Setpoint", "12.5");
+    CHECKM(WAIT_FOR(mb_hr(&srv, 40) == 0x0000 && mb_hr(&srv, 41) == 0x4148, 3000),
+           "tag write -> FC16 float32 cdab (%04x %04x)", mb_hr(&srv, 40), mb_hr(&srv, 41));
+    st = api("POST", "/connectors/mb/write", "{\"address\":\"1/coil/5\",\"value\":true}", NULL);
+    CHECKM(st == 200 && mb_coil(&srv, 5) == 1, "API write coil (%ld)", st);
+    st = api("POST", "/connectors/mb/write", "{\"address\":\"hr/50:int16\",\"value\":-300}", NULL);
+    CHECKM(st == 200 && mb_hr(&srv, 50) == (uint16_t)-300, "API write int16 (FC6)");
+    st = api("POST", "/connectors/mb/write", "{\"address\":\"hr/50:int16\",\"value\":40000}", NULL);
+    CHECKM(st == 422, "out-of-range value refused (%ld)", st);
+    st = api("POST", "/connectors/mb/write", "{\"address\":\"1/ir/5\",\"value\":1}", NULL);
+    CHECKM(st == 422, "input register is not writable (%ld)", st);
+    st = api("POST", "/routes", "{\"id\":\"bad\",\"source\":\"tag:MB/Speed\",\"target\":\"mb:1/di/2\"}", NULL);
+    CHECKM(st == 422, "route into a discrete input refused (%ld)", st);
+    st = api("POST", "/connectors/mb/write", "{\"address\":\"1/hr/500\",\"value\":1}", NULL);
+    CHECKM(st == 502, "exception on write -> 502 (%ld)", st);
+    CHECKM(connector_state_is("mb", "running"), "an exception does not drop the connection");
+
+    srv.mute = true; /* connection open, no answers */
+    CHECKM(WAIT_FOR(connector_state_is("mb", "degraded"), 3000), "timeouts -> degraded");
+    CHECKM(WAIT_FOR(tag_field_is("MB/Speed", "quality", "bad"), 3000), "timed-out values are bad");
+    CHECKM(WAIT_FOR(connector_state_is("mb", "reconnecting"), 4000), "4 timeouts in a row -> reconnect");
+    srv.mute = false;
+    CHECKM(WAIT_FOR(connector_state_is("mb", "running"), 5000), "answers again -> running");
+    CHECKM(WAIT_FOR(tag_field_is("MB/Speed", "quality", "good"), 3000), "values good again");
+
+    mb_server_stop(&srv);
+    CHECKM(WAIT_FOR(!connector_state_is("mb", "running"), 4000), "server gone -> connector reconnects");
+    st = api("POST", "/connectors/mb/write", "{\"address\":\"1/hr/60\",\"value\":1}", NULL);
+    CHECKM(st == 503, "writes while reconnecting fail with 503 (%ld)", st);
+    mb_set_hr(&srv, 10, 0x4120); /* 10.0f */
+    CHECKM(mb_server_start(&srv), "Modbus test server restarts");
+    CHECKM(WAIT_FOR(connector_state_is("mb", "running"), 5000), "connector reconnects");
+    CHECKM(WAIT_FOR(tag_num("MB/Speed") == 10, 3000), "polling resumes");
+    stop(&server_pid);
+out:
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    pthread_mutex_destroy(&srv.mu);
+}
+
+static int mb_requests(mb_server *s, int unit) {
+    pthread_mutex_lock(&s->mu);
+    int n = s->requests[unit];
+    pthread_mutex_unlock(&s->mu);
+    return n;
+}
+
+/* modbus-to-opcua: declared points as tags, one batched poll, scaling, write-back. */
+static void test_modbus_bridge(void) {
+    mb_server srv = {.map = modbus_mapping_new(100, 100, 100, 100)};
+    pthread_mutex_init(&srv.mu, NULL);
+    uint16_t *hr = srv.map->tab_registers;
+    hr[0] = 215;    /* Zone1/Temp, scale 0.1 -> 21.5 */
+    hr[1] = 200;    /* Zone1/Setpoint -> 20.0 */
+    hr[2] = 0x4148; /* Speed 12.5f */
+    hr[3] = 0;
+    hr[10] = 7;     /* Fast/Counter on unit 2 */
+    srv.map->tab_input_bits[0] = 1;
+    bool listening = mb_server_start(&srv);
+    CHECKM(listening, "Modbus test server listens");
+    if (!listening) {
+        modbus_mapping_free(srv.map);
+        return;
+    }
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"connectors\":[{\"id\":\"mb\",\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"timeout_ms\":300,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}}],"
+        "\"bridges\":[{\"id\":\"press\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"poll_interval_ms\":60000,"
+        "\"points\":[{\"name\":\"Zone1/Temp\",\"address\":\"hr/0\",\"scale\":0.1,\"unit\":\"degC\",\"description\":\"melt\"},"
+        "{\"name\":\"Zone1/Setpoint\",\"address\":\"hr/1\",\"scale\":0.1,\"writable\":true},"
+        "{\"name\":\"Speed\",\"address\":\"hr/2:float32\"},"
+        "{\"name\":\"Running\",\"address\":\"coil/0\",\"writable\":true},"
+        "{\"name\":\"Alarm\",\"address\":\"di/0\"},"
+        "{\"name\":\"Missing\",\"address\":\"hr/500\"}]}},"
+        "{\"id\":\"fast\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"poll_interval_ms\":100,"
+        "\"points\":[{\"name\":\"Counter\",\"address\":\"2/hr/10\"}]},\"target\":{\"root\":\"Fast\",\"name_template\":\"{root}/{name}\"}}]}}",
+        HUB_AUTH, mb_port);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(tag_num("Modbus/mb/Zone1/Temp") == 21.5, 4000), "scaled register -> tag (%g)", tag_num("Modbus/mb/Zone1/Temp"));
+    CHECKM(tag_field_is("Modbus/mb/Zone1/Temp", "datatype", "double") && tag_field_is("Modbus/mb/Zone1/Temp", "unit", "degC") &&
+               tag_field_is("Modbus/mb/Zone1/Temp", "access", "read"),
+           "scaled point: double, unit, read-only");
+    CHECKM(tag_num("Modbus/mb/Speed") == 12.5 && tag_field_is("Modbus/mb/Speed", "datatype", "float"), "float32 -> float tag");
+    CHECKM(tag_value_json("Modbus/mb/Running", "false") && tag_field_is("Modbus/mb/Running", "access", "readwrite"),
+           "writable coil -> readwrite bool tag");
+    CHECKM(tag_value_json("Modbus/mb/Alarm", "true"), "discrete input -> bool tag");
+    CHECKM(tag_field_is("Modbus/mb/Missing", "quality", "bad"), "illegal address -> bad tag");
+    CHECKM(WAIT_FOR(tag_num("Fast/Counter") == 7, 2000), "second bridge, own template and unit");
+    srv.map->tab_registers[10] = 8;
+    CHECKM(WAIT_FOR(tag_num("Fast/Counter") == 8, 2000), "polled every poll_interval_ms");
+    /* one poll of six points: hr 0-3 in one request, coil, di, and hr/500 on its own = 4 */
+    sleep_ms(300);
+    int n1 = mb_requests(&srv, 1);
+    CHECKM(n1 > 0 && n1 % 4 == 0 && n1 <= 8, "six points read with 4 requests per poll (%d in total)", n1);
+
+    UA_Client *ua = ua_connect();
+    CHECKM(ua != NULL, "OPC UA client connects");
+    if (ua) {
+        UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:hub");
+        hr[0] = 230;
+        CHECKM(ua_write_double(ua, ns, "Modbus/mb/Zone1/Setpoint", 22.5) == UA_STATUSCODE_GOOD, "OPC UA write to a point");
+        CHECKM(WAIT_FOR(mb_hr(&srv, 1) == 225, 3000), "write-back unscaled into hr/1 (%d)", mb_hr(&srv, 1));
+        CHECKM(WAIT_FOR(tag_num("Modbus/mb/Zone1/Temp") == 23, 3000), "a write re-polls the points");
+        CHECKM(ua_write_double(ua, ns, "Modbus/mb/Zone1/Temp", 1) != UA_STATUSCODE_GOOD, "read-only point refuses writes");
+        UA_Client_disconnect(ua);
+        UA_Client_delete(ua);
+    }
+    long st = api("PUT", "/tags/Modbus%2Fmb%2FRunning/value", "{\"value\":true}", NULL);
+    CHECKM((st == 200 || st == 202 || st == 204) && WAIT_FOR(mb_coil(&srv, 0) == 1, 3000), "REST tag write -> coil (%ld)", st);
+
+    st = api("POST", "/bridges", "{\"id\":\"b1\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"points\":[{\"name\":\"X\",\"address\":\"di/1\",\"writable\":true}]}}", NULL);
+    CHECKM(st == 422, "writable discrete input refused (%ld)", st);
+    st = api("POST", "/bridges", "{\"id\":\"b2\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"points\":[{\"name\":\"X\",\"address\":\"hr/1\"},{\"name\":\"X\",\"address\":\"hr/2\"}]}}", NULL);
+    CHECKM(st == 422, "duplicate point names refused (%ld)", st);
+    st = api("POST", "/bridges", "{\"id\":\"b3\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"points\":[{\"name\":\"X\",\"address\":\"hr/1:string4\",\"scale\":2}]}}", NULL);
+    CHECKM(st == 422, "scaled string refused (%ld)", st);
+    st = api("POST", "/bridges", "{\"id\":\"b4\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"points\":[{\"name\":\"X\",\"address\":\"hr/x\"}]}}", NULL);
+    CHECKM(st == 422, "invalid address refused (%ld)", st);
+
+    mb_server_stop(&srv);
+    CHECKM(WAIT_FOR(tag_field_is("Fast/Counter", "quality", "uncertain"), 4000), "connection lost -> tags uncertain");
+    srv.map->tab_registers[10] = 9;
+    CHECKM(mb_server_start(&srv), "Modbus test server restarts");
+    CHECKM(WAIT_FOR(tag_num("Fast/Counter") == 9 && tag_field_is("Fast/Counter", "quality", "good"), 5000), "back -> good values");
+    stop(&server_pid);
+out:
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    pthread_mutex_destroy(&srv.mu);
+}
+
+/* ---- modbus RTU: the test serves unit 1 on the master side of a pty; the
+ * gateway opens the slave side as its serial device. */
+
+typedef struct {
+    modbus_t *ctx;
+    modbus_mapping_t *map;
+    pthread_mutex_t mu;
+    pthread_t th;
+    int master;
+    volatile bool stop;
+} rtu_server;
+
+static void *rtu_server_run(void *arg) {
+    rtu_server *s = arg;
+    uint8_t q[MODBUS_RTU_MAX_ADU_LENGTH];
+    while (!s->stop) {
+        int rc = modbus_receive(s->ctx, q);
+        if (rc == 0) continue; /* another unit's request */
+        if (rc < 0) {
+            if (errno != ETIMEDOUT) sleep_ms(50); /* EIO while the slave side is closed */
+            modbus_flush(s->ctx);
+            continue;
+        }
+        pthread_mutex_lock(&s->mu);
+        modbus_reply(s->ctx, q, rc, s->map);
+        pthread_mutex_unlock(&s->mu);
+    }
+    return NULL;
+}
+
+static void test_modbus_rtu(void) {
+    rtu_server srv = {.map = modbus_mapping_new(10, 10, 10, 10)};
+    pthread_mutex_init(&srv.mu, NULL);
+    srv.map->tab_registers[0] = 0x41AC; /* 21.5f */
+    srv.map->tab_registers[1] = 0;
+    srv.master = posix_openpt(O_RDWR | O_NOCTTY);
+    bool ok = srv.master >= 0 && grantpt(srv.master) == 0 && unlockpt(srv.master) == 0;
+    const char *dev = ok ? ptsname(srv.master) : NULL;
+    CHECKM(dev != NULL, "pty for the serial line (%s)", dev ? dev : "none");
+    if (!dev) {
+        modbus_mapping_free(srv.map);
+        return;
+    }
+    char devpath[128];
+    snprintf(devpath, sizeof devpath, "%s", dev);
+    srv.ctx = modbus_new_rtu("/dev/null", 19200, 'E', 8, 1); /* only the framing is used; the fd is the pty */
+    modbus_set_socket(srv.ctx, srv.master);
+    modbus_set_slave(srv.ctx, 1);
+    modbus_set_indication_timeout(srv.ctx, 0, 100000);
+    /* after a request for another unit libmodbus waits for that unit's reply; keep that
+     * wait shorter than the gateway's timeout, as on a bus where that unit is silent */
+    modbus_set_response_timeout(srv.ctx, 0, 50000);
+    if (getenv("MB_DEBUG")) modbus_set_debug(srv.ctx, TRUE);
+    pthread_create(&srv.th, NULL, rtu_server_run, &srv);
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"RTU/Temp\",\"datatype\":\"double\"}],"
+        "\"connectors\":[{\"id\":\"rtu\",\"kind\":\"modbus\",\"config\":{\"mode\":\"rtu\",\"device\":\"%s\","
+        "\"baud\":19200,\"parity\":\"even\",\"timeout_ms\":300,\"poll_interval_ms\":100}}],"
+        "\"routes\":[{\"id\":\"t\",\"source\":\"rtu:1/hr/0:float32\",\"target\":\"tag:RTU/Temp\"}]}}",
+        HUB_AUTH, devpath);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (up) {
+        CHECKM(WAIT_FOR(tag_num("RTU/Temp") == 21.5, 4000), "RTU read -> tag (%g)", tag_num("RTU/Temp"));
+        long st = api("POST", "/connectors/rtu/write", "{\"address\":\"1/hr/2:uint32\",\"value\":305419896}", NULL);
+        pthread_mutex_lock(&srv.mu);
+        bool w = srv.map->tab_registers[2] == 0x1234 && srv.map->tab_registers[3] == 0x5678;
+        pthread_mutex_unlock(&srv.mu);
+        CHECKM(st == 200 && w, "RTU write FC16 (%ld)", st);
+        st = api("POST", "/connectors/rtu/write", "{\"address\":\"0/hr/5\",\"value\":42}", NULL);
+        CHECKM(st == 200 && WAIT_FOR(srv.map->tab_registers[5] == 42, 2000), "RTU broadcast write to unit 0 (%ld)", st);
+        cJSON *res = NULL;
+        st = api("POST", "/connectors/rtu/read", "{\"addresses\":[\"7/hr/0\",\"1/hr/0\"]}", &res);
+        CHECKM(st == 200 && read_item_is(res, 0, "bad", NULL) && read_item_is(res, 1, "good", NULL),
+               "a silent unit times out without failing the bus (%ld)", st);
+        cJSON_Delete(res);
+        CHECKM(WAIT_FOR(connector_state_is("rtu", "running"), 3000), "one timeout on RTU does not reconnect");
+        st = api("POST", "/connectors/rtu/read", "{\"addresses\":[\"0/hr/0\"]}", NULL);
+        CHECKM(st == 422, "reading the broadcast unit refused (%ld)", st);
+        stop(&server_pid);
+    }
+    srv.stop = true;
+    pthread_join(srv.th, NULL);
+    modbus_free(srv.ctx); /* does not close the fd */
+    close(srv.master);
+    modbus_mapping_free(srv.map);
+    pthread_mutex_destroy(&srv.mu);
 }
 
 /* ---- opcua-to-mqtt */
@@ -1688,6 +2086,242 @@ static void test_listen_and_shutdown(void) {
 
 /* ================================================================== main */
 
+/* ---- nodesets and method bindings */
+
+#ifndef FIXTURES_DIR
+#define FIXTURES_DIR "tests/fixtures"
+#endif
+#define DEMO_NS "urn:opcua-server:test:method-demo"
+
+static char *fixture(const char *name) {
+    char *path = gw_printf("%s/%s", FIXTURES_DIR, name);
+    FILE *f = fopen(path, "rb");
+    free(path);
+    if (!f) return NULL;
+    gw_sb sb = {0};
+    char b[4096];
+    size_t n;
+    while ((n = fread(b, 1, sizeof b, f)) > 0) gw_sb_addn(&sb, b, n);
+    fclose(f);
+    return gw_sb_take(&sb);
+}
+
+static long upload_nodeset(const char *method, const char *path, const char *id, const char *xml, cJSON **out) {
+    cJSON *b = cJSON_CreateObject();
+    if (id) cJSON_AddStringToObject(b, "id", id);
+    cJSON_AddStringToObject(b, "xml", xml);
+    char *body = gw_json_print(b);
+    long s = api(method, path, body, out);
+    free(body);
+    cJSON_Delete(b);
+    return s;
+}
+
+static const char *binding_state(const char *id) {
+    static char st[32];
+    cJSON *o = NULL;
+    char *path = gw_printf("/method-bindings/%s", id);
+    api("GET", path, NULL, &o);
+    free(path);
+    snprintf(st, sizeof st, "%s", gw_json_str(o, "state", "?"));
+    cJSON_Delete(o);
+    return st;
+}
+
+/* Calculator.Scale(value, factor) -> (result, label) */
+static UA_StatusCode ua_scale(double value, double factor, double *result, char **label) {
+    UA_Client *c = ua_connect();
+    if (!c) return UA_STATUSCODE_BADCOMMUNICATIONERROR;
+    UA_UInt16 ns = ua_ns(c, DEMO_NS);
+    UA_Variant in[2];
+    UA_Variant_setScalar(&in[0], &value, &UA_TYPES[UA_TYPES_DOUBLE]);
+    UA_Variant_setScalar(&in[1], &factor, &UA_TYPES[UA_TYPES_DOUBLE]);
+    size_t n = 0;
+    UA_Variant *outs = NULL;
+    UA_StatusCode st = ns ? UA_Client_call(c, UA_NODEID_NUMERIC(ns, 5000), UA_NODEID_NUMERIC(ns, 7000), 2, in, &n, &outs)
+                          : UA_STATUSCODE_BADNODEIDUNKNOWN;
+    if (st == UA_STATUSCODE_GOOD && n == 2) {
+        if (result && UA_Variant_hasScalarType(&outs[0], &UA_TYPES[UA_TYPES_DOUBLE])) *result = *(UA_Double *)outs[0].data;
+        if (label && UA_Variant_hasScalarType(&outs[1], &UA_TYPES[UA_TYPES_STRING])) {
+            UA_String *s = outs[1].data;
+            *label = gw_strndup((const char *)s->data, s->length);
+        }
+    }
+    UA_Array_delete(outs, n, &UA_TYPES[UA_TYPES_VARIANT]);
+    UA_Client_disconnect(c);
+    UA_Client_delete(c);
+    return st;
+}
+
+static bool have_broker;
+
+static void test_nodesets(void) {
+    char *xml = fixture("MethodDemo.NodeSet2.xml");
+    CHECKM(xml != NULL, "fixture readable");
+    if (!xml) return;
+    char *state = gw_printf("%s/nodesets-state/state.json", workdir);
+    /* paths are spliced in, not formatted: the config is a printf format itself */
+    gw_sb sb = {0};
+    gw_sb_add(&sb, "\"demo\":{\"methods\":true,\"events\":false},\"nodeset_files\":[\"" FIXTURES_DIR
+                   "/../../../nodesets/example/DemoExtensions.NodeSet2.xml\"],\"hub\":{" HUB_AUTH
+                   "\"persist\":true,\"state_file\":\"");
+    gw_sb_add(&sb, state);
+    gw_sb_add(&sb, "\",\"connectors\":[{\"id\":\"mq\",\"kind\":\"mqtt\",\"config\":{\"broker_url\":\"mqtt://127.0.0.1:%3$d\"}}],"
+                   "\"tags\":[{\"name\":\"Calc/Value\",\"datatype\":\"double\"},{\"name\":\"Calc/Factor\",\"datatype\":\"double\"},"
+                   "{\"name\":\"Calc/Result\",\"datatype\":\"double\"},{\"name\":\"Calc/Label\",\"datatype\":\"string\"}]}}");
+    char *rest = gw_sb_take(&sb);
+    char *c = cfg(rest);
+    free(rest);
+    bool up = start_server(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+
+    cJSON *o = NULL;
+    CHECKM(api("GET", "/nodesets", NULL, &o) == 200 && cJSON_IsTrue(cJSON_GetObjectItem(o, "supported")), "loader built in");
+    const cJSON *first = cJSON_GetArrayItem(cJSON_GetObjectItem(o, "items"), 0);
+    CHECKM(gw_str_eq(gw_json_str(first, "origin", ""), "config") && gw_str_eq(gw_json_str(first, "status", ""), "loaded") &&
+               gw_str_eq(gw_json_str(first, "id", ""), "DemoExtensions"),
+           "nodeset_files listed and loaded");
+    cJSON_Delete(o);
+    CHECKM(api("DELETE", "/nodesets/DemoExtensions", NULL, NULL) == 409, "config nodeset not deletable");
+    {
+        UA_Client *ua = ua_connect();
+        char *g = NULL;
+        if (ua) {
+            UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:demo-extensions");
+            g = ns ? ua_read_text(UA_NODEID_NUMERIC(ns, 1001)) : NULL;
+            UA_Client_disconnect(ua);
+            UA_Client_delete(ua);
+        }
+        CHECKM(g && strstr(g, "user-supplied"), "config nodeset nodes readable over OPC UA (%s)", g ? g : "-");
+        free(g);
+    }
+
+    /* a binding may come before its method */
+    long s = api("POST", "/method-bindings",
+                 "{\"id\":\"scale\",\"method\":\"nsu=" DEMO_NS ";i=7000\",\"action\":{\"type\":\"tags\","
+                 "\"inputs\":[\"Calc/Value\",\"Calc/Factor\"],\"outputs\":[\"Calc/Result\",\"Calc/Label\"]}}",
+                 NULL);
+    CHECKM(s == 201 && !strcmp(binding_state("scale"), "unbound"), "binding without its nodeset: unbound (%ld)", s);
+    CHECKM(ua_scale(1, 1, NULL, NULL) == UA_STATUSCODE_BADNODEIDUNKNOWN, "method absent before the upload");
+
+    s = upload_nodeset("POST", "/nodesets", "method-demo", xml, &o);
+    const cJSON *m0 = cJSON_GetArrayItem(cJSON_GetObjectItem(o, "methods"), 0);
+    CHECKM(s == 201 && gw_json_num(o, "node_count", 0) == 5 && gw_str_eq(gw_json_str(m0, "browse_name", ""), "Scale") &&
+               gw_str_eq(gw_json_str(m0, "display_name", ""), "Scale & label") &&
+               gw_str_eq(gw_json_str(m0, "node_id", ""), "nsu=" DEMO_NS ";i=7000") &&
+               gw_str_eq(gw_json_str(m0, "binding", ""), "scale"),
+           "upload: nodes, methods and their binding (%ld)", s);
+    cJSON_Delete(o);
+    CHECKM(!strcmp(binding_state("scale"), "bound"), "binding bound once the method exists");
+    CHECKM(upload_nodeset("POST", "/nodesets", "again", xml, &o) == 409 &&
+               strstr(gw_json_str(o, "title", ""), "method-demo"),
+           "second upload of the same nodes refused, naming the owner");
+    cJSON_Delete(o);
+    CHECKM(upload_nodeset("POST", "/nodesets", "junk", "<html/>", NULL) == 422, "not a NodeSet2 document: 422");
+    s = upload_nodeset("POST", "/nodesets", "broken",
+                       "<UANodeSet><NamespaceUris><Uri>urn:e2e:broken</Uri></NamespaceUris>"
+                       "<UAObject NodeId=\"ns=1;i=1\" BrowseName=\"1:A\"><References>"
+                       "<Reference ReferenceType=\"Organizes\" IsForward=\"false\">i=85</Reference></References></UAObject>"
+                       "<UAObject NodeId=\"ns=1;i=2\" BrowseName=\"1:B\"><References>"
+                       "<Reference ReferenceType=\"HasTypeDefinition\">ns=1;i=999</Reference></References></UAObject>"
+                       "</UANodeSet>",
+                       NULL);
+    CHECKM(s == 422 && api("GET", "/nodesets/broken", NULL, NULL) == 404, "rejected document: 422, not listed (%ld)", s);
+
+    put_value("Calc/Result", "42.5");
+    put_value("Calc/Label", "\"ok\"");
+    double r = 0;
+    char *label = NULL;
+    UA_StatusCode st = ua_scale(3, 2, &r, &label);
+    CHECKM(st == UA_STATUSCODE_GOOD && r == 42.5 && label && !strcmp(label, "ok"),
+           "tags action: outputs from tags (%s, %g, %s)", UA_StatusCode_name(st), r, label ? label : "-");
+    free(label);
+    CHECKM(tag_num("Calc/Value") == 3 && tag_num("Calc/Factor") == 2, "tags action: inputs written to tags");
+    /* the local connector connected before this namespace existed: its nsu= lookup must still find it */
+    s = 0;
+    WAIT_FOR((s = api("POST", "/connectors/local/call",
+                      "{\"method\":\"nsu=" DEMO_NS ";i=7000\",\"object\":\"nsu=" DEMO_NS ";i=5000\",\"args\":[1,1]}",
+                      &o)) == 200 ||
+                 (cJSON_Delete(o), o = NULL, false),
+             5000);
+    CHECKM(s == 200 && cJSON_GetArrayItem(cJSON_GetObjectItem(o, "output_list"), 0) &&
+               cJSON_GetArrayItem(cJSON_GetObjectItem(o, "output_list"), 0)->valuedouble == 42.5,
+           "connector call into a namespace added at runtime (%ld)", s);
+    cJSON_Delete(o);
+    CHECKM(api("GET", "/method-bindings/scale", NULL, &o) == 200 && gw_json_num(o, "calls", 0) == 2 && /* the OPC UA call and the connector call */
+               gw_str_eq(gw_json_str(cJSON_GetArrayItem(cJSON_GetObjectItem(o, "outputs"), 1), "datatype", ""), "string"),
+           "binding reports calls and argument types");
+    cJSON_Delete(o);
+
+    /* connector_call through the builtin local connector: Scale -> demo Add */
+    s = api("PUT", "/method-bindings/scale",
+            "{\"method\":\"nsu=" DEMO_NS ";i=7000\",\"action\":{\"type\":\"connector_call\",\"connector\":\"local\","
+            "\"method\":\"nsu=urn:opcua-server:demo;s=Add\"}}",
+            NULL);
+    CHECKM(s == 200 && WAIT_FOR(!strcmp(binding_state("scale"), "bound"), 2000), "binding replaced (%ld)", s);
+    r = 0;
+    st = UA_STATUSCODE_BAD;
+    WAIT_FOR((st = ua_scale(3, 2, &r, NULL)) == UA_STATUSCODE_GOOD, 5000); /* local connector may still connect */
+    CHECKM(st == UA_STATUSCODE_GOOD && r == 5, "connector_call action: result of the called method (%s, %g)",
+           UA_StatusCode_name(st), r);
+    CHECKM(api("POST", "/method-bindings",
+               "{\"id\":\"twice\",\"method\":\"nsu=" DEMO_NS ";i=7000\",\"action\":{\"type\":\"tags\",\"outputs\":[]}}",
+               NULL) == 409,
+           "a method takes one binding");
+    CHECKM(api("POST", "/method-bindings",
+               "{\"id\":\"x\",\"method\":\"i=85\",\"action\":{\"type\":\"write\",\"connector\":\"nope\",\"address\":\"a\"}}",
+               NULL) == 404,
+           "unknown connector refused");
+
+    if (have_broker) {
+        const char *subs[] = {"calc/#", NULL};
+        peer *p = peer_new("e2e-ns", NULL, subs);
+        s = api("PUT", "/method-bindings/scale",
+                "{\"method\":\"nsu=" DEMO_NS ";i=7000\",\"action\":{\"type\":\"write\",\"connector\":\"mq\",\"address\":\"calc/scale\"}}",
+                NULL);
+        sleep_ms(300);
+        int64_t t = now_ms();
+        st = ua_scale(4, 5, NULL, NULL);
+        msg mm = {0};
+        bool got = wait_msg(p, "calc/scale", t, payload_has, "\"factor\":5", 3000, &mm);
+        CHECKM(s == 200 && st == UA_STATUSCODE_GOOD && got && strstr((char *)mm.payload, "\"method\":\"Scale\""),
+               "write action: {method, inputs} published (%s)", UA_StatusCode_name(st));
+        msg_clear(&mm);
+        peer_free(p);
+    }
+
+    /* persistence: the upload and the binding survive a restart */
+    stop(&server_pid);
+    up = start_server(c);
+    CHECKM(up && WAIT_FOR(api("GET", "/nodesets/method-demo", NULL, &o) == 200 &&
+                              gw_str_eq(gw_json_str(o, "status", ""), "loaded"),
+                          5000),
+           "upload restored after a restart");
+    cJSON_Delete(o);
+    CHECKM(WAIT_FOR(!strcmp(binding_state("scale"), "bound"), 3000), "binding restored and bound");
+
+    /* replace and delete */
+    CHECKM(upload_nodeset("PUT", "/nodesets/method-demo", NULL, xml, NULL) == 200 &&
+               !strcmp(binding_state("scale"), "bound"),
+           "replace keeps the binding bound");
+    s = api("DELETE", "/nodesets/method-demo", NULL, NULL);
+    CHECKM(s == 204 && !strcmp(binding_state("scale"), "unbound"), "deleting the nodeset unbinds (%ld)", s);
+    st = ua_scale(1, 1, NULL, NULL);
+    CHECKM(st == UA_STATUSCODE_BADNODEIDUNKNOWN || st == UA_STATUSCODE_BADMETHODINVALID, "its nodes are gone (%s)", UA_StatusCode_name(st));
+    CHECKM(upload_nodeset("POST", "/nodesets", "method-demo", xml, NULL) == 201 &&
+               !strcmp(binding_state("scale"), "bound"),
+           "uploading again rebinds");
+    CHECKM(api("DELETE", "/method-bindings/scale", NULL, NULL) == 204 &&
+               ua_scale(1, 1, NULL, NULL) != UA_STATUSCODE_GOOD,
+           "deleting the binding leaves the method unimplemented");
+    stop(&server_pid);
+out:
+    free(c);
+    free(state);
+    free(xml);
+}
+
 /* $E2E_ONLY: run only the scenarios whose name contains it */
 #define SCENARIO(fn)                                                         \
     do {                                                                     \
@@ -1722,10 +2356,13 @@ int main(int argc, char **argv) {
     ua_port = base_port;
     http_port = base_port + 1;
     mq_port = base_port + 2;
+    mb_port = base_port + 3;
     curl_global_init(CURL_GLOBAL_DEFAULT);
     mosquitto_lib_init();
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
     bool broker = start_broker();
+    have_broker = broker;
+    SCENARIO(test_nodesets);
     SCENARIO(test_password_env);
     SCENARIO(test_config_layering);
     SCENARIO(test_server_settings);
@@ -1733,6 +2370,9 @@ int main(int argc, char **argv) {
     SCENARIO(test_hub_limits);
     SCENARIO(test_listen_and_shutdown);
     SCENARIO(test_websocket);
+    SCENARIO(test_modbus);
+    SCENARIO(test_modbus_bridge);
+    SCENARIO(test_modbus_rtu);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);
         SCENARIO(test_opcua_to_mqtt);

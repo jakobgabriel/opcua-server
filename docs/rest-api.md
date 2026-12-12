@@ -60,6 +60,12 @@ Validation errors list each problem with a JSON pointer into the request:
 | `connector_error` | 502 | the remote system returned an error |
 | `method_failed` / `method_timeout` | 502 / 504 | a method call failed or timed out |
 | `history_unavailable` | 409 | the node keeps no history |
+| `invalid_nodeset` | 422 | the upload is not a NodeSet2 document, or a NodeId names no namespace of its NamespaceUris |
+| `node_exists` | 409 | a node of the uploaded nodeset exists already (the title names its nodeset) |
+| `load_failed` | 422 | the nodeset loader rejected the document; nothing was kept |
+| `not_supported` | 501 | the server was built without the nodeset loader |
+| `conflict` | 409 | the method already has a binding |
+| `managed` | 409 | methods of the gateway's own namespace cannot be bound |
 
 ## Lists
 
@@ -204,7 +210,8 @@ curl -s $HUB/api/v1/routes/speed-in -H "$AUTH"
 
 Transforms run in the order extract (JSON pointer), scale, deadband, min_interval_ms.
 Extra keys on a route (`qos`, `retain`, `format`, `method`, ...) are passed to
-the connector. `mode: "poll"` with `poll_interval_ms` reads the source on a timer
+the connector. `mode: "poll"` with `poll_interval_ms` (default: the connector's
+`poll_interval_ms` where the kind has one, such as `modbus`, else 1000) reads the source on a timer
 instead of subscribing.
 
 ## Bridges
@@ -229,10 +236,35 @@ curl -s -X DELETE $HUB/api/v1/bridges/line1-uns -H "$AUTH"         # also delete
 `422 invalid_bridge` with JSON pointers. Tags created by a bridge answer
 `409 managed_by_bridge` to `PUT`/`DELETE` on `/tags`.
 
+## Nodesets and method bindings
+
+NodeSet2 files load at runtime, and their methods get an implementation,
+without a restart (see [nodesets.md](nodesets.md)).
+
+```sh
+curl -s -X POST "$HUB/api/v1/nodesets?id=machine" -H "$AUTH" \
+  -H 'Content-Type: application/xml' --data-binary @Machine.NodeSet2.xml
+# 201 {"id":"machine","status":"loaded","namespaces":["urn:example:machine"],"node_count":42,
+#      "methods":[{"node_id":"nsu=urn:example:machine;i=7001","browse_name":"Start","binding":null},...]}
+curl -s -X POST $HUB/api/v1/method-bindings -H "$AUTH" -H 'Content-Type: application/json' -d '{
+  "id": "start", "method": "nsu=urn:example:machine;i=7001",
+  "action": {"type": "write", "connector": "broker1", "address": "plant/line1/cmd/start"}}'
+# 201 {..., "state": "bound", "inputs": [...], "outputs": [...], "calls": 0}
+```
+
+| Endpoint | Role | |
+|---|---|---|
+| `GET /nodesets`, `GET /nodesets/{id}[?nodes=true]`, `GET /nodesets/{id}/xml` | viewer | list, detail with methods and their bindings, the document |
+| `POST /nodesets` | admin | JSON `{id, xml, description}` or an XML body with `?id=` |
+| `PUT /nodesets/{id}`, `DELETE /nodesets/{id}` | admin | replace, remove (config nodesets: `declared_in_config`) |
+| `GET /method-bindings`, `GET /method-bindings/{id}` | viewer | with `state`, argument names and types, `calls`, `failures` |
+| `POST /method-bindings`, `PUT …/{id}`, `DELETE …/{id}` | admin | `{id, method, action, enabled, description}` |
+
 ## Live stream
 
 `GET /api/v1/stream` is a Server-Sent Events stream of `tag` (value changes),
-`connector` (state changes) and `bridge` (state changes and warnings) events. `?tags=Line1/*,Line2/Speed` filters tag
+`connector` (state changes), `bridge` (state changes and warnings), `nodeset`,
+`method_binding` and `method_call` events. `?tags=Line1/*,Line2/Speed` filters tag
 events.
 
 ```sh

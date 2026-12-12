@@ -111,7 +111,7 @@ typedef struct gw_conn_kind {
     bool (*inbound)(void *d, const char *path, const cJSON *body, const cJSON *headers, gw_err *err);
 } gw_conn_kind;
 
-/* The kinds compiled in (opcua, mqtt, rest, sparkplug, websocket) plus any
+/* The kinds compiled in (modbus, opcua, mqtt, rest, sparkplug, websocket) plus any
  * registered with gw_conn_register_kind (tests). */
 const gw_conn_kind *gw_conn_kind_get(const char *kind);
 void gw_conn_register_kind(const gw_conn_kind *k);

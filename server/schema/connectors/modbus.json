@@ -1,0 +1,216 @@
+{
+  "id": "modbus",
+  "title": "Modbus TCP / RTU",
+  "version": "1.0.0",
+  "capabilities": [
+    "read",
+    "write"
+  ],
+  "address_syntax": "[<unit>/]<table>/<offset>[:<type>[:<order>]]  table coil|di|ir|hr; type bool|int16|uint16|int32|uint32|int64|uint64|float32|float64|string<n>; order abcd|cdab|badc|dcba  e.g. 1/hr/100:float32:cdab, 3/coil/7",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "mode": {
+        "enum": [
+          "tcp",
+          "rtu"
+        ],
+        "default": "tcp"
+      },
+      "host": {
+        "type": "string",
+        "description": "mode tcp: the device or gateway",
+        "examples": [
+          "192.168.10.20"
+        ]
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "default": 502
+      },
+      "device": {
+        "type": "string",
+        "description": "mode rtu: the serial port",
+        "examples": [
+          "/dev/ttyUSB0"
+        ]
+      },
+      "baud": {
+        "type": "integer",
+        "minimum": 300,
+        "default": 19200
+      },
+      "parity": {
+        "enum": [
+          "none",
+          "even",
+          "odd"
+        ],
+        "default": "none"
+      },
+      "data_bits": {
+        "enum": [
+          5,
+          6,
+          7,
+          8
+        ],
+        "default": 8
+      },
+      "stop_bits": {
+        "enum": [
+          1,
+          2
+        ],
+        "default": 1
+      },
+      "rs485": {
+        "type": "boolean",
+        "default": false,
+        "description": "mode rtu: switch the serial port to RS-485 (the driver must support it)"
+      },
+      "broadcast_delay_ms": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 100,
+        "description": "mode rtu: pause after a write to unit 0 (broadcast), which no device answers"
+      },
+      "unit_id": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "default": 1,
+        "description": "Unit (slave) id of addresses without one"
+      },
+      "address_base": {
+        "enum": [
+          0,
+          1
+        ],
+        "default": 0,
+        "description": "1 when the device documents register numbers starting at 1"
+      },
+      "byte_order": {
+        "enum": [
+          "abcd",
+          "cdab",
+          "badc",
+          "dcba"
+        ],
+        "default": "abcd",
+        "description": "Order of multi-register values: abcd big endian, cdab word swap, badc byte swap, dcba little endian"
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 1000
+      },
+      "byte_timeout_ms": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Largest gap between two bytes of a reply (libmodbus default 500)"
+      },
+      "request_delay_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "default": 0,
+        "description": "Pause before each request, for slow devices"
+      },
+      "reconnect_after_timeouts": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Reconnect after this many timeouts in a row; 0 never. Default 3 for tcp, 0 for rtu"
+      },
+      "poll_interval_ms": {
+        "type": "integer",
+        "minimum": 50,
+        "default": 1000,
+        "description": "Poll interval of routes and bridges from this connector that set none"
+      },
+      "max_registers": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 125,
+        "default": 125,
+        "description": "Registers per read request"
+      },
+      "max_bits": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2000,
+        "default": 2000,
+        "description": "Coils or discrete inputs per read request"
+      },
+      "max_gap": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 124,
+        "default": 0,
+        "description": "Unused registers a batched read may span to join two addresses"
+      },
+      "single_write": {
+        "type": "boolean",
+        "default": true,
+        "description": "Use function 5/6 for one coil or register (false: always 15/16)"
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Writes held while reconnecting (0: they fail with 503)"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2
+          }
+        }
+      }
+    },
+    "if": {
+      "properties": {
+        "mode": {
+          "const": "rtu"
+        }
+      },
+      "required": [
+        "mode"
+      ]
+    },
+    "then": {
+      "required": [
+        "device"
+      ]
+    },
+    "else": {
+      "required": [
+        "host"
+      ]
+    }
+  }
+}

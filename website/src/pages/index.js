@@ -40,6 +40,7 @@ const DIRECTIONS = [
   ['MQTT / UNS', 'mqtt-to-opcua', 'opcua-to-mqtt'],
   ['Sparkplug B', 'sparkplug-to-opcua', 'opcua-to-sparkplug'],
   ['WebSocket', 'websocket-to-opcua', 'opcua-to-websocket'],
+  ['Modbus TCP / RTU', 'modbus-to-opcua', 'write-back of writable points'],
 ];
 
 export default function Home() {

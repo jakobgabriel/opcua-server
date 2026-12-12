@@ -33,6 +33,12 @@ typedef struct {
 bool gw_ua_add_method(gw_ua *ua, const gw_method_def *def, gw_err *err);
 void gw_ua_remove_method(gw_ua *ua, const char *folder, const char *name);
 void gw_ua_remove_methods_of(gw_ua *ua, const char *owner);
+/* Implement an existing method node (e.g. one loaded from a NodeSet2 file) on
+ * the gateway thread: calls go to fn until gw_ua_unbind_method(key), which
+ * leaves the node in place. Outputs are coerced to out_types. */
+bool gw_ua_bind_method(gw_ua *ua, const UA_NodeId *node, const char *key, int noutputs, const gw_datatype *out_types,
+                       gw_method_fn fn, void *ctx, gw_err *err);
+void gw_ua_unbind_method(gw_ua *ua, const char *key);
 /* Complete a call: status Good with outputs (array matching the outputs), or a bad status. */
 void gw_call_done(gw_ua *ua, gw_call *call, UA_StatusCode status, const cJSON *outputs);
 const char *gw_call_session_user(const gw_call *call);

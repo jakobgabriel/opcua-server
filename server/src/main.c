@@ -10,6 +10,7 @@
 #include "srv_demo_events.h"
 #include "srv_simulators.h"
 #include "srv_nodeset_loader.h"
+#include "gw_nodesets.h"
 #include "srv_pubsub.h"
 #include "srv_historizing.h"
 
@@ -391,7 +392,13 @@ int main(int argc, char **argv) {
     if (cfg.demo.enabled && cfg.demo.methods) srv_demo_methods_add(server, ns_idx, &demo_folder);
     if (cfg.demo.enabled && cfg.demo.events) srv_demo_events_start(server);
 
-    srv_nodeset_loader_load_all(server, cfg.nodeset_files, cfg.nodeset_files_count);
+    /* config nodesets load before startup; the gateway lists them next to the
+     * ones uploaded through /api/v1/nodesets */
+    for (size_t i = 0; i < cfg.nodeset_files_count; i++) {
+        if (!cfg.nodeset_files[i]) continue;
+        UA_StatusCode nrc = srv_nodeset_loader_load(server, cfg.nodeset_files[i]);
+        if (gw) gw_nodesets_note_config(gw, cfg.nodeset_files[i], nrc);
+    }
 
     srv_simulators_start(server, ns_idx, cfg.simulators, cfg.simulators_count);
 

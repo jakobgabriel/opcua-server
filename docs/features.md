@@ -19,7 +19,8 @@ it in detail.
 | Authentication | anonymous, username/password (passwords inline or from environment variables), X.509 | `auth` |
 | Node management | restricted to the gateway namespace by default | `auth.allow_node_management_all` |
 | Simulators | `sine`, `ramp`, `counter`, `random`, `constant` | `simulators` |
-| NodeSet2 XML loading | user information models at start-up | `nodeset_files` |
+| NodeSet2 XML loading | user information models at start-up, or uploaded at runtime | `nodeset_files`, `/api/v1/nodesets`, see [Nodesets](nodesets.md) |
+| Method bindings | implement nodeset methods with a connector call, a connector write or tags | `/api/v1/method-bindings` |
 | PubSub | UDP, MQTT, Ethernet publishers | `pubsub`, see [PubSub](pubsub.md) |
 | Discovery | LDS registration, mDNS | `discovery` |
 | Diagnostics | server diagnostics nodes | `diagnostics` |
@@ -33,9 +34,9 @@ configuration ([Architecture](architecture.md)).
 | Feature | Notes | Read |
 |---|---|---|
 | Tags | OPC UA variables under `Objects/Hub` in `urn:opcua-server:hub`, with data type, unit, EURange, access level, history | [REST API](rest-api.md#tags) |
-| Connectors | `opcua` (and the built-in `local`), `mqtt` 3.1.1/5, `sparkplug` B (host and edge), `websocket` (client and server), `rest` (polling, push, webhooks) | [Connectors](connectors.md) |
+| Connectors | `opcua` (and the built-in `local`), `mqtt` 3.1.1/5, `sparkplug` B (host and edge), `websocket` (client and server), `rest` (polling, push, webhooks), `modbus` TCP/RTU (batched polling, writes) | [Connectors](connectors.md) |
 | Routes | connector address ⇄ tag, with JSON-pointer extract, scale, deadband, rate limit, wildcard fan-in | [REST API](rest-api.md#routes) |
-| Bridges | whole trees, six directions: OPC UA ⇄ MQTT, OPC UA ⇄ Sparkplug B, OPC UA ⇄ WebSocket | [Bridges](bridges.md), [Protocols](protocols.md) |
+| Bridges | whole trees, seven directions: OPC UA ⇄ MQTT, OPC UA ⇄ Sparkplug B, OPC UA ⇄ WebSocket, Modbus → OPC UA (with write-back) | [Bridges](bridges.md), [Protocols](protocols.md) |
 | Write-back | values written on one side reach the other, with allow lists | [Bridges](bridges.md#write-back) |
 | Methods across protocols | MQTT, WebSocket and Sparkplug call OPC UA methods; MQTT and WebSocket commands and Sparkplug `Rebirth()` become OPC UA methods | [Methods](methods.md) |
 | Events | OPC UA events forwarded to MQTT, Sparkplug B and WebSocket | [Bridges](bridges.md#methods-and-events) |

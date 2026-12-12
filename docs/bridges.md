@@ -2,7 +2,8 @@
 
 A **bridge** mirrors a whole part of one protocol into another and keeps it in sync: a folder of
 OPC UA variables as an MQTT topic tree, an MQTT topic tree as OPC UA nodes, Sparkplug B edge nodes
-as OPC UA nodes, OPC UA variables as Sparkplug B metrics, or either direction over WebSocket. Routes connect single values; a bridge
+as OPC UA nodes, OPC UA variables as Sparkplug B metrics, either direction over WebSocket, or a list of
+Modbus registers as OPC UA variables. Routes connect single values; a bridge
 discovers its items by itself and follows when items appear or go away.
 
 | Type | Source | Target | Items come from |
@@ -13,6 +14,7 @@ discovers its items by itself and follows when items appear or go away.
 | `opcua-to-sparkplug` | `opcua` connector (also `local`) | `sparkplug` connector, role `edge`/`both` | Browsing below `roots` |
 | `opcua-to-websocket` | `opcua` connector (also `local`) | `websocket` connector | Browsing below `roots` |
 | `websocket-to-opcua` | `websocket` connector | the hub's server (tags), or a remote `opcua` connector with `map` | Messages on `topics` |
+| `modbus-to-opcua` | `modbus` connector | the hub's server (tags) | The declared `points` (Modbus cannot be browsed) |
 
 [protocols.md](protocols.md) shows which protocol pairs these cover; [methods.md](methods.md)
 describes method calls over every bridge in detail.
@@ -279,6 +281,52 @@ The WebSocket twin of `mqtt-to-opcua`: messages `{"topic": ..., "value": ...}` (
   `Quality = 0`, uncertain → 500, good again → 192.
 - While the source connector is down every device is dead (DDEATH); it is born again on recovery.
   A rescan that adds or removes variables republishes the device's DBIRTH.
+
+## modbus-to-opcua
+
+<!-- example: modbus-to-opcua -->
+```json
+{
+  "id": "press1-points",
+  "type": "modbus-to-opcua",
+  "source": {
+    "connector": "press1",
+    "poll_interval_ms": 500,
+    "points": [
+      {"name": "Barrel/Zone1/Temp", "address": "hr/100", "scale": 0.1, "unit": "°C"},
+      {"name": "Barrel/Zone1/Setpoint", "address": "hr/101", "scale": 0.1, "unit": "°C", "writable": true},
+      {"name": "Screw/Speed", "address": "hr/110:float32", "unit": "rpm", "eu_range": {"low": 0, "high": 300}},
+      {"name": "Running", "address": "di/0"},
+      {"name": "Heating", "address": "coil/0", "writable": true}
+    ]
+  },
+  "target": {"root": "Modbus"},
+  "options": {"deadband": {"absolute": 0.1}}
+}
+```
+
+- Modbus has no browsing, so the items are the declared `points`. Each point becomes a tag named
+  by `target.name_template` (default `{root}/{connector}/{name}`; placeholders `root`,
+  `connector`, `name`). A `/` in a point name makes folders: the example creates
+  `Objects/Hub/Modbus/press1/Barrel/Zone1/Temp`.
+- Every `poll_interval_ms` (the source's; otherwise the connector's `poll_interval_ms`; otherwise
+  1000) the bridge reads **all points with one connector read**. The `modbus` kind batches it:
+  the example's three holding-register points 100, 101 and 110–111 take two requests with
+  `max_gap: 0` and one with `max_gap: 8`.
+- **Datatype:** `datatype` if given, else from the register type (`float32` → Float, `uint32` →
+  UInt32, coils and inputs → Boolean, `string<n>` → String). A point with `scale` or `offset` is a
+  Double: `value = raw × scale + offset`.
+- `unit`, `description` and `eu_range` set EngineeringUnits, Description and EURange.
+- **Writes:** points with `writable: true` (coils and holding registers only) are read-write
+  nodes. A write is transformed back (`raw = (value − offset) / scale`, rounded for integer
+  registers), written, and the points are polled again at once, so the node shows what the
+  device took.
+- **Quality:** a Modbus exception or timeout makes that point `Bad` with the reason; while the
+  connector is reconnecting all points are `UncertainLastUsableValue`.
+- `options.deadband` and `options.min_interval_ms` limit node updates; `remove_grace_s` applies when
+  a point is removed from the list.
+- Refused with 422: duplicate names, invalid addresses, a `writable` discrete input or input
+  register, `scale`/`offset` on a string or Boolean point.
 
 ## Methods and events
 

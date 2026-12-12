@@ -8,6 +8,7 @@
 #include "gw_bus.h"
 #include "gw_core.h"
 #include "gw_http.h"
+#include "gw_nodesets.h"
 #include "gw_state.h"
 #include "gw_ua.h"
 #include "gw_util.h"
@@ -42,6 +43,8 @@ gw_gateway *gw_create(UA_Server *server, cJSON *doc, const char *path, gw_err *e
     gw_tags_add_listener(gw->tags, &l);
     gw->ua = gw_ua_new(gw);
     gw->state = gw_state_new(gw);
+    gw->nodesets = gw_nodesets_new(gw);
+    gw->bindings = gw_bindings_new(gw);
     return gw;
 }
 
@@ -90,6 +93,7 @@ static void start_on_loop(void *arg) {
     gw_gateway *gw = s->gw;
     gw_ua_start(gw->ua);
     load_all(gw);
+    gw_nodesets_start(gw);
     s->ok = true;
 }
 
@@ -128,6 +132,8 @@ void gw_stop(gw_gateway *gw) {
 
 void gw_free(gw_gateway *gw) {
     if (!gw) return;
+    gw_bindings_free(gw->bindings);
+    gw_nodesets_free(gw->nodesets);
     gw_state_free(gw->state);
     gw_ua_free(gw->ua);
     gw_tags_free(gw->tags);
@@ -214,6 +220,8 @@ cJSON *gw_snapshot(gw_gateway *gw) {
     }
     gw_routes_snapshot(gw, doc);
     gw_bridges_snapshot(gw, doc);
+    gw_nodesets_snapshot(gw, doc);
+    gw_bindings_snapshot(gw, doc);
     cJSON *deleted = cJSON_AddObjectToObject(doc, "deleted");
     for (int k = 0; k < GW_K__COUNT; k++) {
         gw_strv *v = &gw->state->deleted[k];

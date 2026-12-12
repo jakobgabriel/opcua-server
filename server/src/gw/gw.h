@@ -24,6 +24,8 @@ typedef struct gw_conns gw_conns;
 typedef struct gw_routes gw_routes;
 typedef struct gw_bridges gw_bridges;
 typedef struct gw_state gw_state;
+typedef struct gw_nodesets gw_nodesets;
+typedef struct gw_bindings gw_bindings;
 
 typedef struct gw_gateway {
     gw_loop *loop;
@@ -39,6 +41,8 @@ typedef struct gw_gateway {
     gw_routes *routes;
     gw_bridges *bridges;
     gw_state *state;
+    gw_nodesets *nodesets; /* NodeSet2 files loaded at runtime */
+    gw_bindings *bindings; /* implementations of nodeset methods */
     int64_t started_ms;
     volatile bool stopping;
     /* The builtin "local" connector: this server's own endpoint and the

@@ -2192,6 +2192,467 @@
     }
    }
   },
+  "/api/v1/nodesets": {
+   "get": {
+    "tags": [
+     "nodesets"
+    ],
+    "summary": "List Nodesets",
+    "operationId": "list_nodesets",
+    "description": "NodeSet2 files in the address space: uploads (origin api) and nodeset_files (origin config). `supported` is false when the build lacks the nodeset loader.",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Nodesets"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "nodesets"
+    ],
+    "summary": "Load Nodeset",
+    "operationId": "create_nodeset",
+    "description": "Loads a NodeSet2 document at runtime, without a restart. Refused with 409 when one of its nodes exists already; a document the loader rejects leaves no nodes behind (422). Uploads are kept across restarts when hub.persist is on.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "with an XML body"
+     },
+     {
+      "name": "description",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NodesetIn"
+       }
+      },
+      "application/xml": {
+       "schema": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Nodeset"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/nodesets/{nid}": {
+   "get": {
+    "tags": [
+     "nodesets"
+    ],
+    "summary": "Get Nodeset",
+    "operationId": "get_nodeset",
+    "description": "With its methods and their bindings; ?nodes=true adds every node id.",
+    "parameters": [
+     {
+      "name": "nid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Nid"
+      }
+     },
+     {
+      "name": "nodes",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Nodeset"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "nodesets"
+    ],
+    "summary": "Replace Nodeset",
+    "operationId": "replace_nodeset",
+    "description": "Removes the nodes of the current document and loads the new one; the old one is restored when the new one fails.",
+    "parameters": [
+     {
+      "name": "nid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Nid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NodesetReplace"
+       }
+      },
+      "application/xml": {
+       "schema": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Nodeset"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "nodesets"
+    ],
+    "summary": "Delete Nodeset",
+    "operationId": "delete_nodeset",
+    "description": "Removes its nodes. Its namespaces stay registered until the server restarts. Bindings of its methods become unbound.",
+    "parameters": [
+     {
+      "name": "nid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Nid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Deleted"
+     }
+    }
+   }
+  },
+  "/api/v1/nodesets/{nid}/xml": {
+   "get": {
+    "tags": [
+     "nodesets"
+    ],
+    "summary": "Nodeset XML",
+    "operationId": "get_nodeset_xml",
+    "parameters": [
+     {
+      "name": "nid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Nid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The document",
+      "content": {
+       "application/xml": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/method-bindings": {
+   "get": {
+    "tags": [
+     "method-bindings"
+    ],
+    "summary": "List Method Bindings",
+    "operationId": "list_method_bindings",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Method bindings"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "method-bindings"
+    ],
+    "summary": "Bind Method",
+    "operationId": "create_method_binding",
+    "description": "Implements a method node (e.g. from a nodeset) with a connector call, a connector write or tags. A binding whose method does not exist yet stays unbound until a nodeset brings it.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MethodBindingIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Method binding"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/method-bindings/{mid}": {
+   "get": {
+    "tags": [
+     "method-bindings"
+    ],
+    "summary": "Get Method Binding",
+    "operationId": "get_method_binding",
+    "parameters": [
+     {
+      "name": "mid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Mid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Method binding"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "method-bindings"
+    ],
+    "summary": "Replace Method Binding",
+    "operationId": "replace_method_binding",
+    "parameters": [
+     {
+      "name": "mid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Mid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MethodBindingIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Method binding"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "method-bindings"
+    ],
+    "summary": "Delete Method Binding",
+    "operationId": "delete_method_binding",
+    "parameters": [
+     {
+      "name": "mid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Mid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Deleted"
+     }
+    }
+   }
+  },
   "/api/v1/stream": {
    "get": {
     "tags": [
@@ -3743,7 +4204,8 @@
        "sparkplug-to-opcua",
        "opcua-to-sparkplug",
        "opcua-to-websocket",
-       "websocket-to-opcua"
+       "websocket-to-opcua",
+       "modbus-to-opcua"
       ]
      },
      "enabled": {
@@ -4603,6 +5065,137 @@
         }
        }
       }
+     },
+     {
+      "if": {
+       "properties": {
+        "type": {
+         "const": "modbus-to-opcua"
+        }
+       }
+      },
+      "then": {
+       "properties": {
+        "source": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "connector",
+          "points"
+         ],
+         "properties": {
+          "connector": {
+           "type": "string",
+           "description": "A modbus connector"
+          },
+          "poll_interval_ms": {
+           "type": "integer",
+           "minimum": 50,
+           "description": "Default: the connector's poll_interval_ms, else 1000"
+          },
+          "points": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+             "name",
+             "address"
+            ],
+            "properties": {
+             "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Tag path below the bridge's folder, '/'-separated"
+             },
+             "address": {
+              "type": "string",
+              "description": "A modbus address: [<unit>/]<table>/<offset>[:<type>[:<order>]]"
+             },
+             "datatype": {
+              "type": "string",
+              "description": "Tag datatype; default from the register type (double when scaled)"
+             },
+             "unit": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string"
+             },
+             "eu_range": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+               "low",
+               "high"
+              ],
+              "properties": {
+               "low": {
+                "type": "number"
+               },
+               "high": {
+                "type": "number"
+               }
+              }
+             },
+             "scale": {
+              "type": "number",
+              "description": "value = raw * scale + offset"
+             },
+             "offset": {
+              "type": "number"
+             },
+             "writable": {
+              "type": "boolean",
+              "default": false,
+              "description": "OPC UA clients may write it (coil and hr only)"
+             }
+            }
+           }
+          }
+         }
+        },
+        "target": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "root": {
+           "type": "string",
+           "default": "Modbus"
+          },
+          "name_template": {
+           "type": "string",
+           "default": "{root}/{connector}/{name}"
+          }
+         }
+        },
+        "options": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "remove_grace_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 60
+          },
+          "max_items": {
+           "type": "integer",
+           "minimum": 1,
+           "default": 10000
+          },
+          "deadband": {
+           "$ref": "#/components/schemas/bridge_deadband"
+          },
+          "min_interval_ms": {
+           "type": "integer",
+           "minimum": 0,
+           "default": 0
+          }
+         }
+        }
+       }
+      }
      }
     ]
    },
@@ -4781,6 +5374,450 @@
       "required": [
        "url"
       ]
+     }
+    }
+   },
+   "ConnectorConfig_modbus": {
+    "id": "modbus",
+    "title": "Modbus TCP / RTU",
+    "version": "1.0.0",
+    "capabilities": [
+     "read",
+     "write"
+    ],
+    "address_syntax": "[<unit>/]<table>/<offset>[:<type>[:<order>]]  table coil|di|ir|hr; type bool|int16|uint16|int32|uint32|int64|uint64|float32|float64|string<n>; order abcd|cdab|badc|dcba  e.g. 1/hr/100:float32:cdab, 3/coil/7",
+    "config_schema": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "mode": {
+       "enum": [
+        "tcp",
+        "rtu"
+       ],
+       "default": "tcp"
+      },
+      "host": {
+       "type": "string",
+       "description": "mode tcp: the device or gateway",
+       "examples": [
+        "192.168.10.20"
+       ]
+      },
+      "port": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 65535,
+       "default": 502
+      },
+      "device": {
+       "type": "string",
+       "description": "mode rtu: the serial port",
+       "examples": [
+        "/dev/ttyUSB0"
+       ]
+      },
+      "baud": {
+       "type": "integer",
+       "minimum": 300,
+       "default": 19200
+      },
+      "parity": {
+       "enum": [
+        "none",
+        "even",
+        "odd"
+       ],
+       "default": "none"
+      },
+      "data_bits": {
+       "enum": [
+        5,
+        6,
+        7,
+        8
+       ],
+       "default": 8
+      },
+      "stop_bits": {
+       "enum": [
+        1,
+        2
+       ],
+       "default": 1
+      },
+      "rs485": {
+       "type": "boolean",
+       "default": false,
+       "description": "mode rtu: switch the serial port to RS-485 (the driver must support it)"
+      },
+      "broadcast_delay_ms": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 10000,
+       "default": 100,
+       "description": "mode rtu: pause after a write to unit 0 (broadcast), which no device answers"
+      },
+      "unit_id": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 255,
+       "default": 1,
+       "description": "Unit (slave) id of addresses without one"
+      },
+      "address_base": {
+       "enum": [
+        0,
+        1
+       ],
+       "default": 0,
+       "description": "1 when the device documents register numbers starting at 1"
+      },
+      "byte_order": {
+       "enum": [
+        "abcd",
+        "cdab",
+        "badc",
+        "dcba"
+       ],
+       "default": "abcd",
+       "description": "Order of multi-register values: abcd big endian, cdab word swap, badc byte swap, dcba little endian"
+      },
+      "timeout_ms": {
+       "type": "integer",
+       "minimum": 10,
+       "default": 1000
+      },
+      "byte_timeout_ms": {
+       "type": "integer",
+       "minimum": 1,
+       "description": "Largest gap between two bytes of a reply (libmodbus default 500)"
+      },
+      "request_delay_ms": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 10000,
+       "default": 0,
+       "description": "Pause before each request, for slow devices"
+      },
+      "reconnect_after_timeouts": {
+       "type": "integer",
+       "minimum": 0,
+       "description": "Reconnect after this many timeouts in a row; 0 never. Default 3 for tcp, 0 for rtu"
+      },
+      "poll_interval_ms": {
+       "type": "integer",
+       "minimum": 50,
+       "default": 1000,
+       "description": "Poll interval of routes and bridges from this connector that set none"
+      },
+      "max_registers": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 125,
+       "default": 125,
+       "description": "Registers per read request"
+      },
+      "max_bits": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 2000,
+       "default": 2000,
+       "description": "Coils or discrete inputs per read request"
+      },
+      "max_gap": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 124,
+       "default": 0,
+       "description": "Unused registers a batched read may span to join two addresses"
+      },
+      "single_write": {
+       "type": "boolean",
+       "default": true,
+       "description": "Use function 5/6 for one coil or register (false: always 15/16)"
+      },
+      "max_queue": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0,
+       "description": "Writes held while reconnecting (0: they fail with 503)"
+      },
+      "reconnect": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "initial_ms": {
+         "type": "integer",
+         "minimum": 10,
+         "default": 1000
+        },
+        "factor": {
+         "type": "number",
+         "minimum": 1,
+         "default": 2
+        },
+        "max_ms": {
+         "type": "integer",
+         "minimum": 10,
+         "default": 60000
+        },
+        "jitter": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 1,
+         "default": 0.2
+        }
+       }
+      }
+     },
+     "if": {
+      "properties": {
+       "mode": {
+        "const": "rtu"
+       }
+      },
+      "required": [
+       "mode"
+      ]
+     },
+     "then": {
+      "required": [
+       "device"
+      ]
+     },
+     "else": {
+      "required": [
+       "host"
+      ]
+     }
+    }
+   },
+   "NodesetIn": {
+    "type": "object",
+    "title": "NodesetIn",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "xml"
+    ],
+    "description": "A NodeSet2 document to load into the address space. Alternatively POST the XML itself (Content-Type: application/xml) with ?id=…&description=….",
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "examples": [
+       "machine-model"
+      ],
+      "description": "letters, digits, '.', '_' and '-'"
+     },
+     "xml": {
+      "type": "string",
+      "title": "Xml",
+      "description": "The NodeSet2 XML document"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     }
+    }
+   },
+   "NodesetReplace": {
+    "type": "object",
+    "title": "NodesetReplace",
+    "additionalProperties": false,
+    "required": [
+     "xml"
+    ],
+    "properties": {
+     "xml": {
+      "type": "string",
+      "title": "Xml"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     }
+    }
+   },
+   "MethodBindingAction": {
+    "type": "object",
+    "title": "MethodBindingAction",
+    "additionalProperties": true,
+    "required": [
+     "type"
+    ],
+    "description": "connector_call: {connector, method, object?, args: list|object, timeout_ms?}; write: {connector, address, options?}; tags: {inputs: [tag|null], outputs: [tag]}",
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "connector_call",
+       "write",
+       "tags"
+      ],
+      "title": "Type"
+     },
+     "connector": {
+      "type": "string",
+      "title": "Connector"
+     },
+     "method": {
+      "type": "string",
+      "title": "Method"
+     },
+     "object": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Object"
+     },
+     "args": {
+      "type": "string",
+      "enum": [
+       "list",
+       "object"
+      ],
+      "default": "list",
+      "title": "Args",
+      "description": "Pass the inputs by position or by argument name"
+     },
+     "timeout_ms": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 600000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timeout Ms"
+     },
+     "address": {
+      "type": "string",
+      "title": "Address"
+     },
+     "options": {
+      "anyOf": [
+       {
+        "type": "object",
+        "additionalProperties": true
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Options"
+     },
+     "inputs": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "title": "Inputs"
+     },
+     "outputs": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "title": "Outputs"
+     }
+    },
+    "examples": [
+     {
+      "type": "connector_call",
+      "connector": "plc",
+      "method": "nsu=urn:plc;s=Start",
+      "args": "list"
+     },
+     {
+      "type": "write",
+      "connector": "broker1",
+      "address": "plant/line1/commands"
+     },
+     {
+      "type": "tags",
+      "inputs": [
+       "Line1/Setpoint"
+      ],
+      "outputs": [
+       "Line1/State"
+      ]
+     }
+    ]
+   },
+   "MethodBindingIn": {
+    "type": "object",
+    "title": "MethodBindingIn",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "method",
+     "action"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "examples": [
+       "start-line"
+      ]
+     },
+     "method": {
+      "type": "string",
+      "title": "Method",
+      "description": "NodeId of the method node",
+      "examples": [
+       "nsu=urn:example:machine;i=7001"
+      ]
+     },
+     "action": {
+      "$ref": "#/components/schemas/MethodBindingAction"
+     },
+     "enabled": {
+      "type": "boolean",
+      "default": true,
+      "title": "Enabled"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
      }
     }
    }

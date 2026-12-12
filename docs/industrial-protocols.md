@@ -17,7 +17,7 @@ Facts about libraries and licences were checked in December 2026; links are list
 
 | Rank | Protocol | Verdict | Library (licence) | Effort |
 |---|---|---|---|---|
-| 1 | **Modbus TCP / RTU** | Build a `modbus` connector kind | libmodbus (LGPL-2.1+) | S |
+| 1 | **Modbus TCP / RTU** | **Done:** the [`modbus` connector kind](connectors.md#modbus) | libmodbus (LGPL-2.1+) | S |
 | 2 | **EUROMAP 77 / 83 / 84** (OPC 400xx) | No new protocol; support and test the companion nodesets | — (OPC UA) | S |
 | 3 | **EtherNet/IP (CIP)**: Rockwell, Omron NX/NJ | Build a `cip` connector kind | libplctag (MPL-2.0 or LGPL-2+) | M |
 | 4 | **Siemens S7** | Prefer the CPU's own OPC UA server; add an `s7` kind only for older or unlicensed CPUs | snap7 (LGPL) | M |
@@ -59,6 +59,13 @@ changes, and reports bad quality when a poll fails. Without `browse`, the signal
 from configuration. Each signal becomes a route from the connector address to a tag.
 
 ## 1. Modbus TCP / RTU: build it first
+
+> **Status:** implemented as the [`modbus` connector kind](connectors.md#modbus) and the
+> [`modbus-to-opcua` bridge](bridges.md#modbus-to-opcua) (change `add-modbus-connector`).
+> Differences from the plan below: `poll_interval_ms` is set on the connector and overridable
+> per route or bridge; the batch size is `max_registers` / `max_bits` with `max_gap`;
+> `int64`/`uint64` were added; the unit id is optional in addresses; `scale`/`offset` are per
+> bridge point (routes keep their own transforms).
 
 **Why.** Modbus is the smallest common denominator on the shop floor. Most auxiliaries and
 utilities speak it even when the main PLC does not, for example:
@@ -265,7 +272,8 @@ keeps the UNS the single integration point.
 
 ## Proposed sequence
 
-1. **`modbus` kind:** TCP first, then RTU. Tests run against libmodbus's server in `test_e2e`.
+1. **`modbus` kind and `modbus-to-opcua` bridge (done):** TCP and RTU. Tests run against
+   libmodbus's server in `test_e2e`, over TCP and, for RTU, over a pseudo-terminal.
 2. **EUROMAP nodesets:** a test loading DI, Machinery, 40083 and 40084; a selector example for
    publishing a line to MQTT and Sparkplug; a docs page.
 3. **MTConnect recipe:** docs only.

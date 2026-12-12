@@ -13,6 +13,21 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initi
 
 find_package(open62541 1.4 REQUIRED CONFIG)
 
+# open62541 does not export UA_ENABLE_NODESETLOADER in its config header, so
+# whether the runtime NodeSet2 loader was built in is detected by linking
+# against UA_Server_loadNodeset. Without it nodeset_files and the
+# /api/v1/nodesets endpoints answer "not supported".
+include(CheckSymbolExists)
+set(CMAKE_REQUIRED_LIBRARIES open62541::open62541)
+check_symbol_exists(UA_Server_loadNodeset "open62541/server.h;open62541/plugin/nodesetloader.h"
+                    OPCUA_HAVE_NODESETLOADER)
+unset(CMAKE_REQUIRED_LIBRARIES)
+if(OPCUA_HAVE_NODESETLOADER)
+    add_compile_definitions(OPCUA_HAVE_NODESETLOADER=1)
+else()
+    message(WARNING "open62541 was built without UA_ENABLE_NODESETLOADER: NodeSet2 files cannot be loaded")
+endif()
+
 set(CJSON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/cjson)
 
 add_library(cjson_local STATIC ${CJSON_DIR}/cJSON.c)
@@ -42,6 +57,7 @@ pkg_check_modules(LWS REQUIRED IMPORTED_TARGET libwebsockets)
 pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)
 pkg_check_modules(PROTOBUFC REQUIRED IMPORTED_TARGET libprotobuf-c)
 pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
+pkg_check_modules(MODBUS REQUIRED IMPORTED_TARGET libmodbus)
 
 # The gateway (tags, connectors, routes, bridges, REST/WebSocket API) runs in the
 # same process as the OPC UA server; its core is a static library so the unit
@@ -67,6 +83,8 @@ set(GW_SRC
     src/gw/gw_mqtt.c
     src/gw/gw_kind_mqtt.c
     src/gw/gw_kind_rest.c
+    src/gw/gw_modbus.c
+    src/gw/gw_kind_modbus.c
     src/gw/gw_kind_opcua.c
     src/gw/gw_kind_ws.c
     src/gw/gw_api_ws.c
@@ -81,7 +99,10 @@ set(GW_SRC
     src/gw/gw_bridge_ua_src.c
     src/gw/gw_bridge_ua_topic.c
     src/gw/gw_bridge_ua_sp.c
+    src/gw/gw_bridge_mb_in.c
     src/gw/gw_cfgsrc.c
+    src/gw/gw_nodesets.c
+    src/gw/gw_bindings.c
 )
 
 # Schemas and the OpenAPI document are compiled into the binary.
@@ -89,6 +110,7 @@ set(GW_RESOURCES
     "main_schema|${CMAKE_CURRENT_SOURCE_DIR}/../config/schema/opcua-server.schema.json"
     "openapi|${CMAKE_CURRENT_SOURCE_DIR}/schema/openapi.json"
     "kind_opcua|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/opcua.json"
+    "kind_modbus|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/modbus.json"
     "kind_mqtt|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/mqtt.json"
     "kind_rest|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/rest.json"
     "kind_sparkplug|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/sparkplug.json"
@@ -110,7 +132,7 @@ endforeach()
 add_library(gw_core STATIC ${GW_SRC})
 target_include_directories(gw_core PUBLIC src/gw ${CJSON_DIR})
 target_link_libraries(gw_core PUBLIC open62541::open62541 cjson_local
-    PkgConfig::LWS PkgConfig::MOSQ PkgConfig::PROTOBUFC PkgConfig::CURL Threads::Threads m)
+    PkgConfig::LWS PkgConfig::MOSQ PkgConfig::PROTOBUFC PkgConfig::CURL PkgConfig::MODBUS Threads::Threads m)
 
 # Certificate generation (srv_cert.c) uses mbedTLS directly; open62541 is built on it.
 find_path(MBEDTLS_INCLUDE_DIR mbedtls/x509_crt.h)
@@ -153,7 +175,8 @@ if(OPCUA_SERVER_TESTS)
     add_executable(test_e2e tests/test_e2e.c)
     target_include_directories(test_e2e PRIVATE tests)
     target_link_libraries(test_e2e PRIVATE gw_core)
-    target_compile_definitions(test_e2e PRIVATE OPCUA_SERVER_BIN="$<TARGET_FILE:opcua-server>")
+    target_compile_definitions(test_e2e PRIVATE OPCUA_SERVER_BIN="$<TARGET_FILE:opcua-server>"
+        FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     add_dependencies(test_e2e opcua-server)
     add_test(NAME e2e COMMAND test_e2e $<TARGET_FILE:opcua-server>)
     set_tests_properties(e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)

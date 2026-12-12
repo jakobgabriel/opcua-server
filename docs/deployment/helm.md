@@ -198,3 +198,33 @@ config:
   simulators: null
   demo: null
 ```
+
+### Modbus RTU: a serial adapter on one node
+
+Prefer an RTU-to-TCP gateway and `mode: tcp`: the pod then runs on any node, unprivileged.
+To use a USB/RS-485 adapter on a node directly, pin the pod to that node, mount the device and
+give the pod the device's group. Without a device plugin a container can only open a host
+device when it is privileged:
+
+```yaml
+nodeSelector:
+  kubernetes.io/hostname: line3-edge
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  supplementalGroups: [20]  # the device's group: stat -c %g /dev/ttyUSB0 (dialout is 20 on Debian/Ubuntu)
+securityContext:
+  privileged: true
+  allowPrivilegeEscalation: true
+  readOnlyRootFilesystem: true
+extraVolumes:
+  - name: rs485
+    hostPath: {path: /dev/ttyUSB0, type: CharDevice}
+extraVolumeMounts:
+  - {name: rs485, mountPath: /dev/ttyUSB0}
+```
+
+A device plugin (for example smarter-device-manager or Akri) avoids `privileged`: it hands the
+device to the pod as a resource. The connector then uses `"mode": "rtu", "device": "/dev/ttyUSB0"`.

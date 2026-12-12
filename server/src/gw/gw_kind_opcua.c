@@ -554,14 +554,20 @@ static bool node_id(uac *u, const char *address, UA_NodeId *out) {
     if (!gw_starts_with(address, "nsu=")) return gw_ua_nodeid_parse(address, out);
     char *uri, *rest;
     if (!split_nsu(address, &uri, &rest)) return false;
-    bool ok = false;
-    for (size_t i = 0; i < u->ns.n; i++)
-        if (!strcmp(u->ns.v[i], uri)) {
-            char *s = gw_printf("ns=%zu;%s", i, rest);
-            ok = gw_ua_nodeid_parse(s, out);
-            free(s);
-            break;
-        }
+    bool ok = false, found = false;
+    /* A namespace the server added after we connected (a nodeset loaded at runtime) is not in the cached
+       table yet: re-read the NamespaceArray once before giving up. */
+    for (int pass = 0; pass < 2 && !found; pass++) {
+        if (pass && !read_namespaces(u)) break;
+        for (size_t i = 0; i < u->ns.n; i++)
+            if (!strcmp(u->ns.v[i], uri)) {
+                char *s = gw_printf("ns=%zu;%s", i, rest);
+                ok = gw_ua_nodeid_parse(s, out);
+                free(s);
+                found = true;
+                break;
+            }
+    }
     free(uri);
     free(rest);
     return ok;

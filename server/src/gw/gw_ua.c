@@ -30,6 +30,7 @@ typedef struct method {
     gw_datatype *in_types;
     gw_datatype *out_types;
     int noutputs;
+    bool bound; /* an existing node (e.g. from a nodeset) the gateway implements; not deleted on removal */
     struct method *next;
 } method;
 
@@ -442,11 +443,13 @@ static void free_method(method *m) {
 
 typedef struct {
     UA_NodeId id;
+    bool on;
+    UA_StatusCode rc;
 } async_arg;
 
 static void set_async(UA_Server *server, void *arg) {
     async_arg *a = arg;
-    UA_Server_setMethodNodeAsync(server, a->id, true);
+    a->rc = UA_Server_setMethodNodeAsync(server, a->id, a->on);
 }
 
 bool gw_ua_add_method(gw_ua *ua, const gw_method_def *def, gw_err *err) {
@@ -488,8 +491,7 @@ bool gw_ua_add_method(gw_ua *ua, const gw_method_def *def, gw_err *err) {
         return gw_fail(err, "opcua_error", 502, "cannot create method %s: %s", def->name, UA_StatusCode_name(rc));
     }
     /* marking a node async must happen on the server thread */
-    async_arg a;
-    a.id = m->id;
+    async_arg a = {.id = m->id, .on = true};
     gw_run_in_server(ua->gw, set_async, &a);
     m->next = ua->methods;
     ua->methods = m;
@@ -522,18 +524,57 @@ static void delete_method(gw_ua *ua, method *m) {
     free_method(m);
 }
 
+bool gw_ua_bind_method(gw_ua *ua, const UA_NodeId *node, const char *key, int noutputs, const gw_datatype *out_types,
+                       gw_method_fn fn, void *ctx, gw_err *err) {
+    gw_ua_unbind_method(ua, key);
+    if (find_method_id(ua, node)) return gw_fail(err, "conflict", 409, "the method is already implemented by the gateway");
+    method *m = calloc(1, sizeof *m);
+    m->folder = strdup("");
+    m->name = strdup(key);
+    m->key = strdup(key);
+    m->owner = strdup(key);
+    m->bound = true;
+    m->fn = fn;
+    m->ctx = ctx;
+    UA_NodeId_copy(node, &m->id);
+    m->noutputs = noutputs;
+    m->in_types = calloc(1, sizeof *m->in_types);
+    m->out_types = calloc(noutputs > 0 ? (size_t)noutputs : 1, sizeof *m->out_types);
+    if (noutputs > 0) memcpy(m->out_types, out_types, (size_t)noutputs * sizeof *out_types);
+    async_arg a = {.id = m->id, .on = true};
+    gw_run_in_server(ua->gw, set_async, &a);
+    if (a.rc != UA_STATUSCODE_GOOD) {
+        free_method(m);
+        return gw_fail(err, "opcua_error", 502, "cannot take over the method: %s", UA_StatusCode_name(a.rc));
+    }
+    m->next = ua->methods;
+    ua->methods = m;
+    return true;
+}
+
+void gw_ua_unbind_method(gw_ua *ua, const char *key) {
+    method *m = find_method(ua, key);
+    if (!m || !m->bound) return;
+    unlink_method(ua, m);
+    /* back to the node's own (usually missing) implementation; fails quietly
+     * when the node was deleted meanwhile */
+    async_arg a = {.id = m->id, .on = false};
+    gw_run_in_server(ua->gw, set_async, &a);
+    free_method(m);
+}
+
 void gw_ua_remove_method(gw_ua *ua, const char *folder, const char *name) {
     char *key = *folder ? gw_printf("%s/%s", folder, name) : strdup(name);
     method *m = find_method(ua, key);
     free(key);
-    if (m) delete_method(ua, m);
+    if (m && !m->bound) delete_method(ua, m);
 }
 
 void gw_ua_remove_methods_of(gw_ua *ua, const char *owner) {
     method *m = ua->methods;
     while (m) {
         method *n = m->next;
-        if (!strcmp(m->owner, owner)) delete_method(ua, m);
+        if (!strcmp(m->owner, owner) && !m->bound) delete_method(ua, m);
         m = n;
     }
 }

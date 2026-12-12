@@ -1,7 +1,7 @@
 # Protocols and directions
 
 opcua-server is one C binary: an OPC UA server (open62541) with a gateway in the same process.
-The gateway speaks **OPC UA, MQTT, Sparkplug B, WebSocket and HTTP**, and moves data in both
+The gateway speaks **OPC UA, MQTT, Sparkplug B, WebSocket, HTTP and Modbus**, and moves data in both
 directions between each of them and the OPC UA address space.
 
 *Inbound* means into OPC UA: values, writes and calls that arrive over another protocol show up
@@ -16,6 +16,7 @@ server) appear in the other protocol.
 | **MQTT** 3.1.1 / 5 | `mqtt-to-opcua` bridge (topic tree → nodes); routes (topic → tag) | `opcua-to-mqtt` bridge (nodes → topic tree); routes (tag → topic) |
 | **Sparkplug B** 3.0 | `sparkplug-to-opcua` bridge (host role: edge nodes → nodes) | `opcua-to-sparkplug` bridge (edge role: nodes → metrics) |
 | **WebSocket** | `websocket-to-opcua` bridge (channels → nodes); routes; client API `/api/v1/ws` (write) | `opcua-to-websocket` bridge (nodes → channels); routes; client API `/api/v1/ws` (subscribe) |
+| **Modbus** TCP / RTU | `modbus-to-opcua` bridge (point list, one batched poll); `modbus` connector + routes (polled register or coil → tag) | `modbus-to-opcua` write-back of `writable` points; routes (tag → holding register or coil) |
 | **HTTP / REST** | REST API (`PUT /tags/{name}/value`, batch writes); `rest` connector polling and webhooks + routes | REST API (read, history), SSE `/api/v1/stream`; `rest` connector push + routes |
 
 All six bridge directions and the throughput path (1000 changes/s, nothing lost) are covered by
@@ -42,7 +43,8 @@ connector kinds in [connectors.md](connectors.md) and [sparkplug.md](sparkplug.m
   created by config, the REST API, routes (`create_tag`) or bridges. Every inbound path ends in a
   tag (or a remote node); every outbound path can start at a tag or any node of any OPC UA server.
 - **Connectors** are protocol endpoints: `opcua` (the built-in `local` is this server), `mqtt`,
-  `sparkplug` (role `host`, `edge` or `both`), `websocket` (mode `client` or `server`) and `rest`.
+  `sparkplug` (role `host`, `edge` or `both`), `websocket` (mode `client` or `server`), `rest` and
+  `modbus` (TCP or RTU).
 - **Routes** move single values between a tag and a connector address, with extract, scale,
   deadband and rate limit.
 - **Bridges** mirror a whole tree and follow it as items appear and disappear.
@@ -135,6 +137,40 @@ Peers connect to `ws://host:8080/api/v1/connectors/ws-peers/ws?token=change-me-0
 send `{"topic": "devices/d1/temp", "value": 21.5}`, which becomes the node
 `Objects/Hub/WebSocket/devices/d1/temp`. Every tag is sent to `wss://cloud.example.com/ingest` as
 `{"topic": "site1/Hub/Line1/Speed", "value": ..., "quality": "good", "timestamp": ...}`.
+
+### Modbus in and out
+
+<!-- config: modbus-both-ways -->
+```json
+{
+  "hub": {
+    "listen": "0.0.0.0:8080",
+    "auth": {"tokens": [{"name": "admin", "role": "admin", "token_env": "HUB_ADMIN_TOKEN"}]},
+    "tags": [
+      {"name": "Press1/MeltTemp", "datatype": "double", "unit": "°C"},
+      {"name": "Press1/Cycles", "datatype": "uint32"},
+      {"name": "Press1/Running", "datatype": "bool"},
+      {"name": "Press1/Setpoint", "datatype": "double", "unit": "°C"}
+    ],
+    "connectors": [
+      {"id": "press1", "kind": "modbus",
+       "config": {"mode": "tcp", "host": "192.168.10.20", "unit_id": 1, "byte_order": "cdab", "max_gap": 4}},
+      {"id": "dosing", "kind": "modbus",
+       "config": {"mode": "rtu", "device": "/dev/ttyUSB0", "baud": 19200, "parity": "even", "address_base": 1}}
+    ],
+    "routes": [
+      {"id": "melt", "source": "press1:hr/100:float32", "target": "tag:Press1/MeltTemp", "poll_interval_ms": 500},
+      {"id": "cycles", "source": "press1:ir/10:uint32", "target": "tag:Press1/Cycles", "poll_interval_ms": 1000},
+      {"id": "running", "source": "press1:coil/0", "target": "tag:Press1/Running", "poll_interval_ms": 200},
+      {"id": "setpoint", "source": "tag:Press1/Setpoint", "target": "press1:hr/120:float32"}
+    ]
+  }
+}
+```
+
+Polled registers and coils become tags below `Objects/Hub`; writing `Press1/Setpoint` from an OPC
+UA client writes holding registers 120–121 with function 16. Routes of one connector share its
+connection and are read one after the other.
 
 ### Another OPC UA server, and HTTP
 

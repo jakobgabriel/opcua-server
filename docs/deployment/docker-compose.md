@@ -86,6 +86,12 @@ volumes:
 cd compose && docker compose -f docker-compose.yml -f compose.mine.yml up -d
 ```
 
+## Serial devices (Modbus RTU)
+
+Uncomment `devices` and `group_add` in `compose/compose.overrides.yml` and set the connector to
+`"mode": "rtu", "device": "/dev/ttyUSB0"`. The server runs as user 10001, so it needs the device's
+group (`stat -c %g /dev/ttyUSB0`).
+
 ## With a broker and a dashboard
 
 A typical gateway set-up next to an MQTT broker:
