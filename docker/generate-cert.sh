@@ -1,9 +1,9 @@
 #!/bin/sh
 set -eu
 
-APP_URI="${1:-urn:opcua-ramp:server}"
-APP_NAME="${2:-OPC UA Ramp Server}"
-OUT_DIR="${3:-/var/lib/opcua-ramp/pki/own}"
+APP_URI="${1:-urn:opcua-server:server}"
+APP_NAME="${2:-OPC UA Server}"
+OUT_DIR="${3:-/var/lib/opcua-server/pki/own}"
 
 mkdir -p "$OUT_DIR"
 
@@ -16,7 +16,7 @@ prompt = no
 
 [req_dn]
 CN = ${APP_NAME}
-O  = opcua-ramp
+O  = opcua-server
 
 [v3_req]
 basicConstraints = CA:FALSE
@@ -27,7 +27,7 @@ subjectAltName = @alt_names
 [alt_names]
 URI.1 = ${APP_URI}
 DNS.1 = localhost
-DNS.2 = $(hostname 2>/dev/null || echo opcua-ramp)
+DNS.2 = $(hostname 2>/dev/null || echo opcua-server)
 IP.1  = 127.0.0.1
 EOF
 

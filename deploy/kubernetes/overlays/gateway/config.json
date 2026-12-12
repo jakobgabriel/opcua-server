@@ -1,0 +1,95 @@
+{
+  "endpoint": {
+    "host": "0.0.0.0",
+    "port": 4840,
+    "app_uri": "urn:opcua-server:server",
+    "app_name": "OPC UA Server (Kubernetes gateway)",
+    "product_uri": "https://github.com/jakobgabriel/opcua-server"
+  },
+  "security": {
+    "policies": [
+      "None",
+      "Basic256Sha256"
+    ]
+  },
+  "auth": {
+    "anonymous": true,
+    "username_password": [
+      {
+        "user": "operator",
+        "password_env": "OPCUA_OPERATOR_PASSWORD"
+      }
+    ],
+    "x509": false
+  },
+  "limits": {
+    "max_sessions": 100,
+    "max_subscriptions": 200,
+    "max_secure_channels": 40
+  },
+  "historizing": {
+    "enabled": true,
+    "max_values_per_node": 1000
+  },
+  "diagnostics": {
+    "enabled": true
+  },
+  "demo": {
+    "methods": true,
+    "events": true
+  },
+  "simulators": [
+    {
+      "name": "Sine",
+      "type": "sine",
+      "interval_ms": 200,
+      "min": -1.0,
+      "max": 1.0,
+      "period_ms": 5000
+    },
+    {
+      "name": "Counter",
+      "type": "counter",
+      "interval_ms": 1000,
+      "min": 0.0,
+      "max": 1000000000.0,
+      "period_ms": 0
+    }
+  ],
+  "nodeset_files": [],
+  "log": {
+    "level": "info"
+  },
+  "hub": {
+    "listen": "0.0.0.0:8080",
+    "auth": {
+      "tokens": [
+        {
+          "name": "admin",
+          "role": "admin",
+          "token_env": "HUB_ADMIN_TOKEN"
+        },
+        {
+          "name": "viewer",
+          "role": "viewer",
+          "token_env": "HUB_VIEWER_TOKEN"
+        }
+      ]
+    },
+    "persist": true,
+    "state_file": "/var/lib/opcua-server/hub/state.json",
+    "connectors": [],
+    "tags": [
+      {
+        "name": "Line1/Speed",
+        "datatype": "double",
+        "unit": "m/min",
+        "description": "Example tag"
+      }
+    ],
+    "routes": []
+  },
+  "discovery": {
+    "mdns_enabled": false
+  }
+}

@@ -2,8 +2,8 @@
   "endpoint": {
     "host": "0.0.0.0",
     "port": 4840,
-    "app_uri": "urn:opcua-ramp:server",
-    "app_name": "OPC UA Ramp Server",
+    "app_uri": "urn:opcua-server:server",
+    "app_name": "OPC UA Server",
     "product_uri": "https://github.com/jakobgabriel/opcua-server"
   },
   "security": {
@@ -21,7 +21,7 @@
   },
   "discovery": {
     "mdns_enabled": true,
-    "mdns_server_name": "OPC UA Ramp Server"
+    "mdns_server_name": "OPC UA Server"
   },
   "pubsub": {
     "enabled": false

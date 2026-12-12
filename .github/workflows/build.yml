@@ -3,9 +3,9 @@ name: build
 on:
   push:
     branches: [main, master]
-    paths-ignore: ["python/**", "**.md"]
+    paths-ignore: ["**.md", "website/**"]
   pull_request:
-    paths-ignore: ["python/**", "**.md"]
+    paths-ignore: ["**.md", "website/**"]
 
 jobs:
   docker-build:
@@ -19,7 +19,7 @@ jobs:
           context: .
           file: docker/Dockerfile
           platforms: linux/amd64
-          tags: opcua-ramp:ci
+          tags: opcua-server:ci
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max

@@ -1,12 +1,5 @@
 build/
 dist/
-*.egg-info/
-__pycache__/
-*.pyc
-.pytest_cache/
-.ruff_cache/
-.venv/
-venv/
 certs/
 *.der
 *.pem
@@ -17,3 +10,4 @@ certs/
 *.so
 *.a
 compile_commands.json
+.venv-e2e*/

@@ -1,0 +1,47 @@
+// @ts-check
+/** @type {import('@docusaurus/plugin-content-docs').SidebarsConfig} */
+const sidebars = {
+  docs: [
+    'getting-started',
+    'features',
+    {
+      type: 'category',
+      label: 'Concepts',
+      collapsed: false,
+      items: ['architecture', 'protocols', 'methods'],
+    },
+    {
+      type: 'category',
+      label: 'Gateway',
+      collapsed: false,
+      items: ['bridges', 'connectors', 'sparkplug', 'pubsub'],
+    },
+    {
+      type: 'category',
+      label: 'Reference',
+      collapsed: false,
+      items: ['configuration', 'config-reference', 'rest-api', 'security'],
+    },
+    {
+      type: 'category',
+      label: 'Deployment',
+      collapsed: false,
+      items: [
+        'deployment/docker',
+        'deployment/docker-compose',
+        'deployment/kubernetes',
+        'deployment/helm',
+        'deployment/production',
+      ],
+    },
+    'development',
+    {
+      type: 'category',
+      label: 'Roadmap',
+      collapsed: false,
+      items: ['industrial-protocols'],
+    },
+  ],
+};
+
+module.exports = sidebars;

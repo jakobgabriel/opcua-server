@@ -1,0 +1,300 @@
+# Connectors
+
+A **connector** links the hub to one external system: another OPC UA server,
+an MQTT broker, a Sparkplug B network, a WebSocket endpoint, an HTTP API. Every
+connector kind implements the same contract, so the REST API, routes, bridges
+and the tag registry work with any of them the same way. Built-in kinds:
+`opcua`, `mqtt`, `sparkplug`, `websocket`, `rest` (all in C, in the server
+binary). See [protocols.md](protocols.md) for what each one carries in which
+direction.
+
+## Instances
+
+```json
+{
+  "id": "broker1",
+  "kind": "mqtt",
+  "enabled": true,
+  "description": "Plant UNS broker",
+  "config": {"broker_url": "mqtt://broker:1883", "password": "…"}
+}
+```
+
+- `id` matches `[a-z0-9][a-z0-9-_]{0,62}` and is unique.
+- `config` is validated against the kind's JSON Schema
+  (`GET /api/v1/connector-kinds/{kind}`); every violation is reported with its
+  JSON pointer, e.g. `/config/broker_url`.
+- Fields the schema marks `"x-secret": true` (passwords, tokens) are returned
+  as `"***"`. Sending `"***"` back on update keeps the stored secret. Secrets
+  are scrubbed from log messages.
+- Every kind also accepts `config.reconnect`:
+  `{"initial_ms": 1000, "factor": 2, "max_ms": 60000, "jitter": 0.2}`.
+
+## Lifecycle
+
+```
+           create/start                    connection lost
+ stopped ──────────────► starting ──► running ─────────────► reconnecting
+    ▲                       │            │  ▲                    │   │
+    │ stop / enabled=false  │ permanent  │  │ partial failure     │   │ backoff,
+    └───────────────────────┤ error      ▼  │ cleared             │   │ retry start
+                            ▼         degraded                   │   │
+                          failed ◄──────────────────────────────-┘   │
+                       (no retries)      ◄── back to running ────────┘
+```
+
+- **starting → running** when `start()` returns.
+- **reconnecting**: `start()` raised a transient error, or the connector
+  reported a lost connection. The runtime stops it, waits (exponential backoff
+  with jitter) and starts it again. Subscriptions are re-created after every
+  successful start, so routes keep working without operator action.
+- **failed**: the configuration cannot work (unsupported scheme, untrusted
+  certificate). No retries until the config changes.
+- **degraded**: running, but with a partial failure the connector reported.
+- Changing `config` restarts the connector; routes bound to it stay bound.
+
+`GET /api/v1/connectors/{id}/status` returns `state`, `since`, `last_error`
+and the counters `values_in`, `values_out`, `errors` (reset on hub restart).
+
+## Values
+
+Everything a connector delivers or receives is a value record:
+
+```json
+{"value": 21.5, "quality": "good", "source_ts": "2026-12-11T10:00:00.000Z", "server_ts": "2026-12-11T10:00:00.012Z"}
+```
+
+`quality` is `good`, `uncertain` or `bad`; connectors map their protocol's
+status codes to these and may keep the original in `status_detail`. When the
+source has no timestamp, `source_ts` equals `server_ts`.
+
+## Addresses
+
+A connector address is written `<connector-id>:<address>`; the part after the
+first colon belongs to the kind:
+
+| Kind    | Address                                  | Example                                   |
+|---------|------------------------------------------|-------------------------------------------|
+| `opcua` | NodeId, or `nsu=<uri>;…`                 | `plc1:ns=3;s=Line1.Speed`                 |
+| `mqtt`  | topic (wildcards `+`/`#` only as source) | `broker1:plant/+/speed`                   |
+| `rest`  | `[METHOD ]<path>[#<json-pointer>]`       | `mes:GET /api/orders/current#/quantity`   |
+| `sparkplug` | `<group>/<node>[/<device>]:<metric>` (wildcards `+`/`#` as source) | `spb:Plant1/E1/D1:Motor/Speed` |
+| `websocket` | channel, `/`-separated (wildcards `+`/`#` as source); empty for raw messages | `ws1:devices/d1/temp` |
+
+## Capabilities
+
+| Capability  | Meaning                                              |
+|-------------|------------------------------------------------------|
+| `read`      | On-demand reads (`POST /connectors/{id}/read`, poll routes) |
+| `write`     | Write a value to an address                          |
+| `subscribe` | Push values when they change                         |
+| `publish`   | Send values (MQTT publish)                           |
+| `browse`    | List children (`GET /connectors/{id}/browse`)        |
+| `inbound`   | Receive pushed data through the hub (webhooks)       |
+| `call`      | Invoke methods (`POST /connectors/{id}/call`)        |
+| `events`    | Event subscriptions (`events:` sources, `GET /events`) |
+| `history`   | Historical reads (`GET /connectors/{id}/history`)    |
+
+The hub refuses operations and routes a kind cannot serve
+(`capability_not_supported`).
+
+## Built-in kinds
+
+`GET /api/v1/connector-kinds` returns the full config schema of each kind.
+
+### `opcua`
+
+```json
+{"id": "plc1", "kind": "opcua", "config": {
+  "endpoint_url": "opc.tcp://plc1:4840",
+  "security_policy": "Basic256Sha256", "security_mode": "SignAndEncrypt",
+  "auth": {"type": "username", "username": "hub", "password": "..."},
+  "client_certificate": "/certs/hub.der", "client_private_key": "/certs/hub.key.pem",
+  "trusted_server_certs": ["/certs/trusted/"]}}
+```
+
+- With a security policy other than `None`, the server certificate must be in
+  `trusted_server_certs` (files or directories), or `trust_server_cert` must be
+  `true`. Otherwise the connector goes to `failed` and `last_error` names the
+  certificate's SHA-256 fingerprint.
+- `auth.type` is `anonymous`, `username` or `certificate`. Certificate auth uses
+  the client certificate as the user identity.
+- Use `nsu=<namespace uri>;…` addresses. The index is looked up again after
+  every connect, so the address keeps working when the server renumbers its
+  namespaces. Browse returns addresses in this form.
+- Subscribe routes become monitored items. `sampling_interval_ms` and
+  `queue_size` on the route are passed to the server. An `absolute` deadband on
+  a route without `extract`/`scale` is pushed down as a DataChangeFilter.
+- Methods: `POST /connectors/{id}/call` reads the method's `InputArguments`
+  and converts the JSON values to those types. Enumerations are sent as
+  Int32; structured arguments are not supported yet. Acknowledging alarms is
+  a method call, too: `Acknowledge` on the condition, with `object` set to the
+  condition.
+- Events: `events:<NodeId>` as a route source delivers one JSON object per
+  event. The route can set `fields`, a list of event field names (default:
+  EventId, EventType, SourceNode, SourceName, Time, ReceiveTime, Message,
+  Severity), and `min_severity`.
+- History: `GET /connectors/{id}/history` works for any node whose
+  `Historizing` is set.
+- The built-in connector `local` is an OPC UA client of this server itself
+  (its own endpoint), for example `local:nsu=urn:opcua-server:demo;s=Sine`. It
+  cannot be changed or deleted. It uses a 100 ms publishing interval, so that bridge chains
+  through the local server stay fast.
+
+### `mqtt`
+
+```json
+{"id": "broker1", "kind": "mqtt", "config": {
+  "broker_url": "mqtts://broker:8883", "protocol_version": "5",
+  "username": "hub", "password": "...", "tls": {"ca_file": "/certs/ca.crt"},
+  "default_qos": 1, "max_queue": 10000}}
+```
+
+- Per route: `format` (`json` or `raw`), `qos`, and `retain`.
+- `json` accepts a bare value or an envelope
+  `{"value": …, "quality": …, "timestamp": …}` and publishes the envelope. A
+  payload that does not parse is dropped and recorded on the route.
+- While the broker is unreachable, writes are queued. Up to `max_queue` are
+  kept; beyond that the oldest are dropped and counted (`queued` and `dropped`
+  in `/status`).
+- The default `client_id` is `opcua-hub-<connector id>`, which stays the
+  same across restarts.
+
+### `rest`
+
+```json
+{"id": "mes", "kind": "rest", "config": {
+  "base_url": "https://mes.example.com", "auth": {"type": "bearer", "token": "..."},
+  "retries": 2, "inbound": true, "inbound_token": "..."}}
+```
+
+- **Sources:** `GET <path>#<pointer>` routes are polled every `poll_interval_ms`.
+  A non-2xx response, or a pointer that matches nothing, gives a `bad` value.
+- **Targets:** each write sends the value record as JSON, or only the value
+  when the route sets `body: "value"`. 5xx, 408, 429 and network errors are
+  retried `retries` times with backoff; other 4xx responses are not retried.
+- **Webhooks:** with `inbound: true`, `POST /api/v1/connectors/mes/inbound/scrap`
+  feeds routes whose source is `mes:/scrap`. The request needs
+  `X-Hub-Token: <inbound_token>`; without an `inbound_token` any caller is
+  accepted. On a connector that also has `base_url`, set `mode: "subscribe"`
+  on webhook routes, otherwise they poll.
+
+### `sparkplug`
+
+```json
+{"id": "spb", "kind": "sparkplug", "config": {
+  "broker_url": "mqtt://broker:1883", "role": "both",
+  "host_id": "opcua-server", "groups": ["Plant1"],
+  "group_id": "Gateway", "edge_node_id": "opcua-server"}}
+```
+
+Sparkplug B 3.0 as a primary host (`host`: follows BIRTH/DATA/DEATH, sends
+NCMD/DCMD), as an edge node (`edge`: publishes NBIRTH/DBIRTH/DATA, receives
+commands), or both. Details, datatype and quality mapping in
+[sparkplug.md](sparkplug.md).
+
+### `websocket`
+
+```json
+{"id": "ws1", "kind": "websocket", "config": {
+  "mode": "client", "url": "wss://cloud.example.com/ingest",
+  "auth": {"type": "bearer", "token": "..."},
+  "on_connect": [{"type": "subscribe", "channels": ["site1/#"]}], "ping_interval_s": 30}}
+```
+
+```json
+{"id": "ws-peers", "kind": "websocket", "config": {
+  "mode": "server", "inbound_token": "at-least-16-characters", "max_clients": 32}}
+```
+
+- `mode: client` connects to an external WebSocket server, sends `on_connect`
+  messages after every (re)connect and pings every `ping_interval_s`. While the
+  connection is down, writes wait in an offline queue (`max_queue`).
+- `mode: server` accepts peers at
+  `ws(s)://<hub>/api/v1/connectors/{id}/ws` with the `inbound_token` (header
+  `X-Hub-Token` or query `token`, at least 16 characters). Writes are sent to
+  every connected peer.
+- Messages are JSON text frames. The channel is the string at `topic_pointer`
+  (default `/topic`), the value at `value_pointer`, or the envelope rules
+  (`{"value", "quality", "timestamp"}`). Writes are sent as
+  `{"topic", "value", "quality", "timestamp"}`. With `format: raw` the frame text
+  is the value of the channel `""`.
+
+## Throughput
+
+`server/tests/test_e2e.c` (scenario `test_throughput`) publishes 1 000 values
+per second (100 topics at 10 values/s) for `E2E_THROUGHPUT_S` seconds (default
+5, 30 in CI). A wildcard route `mq:e2e/load/+` → `tag:Load` carries them to 100
+tags, and an OPC UA client subscribes to those tags' nodes. The check fails if
+any value is missing at the OPC UA client.
+
+| Run | Sent | Rate | Received over OPC UA |
+|---|---|---|---|
+| C gateway, native, 2026-12-12 (server and Mosquitto on one Linux VM) | 30 000 | 1 000/s | 30 000 |
+
+## Writing a connector kind
+
+A kind is a `gw_conn_kind` (see `server/src/gw/gw_conn.h`): a name, pure
+functions of the validated config (address checks, wildcard matching) and
+instance functions that run on the connector's own I/O thread. The runtime
+owns the lifecycle, reconnection with backoff, the offline write queue,
+statistics and secret masking, so a kind only connects, disconnects,
+validates addresses and moves data.
+
+1. Describe it in `server/schema/connectors/<kind>.json`: `id`, `title`,
+   `version`, `capabilities`, `address_syntax` and the `config_schema`
+   (`"x-secret": true` marks secrets). Add it to `GW_RESOURCES` in
+   `server/CMakeLists.txt` so it is compiled in.
+2. Implement it in `server/src/gw/gw_kind_<kind>.c`:
+
+```c
+#include "gw_conn.h"
+
+typedef struct { gw_conn_ctx *x; cJSON *store; } mem;
+
+static void *mem_start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
+    (void)err;                       /* fail with GW_E_IO (retried) or GW_E_PERMANENT */
+    mem *m = calloc(1, sizeof *m);
+    m->x = x;
+    m->store = cJSON_Duplicate(cJSON_GetObjectItem(config, "initial"), true);
+    if (!m->store) m->store = cJSON_CreateObject();
+    return m;
+}
+
+static void mem_stop(void *d) {
+    mem *m = d;
+    cJSON_Delete(m->store);
+    free(m);
+}
+
+static bool mem_write(void *d, const char *address, const gw_value *v, const cJSON *options, gw_err *err) {
+    (void)options, (void)err;
+    mem *m = d;
+    cJSON_DeleteItemFromObject(m->store, address);
+    cJSON_AddItemToObject(m->store, address, v->value ? cJSON_Duplicate(v->value, true) : cJSON_CreateNull());
+    return true;
+}
+
+static bool mem_read(void *d, const char *const *addresses, size_t n, gw_value *out, gw_err *err) {
+    (void)err;
+    mem *m = d;
+    for (size_t i = 0; i < n; i++) {
+        const cJSON *v = cJSON_GetObjectItem(m->store, addresses[i]);
+        gw_value_init(&out[i], v ? cJSON_Duplicate(v, true) : NULL, v ? GW_Q_GOOD : GW_Q_BAD);
+        gw_value_stamp(&out[i]);
+    }
+    return true;
+}
+
+const gw_conn_kind gw_kind_memory = {.kind = "memory", .start = mem_start, .stop = mem_stop,
+                                     .read = mem_read, .write = mem_write};
+```
+
+3. Add `&gw_kind_memory` to the list in `server/src/gw/gw_kinds.c` and the
+   file to `GW_SRC` in `server/CMakeLists.txt`.
+
+Subscriptions report values with `gw_conn_deliver(x, key, address, &value)`
+from any thread; a lost connection is reported with `gw_conn_lost(x, ...)`,
+after which the runtime calls `stop` and `start` again with backoff. A kind
+must never block the gateway thread: everything slow happens on its I/O
+thread (`gw_conn_ctx_loop(x)` gives its timer loop).

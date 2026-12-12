@@ -1,0 +1,43 @@
+/* Projection of the tag registry into namespace urn:opcua-server:hub of the
+ * in-process server, gateway-implemented methods, events and history. */
+#ifndef GW_UA_H
+#define GW_UA_H
+
+#include "gw.h"
+
+gw_ua *gw_ua_new(gw_gateway *gw);           /* before server startup */
+void gw_ua_start(gw_ua *ua);                /* gateway thread, after startup: root folder, flush timer */
+void gw_ua_stop(gw_ua *ua);
+void gw_ua_free(gw_ua *ua);
+void gw_ua_flush(gw_ua *ua);                /* write pending values now */
+
+/* ---- history (requires historizing.enabled) */
+bool gw_ua_history_read(gw_ua *ua, const gw_tag *tag, int64_t start, int64_t end, int limit, cJSON **out, gw_err *err);
+bool gw_ua_history_insert(gw_ua *ua, const gw_tag *tag, const gw_value *recs, size_t n, gw_err *err);
+
+/* ---- gateway methods (async OPC UA methods implemented on the gateway thread) */
+typedef struct gw_call gw_call;
+typedef void (*gw_method_fn)(void *ctx, gw_call *call, const cJSON *inputs /* array, by input arg */);
+
+typedef struct {
+    const char *folder;     /* tag folder path, "" = Objects/Hub */
+    const char *name;
+    const char *description;
+    const char *owner;      /* e.g. "bridge:x"; used to remove a bridge's methods */
+    const cJSON *inputs;    /* [[name, datatype], ...] using tag datatypes; may be NULL */
+    const cJSON *outputs;
+    gw_method_fn fn;
+    void *ctx;
+} gw_method_def;
+
+bool gw_ua_add_method(gw_ua *ua, const gw_method_def *def, gw_err *err);
+void gw_ua_remove_method(gw_ua *ua, const char *folder, const char *name);
+void gw_ua_remove_methods_of(gw_ua *ua, const char *owner);
+/* Complete a call: status Good with outputs (array matching the outputs), or a bad status. */
+void gw_call_done(gw_ua *ua, gw_call *call, UA_StatusCode status, const cJSON *outputs);
+const char *gw_call_session_user(const gw_call *call);
+
+UA_NodeId gw_ua_folder_id(gw_ua *ua, const char *path); /* s=folder:<path> */
+UA_NodeId gw_ua_tag_id(gw_ua *ua, const char *name);    /* s=<name> */
+
+#endif

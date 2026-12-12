@@ -1,0 +1,147 @@
+{
+  "id": "opcua",
+  "title": "OPC UA client",
+  "version": "1.0.0",
+  "capabilities": [
+    "browse",
+    "call",
+    "events",
+    "history",
+    "read",
+    "subscribe",
+    "write"
+  ],
+  "address_syntax": "NodeId: ns=<n>;i=|s=|g=|b=<id>, or nsu=<namespace uri>;s=<id> (recommended); events:<NodeId> as a source subscribes to the node's events",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "endpoint_url"
+    ],
+    "properties": {
+      "endpoint_url": {
+        "type": "string",
+        "pattern": "^opc\\.tcp://",
+        "examples": [
+          "opc.tcp://plc1:4840"
+        ]
+      },
+      "security_policy": {
+        "enum": [
+          "None",
+          "Basic256Sha256",
+          "Aes128_Sha256_RsaOaep",
+          "Aes256_Sha256_RsaPss"
+        ],
+        "default": "None"
+      },
+      "security_mode": {
+        "enum": [
+          "None",
+          "Sign",
+          "SignAndEncrypt"
+        ],
+        "default": "None"
+      },
+      "auth": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "enum": [
+              "anonymous",
+              "username",
+              "certificate"
+            ],
+            "default": "anonymous"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-secret": true
+          }
+        }
+      },
+      "client_certificate": {
+        "type": "string",
+        "description": "The gateway's client certificate (DER or PEM): a file path, or \"base64:<data>\" inline"
+      },
+      "client_private_key": {
+        "type": "string",
+        "description": "Its private key: a file path, or \"base64:<data>\" inline",
+        "x-secret": true
+      },
+      "application_uri": {
+        "type": "string",
+        "default": "urn:opcua-server:hub"
+      },
+      "trust_server_cert": {
+        "type": "boolean",
+        "default": false,
+        "description": "Accept any server certificate. Otherwise it must be listed in trusted_server_certs."
+      },
+      "trusted_server_certs": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Paths to trusted server certificates, or directories of them"
+      },
+      "session_timeout_ms": {
+        "type": "integer",
+        "minimum": 1000,
+        "default": 60000
+      },
+      "publishing_interval_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 500
+      },
+      "request_timeout_ms": {
+        "type": "integer",
+        "minimum": 100,
+        "default": 10000
+      },
+      "call_timeout_ms": {
+        "type": "integer",
+        "minimum": 100,
+        "default": 10000
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "id": "plant1-from-sparkplug",
+  "type": "sparkplug-to-opcua",
+  "source": {"connector": "spb-host", "include": ["Plant1/*"]},
+  "target": {"root": "Sparkplug"},
+  "options": {"include_control": true}
+}

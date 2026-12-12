@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(opcua_ramp_server C)
+project(opcua_server C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -21,24 +21,140 @@ set_property(TARGET cjson_local PROPERTY POSITION_INDEPENDENT_CODE ON)
 
 set(SRV_SRC
     src/main.c
-    src/ramp_config.c
-    src/ramp_log.c
-    src/ramp_security.c
-    src/ramp_demo_nodes.c
-    src/ramp_demo_methods.c
-    src/ramp_demo_events.c
-    src/ramp_simulators.c
-    src/ramp_nodeset_loader.c
-    src/ramp_pubsub.c
-    src/ramp_historizing.c
+    src/srv_settings.c
+    src/srv_cert.c
+    src/srv_config.c
+    src/srv_log.c
+    src/srv_security.c
+    src/srv_hub_access.c
+    src/srv_demo_nodes.c
+    src/srv_demo_methods.c
+    src/srv_demo_events.c
+    src/srv_simulators.c
+    src/srv_nodeset_loader.c
+    src/srv_pubsub.c
+    src/srv_historizing.c
 )
 
-add_executable(opcua-ramp-server ${SRV_SRC})
-target_include_directories(opcua-ramp-server PRIVATE include ${CJSON_DIR})
-target_link_libraries(opcua-ramp-server PRIVATE open62541::open62541 cjson_local m)
+find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
+pkg_check_modules(LWS REQUIRED IMPORTED_TARGET libwebsockets)
+pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)
+pkg_check_modules(PROTOBUFC REQUIRED IMPORTED_TARGET libprotobuf-c)
+pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
+
+# The gateway (tags, connectors, routes, bridges, REST/WebSocket API) runs in the
+# same process as the OPC UA server; its core is a static library so the unit
+# tests link it too.
+set(GW_SRC
+    src/gw/gw_util.c
+    src/gw/gw_err.c
+    src/gw/gw_value.c
+    src/gw/gw_loop.c
+    src/gw/gw_schema.c
+    src/gw/gw_config.c
+    src/gw/gw_tags.c
+    src/gw/gw_uaconv.c
+    src/gw/gw_ua.c
+    src/gw/gw_bus.c
+    src/gw/gw_http.c
+    src/gw/gw_state.c
+    src/gw/gw.c
+    src/gw/gw_api.c
+    src/gw/gw_api_tags.c
+    src/gw/gw_conns.c
+    src/gw/gw_kinds.c
+    src/gw/gw_mqtt.c
+    src/gw/gw_kind_mqtt.c
+    src/gw/gw_kind_rest.c
+    src/gw/gw_kind_opcua.c
+    src/gw/gw_kind_ws.c
+    src/gw/gw_api_ws.c
+    src/gw/gw_sp_codec.c
+    src/gw/gw_kind_sparkplug.c
+    src/gw/sparkplug/sparkplug_b.pb-c.c
+    src/gw/gw_api_connectors.c
+    src/gw/gw_routes.c
+    src/gw/gw_bridges.c
+    src/gw/gw_bridge_topic_in.c
+    src/gw/gw_bridge_sp_in.c
+    src/gw/gw_bridge_ua_src.c
+    src/gw/gw_bridge_ua_topic.c
+    src/gw/gw_bridge_ua_sp.c
+    src/gw/gw_cfgsrc.c
+)
+
+# Schemas and the OpenAPI document are compiled into the binary.
+set(GW_RESOURCES
+    "main_schema|${CMAKE_CURRENT_SOURCE_DIR}/../config/schema/opcua-server.schema.json"
+    "openapi|${CMAKE_CURRENT_SOURCE_DIR}/schema/openapi.json"
+    "kind_opcua|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/opcua.json"
+    "kind_mqtt|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/mqtt.json"
+    "kind_rest|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/rest.json"
+    "kind_sparkplug|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/sparkplug.json"
+    "kind_websocket|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/websocket.json"
+)
+foreach(res ${GW_RESOURCES})
+    string(REPLACE "|" ";" parts "${res}")
+    list(GET parts 0 sym)
+    list(GET parts 1 input)
+    set(out ${CMAKE_CURRENT_BINARY_DIR}/res_${sym}.c)
+    add_custom_command(OUTPUT ${out}
+        COMMAND ${CMAKE_COMMAND} -DINPUT=${input} -DOUTPUT=${out} -DSYMBOL=gw_res_${sym}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+        DEPENDS ${input} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
+        COMMENT "Embedding ${sym}")
+    list(APPEND GW_SRC ${out})
+endforeach()
+
+add_library(gw_core STATIC ${GW_SRC})
+target_include_directories(gw_core PUBLIC src/gw ${CJSON_DIR})
+target_link_libraries(gw_core PUBLIC open62541::open62541 cjson_local
+    PkgConfig::LWS PkgConfig::MOSQ PkgConfig::PROTOBUFC PkgConfig::CURL Threads::Threads m)
+
+# Certificate generation (srv_cert.c) uses mbedTLS directly; open62541 is built on it.
+find_path(MBEDTLS_INCLUDE_DIR mbedtls/x509_crt.h)
+find_library(MBEDX509_LIB mbedx509)
+find_library(MBEDCRYPTO_LIB mbedcrypto)
+if(NOT MBEDTLS_INCLUDE_DIR OR NOT MBEDX509_LIB OR NOT MBEDCRYPTO_LIB)
+    message(FATAL_ERROR "mbedTLS (headers, mbedx509, mbedcrypto) is required")
+endif()
+
+add_executable(opcua-server ${SRV_SRC})
+target_include_directories(opcua-server PRIVATE include ${CJSON_DIR} ${MBEDTLS_INCLUDE_DIR})
+target_link_libraries(opcua-server PRIVATE open62541::open62541 gw_core cjson_local ${MBEDX509_LIB} ${MBEDCRYPTO_LIB} m)
 
 add_executable(opcua-healthprobe src/healthprobe.c)
 target_link_libraries(opcua-healthprobe PRIVATE open62541::open62541)
 
-install(TARGETS opcua-ramp-server opcua-healthprobe
+# C client examples (examples/client), when the source tree has them.
+set(EXAMPLES_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../examples/client)
+option(OPCUA_SERVER_EXAMPLES "Build the C client examples" ON)
+if(OPCUA_SERVER_EXAMPLES AND EXISTS ${EXAMPLES_DIR}/common.h)
+    foreach(ex browse_read subscribe call_method secure_userpass)
+        add_executable(example_${ex} ${EXAMPLES_DIR}/${ex}.c)
+        target_link_libraries(example_${ex} PRIVATE open62541::open62541)
+    endforeach()
+endif()
+
+install(TARGETS opcua-server opcua-healthprobe
         RUNTIME DESTINATION bin)
+
+option(OPCUA_SERVER_TESTS "Build the gateway tests" ON)
+if(OPCUA_SERVER_TESTS)
+    enable_testing()
+    add_executable(test_gw_core tests/test_gw_core.c)
+    target_include_directories(test_gw_core PRIVATE tests)
+    target_link_libraries(test_gw_core PRIVATE gw_core)
+    target_compile_definitions(test_gw_core PRIVATE SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    add_test(NAME gw_core COMMAND test_gw_core)
+
+    # End-to-end: the binary against Mosquitto and scripted peers (needs mosquitto).
+    add_executable(test_e2e tests/test_e2e.c)
+    target_include_directories(test_e2e PRIVATE tests)
+    target_link_libraries(test_e2e PRIVATE gw_core)
+    target_compile_definitions(test_e2e PRIVATE OPCUA_SERVER_BIN="$<TARGET_FILE:opcua-server>")
+    add_dependencies(test_e2e opcua-server)
+    add_test(NAME e2e COMMAND test_e2e $<TARGET_FILE:opcua-server>)
+    set_tests_properties(e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()

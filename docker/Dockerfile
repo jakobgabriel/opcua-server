@@ -9,6 +9,7 @@ RUN apk add --no-cache \
     build-base cmake ninja git python3 \
     mbedtls-dev mbedtls-static openssl-dev \
     avahi-dev mosquitto-dev libxml2-dev \
+    libwebsockets-dev protobuf-c-dev curl-dev \
     linux-headers
 
 WORKDIR /src
@@ -26,6 +27,7 @@ RUN cmake .. -G Ninja \
     -DUA_ENABLE_SUBSCRIPTIONS_EVENTS=ON \
     -DUA_ENABLE_SUBSCRIPTIONS_ALARMS_CONDITIONS=ON \
     -DUA_ENABLE_METHODCALLS=ON \
+    -DUA_MULTITHREADING=100 \
     -DUA_ENABLE_HISTORIZING=ON \
     -DUA_ENABLE_ENCRYPTION=MBEDTLS \
     -DUA_ENABLE_PUBSUB=ON \
@@ -43,26 +45,46 @@ RUN cmake .. -G Ninja \
  && ninja install
 
 COPY server /src/server
+COPY config/schema /src/config/schema
 WORKDIR /src/server/build
 RUN cmake .. -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
+    -DOPCUA_SERVER_TESTS=OFF \
+    -DOPCUA_SERVER_EXAMPLES=OFF \
     -DCMAKE_PREFIX_PATH=/opt/open62541 \
     -DCMAKE_INSTALL_PREFIX=/opt \
  && ninja \
  && ninja install \
- && strip /opt/bin/opcua-ramp-server /opt/bin/opcua-healthprobe
+ && strip /opt/bin/opcua-server /opt/bin/opcua-healthprobe
+
+# Tests and C client examples (ci/e2e.sh): docker build --target test -t opcua-server:e2e-tests .
+FROM builder AS test
+RUN apk add --no-cache mosquitto
+COPY examples/client /src/examples/client
+WORKDIR /src/server/build-test
+RUN cmake .. -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DOPCUA_SERVER_TESTS=ON \
+    -DOPCUA_SERVER_EXAMPLES=ON \
+    -DCMAKE_PREFIX_PATH=/opt/open62541 \
+ && ninja
+ENV LD_LIBRARY_PATH=/opt/open62541/lib \
+    MOSQUITTO=/usr/sbin/mosquitto
+CMD ["ctest", "--output-on-failure"]
 
 FROM alpine:${ALPINE_VERSION} AS runtime
 
 RUN apk add --no-cache \
     mbedtls openssl avahi-libs mosquitto-libs libxml2 \
-    netcat-openbsd jq ca-certificates tini bash
+    libwebsockets protobuf-c libcurl \
+    netcat-openbsd ca-certificates tini bash
 
-RUN addgroup -S opcua \
- && adduser -S -G opcua -H -h /var/lib/opcua-ramp opcua
+# Fixed numeric ids so Kubernetes can enforce runAsNonRoot (USER must be numeric).
+RUN addgroup -S -g 10001 opcua \
+ && adduser -S -u 10001 -G opcua -H -h /var/lib/opcua-server opcua
 
 COPY --from=builder /opt/open62541/lib/libopen62541.so* /usr/local/lib/
-COPY --from=builder /opt/bin/opcua-ramp-server /usr/local/bin/opcua-ramp-server
+COPY --from=builder /opt/bin/opcua-server /usr/local/bin/opcua-server
 COPY --from=builder /opt/bin/opcua-healthprobe /usr/local/bin/opcua-healthprobe
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -71,26 +93,27 @@ COPY docker/generate-cert.sh /usr/local/bin/generate-cert.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/healthcheck.sh /usr/local/bin/generate-cert.sh \
  && ldconfig /usr/local/lib 2>/dev/null || true
 
-COPY config/default.json /etc/opcua-ramp/config.json
+COPY config/default.json /etc/opcua-server/config.json
 
 RUN mkdir -p \
-        /var/lib/opcua-ramp/pki/trusted \
-        /var/lib/opcua-ramp/pki/issuer \
-        /var/lib/opcua-ramp/pki/crl \
-        /var/lib/opcua-ramp/pki/own \
-        /var/lib/opcua-ramp/nodesets \
- && chown -R opcua:opcua /var/lib/opcua-ramp /etc/opcua-ramp
+        /var/lib/opcua-server/pki/trusted \
+        /var/lib/opcua-server/pki/issuer \
+        /var/lib/opcua-server/pki/crl \
+        /var/lib/opcua-server/pki/own \
+        /var/lib/opcua-server/nodesets \
+        /var/lib/opcua-server/hub \
+ && chown -R opcua:opcua /var/lib/opcua-server /etc/opcua-server
 
-ENV OPCUA_CONFIG=/etc/opcua-ramp/config.json \
+ENV OPCUA_CONFIG=/etc/opcua-server/config.json \
     OPCUA_PORT=4840 \
     LD_LIBRARY_PATH=/usr/local/lib
 
-EXPOSE 4840/tcp 4840/udp 5353/udp
+EXPOSE 4840/tcp 4840/udp 5353/udp 8080/tcp
 
-USER opcua:opcua
+USER 10001:10001
 
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
     CMD /usr/local/bin/healthcheck.sh
 
 ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/entrypoint.sh"]
-CMD ["/usr/local/bin/opcua-ramp-server"]
+CMD ["/usr/local/bin/opcua-server"]

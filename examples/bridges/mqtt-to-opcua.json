@@ -1,0 +1,14 @@
+{
+  "id": "uns-in",
+  "type": "mqtt-to-opcua",
+  "source": {"connector": "broker1", "topics": ["factory/line2/#"], "format": "auto"},
+  "target": {"root": "UNS"},
+  "options": {
+    "stale_after_s": 60,
+    "commands": [
+      {"name": "Line2/Reset", "request_topic": "factory/cmd/line2/reset",
+       "response_topic": "factory/cmd/line2/reset/ack", "timeout_ms": 5000,
+       "inputs": [{"name": "reason", "datatype": "string"}]}
+    ]
+  }
+}

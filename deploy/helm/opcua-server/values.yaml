@@ -1,0 +1,231 @@
+# Default values for opcua-server.
+
+image:
+  repository: ghcr.io/jakobgabriel/opcua-server
+  # Empty: the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# The server's configuration file (docs: Configuration reference), as an object.
+# It is rendered to JSON into a ConfigMap and validated by the server at start.
+# The default is the open demo: anonymous access, policy None, demo nodes.
+# Set hub (see the gateway example in the docs) to enable the gateway on port 8080.
+config:
+  endpoint:
+    host: 0.0.0.0
+    port: 4840
+    app_uri: urn:opcua-server:server
+    app_name: OPC UA Server (Kubernetes)
+    product_uri: https://github.com/jakobgabriel/opcua-server
+  security:
+    policies:
+    - None
+  auth:
+    anonymous: true
+    username_password: []
+    x509: false
+  limits:
+    max_sessions: 100
+    max_subscriptions: 200
+    max_secure_channels: 40
+  discovery:
+    mdns_enabled: false
+  pubsub:
+    enabled: false
+  historizing:
+    enabled: false
+    max_values_per_node: 1000
+  diagnostics:
+    enabled: true
+  demo:
+    methods: true
+    events: true
+  simulators:
+  - name: Sine
+    type: sine
+    interval_ms: 200
+    min: -1.0
+    max: 1.0
+    period_ms: 5000
+  - name: Ramp
+    type: ramp
+    interval_ms: 500
+    min: 0.0
+    max: 100.0
+    period_ms: 10000
+  - name: Counter
+    type: counter
+    interval_ms: 1000
+    min: 0.0
+    max: 1000000000.0
+    period_ms: 0
+  - name: Random
+    type: random
+    interval_ms: 500
+    min: 0.0
+    max: 100.0
+    period_ms: 0
+  nodeset_files: []
+  log:
+    level: info
+
+# Use an existing ConfigMap (key config.json) instead of `config`.
+existingConfigMap: ""
+
+# Extra config layers (file name -> object or JSON string), mounted as
+# /etc/opcua-server/conf.d and merged over `config` in file-name order
+# (OPCUA_CONFIG_DIR). Objects merge key by key; arrays of objects with an id,
+# name or user merge by that key ("$delete": true removes an element).
+configOverrides: {}
+#   10-site.json:
+#     endpoint: {app_name: "Line 3 server"}
+#     simulators: [{name: Sine, "$delete": true}]
+# Overrides as environment variables: "endpoint.app_name" -> OPCUA__endpoint__app_name.
+# Values are parsed as JSON when possible (numbers, booleans, objects).
+configEnv: {}
+#   log.level: debug
+#   limits.max_sessions: 500
+# An existing ConfigMap holding more *.json layers (used instead of configOverrides).
+existingConfigOverridesConfigMap: ""
+
+# Extra server arguments, e.g. ["--set", "log.format=json"].
+args: []
+
+# Environment variables from a Secret, for hub.auth.tokens[].token_env and
+# auth.username_password[].password_env. Every variable a config names must be
+# set: the server refuses to start otherwise.
+secretEnv: {}
+#   HUB_ADMIN_TOKEN: change-me
+#   OPCUA_OPERATOR_PASSWORD: change-me
+# Or name an existing Secret whose keys become environment variables.
+existingSecret: ""
+
+# NodeSet2 XML files (file name -> content), mounted at /var/lib/opcua-server/nodesets.
+# List them in config.nodeset_files as /var/lib/opcua-server/nodesets/<name>.
+nodesets: {}
+
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+# More container ports (e.g. PubSub UDP), and the matching Service ports.
+extraPorts: []
+#   - {name: pubsub, containerPort: 4841, protocol: UDP}
+initContainers: []
+extraContainers: []
+lifecycle: {}
+priorityClassName: ""
+topologySpreadConstraints: []
+podManagementPolicy: Parallel
+updateStrategy: {}
+#   type: RollingUpdate
+hostNetwork: false
+# Defaults to ClusterFirstWithHostNet when hostNetwork is true.
+dnsPolicy: ""
+hostAliases: []
+runtimeClassName: ""
+schedulerName: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+service:
+  # ClusterIP, NodePort or LoadBalancer. opc.tcp is raw TCP: expose it with a
+  # LoadBalancer or NodePort, not an Ingress.
+  type: ClusterIP
+  annotations: {}
+  opcuaPort: 4840
+  httpPort: 8080
+  # For NodePort services.
+  opcuaNodePort: null
+  httpNodePort: null
+  loadBalancerIP: ""
+  loadBalancerSourceRanges: []
+  externalTrafficPolicy: ""
+  # More Service ports, e.g. for extraPorts: [{name: pubsub, port: 4841, targetPort: pubsub, protocol: UDP}]
+  extraPorts: []
+  labels: {}
+
+# HTTP API of the gateway (REST, SSE, WebSocket) through an Ingress.
+ingress:
+  enabled: false
+  className: ""
+  annotations:
+    # SSE and WebSocket connections stay open (ingress-nginx).
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+  hosts:
+    - host: opcua-server.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: opcua-server-tls
+  #    hosts: [opcua-server.example.com]
+
+# Volume for the PKI (generated certificate) and the gateway's state file.
+persistence:
+  enabled: true
+  existingClaim: ""
+  storageClass: ""
+  accessModes: ["ReadWriteOnce"]
+  size: 1Gi
+
+# TCP probes work with every security and auth setting. The gateway's /readyz
+# reports connector health and is deliberately not a probe: a broker outage
+# must not take the OPC UA endpoint out of the Service.
+startupProbe:
+  tcpSocket:
+    port: opcua
+  periodSeconds: 2
+  failureThreshold: 30
+livenessProbe:
+  tcpSocket:
+    port: opcua
+  periodSeconds: 10
+  failureThreshold: 3
+readinessProbe:
+  tcpSocket:
+    port: opcua
+  periodSeconds: 5
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 512Mi
+
+# Allow ingress only on the service ports (from anywhere unless `from` is set).
+networkPolicy:
+  enabled: false
+  from: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+terminationGracePeriodSeconds: 30

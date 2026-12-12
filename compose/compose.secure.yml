@@ -1,7 +1,7 @@
 services:
   opcua-server:
-    container_name: opcua-ramp-secure
+    container_name: opcua-server-secure
     volumes:
-      - ../config/secure.json:/etc/opcua-ramp/config.json:ro
-      - opcua-pki:/var/lib/opcua-ramp/pki
-      - ../nodesets:/var/lib/opcua-ramp/nodesets:ro
+      - ../config/secure.json:/etc/opcua-server/config.json:ro
+      - opcua-pki:/var/lib/opcua-server/pki
+      - ../nodesets:/var/lib/opcua-server/nodesets:ro

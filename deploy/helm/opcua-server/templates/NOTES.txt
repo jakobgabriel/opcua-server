@@ -1,0 +1,17 @@
+opcua-server is starting as StatefulSet {{ include "opcua-server.fullname" . }} in namespace {{ .Release.Namespace }}.
+
+OPC UA endpoint inside the cluster:
+  opc.tcp://{{ include "opcua-server.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.opcuaPort }}
+{{- if eq .Values.service.type "ClusterIP" }}
+
+From your machine:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "opcua-server.fullname" . }} 4840:{{ .Values.service.opcuaPort }}{{ if include "opcua-server.gateway" . }} 8080:{{ .Values.service.httpPort }}{{ end }}
+  then connect to opc.tcp://localhost:4840
+{{- end }}
+{{- if include "opcua-server.gateway" . }}
+
+Gateway API: http://{{ include "opcua-server.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.httpPort }}/api/v1
+  (docs UI at /api/v1/docs; health at /healthz, connector status at /readyz)
+{{- end }}
+
+Logs: kubectl -n {{ .Release.Namespace }} logs statefulset/{{ include "opcua-server.fullname" . }}

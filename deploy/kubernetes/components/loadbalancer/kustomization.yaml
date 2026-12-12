@@ -1,0 +1,7 @@
+# Expose OPC UA outside the cluster with a LoadBalancer Service (opc.tcp is raw
+# TCP, so an HTTP Ingress cannot carry it). Add to an overlay:
+#   components: [../../components/loadbalancer]
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - service-external.yaml

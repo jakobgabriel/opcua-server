@@ -7,13 +7,13 @@ at startup.
 ```jsonc
 {
   "nodeset_files": [
-    "/var/lib/opcua-ramp/nodesets/DemoExtensions.NodeSet2.xml"
+    "/var/lib/opcua-server/nodesets/DemoExtensions.NodeSet2.xml"
   ]
 }
 ```
 
 In compose, the host `nodesets/` directory is mounted read-only into the
-container at `/var/lib/opcua-ramp/nodesets`.
+container at `/var/lib/opcua-server/nodesets`.
 
 ## Requirements
 

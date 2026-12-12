@@ -1,0 +1,63 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "opcua-server.fullname" . }}
+  labels:
+    {{- include "opcua-server.labels" . | nindent 4 }}
+    {{- with .Values.service.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  {{- if and (eq .Values.service.type "LoadBalancer") .Values.service.loadBalancerIP }}
+  loadBalancerIP: {{ .Values.service.loadBalancerIP }}
+  {{- end }}
+  {{- with .Values.service.loadBalancerSourceRanges }}
+  loadBalancerSourceRanges:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if and (ne .Values.service.type "ClusterIP") .Values.service.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ .Values.service.externalTrafficPolicy }}
+  {{- end }}
+  selector:
+    {{- include "opcua-server.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: opcua
+      port: {{ .Values.service.opcuaPort }}
+      targetPort: opcua
+      protocol: TCP
+      {{- if and (eq .Values.service.type "NodePort") .Values.service.opcuaNodePort }}
+      nodePort: {{ .Values.service.opcuaNodePort }}
+      {{- end }}
+    {{- if include "opcua-server.gateway" . }}
+    - name: http
+      port: {{ .Values.service.httpPort }}
+      targetPort: http
+      protocol: TCP
+      {{- if and (eq .Values.service.type "NodePort") .Values.service.httpNodePort }}
+      nodePort: {{ .Values.service.httpNodePort }}
+      {{- end }}
+    {{- end }}
+    {{- with .Values.service.extraPorts }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "opcua-server.fullname" . }}-headless
+  labels:
+    {{- include "opcua-server.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "opcua-server.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: opcua
+      port: {{ .Values.service.opcuaPort }}
+      targetPort: opcua

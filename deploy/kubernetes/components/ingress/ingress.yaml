@@ -1,0 +1,23 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: opcua-server
+  annotations:
+    # SSE and WebSocket connections stay open; raise the proxy timeouts (ingress-nginx).
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+spec:
+  rules:
+    - host: opcua-server.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: opcua-server
+                port:
+                  name: http
+  tls:
+    - hosts: [opcua-server.example.com]
+      secretName: opcua-server-tls

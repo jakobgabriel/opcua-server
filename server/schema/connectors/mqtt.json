@@ -1,0 +1,151 @@
+{
+  "id": "mqtt",
+  "title": "MQTT client (3.1.1 / 5)",
+  "version": "1.0.0",
+  "capabilities": [
+    "publish",
+    "subscribe",
+    "write"
+  ],
+  "address_syntax": "MQTT topic; sources may use + and # wildcards (whole levels)",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "broker_url"
+    ],
+    "properties": {
+      "broker_url": {
+        "type": "string",
+        "pattern": "^mqtts?://[^/:]+(:[0-9]{1,5})?/?$",
+        "examples": [
+          "mqtt://mosquitto:1883"
+        ]
+      },
+      "client_id": {
+        "type": "string",
+        "maxLength": 128,
+        "description": "Default: opcua-hub-<connector id>"
+      },
+      "username": {
+        "type": "string"
+      },
+      "password": {
+        "type": "string",
+        "x-secret": true
+      },
+      "tls": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ca_file": {
+            "type": "string"
+          },
+          "client_cert": {
+            "type": "string"
+          },
+          "client_key": {
+            "type": "string"
+          },
+          "insecure_skip_verify": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "keepalive_s": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "default": 30
+      },
+      "connect_timeout_s": {
+        "type": "number",
+        "minimum": 0.1,
+        "default": 10
+      },
+      "protocol_version": {
+        "enum": [
+          "3.1.1",
+          "5"
+        ],
+        "default": "5"
+      },
+      "clean_start": {
+        "type": "boolean",
+        "default": true
+      },
+      "default_qos": {
+        "type": "integer",
+        "enum": [
+          0,
+          1,
+          2
+        ],
+        "default": 1
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 10000,
+        "description": "Messages kept while reconnecting; the oldest are dropped beyond this"
+      },
+      "last_will": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "topic",
+          "payload"
+        ],
+        "properties": {
+          "topic": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "qos": {
+            "type": "integer",
+            "enum": [
+              0,
+              1,
+              2
+            ],
+            "default": 1
+          },
+          "retain": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2
+          }
+        }
+      }
+    }
+  }
+}

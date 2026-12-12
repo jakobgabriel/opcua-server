@@ -1,0 +1,22 @@
+# Layer site-specific settings over an overlay's config.json without copying it.
+# Every *.json in the generated ConfigMap opcua-server-config-overrides is
+# mounted at /etc/opcua-server/conf.d and merged over config.json in file-name
+# order (OPCUA_CONFIG_DIR). Objects merge key by key; arrays of objects with an
+# id, name or user merge by that key, and {"name": ..., "$delete": true}
+# removes an element. Single values can also be set with OPCUA__ variables
+# (OPCUA__log__level=debug) in the env of the opcua-server container.
+#
+# Use it from an overlay and replace the example layer with your own:
+#   components: [../../components/config-overrides]
+#   configMapGenerator:
+#     - name: opcua-server-config-overrides
+#       behavior: replace
+#       files: [10-site.json]
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+configMapGenerator:
+  - name: opcua-server-config-overrides
+    files:
+      - 10-site.json
+patches:
+  - path: statefulset-patch.yaml
