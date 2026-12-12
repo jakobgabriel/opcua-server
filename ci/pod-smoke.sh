@@ -25,7 +25,7 @@ FAILED=0
 cleanup() {
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     # files on the volume belong to uid 10001
-    docker run --rm -v "$WORK:/w" --entrypoint /bin/sh "$IMAGE" -c 'rm -rf /w/*' >/dev/null 2>&1 || true
+    docker run --rm --user 0 -v "$WORK:/w" --entrypoint /bin/sh "$IMAGE" -c 'rm -rf /w/*' >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -37,7 +37,9 @@ fail() { echo "  FAIL $*"; FAILED=1; }
 start_pod() {
     local overlay="$1"
     mkdir -p "$WORK/$overlay/conf" "$WORK/$overlay/data/pki" "$WORK/$overlay/data/hub"
-    chmod -R 0777 "$WORK/$overlay/data"   # fsGroup stand-in
+    # fsGroup stand-in. Only the directories created here: on a restart the volume
+    # holds files of uid 10001 that this user may not change.
+    chmod 0777 "$WORK/$overlay/data" "$WORK/$overlay/data/pki" "$WORK/$overlay/data/hub"
     cp "$OVERLAYS/$overlay/config.json" "$WORK/$overlay/conf/config.json" 2>/dev/null \
         || cp "$REPO_ROOT/deploy/kubernetes/base/config.json" "$WORK/$overlay/conf/config.json"
     local envfile=()
@@ -70,17 +72,33 @@ example() {
     if [ -n "${TEST_IMAGE:-}" ]; then
         docker run --rm --network host --user "$(id -u):$(id -g)" -v "$WORK:$WORK:ro" \
             -e OPCUA_CLIENT_CERT -e OPCUA_CLIENT_KEY -e OPCUA_SERVER_CERT \
-            "$TEST_IMAGE" "./example_$1" "opc.tcp://127.0.0.1:$UA_PORT" "${@:2}" 2>/dev/null
+            "$TEST_IMAGE" "./example_$1" "opc.tcp://127.0.0.1:$UA_PORT" "${@:2}" 2>"$WORK/example.err"
     else
-        "$EXAMPLES_DIR/example_$1" "opc.tcp://127.0.0.1:$UA_PORT" "${@:2}" 2>/dev/null
+        "$EXAMPLES_DIR/example_$1" "opc.tcp://127.0.0.1:$UA_PORT" "${@:2}" 2>"$WORK/example.err"
+    fi
+}
+
+# expect TEXT NAME EXAMPLE [ARGS...]: the example's output contains TEXT. The output is
+# captured first: with pipefail, `example | grep -q` fails when grep stops reading early.
+# On failure the output, the example's stderr and the server log are shown.
+expect() {
+    local want="$1" name="$2" out
+    shift 2
+    out="$(example "$@")" || true
+    if grep -qF -- "$want" <<<"$out"; then
+        ok "$name"
+    else
+        fail "$name"
+        { echo "--- output"; echo "$out"; echo "--- stderr"; cat "$WORK/example.err" 2>/dev/null
+          echo "--- server log"; docker logs "$NAME" 2>&1 | tail -20; } | sed 's/^/       /'
     fi
 }
 
 echo "==> demo overlay"
 if start_pod demo; then
     ok "starts as uid 10001 with a read-only root filesystem"
-    example browse_read | grep -q "Sine" && ok "browse + read Demo" || fail "browse + read Demo"
-    example call_method | grep -q "Add(2, 3) = 5" && ok "call Demo/Add" || fail "call Demo/Add"
+    expect "Sine" "browse + read Demo" browse_read
+    expect "Add(2, 3) = 5" "call Demo/Add" call_method
 else
     fail "demo pod did not start"
 fi

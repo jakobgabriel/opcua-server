@@ -1,0 +1,406 @@
+# OPC UA Studio
+
+**OPC UA Studio** is the graphical client for opcua-server. It is a separate
+project ([jakobgabriel/opcua-studio](https://github.com/jakobgabriel/opcua-studio),
+C# / .NET 10) with two front ends that share one core:
+
+| Front end | Technology | Runs as | For |
+|---|---|---|---|
+| **Web** | ASP.NET Core Blazor Server | one container or `dotnet run`; the browser is the UI | the whole team, commissioning, operations, tests |
+| **Desktop** | Avalonia | native app on Windows, macOS and Linux | one engineer at a desk |
+
+Studio speaks to opcua-server over both of its interfaces:
+
+- **OPC UA** (`opc.tcp://…:4840`): it works with *any* OPC UA server. Connect, browse, read,
+  write, monitor, call methods, read history, subscribe to events, discover endpoints.
+- **The hub API** (`http://…:8080/api/v1`, REST and WebSocket): the web front end's *Hub* view
+  operates the gateway built into opcua-server. Tags, connectors of every protocol, routes,
+  bridges, nodesets, method bindings, live values and a raw request console.
+
+Everything the REST and WebSocket API can do has a place in the UI, so you never have to write
+`curl` commands to run the server.
+
+![OPC UA Studio tour](media/studio-demo.gif)
+
+▶ [The same tour as an MP4 video](media/studio-demo.mp4) (78 s): endpoints, browsing, live
+values, a method call, events; then the hub with tags and connectors; then a NodeSet2 model
+loaded at runtime, one of its methods bound to tags, and that method called over OPC UA.
+
+## Quick start
+
+### Next to a running opcua-server
+
+Start opcua-server with the gateway ([Getting started](getting-started.md), step 3):
+
+```bash
+HUB_ADMIN_TOKEN=change-me \
+  docker compose -f compose/docker-compose.yml -f compose/compose.hub.yml up -d
+```
+
+Then start Studio from a checkout of the Studio repository:
+
+```bash
+cd opcua-studio/src/OpcUaStudio
+docker compose -f compose.web.yaml up -d --build     # http://localhost:8080 …
+```
+
+The Studio container and the gateway both want port 8080 on the host. Publish Studio on another
+port (`ports: ["8090:8080"]` in `compose.web.yaml`), or run it without a container:
+
+```bash
+cd opcua-studio/src/OpcUaStudio
+OpcUaStudioWeb__DefaultEndpointUrl=opc.tcp://localhost:4840 \
+OpcUaStudioWeb__Hub__DefaultUrl=http://localhost:8080 \
+  dotnet run --project src/OpcUaStudio.Web           # http://localhost:5080
+```
+
+Open the page and:
+
+1. **OPC UA** view: click **Connect**. The endpoint is filled in from `DefaultEndpointUrl`.
+2. **Hub** view: enter the token (`change-me` above) and click **Connect hub**.
+
+### Both in one Compose file
+
+```yaml
+services:
+  opcua-server:
+    image: ghcr.io/jakobgabriel/opcua-server:main
+    ports: ["4840:4840", "8080:8080"]
+    environment:
+      HUB_ADMIN_TOKEN: ${HUB_ADMIN_TOKEN:?set HUB_ADMIN_TOKEN}
+    volumes:
+      - ./config/hub.json:/etc/opcua-server/config.json:ro
+      - hub-state:/var/lib/opcua-server/hub
+
+  studio:
+    build:                                   # from a checkout of opcua-studio
+      context: ../opcua-studio/src/OpcUaStudio
+      dockerfile: src/OpcUaStudio.Web/Dockerfile
+    ports: ["8090:8080"]
+    environment:
+      OpcUaStudioWeb__DefaultEndpointUrl: opc.tcp://opcua-server:4840
+      OpcUaStudioWeb__Hub__DefaultUrl: http://opcua-server:8080
+      OpcUaStudioWeb__AllowedEndpoints__0: opc.tcp://opcua-server:4840
+      OpcUaStudioWeb__Hub__AllowedUrls__0: http://opcua-server:8080
+    volumes:
+      - studio-data:/data
+
+volumes:
+  hub-state:
+  studio-data:
+```
+
+Studio is then at `http://localhost:8090`. The allow-lists limit it to this one server; see
+[Configuration](#configuration).
+
+## The OPC UA view
+
+![The OPC UA view](media/studio-opcua.png)
+
+The page has four areas:
+
+1. **The connection bar** (top): endpoint URL, security mode and policy, *User* (username and
+   password), *Trust any cert*, **Endpoints**, **Connect** / **Disconnect**, and the session
+   state.
+2. **The address space** (left): a lazily loaded tree.
+3. **The selected node** (right): its attributes and what you can do with it.
+4. **Monitored / Events / Server** (bottom right).
+
+Each browser tab has its own OPC UA session. The session is closed when the tab is closed or the
+connection to the browser is lost.
+
+### Connecting
+
+![Endpoint discovery](media/studio-endpoints.png)
+
+**Endpoints** asks the server what it offers before you connect: every endpoint with its security
+mode, policy and the login types it accepts. **Use** copies one into the connection bar.
+
+| Option | Meaning |
+|---|---|
+| Security | `None`, `Sign` or `SignAndEncrypt`, with the policy (`Basic256Sha256`, `Aes128_Sha256_RsaOaep`, `Aes256_Sha256_RsaPss`, …) |
+| User | username and password; without it the session is anonymous |
+| Trust any cert | accept the server certificate without checking the trust list (commissioning); can be turned off for the whole installation |
+
+Studio creates its client certificate on the first connect. The web container keeps it in
+`/data/pki`. Servers that check client certificates must trust it once. With opcua-server, copy
+it into the server's `pki/trusted` directory ([Security](security.md)).
+
+### Browsing and attributes
+
+Click a node to see its attributes: NodeId, BrowseName, DisplayName, NodeClass, DataType,
+ValueRank, AccessLevel and the value with its status and timestamps. NodeClass, AccessLevel and
+ValueRank are shown decoded. **Read** reads them again. **+** in the tree, or **Monitor** in the
+node panel, adds a variable to the monitored list.
+
+### Writing values
+
+Variables you may write (according to their AccessLevel) get a write field. Studio converts the
+text to the node's built-in type and refuses invalid input before anything is sent:
+
+| Type | Input |
+|---|---|
+| Boolean | `true`, `false` |
+| Integers, Float, Double | `42`, `-7`, `1.5` (always a dot) |
+| String, LocalizedText | plain text |
+| DateTime | ISO 8601, e.g. `2026-01-31T12:00:00Z` |
+| Guid | `0f8fad5b-d9cb-469f-a165-70867728950e` |
+| ByteString | `0x0A0B` or `base64:CgsM` |
+| NodeId, QualifiedName | `ns=2;s=Pump1`, `2:Name` |
+| Enumerations, StatusCode | the number or the name |
+| Arrays | a JSON list: `[1, 2.5, 3]`, `["a", "b"]` |
+
+### Calling methods
+
+![A method call](media/studio-method.png)
+
+Select a method. The **Call** tab reads its InputArguments and OutputArguments and builds a form:
+one field per input, with the name, type and description from the server, typed like a write.
+The outputs are shown by name. The method is called on its parent object, shown above the
+form.
+
+### History
+
+Variables that historize get a **History** tab: raw values between two times, with presets
+(*5 min*, *1 h*, *24 h*) and a limit. In opcua-server, turn on `historizing` for that.
+
+### Monitored, Events and Server
+
+- **Monitored**: the variables you monitor, with value, status, source time and the number of
+  updates. The sampling interval and the maximum count are set per installation.
+- **Events**: subscribes to the events and alarms of a notifier (default `i=2253`, the Server
+  object) and lists time, severity, source, message and event type, newest first.
+- **Server**: product name and version, state, start time, current time and the namespace table.
+
+![Events](media/studio-events.png)
+
+## The Hub view
+
+![Hub overview](media/studio-hub-overview.png)
+
+The Hub view connects to the gateway API of an opcua-server: enter the hub URL and a token and
+click **Connect hub**. Each tab has its own hub connection. Error answers are shown with their
+stable `code`, and for a 422 with every failing JSON pointer.
+
+What you may do depends on the token's role, which the hub enforces
+([REST API](rest-api.md#authentication-and-roles)):
+
+| Role | In Studio |
+|---|---|
+| `viewer` | see everything, read values and history, live values |
+| `operator` | as viewer, plus write tags and connector addresses, call methods, start and stop connectors |
+| `admin` | as operator, plus create, edit and delete tags, connectors, routes, bridges, nodesets and method bindings |
+
+The tabs:
+
+### Overview
+
+Health (`/healthz`, `/readyz` with the failing parts), the number of tags, connectors, routes and
+bridges, every connector with state and counters, and the connector kinds the server has built
+in, with their capabilities and address syntax. **API docs** opens the server's interactive
+OpenAPI documentation (`/api/v1/docs`).
+
+### Tags
+
+![Tags](media/studio-hub-tags.png)
+
+Tags are the variables of the gateway: OPC UA variables under `Objects/Hub` that routes and
+bridges feed.
+
+- **Filter and page** by prefix.
+- **Read and write** a value: JSON (`12.5`, `true`, `"text"`) or plain text, with a quality
+  (`good`, `uncertain`, `bad`) and a source time (RFC 3339 or `now`).
+- **History** between two times; relative times such as `-15m` or `-2h` work.
+- **Edit** the definition (`PUT`): datatype, access, unit, description, display path, EU range.
+- **Batch**: read several tags and write several values in one request (`POST /tags/values`),
+  with one result per item.
+- **Create** and **delete**.
+
+### Connectors
+
+![Connectors and the protocol console](media/studio-hub-connector.png)
+
+The list shows every connector with its state, values in and out, errors and the last error.
+Per connector:
+
+- **Start / Stop** at runtime; **Enable / Disable** persistently (`PATCH`).
+- **Edit** the whole definition (`PUT`) or only some config keys (`PATCH`). Secrets are shown as
+  `***`; leaving `***` in place keeps the stored value.
+- **Delete**, with or without the routes that use the connector.
+- **Create from the kind's schema**: Studio builds a skeleton from the kind's defaults, examples
+  and required fields, and shows a table of every property (type, default, secret, description).
+
+Below the list, the **protocol console** offers what the selected connector's kind can do, and
+nothing else:
+
+| Operation | Kinds | |
+|---|---|---|
+| Browse | OPC UA, Sparkplug B | with back and root |
+| Read / Write | all that support it | write with quality, source time and kind options such as MQTT `qos` and `retain` |
+| Call | OPC UA | arguments filled from the method's signature |
+| History | OPC UA | of a remote node |
+| Events | OPC UA | live event stream (SSE) |
+| Watch | MQTT, Sparkplug B, WebSocket, Modbus, REST | follows an address that has no one-off read |
+| Webhook tester | REST with `inbound` | sends what an external system would send |
+| WebSocket peer | WebSocket in server mode | connects as a peer with the connector's token |
+
+**Watch** creates a temporary route to a tag below `Studio/Watch/` (subscribed, or polled where
+the kind cannot subscribe), shows that tag every second, and removes route and tag on stop, on
+disconnect and when the tab is closed. Use it to see what arrives on an MQTT topic (`+` and `#`
+allowed), a Sparkplug metric, a Modbus register or a REST path, without changing the
+configuration for good.
+
+The **webhook tester** posts to `/api/v1/connectors/{id}/inbound/{path}` with `X-Hub-Token`, the
+way a REST client outside would. The **WebSocket peer** connects to `/api/v1/connectors/{id}/ws`:
+frames you send are inbound values, and writes to the connector show up in its log.
+
+### Routes and Bridges
+
+- **Routes** (one address to one tag or back): list with forwarded, dropped and last error;
+  create, edit (`PUT`) and delete as JSON.
+- **Bridges** (whole address spaces or topic trees, mapped item by item): state and warnings,
+  the item mapping with a prefix filter and paging, **Resync**, edit, create and delete. See
+  [Bridges](bridges.md).
+
+### Nodesets
+
+![Nodesets](media/studio-nodesets.png)
+
+Load NodeSet2 information models (companion specifications or your own) **while the server
+runs**: choose a file or paste the XML, give it an id, **Load**. The list shows each nodeset's
+origin (`config` for `nodeset_files`, `api` for uploads), status, node and method count and
+namespaces. The detail shows the methods with their bindings and offers:
+
+- **Replace document**: load a new version. If it fails, the old one is loaded again.
+- **Delete**: removes the nodes. Nodesets from the configuration file cannot be deleted here.
+
+If the server was built without open62541's nodeset loader, Studio says so. The rules
+(dependencies, conflicts, persistence) are in [Nodesets and method bindings](nodesets.md).
+
+### Bindings
+
+![Method bindings](media/studio-bindings.png)
+
+A method declared in a nodeset has no implementation until you bind it. Each method row in the
+nodeset detail has one button per action, which opens a prefilled binding:
+
+| Action | The method call… |
+|---|---|
+| `connector_call` | calls a method through a connector (e.g. on another OPC UA server) and returns its outputs |
+| `write` | writes the inputs to a connector address (MQTT topic, WebSocket channel, REST path, …) |
+| `tags` | writes the inputs to tags and answers with the values of other tags |
+
+The table shows the method with its signature (read from the server), the action and its target,
+the state (`bound`, `unbound` while the method does not exist, `error`, `disabled`), calls,
+failures and the last error. **Enable / Disable**, **Edit** (`PUT`) and **×** (delete) work per
+binding.
+
+After that, every OPC UA client can call the method, Studio's OPC UA view included:
+
+![Calling a bound method](media/studio-call-bound.png)
+
+### Live
+
+![Live values](media/studio-hub-live.png)
+
+Subscribes to tag globs (`*`, `Line1/*`) and, optionally, connector and bridge events over the
+WebSocket API (`/api/v1/ws`). Values appear as they change, with quality and source time. Over
+the same socket you can read, write and call, unsubscribe globs and ping (round-trip time). The
+counter shows updates the server dropped because the tab was too slow. **Start SSE** uses
+Server-Sent Events (`/api/v1/stream`) instead.
+
+### Console
+
+Any request below `/api/v1/`: method, path and a JSON body. The answer is shown in full, errors
+included. Use it for what has no button yet, or to try a request before you script it.
+
+## Typical tasks
+
+**Commission a machine over MQTT.** In *Connectors*, create an `mqtt` connector from the schema
+(broker URL, credentials). Use **Watch** on `plant/line1/#` to see what the machine publishes.
+In *Routes*, create a route from the topic you need to a tag. In the OPC UA view, the tag is now
+a variable under `Objects/Hub`. Monitor it.
+
+**Bring in a companion specification and implement one of its methods.** In *Nodesets*, load
+the dependencies first (e.g. DI), then the model. In its method list, click `connector_call`
+next to the method, point it at the connector and remote method that does the work, **Create**.
+Check in the OPC UA view: select the method, **Call**.
+
+**Find out why a bridge does not forward.** *Overview* shows the connector's state and last
+error. *Bridges* shows the bridge's warnings and the mapping of the item. *Live* with
+connector/bridge events on shows what happens when you write the source.
+
+## Configuration
+
+The web app reads `appsettings.json` or environment variables (`__` separates sections, e.g.
+`OpcUaStudioWeb__ReadOnly=true`).
+
+| Setting (`OpcUaStudioWeb:`) | Default | Meaning |
+|---|---|---|
+| `DefaultEndpointUrl` | `opc.tcp://localhost:4840` | Prefilled endpoint |
+| `AllowedEndpoints` | empty (any) | Endpoints users may connect to; `*` is a wildcard, e.g. `opc.tcp://plc-*:4840` |
+| `ReadOnly` | `false` | Hide and refuse every write, call and change, in both views |
+| `AllowIgnoreCertificateErrors` | `true` | Offer *Trust any cert* |
+| `AccessPassword` | empty | Every visitor signs in with this password once (cookie, 12 h sliding) |
+| `DataDirectory` | empty (`/data` in the container) | Client PKI and the sign-in cookie keys |
+| `MaxMonitoredItems` | `200` | Per browser tab |
+| `SamplingIntervalMs` | `500` | Of monitored items |
+| `AllowMethodCalls` | `true` | Offer method calls |
+| `DefaultEventNotifier` | `i=2253` | Prefilled notifier in *Events* |
+| `MaxEvents` | `500` | Events kept per tab |
+| `Hub:Enabled` | `true` | Show the Hub view |
+| `Hub:DefaultUrl` | `http://localhost:8080` | Prefilled hub URL |
+| `Hub:DefaultToken` | empty | Used when the user leaves the token empty. It stays on the server, so you can give users e.g. a viewer token without telling them |
+| `Hub:AllowedUrls` | empty (any) | Hub URLs users may connect to (`*` wildcards) |
+| `Hub:MaxLiveMessages` | `500` | Live and connector events kept per tab |
+
+The OPC UA client itself is configured under `OpcUaStudio:` (timeouts, application name and URI,
+certificate subject, `AutoAcceptUntrustedCertificates`, `PkiBasePath`). The desktop app uses the
+same section.
+
+## Running it safely
+
+The **web server** makes the OPC UA and hub connections, not the browser. Whoever can open the
+page can reach everything the container can reach. When Studio is reachable by more than you:
+
+- set `AllowedEndpoints` and `Hub:AllowedUrls`;
+- use a `viewer` token as `Hub:DefaultToken` unless users should write;
+- set `ReadOnly` if nobody should write;
+- set `AccessPassword`, or put Studio behind an authenticating proxy (oauth2-proxy, ingress SSO);
+- for hardened setups, set `OpcUaStudio__AutoAcceptUntrustedCertificates=false` and
+  `OpcUaStudioWeb__AllowIgnoreCertificateErrors=false`, and put the server certificates into
+  `/data/pki/trusted`.
+
+Operational notes:
+
+- Blazor Server keeps one WebSocket per tab: proxies must pass WebSockets. Run one replica or use
+  sticky sessions.
+- Behind a TLS-terminating proxy, set `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`.
+- Keep `/data` on a volume. Otherwise every restart creates a new client certificate (servers
+  must trust it again) and signs users out.
+- The image runs as the non-root user `app` (UID 1654) on port 8080, with the health probe
+  `GET /healthz`.
+
+## The desktop app
+
+```bash
+cd opcua-studio/src/OpcUaStudio
+dotnet run --project src/OpcUaStudio
+```
+
+It connects, browses, shows attributes and monitors values. Writing, method calls, history,
+events, endpoint discovery and the Hub view are in the shared core but shown only by the web app
+so far.
+Self-contained single-file builds for `win-x64`, `win-arm64`, `osx-arm64`, `osx-x64` and
+`linux-x64` come from `dotnet publish` (see the Studio README).
+
+## Tests
+
+Studio has about 330 automated tests. They include an end-to-end suite that starts the real
+opcua-server binary and drives the hub API (uploading a nodeset, binding a method, calling it
+over OPC UA), and an in-process OPC Foundation reference server for the OPC UA client. Run them
+from the Studio repository:
+
+```bash
+OPCUA_SERVER_BIN=/path/to/opcua-server dotnet test --solution OpcUaStudio.slnx
+```
