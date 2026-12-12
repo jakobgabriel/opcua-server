@@ -23,14 +23,17 @@ sidebar_position: 90
 ## Build
 
 Dependencies: a C compiler, CMake ≥ 3.16, pkg-config, open62541 v1.4 (installed with its CMake
-package), libwebsockets, libmosquitto, protobuf-c, libcurl, libmodbus, mbedTLS, libxml2. Mosquitto (the
-broker) for the end-to-end tests.
+package), libwebsockets, libmosquitto, protobuf-c, libcurl, libmodbus, mbedTLS, OpenSSL, libxml2. Mosquitto (the
+broker) for the end-to-end tests. Optional for the Siemens tests: snap7 (`ci/build-snap7.sh /opt/snap7`;
+the server loads it at run time) and the `s7commplus` Python package as the S7CommPlus emulator
+(`python3 -m venv ~/s7 && ~/s7/bin/pip install s7commplus==0.9.0`, then `S7PLUS_PYTHON=~/s7/bin/python`).
+Without them the `test_s7` and `test_s7plus` scenarios are skipped.
 
 On Debian/Ubuntu:
 
 ```bash
 sudo apt-get install build-essential cmake ninja-build pkg-config git python3 \
-  libmbedtls-dev libxml2-dev libavahi-client-dev \
+  libmbedtls-dev libssl-dev libxml2-dev libavahi-client-dev \
   libwebsockets-dev libmosquitto-dev libprotobuf-c-dev libcurl4-openssl-dev libmodbus-dev mosquitto
 
 # open62541 (the Dockerfile's builder stage uses the same options)

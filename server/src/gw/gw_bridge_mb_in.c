@@ -95,6 +95,17 @@ static bool probe_s7(const cJSON *config, const char *address, point_info *pi, g
     return true;
 }
 
+/* s7plus: symbols are typed by the PLC, which only a live connection can ask, so the
+ * datatype comes from the point (default double) and the PLC decides what it takes. */
+static bool probe_symbolic(const cJSON *config, const char *address, point_info *pi, gw_err *err) {
+    (void)config;
+    (void)address;
+    (void)err;
+    pi->datatype = NULL; /* from the point */
+    pi->writable = true;
+    return true;
+}
+
 typedef struct {
     const char *type, *root;
     bool (*probe)(const cJSON *config, const char *address, point_info *pi, gw_err *err);
@@ -103,6 +114,7 @@ typedef struct {
 static const profile PROFILES[] = {
     {"modbus-to-opcua", "Modbus", probe_modbus},
     {"s7-to-opcua", "S7", probe_s7},
+    {"s7plus-to-opcua", "S7", probe_symbolic},
 };
 
 static const profile *profile_of(const char *type) {
@@ -113,7 +125,15 @@ static const profile *profile_of(const char *type) {
 
 static bool parse_point(gw_gateway *gw, const char *type, const char *conn, const cJSON *p, point_info *pi, gw_err *err) {
     gw_conn *c = gw_conn_find(gw, conn);
-    return profile_of(type)->probe(c ? gw_conn_config(c) : NULL, gw_json_str(p, "address", ""), pi, err);
+    if (!profile_of(type)->probe(c ? gw_conn_config(c) : NULL, gw_json_str(p, "address", ""), pi, err)) return false;
+    if (!pi->datatype) {
+        const char *dt = gw_json_str(p, "datatype", "double");
+        pi->datatype = dt;
+        pi->numeric = strcmp(dt, "bool") && strcmp(dt, "string") && strcmp(dt, "datetime") && strcmp(dt, "json") &&
+                      strcmp(dt, "bytes") && strcmp(dt, "guid") && !strchr(dt, '[');
+        pi->integral = gw_starts_with(dt, "int") || gw_starts_with(dt, "uint");
+    }
+    return true;
 }
 
 /* The tag datatype of a point: given, else from the address (double when transformed). */
@@ -435,6 +455,28 @@ const gw_bridge_type gw_bridge_mb_in = {
 const gw_bridge_type gw_bridge_s7_in = {
     .type = "s7-to-opcua",
     .source_kinds = {"s7", NULL},
+    .owns_tags = true,
+    .sanitize = GW_SAN_TAG,
+    .placeholders = PLACEHOLDERS,
+    .default_template = DEFAULT_TEMPLATE,
+    .validate = validate,
+    .init = init,
+    .fini = fini,
+    .setup = setup,
+    .teardown = teardown,
+    .add_item = add_item,
+    .remove_item = remove_item,
+    .mark_missing = mark_missing,
+    .item_free = item_free,
+    .connectors_changed = connectors_changed,
+    .forward = forward,
+    .deliver_write = deliver_write,
+    .write_allowed = write_allowed,
+};
+
+const gw_bridge_type gw_bridge_s7plus_in = {
+    .type = "s7plus-to-opcua",
+    .source_kinds = {"s7plus", NULL},
     .owns_tags = true,
     .sanitize = GW_SAN_TAG,
     .placeholders = PLACEHOLDERS,

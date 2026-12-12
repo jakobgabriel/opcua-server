@@ -1343,6 +1343,44 @@ static void test_s7(void) {
     CHECKM(st == 502, "a write the PLC refuses -> 502 (%ld)", st);
     CHECKM(connector_state_is("plc", "running"), "a refused item does not drop the connection");
 
+    /* s7-to-opcua: declared points as bridge tags, scaled, with write-back */
+    st = api("POST", "/bridges",
+             "{\"id\":\"pts\",\"type\":\"s7-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,"
+             "\"points\":[{\"name\":\"Temp\",\"address\":\"DB1.DBD0:real\",\"unit\":\"degC\"},"
+             "{\"name\":\"Count\",\"address\":\"DB1.DBW4:int\",\"scale\":0.5},"
+             "{\"name\":\"Flag\",\"address\":\"M0.0\"},"
+             "{\"name\":\"Stamp\",\"address\":\"DB1.DBB20:dtl\"},"
+             "{\"name\":\"Setpoint\",\"address\":\"DB2.DBD4:real\",\"writable\":true},"
+             "{\"name\":\"Steps\",\"address\":\"DB2.DBW8:int\",\"scale\":0.1,\"writable\":true},"
+             "{\"name\":\"Missing\",\"address\":\"DB99.DBW0\"}]}}",
+             NULL);
+    CHECKM(st == 201 || st == 200, "s7-to-opcua bridge created (%ld)", st);
+    CHECKM(WAIT_FOR(tag_num("S7/plc/Temp") == 30, 4000) && tag_field_is("S7/plc/Temp", "datatype", "float") &&
+               tag_field_is("S7/plc/Temp", "unit", "degC"),
+           "bridge: real -> float tag with unit (%g)", tag_num("S7/plc/Temp"));
+    CHECKM(WAIT_FOR(tag_num("S7/plc/Count") == -2.5, 2000) && tag_field_is("S7/plc/Count", "datatype", "double"),
+           "bridge: scaled int -> double");
+    CHECKM(WAIT_FOR(tag_value_json("S7/plc/Flag", "true"), 2000), "bridge: M0.0 -> bool");
+    CHECKM(WAIT_FOR(tag_field_is("S7/plc/Stamp", "datatype", "datetime"), 2000), "bridge: dtl -> datetime");
+    CHECKM(WAIT_FOR(tag_field_is("S7/plc/Missing", "quality", "bad"), 2000), "bridge: unknown data block -> bad point");
+    st = api("PUT", "/tags/S7%2Fplc%2FSetpoint/value", "{\"value\":7.5}", NULL);
+    CHECKM((st == 200 || st == 202 || st == 204) && WAIT_FOR(srv.m->db2[4] == 0x40 && srv.m->db2[5] == 0xF0, 3000),
+           "bridge: tag write -> DB2.DBD4 (%ld)", st);
+    st = api("PUT", "/tags/S7%2Fplc%2FSteps/value", "{\"value\":12.34}", NULL);
+    CHECKM((st == 200 || st == 202 || st == 204) && WAIT_FOR(srv.m->db2[8] == 0 && srv.m->db2[9] == 123, 3000),
+           "bridge: scaled write-back rounds to the int (%ld, %d)", st, srv.m->db2[9]);
+    st = api("POST", "/bridges",
+             "{\"id\":\"pts2\",\"type\":\"s7-to-opcua\",\"source\":{\"connector\":\"plc\","
+             "\"points\":[{\"name\":\"X\",\"address\":\"I0.0\",\"writable\":true}]}}",
+             NULL);
+    CHECKM(st == 422, "bridge: writable input refused (%ld)", st);
+    st = api("POST", "/bridges",
+             "{\"id\":\"pts3\",\"type\":\"s7-to-opcua\",\"source\":{\"connector\":\"plc\","
+             "\"points\":[{\"name\":\"X\",\"address\":\"DB1.DBB8:string[10]\",\"scale\":2}]}}",
+             NULL);
+    CHECKM(st == 422, "bridge: scaled string refused (%ld)", st);
+    api("DELETE", "/bridges/pts", NULL, NULL);
+
     srv.m->cpu = S7_CPU_STOP;
     CHECKM(WAIT_FOR(connector_state_is("plc", "degraded"), 3000), "CPU STOP -> degraded");
     CHECKM(WAIT_FOR(tag_field_is("S7/Temp", "quality", "uncertain"), 3000), "values read in STOP are uncertain");
@@ -1538,6 +1576,30 @@ static void s7plus_run(const char *python, bool tls) {
     cJSON *plc = cJSON_GetObjectItem(res, "plc");
     CHECKM(cJSON_IsTrue(cJSON_GetObjectItem(plc, "tls")) == tls, "describe: TLS %s", tls ? "on" : "off");
     cJSON_Delete(res);
+
+    /* s7plus-to-opcua: declared symbols as bridge tags (datatype from the point, default double) */
+    st = api("POST", "/bridges",
+             "{\"id\":\"sym\",\"type\":\"s7plus-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,"
+             "\"points\":[{\"name\":\"Temp\",\"address\":\"Data.temperature\"},"
+             "{\"name\":\"Count\",\"address\":\"Data.count\",\"scale\":2},"
+             "{\"name\":\"Run\",\"address\":\"Data.running\",\"datatype\":\"bool\"},"
+             "{\"name\":\"Setpoint\",\"address\":\"\\\"Data\\\".setpoint\",\"writable\":true}]}}",
+             NULL);
+    CHECKM(st == 201 || st == 200, "s7plus-to-opcua bridge created (%ld)", st);
+    CHECKM(WAIT_FOR(tag_num("S7/plc/Temp") == 30 && tag_field_is("S7/plc/Temp", "datatype", "double"), 4000),
+           "bridge: Real symbol -> double tag (%g)", tag_num("S7/plc/Temp"));
+    CHECKM(WAIT_FOR(tag_num("S7/plc/Count") == -10, 2000), "bridge: scaled Int symbol");
+    CHECKM(WAIT_FOR(tag_value_json("S7/plc/Run", "false") && tag_field_is("S7/plc/Run", "datatype", "bool"), 2000),
+           "bridge: Bool symbol with datatype bool");
+    st = api("PUT", "/tags/S7%2Fplc%2FSetpoint/value", "{\"value\":7.5}", NULL);
+    CHECKM((st == 200 || st == 202 || st == 204) && WAIT_FOR(s7plus_mem_is(&e, 1, 264, "40f00000"), 3000),
+           "bridge: tag write -> symbol (%ld)", st);
+    st = api("POST", "/bridges",
+             "{\"id\":\"sym2\",\"type\":\"s7plus-to-opcua\",\"source\":{\"connector\":\"plc\","
+             "\"points\":[{\"name\":\"X\",\"address\":\"Data.name\",\"datatype\":\"string\",\"scale\":2}]}}",
+             NULL);
+    CHECKM(st == 422, "bridge: scaled string refused (%ld)", st);
+    api("DELETE", "/bridges/sym", NULL, NULL);
 
     stop(&e.pid);
     CHECKM(WAIT_FOR(!connector_state_is("plc", "running"), 4000), "PLC gone -> connector reconnects");

@@ -18,6 +18,9 @@ Notable changes to opcua-server. The format follows
   S7-300/400, ET 200, LOGO! and S7-1200/1500 with PUT/GET, with Siemens addresses and types
   (STRING, WSTRING, S5TIME, DT, DTL), batched multi-variable reads, CPU STOP as uncertain
   values, data block browsing and CPU identification; the `s7-to-opcua` bridge.
+- **Siemens S7CommPlus**: the `s7plus` connector kind, an own C implementation for S7-1200/1500
+  with symbolic access to optimized data blocks, TLS 1.3 and access-level passwords, symbol
+  browsing and batched reads; the `s7plus-to-opcua` bridge.
 - **OPC UA Studio** documentation: a guide to the web and desktop client, with a demo video.
 - **Quality on source loss**: tags fed by a route go to `uncertain`
   (`UncertainLastUsableValue`) when the source connector disconnects or a poll fails, keeping

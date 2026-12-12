@@ -63,7 +63,9 @@ RUN cmake .. -G Ninja \
 
 # Tests and C client examples (ci/e2e.sh): docker build --target test -t opcua-server:e2e-tests .
 FROM builder AS test
-RUN apk add --no-cache mosquitto
+RUN apk add --no-cache mosquitto openssl py3-pip \
+ && python3 -m venv /opt/s7plus-venv \
+ && /opt/s7plus-venv/bin/pip install --no-cache-dir s7commplus==0.9.0
 COPY examples/client /src/examples/client
 # repository files the tests validate or load: shipped configs and overlays,
 # bridge examples, the JSON examples in the docs, and the example nodesets
@@ -82,7 +84,8 @@ RUN cmake .. -G Ninja \
  && ninja
 ENV LD_LIBRARY_PATH=/opt/open62541/lib \
     MOSQUITTO=/usr/sbin/mosquitto \
-    OPCUA_SNAP7_LIB=/opt/snap7/lib/libsnap7.so.1
+    OPCUA_SNAP7_LIB=/opt/snap7/lib/libsnap7.so.1 \
+    S7PLUS_PYTHON=/opt/s7plus-venv/bin/python
 CMD ["ctest", "--output-on-failure"]
 
 FROM alpine:${ALPINE_VERSION} AS runtime

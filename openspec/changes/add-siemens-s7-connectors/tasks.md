@@ -7,17 +7,18 @@
 - [x] 1.4 e2e `test_s7` against an in-process snap7 server
 
 ## 2. Point bridge
-- [ ] 2.1 Generalise `modbus-to-opcua` to declared points of any polled kind; `s7-to-opcua`
-- [ ] 2.2 e2e for `s7-to-opcua` incl. write-back and scaling
+- [x] 2.1 Generalise `modbus-to-opcua` to declared points of any polled kind; `s7-to-opcua`
+- [x] 2.2 e2e for `s7-to-opcua` incl. write-back and scaling
 
 ## 3. S7CommPlus
-- [ ] 3.1 Transport: TPKT/COTP, S7CommPlus framing, VLQ and PValue codec (unit tests, fuzz target)
-- [ ] 3.2 Session: CreateObject, InitSSL + TLS 1.3 (OpenSSL), integrity ids, password legitimation
-- [ ] 3.3 Symbol catalog: explore, type info, symbol → access path; browse
-- [ ] 3.4 Read/write by symbol (multi-variable requests), value conversion
-- [ ] 3.5 `gw_kind_s7plus.c` and `s7plus-to-opcua`
-- [ ] 3.6 e2e against the `s7commplus` emulator, V1 and TLS
+- [x] 3.1 Transport: TPKT/COTP, S7CommPlus framing, VLQ and PValue codec (unit tests, fuzz target)
+- [x] 3.2 Session: CreateObject, InitSSL + TLS 1.3 (OpenSSL), integrity ids, password legitimation
+- [x] 3.3 Symbol catalog: explore, type info, symbol → access path; browse
+- [x] 3.4 Read/write by symbol (multi-variable requests), value conversion
+- [x] 3.5 `gw_kind_s7plus.c` and `s7plus-to-opcua`
+- [x] 3.6 e2e against the `s7commplus` emulator, V1 and TLS
 
 ## 4. Docs and CI
-- [ ] 4.1 `docs/siemens-s7.md`, connectors/protocols/bridges pages, CHANGELOG
-- [ ] 4.2 CI: snap7 and the emulator in the e2e and robustness workflows; chaos with an S7 peer
+- [x] 4.1 `docs/siemens-s7.md`, connectors/protocols/bridges pages, CHANGELOG
+- [x] 4.2 CI: snap7 and the emulator in the e2e and robustness workflows
+- [ ] 4.3 Chaos run with a misbehaving S7 peer (not done yet)

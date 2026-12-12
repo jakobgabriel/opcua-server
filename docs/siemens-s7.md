@@ -126,9 +126,95 @@ next request, so after a timeout the connector always reconnects instead of carr
 
 ## The `s7plus` connector
 
-<!-- S7PLUS-SECTION -->
+```json
+{"id": "line1", "kind": "s7plus", "config": {"host": "192.168.0.11", "tls": true, "password": "${PLC_PASSWORD}"}}
+```
 
-## The `s7-to-opcua` bridge
+S7-1200 and S7-1500 over S7CommPlus, the protocol TIA Portal and HMIs use. The gateway reads and
+writes **symbols** of optimized data blocks, so the PLC project needs no PUT/GET and no fixed byte
+offsets. This is an own C implementation. Siemens does not document the protocol, so the
+implementation follows the open-source analyses of it.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `host` | — | The CPU. |
+| `port` | 102 | ISO-on-TCP port. |
+| `tls` | `auto` | TLS 1.3 inside the ISO-on-TCP connection, as TIA Portal does it. S7-1500 from firmware V2.9 and S7-1200 from V4.5 support it. `auto` tries TLS and goes on in clear when the PLC does not offer it; with a `password` set, it never goes on in clear. `true` requires TLS; `false` never uses it. |
+| `password` | — | Password of the CPU's access level (protection), sent over TLS only. Masked in the API. |
+| `timeout_ms` | 2000 | Timeout for connect, send and reply. Loading the type information may take five times this. |
+| `poll_interval_ms` | 1000 | Poll interval of the routes and bridges from this connector that set none. |
+| `max_queue` | 0 | Writes held while reconnecting; with 0 they fail with 503. |
+
+### Addresses
+
+Write symbols the way TIA Portal writes them: `<data block>.<member>`, followed by more members or
+array indexes.
+
+- `"Data".temperature`, or without quotes: `Data.temperature`
+- `"Motor_DB".speed[2]`: an array element. The index uses the array's own lower bound.
+- `Recipe.steps[1,3].time`: a member of a multi-dimensional array of structs
+- `"My DB"."set.point"`: quotes are needed around names with spaces, `.`, `[`, `]` or `"`. Write
+  a quote inside a name as `""`.
+
+Names are matched exactly first, then without regard to case.
+
+Types:
+- Bool, Byte, Word, DWord, LWord;
+- SInt, USInt, Int, UInt, DInt, UDInt, LInt, ULInt;
+- Real, LReal;
+- Char, WChar, String, WString;
+- Time, LTime, Date, TOD, LTOD, DT, LDT, DTL.
+
+A DTL reads and writes as one timestamp. A whole struct or array gives a bad value: read its
+members or elements instead.
+
+### How it works
+
+- **Connecting.** When it connects, the connector loads the PLC's type information: the data
+  blocks, their types and the ids of their members. Symbols are resolved against it and cached.
+  - An unknown name reloads the catalog, at most every 30 s. A download from TIA Portal is then
+    picked up without a reconnect.
+- **Reads are batched:** at most 50 symbols or 900 bytes per request. A symbol the PLC does not
+  have, or refuses, makes only that value `bad`. A request the PLC refuses as a whole is retried
+  symbol by symbol.
+- **Browse** lists:
+  - at the root: the data blocks;
+  - below a data block: its members;
+  - below an array: its elements.
+
+  Each item carries its datatype.
+- **Describe** returns the symbol's type and datatype, the data block, and whether TLS is in use.
+- **Errors.** A timeout, a broken connection or a malformed reply closes the connection, and it is
+  reconnected with backoff. These fail at once, with no retries:
+  - a refused password;
+  - a PLC that needs the legacy authentication (below).
+
+### Limits
+
+- **Legacy authentication.** PLCs that protect access without TLS use the older session-key
+  authentication. The connector does not support it, and says so when it connects. Turn on TLS
+  ("secure PG/HMI communication") in TIA Portal, or use the `s7` kind with PUT/GET.
+- **The PLC certificate is not verified.** TIA projects sign it themselves, and there is nothing
+  to check it against. Treat the TLS as protection against eavesdropping, not as proof of the
+  PLC's identity.
+- **Not supported:** alarms, subscriptions, block upload, I/Q/M symbols and system types. Routes
+  and bridges poll.
+- **Tested only against an emulator.** The connector is tested against the `s7commplus`
+  emulator, in clear and over TLS. A real S7-1200/1500 has not been tested yet.
+  - Password legitimation is covered by unit tests only.
+  - The date and time types are covered by unit tests only.
+
+  Please report what you see on real hardware.
+
+### PLC settings (TIA Portal)
+
+- **Protection & Security → Connection mechanisms.** PUT/GET is **not** needed.
+- **TLS.** For TLS, the CPU needs a PLC communication certificate. Use firmware S7-1500 ≥ V2.9 or
+  S7-1200 ≥ V4.5, with "secure PG/HMI communication".
+- **Access level.** If the CPU has access protection, give the gateway the password of a level that
+  allows reading. To write, the level must allow writing.
+
+## The `s7-to-opcua` and `s7plus-to-opcua` bridges
 
 This bridge declares a list of S7 points and turns each one into an OPC UA variable. It works like
 [`modbus-to-opcua`](bridges.md#modbus-to-opcua): one batched read per poll, an optional linear
@@ -170,16 +256,41 @@ This bridge declares a list of S7 points and turns each one into an OPC UA varia
   `Bad`, values read in STOP are `Uncertain`, and while reconnecting all points are
   `UncertainLastUsableValue`.
 
+`s7plus-to-opcua` works the same way with symbols as addresses. A symbol's type is only known
+once the gateway is connected to the PLC, so a point's `datatype` defaults to `double`. Set it for
+points that are not numbers, such as `bool`, `string` or `datetime`. Which writes the PLC accepts
+is up to the PLC.
+
+<!-- example: s7plus-to-opcua -->
+```json
+{
+  "id": "line1-symbols",
+  "type": "s7plus-to-opcua",
+  "source": {
+    "connector": "line1",
+    "points": [
+      {"name": "Oven/Temp", "address": "\"Oven_DB\".actualTemp", "unit": "°C"},
+      {"name": "Oven/Setpoint", "address": "\"Oven_DB\".setTemp", "unit": "°C", "writable": true},
+      {"name": "Oven/On", "address": "\"Oven_DB\".heating", "datatype": "bool"},
+      {"name": "Conveyor/Speed", "address": "\"Conveyor\".speed[1]", "datatype": "int16", "scale": 0.1}
+    ]
+  },
+  "target": {"root": "S7"}
+}
+```
+
 ## Testing without a PLC
 
-The end-to-end suite (`server/tests/test_e2e.c`, scenario `test_s7`) runs a snap7 server as an
-emulated CPU. That server holds data blocks, I/Q/M areas and the RUN/STOP state. The gateway is
-tested against it for:
+The end-to-end suite (`server/tests/test_e2e.c`) has two Siemens scenarios:
 
-- batching and per-address errors;
-- bit, string and DTL encoding;
-- CPU STOP;
-- loss of the PLC and reconnection.
+- `test_s7plus` runs the S7CommPlus emulator of the `s7commplus` Python package, driven by
+  `server/tests/fixtures/s7plus_emulator.py`. It runs once in clear and once over TLS with a
+  self-signed certificate. Set `S7PLUS_PYTHON` to a Python that has the package.
+- `test_s7` runs a snap7 server as an emulated CPU, with data blocks, I/Q/M areas and the
+  RUN/STOP state. It covers batching and per-address errors, bit, string and DTL encoding, CPU
+  STOP, and loss of the PLC with reconnection.
+
+Both scenarios also run the bridges. Without snap7 or the emulator, the scenario is skipped.
 
 To build snap7 for a local build: `ci/build-snap7.sh /opt/snap7`. The server finds it in
 `/opt/snap7/lib` or on the library path, or from `OPCUA_SNAP7_LIB`.
