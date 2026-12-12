@@ -169,6 +169,7 @@ typedef struct {
     uint64_t key;
     sp_addr pattern;
     bool events; /* format "events": births, data and deaths of every scope, for bridges */
+    bool commands; /* format "commands": only NCMD/DCMD to this edge node (no host data) */
 } sp_sub;
 
 typedef struct {
@@ -294,17 +295,22 @@ static sp_node *find_node(sp *s, const char *group, const char *node, bool creat
 
 /* ---------------------------------------------------------------- delivery */
 
-static void deliver(sp *s, const char *group, const char *node, const char *device, const char *metric,
-                    const gw_value *rec) {
+static void deliver_to(sp *s, bool command, const char *group, const char *node, const char *device,
+                       const char *metric, const gw_value *rec) {
     char *addr = NULL;
     for (size_t i = 0; i < s->nsubs; i++) {
-        if (s->subs[i].events || !addr_match(&s->subs[i].pattern, group, node, device, metric)) continue;
+        if (s->subs[i].events || (s->subs[i].commands && !command) || !addr_match(&s->subs[i].pattern, group, node, device, metric)) continue;
         if (!addr) addr = addr_str(group, node, device, metric);
         gw_value v;
         gw_value_copy(&v, rec);
         gw_conn_deliver(s->x, s->subs[i].key, addr, &v);
     }
     free(addr);
+}
+
+static void deliver(sp *s, const char *group, const char *node, const char *device, const char *metric,
+                    const gw_value *rec) {
+    deliver_to(s, false, group, node, device, metric, rec);
 }
 
 static void deliver_set(sp *s, sp_node *n, const char *device, sp_hset *set) {
@@ -857,7 +863,6 @@ static bool edge_dbirth(sp *s, sp_edevice *d, gw_err *err) {
     return ok;
 }
 
-__attribute__((unused)) /* bridges: device death */
 static bool edge_ddeath(sp *s, const char *device, gw_err *err) {
     return edge_publish(s, "DDEATH", device, NULL, 0, next_seq(s), err);
 }
@@ -980,7 +985,7 @@ static void edge_on_command(sp *s, const char *device, const uint8_t *payload, s
         gw_value v;
         gw_value_init(&v, cJSON_IsNull(mv->value) ? NULL : cJSON_Duplicate(mv->value, true), GW_Q_GOOD);
         gw_value_stamp(&v);
-        deliver(s, s->group, s->node, device, em->name, &v);
+        deliver_to(s, true, s->group, s->node, device, em->name, &v);
         gw_value_clear(&v);
     }
     gw_sp_payload_clear(&p);
@@ -1438,8 +1443,16 @@ static bool subscribe(void *d, uint64_t key, const char *address, const cJSON *o
     const char *why;
     if (!addr_parse(address, &a, &why)) return gw_invalid_address(err, address, "%s", why);
     s->subs = realloc(s->subs, (s->nsubs + 1) * sizeof *s->subs);
-    bool events = gw_str_eq(gw_json_str(options, "format", NULL), "events");
-    s->subs[s->nsubs++] = (sp_sub){key, a, events};
+    const char *fmt = gw_json_str(options, "format", NULL);
+    bool events = gw_str_eq(fmt, "events"), commands = gw_str_eq(fmt, "commands");
+    s->subs[s->nsubs++] = (sp_sub){key, a, events, commands};
+    if (commands) {
+        if (!s->edge_role) {
+            addr_clear(&s->subs[--s->nsubs].pattern);
+            return gw_fail(err, "invalid_options", 422, "commands need a sparkplug connector with role edge or both");
+        }
+        return true;
+    }
     if (events) {
         if (!s->host_role) {
             addr_clear(&s->subs[--s->nsubs].pattern);
@@ -1633,6 +1646,197 @@ static cJSON *browse(void *d, const char *node, gw_err *err) {
     return items;
 }
 
+/* ---------------------------------------------------------------- edge control (bridges) */
+
+/* opcua-to-sparkplug drives the edge node through these actions (gw_conn_kind.control):
+ *   status                                  -> {born, instance}
+ *   define_device {device, metrics, alive?} -> DBIRTH when born and alive
+ *   remove_device {device}                  -> DDEATH when born and alive
+ *   set_device_alive {device, alive}        -> DBIRTH / DDEATH
+ *   set_node_metrics {owner, metrics}       -> the owner's node metrics; a full rebirth when born
+ *   update {device, values: [{name, record}]} -> DATA when born and alive; {sent}
+ * A metric is {name, datatype (Sparkplug type name), record?, properties?, writable?};
+ * without a record it keeps the value it had. */
+
+static bool emetrics_from(sp *s, const char *device, const cJSON *list, sp_eset *old, const char *owner, sp_eset *out,
+                          gw_err *err) {
+    memset(out, 0, sizeof *out);
+    const cJSON *m;
+    cJSON_ArrayForEach(m, list) {
+        const char *name = gw_json_str(m, "name", NULL);
+        int dt = gw_sp_type_code(gw_json_str(m, "datatype", ""));
+        if (!name || !*name || dt < 0 || gw_sp_unsupported(dt)) {
+            eset_clear(out);
+            return gw_fail(err, "invalid_value", 422, "metric %s: needs a name and a supported datatype",
+                           name ? name : "?");
+        }
+        if (eset_find(out, name)) continue;
+        gw_value rec;
+        bool has = false;
+        const cJSON *r = cJSON_GetObjectItem(m, "record");
+        if (r && !cJSON_IsNull(r)) {
+            has = gw_value_from_record(r, &rec);
+        } else if (old) {
+            sp_emetric *o = eset_find(old, name);
+            if (o && o->has_rec) {
+                gw_value_copy(&rec, &o->rec);
+                has = true;
+            }
+        }
+        out->v = realloc(out->v, (out->n + 1) * sizeof *out->v);
+        sp_emetric *em = &out->v[out->n++];
+        emetric_init(s, em, device, name, dt, has ? &rec : NULL);
+        if (has) gw_value_clear(&rec);
+        const cJSON *props = cJSON_GetObjectItem(m, "properties");
+        em->properties = cJSON_IsObject(props) && props->child ? cJSON_Duplicate(props, true) : NULL;
+        em->writable = gw_json_bool(m, "writable", false);
+        if (owner) em->owner = strdup(owner);
+    }
+    return true;
+}
+
+static cJSON *ok_result(sp *s) {
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "born", s->born);
+    return r;
+}
+
+static cJSON *control(void *d, const char *action, const cJSON *args, gw_err *err) {
+    sp *s = d;
+    if (!s->edge_role) {
+        gw_fail(err, "invalid_options", 409, "the connector has no edge role");
+        return NULL;
+    }
+    const char *dev = gw_json_str(args, "device", NULL);
+    if (!strcmp(action, "status")) {
+        cJSON *r = ok_result(s);
+        char id[32];
+        snprintf(id, sizeof id, "%p", (void *)s);
+        cJSON_AddStringToObject(r, "instance", id);
+        return r;
+    }
+    if (!strcmp(action, "define_device")) {
+        if (!dev || gw_sp_check_id(dev)) {
+            gw_fail(err, "invalid_value", 422, "invalid device id");
+            return NULL;
+        }
+        sp_edevice *dv = edge_device(s, dev);
+        sp_eset fresh;
+        if (!emetrics_from(s, dev, cJSON_GetObjectItem(args, "metrics"), dv ? &dv->m : NULL, NULL, &fresh, err))
+            return NULL;
+        if (!dv) {
+            s->devs = realloc(s->devs, (s->ndevs + 1) * sizeof *s->devs);
+            dv = &s->devs[s->ndevs++];
+            memset(dv, 0, sizeof *dv);
+            dv->name = strdup(dev);
+            dv->alive = true;
+        }
+        eset_clear(&dv->m);
+        dv->m = fresh;
+        if (cJSON_IsBool(cJSON_GetObjectItem(args, "alive"))) dv->alive = gw_json_bool(args, "alive", true);
+        if (s->born && dv->alive && !edge_dbirth(s, dv, err)) return NULL;
+        return ok_result(s);
+    }
+    if (!strcmp(action, "remove_device")) {
+        for (size_t i = 0; dev && i < s->ndevs; i++)
+            if (!strcmp(s->devs[i].name, dev)) {
+                bool ok = !(s->born && s->devs[i].alive) || edge_ddeath(s, dev, err);
+                free(s->devs[i].name);
+                eset_clear(&s->devs[i].m);
+                s->devs[i] = s->devs[--s->ndevs];
+                if (!ok) return NULL;
+                break;
+            }
+        return ok_result(s);
+    }
+    if (!strcmp(action, "set_device_alive")) {
+        sp_edevice *dv = edge_device(s, dev);
+        if (!dv) {
+            gw_fail(err, "not_found", 404, "no device %s", dev ? dev : "");
+            return NULL;
+        }
+        bool alive = gw_json_bool(args, "alive", true);
+        if (dv->alive == alive) return ok_result(s);
+        dv->alive = alive;
+        if (s->born && !(alive ? edge_dbirth(s, dv, err) : edge_ddeath(s, dev, err))) return NULL;
+        return ok_result(s);
+    }
+    if (!strcmp(action, "set_node_metrics")) {
+        const char *owner = gw_json_str(args, "owner", "");
+        sp_eset fresh;
+        if (!emetrics_from(s, NULL, cJSON_GetObjectItem(args, "metrics"), &s->node_metrics, owner, &fresh, err))
+            return NULL;
+        bool changed = false;
+        size_t k = 0;
+        for (size_t i = 0; i < s->node_metrics.n; i++) { /* drop the owner's old metrics */
+            sp_emetric *em = &s->node_metrics.v[i];
+            if (gw_str_eq(em->owner, owner)) {
+                changed = true;
+                free(em->name);
+                free(em->owner);
+                cJSON_Delete(em->properties);
+                if (em->has_rec) gw_value_clear(&em->rec);
+            } else {
+                s->node_metrics.v[k++] = *em;
+            }
+        }
+        s->node_metrics.n = k;
+        for (size_t i = 0; i < fresh.n; i++) {
+            if (eset_find(&s->node_metrics, fresh.v[i].name)) { /* someone else's metric of that name */
+                gw_conn_log(s->x, GW_LOG_WARN, "node metric %s already exists; not redefined", fresh.v[i].name);
+                free(fresh.v[i].name);
+                free(fresh.v[i].owner);
+                cJSON_Delete(fresh.v[i].properties);
+                if (fresh.v[i].has_rec) gw_value_clear(&fresh.v[i].rec);
+                continue;
+            }
+            s->node_metrics.v = realloc(s->node_metrics.v, (s->node_metrics.n + 1) * sizeof *s->node_metrics.v);
+            s->node_metrics.v[s->node_metrics.n++] = fresh.v[i];
+            changed = true;
+        }
+        free(fresh.v);
+        if (changed && s->born && !birth_all(s, err)) return NULL;
+        return ok_result(s);
+    }
+    if (!strcmp(action, "update")) {
+        sp_eset *scope = edge_scope(s, dev);
+        if (!scope) {
+            gw_fail(err, "not_found", 404, "no device %s", dev ? dev : "");
+            return NULL;
+        }
+        size_t n = (size_t)cJSON_GetArraySize(cJSON_GetObjectItem(args, "values")), k = 0;
+        sp_emetric **ms = calloc(n + 1, sizeof *ms);
+        const cJSON *v;
+        cJSON_ArrayForEach(v, cJSON_GetObjectItem(args, "values")) {
+            sp_emetric *em = eset_find(scope, gw_json_str(v, "name", NULL));
+            gw_value rec;
+            if (!em || !gw_value_from_record(cJSON_GetObjectItem(v, "record"), &rec)) continue;
+            if (!rec.server_ts) gw_value_stamp(&rec);
+            if (em->has_rec) gw_value_clear(&em->rec);
+            em->rec = rec;
+            em->has_rec = true;
+            bool dup = false;
+            for (size_t i = 0; i < k && !dup; i++) dup = ms[i] == em;
+            if (!dup) ms[k++] = em;
+        }
+        bool live = !dev || edge_device(s, dev)->alive;
+        bool sent = false;
+        if (k && s->born && live) {
+            if (!edge_publish_set(s, dev ? "DDATA" : "NDATA", dev, ms, k, false, NULL, 0, next_seq(s), err)) {
+                free(ms);
+                return NULL;
+            }
+            sent = true;
+        }
+        free(ms);
+        cJSON *r = ok_result(s);
+        cJSON_AddBoolToObject(r, "sent", sent);
+        return r;
+    }
+    gw_fail(err, "invalid_options", 422, "unknown control action %s", action);
+    return NULL;
+}
+
 const gw_conn_kind gw_kind_sparkplug = {
     .kind = "sparkplug",
     .caps = caps,
@@ -1648,4 +1852,5 @@ const gw_conn_kind gw_kind_sparkplug = {
     .subscribe = subscribe,
     .unsubscribe = unsubscribe,
     .browse = browse,
+    .control = control,
 };

@@ -47,8 +47,10 @@ typedef struct {
     char *meta_sent;   /* last $meta payload */
     void *sub_ctx;
     void *set_ctx;     /* opcua-to-mqtt/websocket: the /set subscription context */
-    char *device;      /* opcua-to-sparkplug */
+    char *device;      /* opcua-to-sparkplug: device ("" = node level), metric name, */
     char *metric;
+    cJSON *def;        /* edge metric definition {name, datatype, properties, writable} */
+    cJSON *rec;        /* and its last value (record JSON) or NULL */
 } gw_uaitem;
 
 void gw_uasrc_init(gw_uasrc *s, gw_bridge *b, const gw_uasrc_hooks *h);

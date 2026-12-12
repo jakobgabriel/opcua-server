@@ -397,6 +397,8 @@ void gw_uasrc_item_free(void *data) {
     free(ui->meta_sent);
     free(ui->device);
     free(ui->metric);
+    cJSON_Delete(ui->def);
+    cJSON_Delete(ui->rec);
     free(ui->sub_ctx);
     free(ui);
 }
