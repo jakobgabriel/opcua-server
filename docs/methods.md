@@ -41,8 +41,9 @@ cmake --build server/build --target example_call_method
 # Echo('hello opcua-server') = 'hello opcua-server'
 ```
 
-Nodesets loaded with `nodeset_files` bring their own methods. Without code behind them they answer
-`BadNotImplemented`.
+Nodesets (from `nodeset_files` or uploaded through `/api/v1/nodesets`) bring their own methods.
+Without code behind them they answer `BadNotImplemented`; a [method binding](nodesets.md#method-bindings)
+implements one with a connector call, a connector write or tags, without a rebuild.
 
 ## 2. REST
 

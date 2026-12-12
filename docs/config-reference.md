@@ -133,7 +133,7 @@ Server-wide limits; unset keys keep the open62541 default.
 
 - `pubsub` — OPC UA PubSub publisher; see [pubsub](pubsub.md).
 - `diagnostics.enabled` — server diagnostics.
-- `nodeset_files` — NodeSet2 XML files loaded at startup.
+- `nodeset_files` — NodeSet2 XML files loaded at startup (more can be uploaded at runtime, see [Nodesets](nodesets.md)).
 - `hub` — the gateway: REST/WebSocket API, connectors, tags, routes, bridges; see
   [REST API](rest-api.md), [connectors](connectors.md), [bridges](bridges.md).
   `hub.method_timeout_ms` (default 15000) bounds a call of a gateway method before

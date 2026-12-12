@@ -19,7 +19,8 @@ it in detail.
 | Authentication | anonymous, username/password (passwords inline or from environment variables), X.509 | `auth` |
 | Node management | restricted to the gateway namespace by default | `auth.allow_node_management_all` |
 | Simulators | `sine`, `ramp`, `counter`, `random`, `constant` | `simulators` |
-| NodeSet2 XML loading | user information models at start-up | `nodeset_files` |
+| NodeSet2 XML loading | user information models at start-up, or uploaded at runtime | `nodeset_files`, `/api/v1/nodesets`, see [Nodesets](nodesets.md) |
+| Method bindings | implement nodeset methods with a connector call, a connector write or tags | `/api/v1/method-bindings` |
 | PubSub | UDP, MQTT, Ethernet publishers | `pubsub`, see [PubSub](pubsub.md) |
 | Discovery | LDS registration, mDNS | `discovery` |
 | Diagnostics | server diagnostics nodes | `diagnostics` |

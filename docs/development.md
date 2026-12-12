@@ -50,6 +50,9 @@ cmake --build server/build
 ```
 
 CMake options: `OPCUA_SERVER_TESTS` (default on) and `OPCUA_SERVER_EXAMPLES` (default on).
+CMake checks that open62541 exports `UA_Server_loadNodeset` and then defines
+`OPCUA_HAVE_NODESETLOADER`; without it NodeSet2 files cannot be loaded (see
+[nodesets.md](nodesets.md#building-the-loader-in)).
 The JSON Schema and the OpenAPI document are compiled into the binary: rebuild after editing
 them.
 

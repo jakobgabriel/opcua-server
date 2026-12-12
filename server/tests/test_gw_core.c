@@ -7,6 +7,7 @@
 #include <glob.h>
 #include <stdlib.h>
 
+#include "gw_nodesets.h"
 #include "gw_cfgsrc.h"
 #include "gw_config.h"
 #include "gw_err.h"
@@ -861,6 +862,55 @@ static void test_modbus(void) {
     cJSON_Delete(full);
 }
 
+/* ---- NodeSet2 scanner */
+
+static void test_nodeset_scan(void) {
+    const char *xml =
+        "<?xml version=\"1.0\"?>\n<UANodeSet xmlns=\"http://opcfoundation.org/UA/2011/03/UANodeSet.xsd\">"
+        "<!-- <UAObject NodeId=\"ns=1;i=999\"/> is a comment -->"
+        "<NamespaceUris><Uri> urn:a </Uri><Uri>urn:b&amp;c</Uri></NamespaceUris>"
+        "<Aliases><Alias Alias=\"HasComponent\">i=47</Alias></Aliases>"
+        "<UAObject NodeId=\"ns=1;i=1\" BrowseName=\"1:Machine\"/>"
+        "<UAObjectType NodeId=\"ns=2;s=Type &quot;X&quot;\" BrowseName=\"2:T\"></UAObjectType>"
+        "<UAVariable NodeId=\"i=5000\" BrowseName=\"Ns0Extension\"/>"
+        "<UAMethod\n  BrowseName='1:Start' NodeId='ns=1;i=7' ParentNodeId=\"ns=1;i=1\">"
+        "<DisplayName Locale=\"en\"> Start &lt;now&gt; </DisplayName></UAMethod>"
+        "<UAMethod NodeId=\"ns=2;i=8\" BrowseName=\"Stop\"/>"
+        "</UANodeSet>";
+    gw_err err = {0};
+    cJSON *o = gw_nodeset_scan(xml, strlen(xml), &err);
+    CHECK(o != NULL);
+    const cJSON *ns = cJSON_GetObjectItem(o, "namespaces"), *nodes = cJSON_GetObjectItem(o, "nodes");
+    CHECK(cJSON_GetArraySize(ns) == 2 && !strcmp(cJSON_GetArrayItem(ns, 0)->valuestring, "urn:a") &&
+          !strcmp(cJSON_GetArrayItem(ns, 1)->valuestring, "urn:b&c"));
+    CHECK(cJSON_GetArraySize(nodes) == 4);
+    CHECK(!strcmp(cJSON_GetArrayItem(nodes, 0)->valuestring, "nsu=urn:a;i=1"));
+    CHECK(!strcmp(cJSON_GetArrayItem(nodes, 1)->valuestring, "nsu=urn:b&c;s=Type \"X\""));
+    CHECK(gw_json_num(o, "ns0_nodes", 0) == 1);
+    const cJSON *ms = cJSON_GetObjectItem(o, "methods");
+    CHECK(cJSON_GetArraySize(ms) == 2);
+    const cJSON *m = cJSON_GetArrayItem(ms, 0);
+    CHECK(!strcmp(gw_json_str(m, "node_id", ""), "nsu=urn:a;i=7"));
+    CHECK(!strcmp(gw_json_str(m, "browse_name", ""), "Start"));
+    CHECK(!strcmp(gw_json_str(m, "display_name", ""), "Start <now>"));
+    CHECK(!strcmp(gw_json_str(m, "parent", ""), "nsu=urn:a;i=1"));
+    CHECK(!strcmp(gw_json_str(cJSON_GetArrayItem(ms, 1), "browse_name", ""), "Stop"));
+    CHECK(!cJSON_GetObjectItem(cJSON_GetArrayItem(ms, 1), "display_name"));
+    cJSON_Delete(o);
+
+    CHECK(!gw_nodeset_scan("<html/>", 7, &err) && !strcmp(err.code, "invalid_nodeset"));
+    gw_err_clear(&err);
+    const char *outside = "<UANodeSet><NamespaceUris><Uri>urn:a</Uri></NamespaceUris><UAObject NodeId=\"ns=2;i=1\"/></UANodeSet>";
+    CHECK(!gw_nodeset_scan(outside, strlen(outside), &err) && err.status == 422);
+    gw_err_clear(&err);
+    const char *only0 = "<UANodeSet><UAObject NodeId=\"i=1\"/></UANodeSet>";
+    CHECK(!gw_nodeset_scan(only0, strlen(only0), &err));
+    gw_err_clear(&err);
+    const char *trunc = "<UANodeSet><NamespaceUris><Uri>urn:a</Uri></NamespaceUris><UAObject NodeId=\"ns=1;i=1";
+    CHECK(!gw_nodeset_scan(trunc, strlen(trunc), &err));
+    gw_err_clear(&err);
+}
+
 int main(void) {
     RUN(test_repo_configs_validate);
     RUN(test_docs_examples_validate);
@@ -876,5 +926,6 @@ int main(void) {
     RUN(test_loop);
     RUN(test_sparkplug_codec);
     RUN(test_modbus);
+    RUN(test_nodeset_scan);
     TEST_MAIN_END();
 }

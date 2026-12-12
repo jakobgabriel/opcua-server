@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "gw_api.h"
+#include "gw_nodesets.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -263,7 +264,7 @@ static const gw_api_route BASE_ROUTES[] = {
     {NULL, NULL, 0, NULL},
 };
 
-static const gw_api_route *TABLES[5];
+static const gw_api_route *TABLES[7];
 
 /* Match pattern against path; fills params (malloc'd) on success. */
 static bool match(const char *pattern, const char *path, char **params, int *np) {
@@ -310,9 +311,11 @@ void gw_api_handle(gw_gateway *gw, gw_req *req) {
     TABLES[2] = gw_api_connector_routes;
     TABLES[3] = gw_api_route_routes;
     TABLES[4] = gw_api_bridge_routes;
+    TABLES[5] = gw_api_nodeset_routes;
+    TABLES[6] = gw_api_binding_routes;
     const char *path = gw_req_path(req), *method = gw_req_method(req);
     bool path_matched = false;
-    for (size_t t = 0; t < 5; t++)
+    for (size_t t = 0; t < 7; t++)
         for (const gw_api_route *r = TABLES[t]; r && r->method; r++) {
             char *params[8];
             int np;

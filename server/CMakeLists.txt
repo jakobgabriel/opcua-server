@@ -13,6 +13,21 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initi
 
 find_package(open62541 1.4 REQUIRED CONFIG)
 
+# open62541 does not export UA_ENABLE_NODESETLOADER in its config header, so
+# whether the runtime NodeSet2 loader was built in is detected by linking
+# against UA_Server_loadNodeset. Without it nodeset_files and the
+# /api/v1/nodesets endpoints answer "not supported".
+include(CheckSymbolExists)
+set(CMAKE_REQUIRED_LIBRARIES open62541::open62541)
+check_symbol_exists(UA_Server_loadNodeset "open62541/server.h;open62541/plugin/nodesetloader.h"
+                    OPCUA_HAVE_NODESETLOADER)
+unset(CMAKE_REQUIRED_LIBRARIES)
+if(OPCUA_HAVE_NODESETLOADER)
+    add_compile_definitions(OPCUA_HAVE_NODESETLOADER=1)
+else()
+    message(WARNING "open62541 was built without UA_ENABLE_NODESETLOADER: NodeSet2 files cannot be loaded")
+endif()
+
 set(CJSON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/cjson)
 
 add_library(cjson_local STATIC ${CJSON_DIR}/cJSON.c)
@@ -86,6 +101,8 @@ set(GW_SRC
     src/gw/gw_bridge_ua_sp.c
     src/gw/gw_bridge_mb_in.c
     src/gw/gw_cfgsrc.c
+    src/gw/gw_nodesets.c
+    src/gw/gw_bindings.c
 )
 
 # Schemas and the OpenAPI document are compiled into the binary.
@@ -158,7 +175,8 @@ if(OPCUA_SERVER_TESTS)
     add_executable(test_e2e tests/test_e2e.c)
     target_include_directories(test_e2e PRIVATE tests)
     target_link_libraries(test_e2e PRIVATE gw_core)
-    target_compile_definitions(test_e2e PRIVATE OPCUA_SERVER_BIN="$<TARGET_FILE:opcua-server>")
+    target_compile_definitions(test_e2e PRIVATE OPCUA_SERVER_BIN="$<TARGET_FILE:opcua-server>"
+        FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     add_dependencies(test_e2e opcua-server)
     add_test(NAME e2e COMMAND test_e2e $<TARGET_FILE:opcua-server>)
     set_tests_properties(e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)

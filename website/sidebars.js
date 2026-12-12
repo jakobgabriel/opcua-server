@@ -8,7 +8,7 @@ const sidebars = {
       type: 'category',
       label: 'Concepts',
       collapsed: false,
-      items: ['architecture', 'protocols', 'methods'],
+      items: ['architecture', 'protocols', 'methods', 'nodesets'],
     },
     {
       type: 'category',

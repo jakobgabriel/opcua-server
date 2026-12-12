@@ -2086,6 +2086,231 @@ static void test_listen_and_shutdown(void) {
 
 /* ================================================================== main */
 
+/* ---- nodesets and method bindings */
+
+#ifndef FIXTURES_DIR
+#define FIXTURES_DIR "tests/fixtures"
+#endif
+#define DEMO_NS "urn:opcua-server:test:method-demo"
+
+static char *fixture(const char *name) {
+    char *path = gw_printf("%s/%s", FIXTURES_DIR, name);
+    FILE *f = fopen(path, "rb");
+    free(path);
+    if (!f) return NULL;
+    gw_sb sb = {0};
+    char b[4096];
+    size_t n;
+    while ((n = fread(b, 1, sizeof b, f)) > 0) gw_sb_addn(&sb, b, n);
+    fclose(f);
+    return gw_sb_take(&sb);
+}
+
+static long upload_nodeset(const char *method, const char *path, const char *id, const char *xml, cJSON **out) {
+    cJSON *b = cJSON_CreateObject();
+    if (id) cJSON_AddStringToObject(b, "id", id);
+    cJSON_AddStringToObject(b, "xml", xml);
+    char *body = gw_json_print(b);
+    long s = api(method, path, body, out);
+    free(body);
+    cJSON_Delete(b);
+    return s;
+}
+
+static const char *binding_state(const char *id) {
+    static char st[32];
+    cJSON *o = NULL;
+    char *path = gw_printf("/method-bindings/%s", id);
+    api("GET", path, NULL, &o);
+    free(path);
+    snprintf(st, sizeof st, "%s", gw_json_str(o, "state", "?"));
+    cJSON_Delete(o);
+    return st;
+}
+
+/* Calculator.Scale(value, factor) -> (result, label) */
+static UA_StatusCode ua_scale(double value, double factor, double *result, char **label) {
+    UA_Client *c = ua_connect();
+    if (!c) return UA_STATUSCODE_BADCOMMUNICATIONERROR;
+    UA_UInt16 ns = ua_ns(c, DEMO_NS);
+    UA_Variant in[2];
+    UA_Variant_setScalar(&in[0], &value, &UA_TYPES[UA_TYPES_DOUBLE]);
+    UA_Variant_setScalar(&in[1], &factor, &UA_TYPES[UA_TYPES_DOUBLE]);
+    size_t n = 0;
+    UA_Variant *outs = NULL;
+    UA_StatusCode st = ns ? UA_Client_call(c, UA_NODEID_NUMERIC(ns, 5000), UA_NODEID_NUMERIC(ns, 7000), 2, in, &n, &outs)
+                          : UA_STATUSCODE_BADNODEIDUNKNOWN;
+    if (st == UA_STATUSCODE_GOOD && n == 2) {
+        if (result && UA_Variant_hasScalarType(&outs[0], &UA_TYPES[UA_TYPES_DOUBLE])) *result = *(UA_Double *)outs[0].data;
+        if (label && UA_Variant_hasScalarType(&outs[1], &UA_TYPES[UA_TYPES_STRING])) {
+            UA_String *s = outs[1].data;
+            *label = gw_strndup((const char *)s->data, s->length);
+        }
+    }
+    UA_Array_delete(outs, n, &UA_TYPES[UA_TYPES_VARIANT]);
+    UA_Client_disconnect(c);
+    UA_Client_delete(c);
+    return st;
+}
+
+static bool have_broker;
+
+static void test_nodesets(void) {
+    char *xml = fixture("MethodDemo.NodeSet2.xml");
+    CHECKM(xml != NULL, "fixture readable");
+    if (!xml) return;
+    char *state = gw_printf("%s/nodesets-state/state.json", workdir);
+    /* paths are spliced in, not formatted: the config is a printf format itself */
+    gw_sb sb = {0};
+    gw_sb_add(&sb, "\"demo\":{\"methods\":true,\"events\":false},\"nodeset_files\":[\"" FIXTURES_DIR
+                   "/../../../nodesets/example/DemoExtensions.NodeSet2.xml\"],\"hub\":{" HUB_AUTH
+                   "\"persist\":true,\"state_file\":\"");
+    gw_sb_add(&sb, state);
+    gw_sb_add(&sb, "\",\"connectors\":[{\"id\":\"mq\",\"kind\":\"mqtt\",\"config\":{\"broker_url\":\"mqtt://127.0.0.1:%3$d\"}}],"
+                   "\"tags\":[{\"name\":\"Calc/Value\",\"datatype\":\"double\"},{\"name\":\"Calc/Factor\",\"datatype\":\"double\"},"
+                   "{\"name\":\"Calc/Result\",\"datatype\":\"double\"},{\"name\":\"Calc/Label\",\"datatype\":\"string\"}]}}");
+    char *rest = gw_sb_take(&sb);
+    char *c = cfg(rest);
+    free(rest);
+    bool up = start_server(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+
+    cJSON *o = NULL;
+    CHECKM(api("GET", "/nodesets", NULL, &o) == 200 && cJSON_IsTrue(cJSON_GetObjectItem(o, "supported")), "loader built in");
+    const cJSON *first = cJSON_GetArrayItem(cJSON_GetObjectItem(o, "items"), 0);
+    CHECKM(gw_str_eq(gw_json_str(first, "origin", ""), "config") && gw_str_eq(gw_json_str(first, "status", ""), "loaded") &&
+               gw_str_eq(gw_json_str(first, "id", ""), "DemoExtensions"),
+           "nodeset_files listed and loaded");
+    cJSON_Delete(o);
+    CHECKM(api("DELETE", "/nodesets/DemoExtensions", NULL, NULL) == 409, "config nodeset not deletable");
+    {
+        UA_Client *ua = ua_connect();
+        char *g = NULL;
+        if (ua) {
+            UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:demo-extensions");
+            g = ns ? ua_read_text(UA_NODEID_NUMERIC(ns, 1001)) : NULL;
+            UA_Client_disconnect(ua);
+            UA_Client_delete(ua);
+        }
+        CHECKM(g && strstr(g, "user-supplied"), "config nodeset nodes readable over OPC UA (%s)", g ? g : "-");
+        free(g);
+    }
+
+    /* a binding may come before its method */
+    long s = api("POST", "/method-bindings",
+                 "{\"id\":\"scale\",\"method\":\"nsu=" DEMO_NS ";i=7000\",\"action\":{\"type\":\"tags\","
+                 "\"inputs\":[\"Calc/Value\",\"Calc/Factor\"],\"outputs\":[\"Calc/Result\",\"Calc/Label\"]}}",
+                 NULL);
+    CHECKM(s == 201 && !strcmp(binding_state("scale"), "unbound"), "binding without its nodeset: unbound (%ld)", s);
+    CHECKM(ua_scale(1, 1, NULL, NULL) == UA_STATUSCODE_BADNODEIDUNKNOWN, "method absent before the upload");
+
+    s = upload_nodeset("POST", "/nodesets", "method-demo", xml, &o);
+    const cJSON *m0 = cJSON_GetArrayItem(cJSON_GetObjectItem(o, "methods"), 0);
+    CHECKM(s == 201 && gw_json_num(o, "node_count", 0) == 5 && gw_str_eq(gw_json_str(m0, "browse_name", ""), "Scale") &&
+               gw_str_eq(gw_json_str(m0, "display_name", ""), "Scale & label") &&
+               gw_str_eq(gw_json_str(m0, "node_id", ""), "nsu=" DEMO_NS ";i=7000") &&
+               gw_str_eq(gw_json_str(m0, "binding", ""), "scale"),
+           "upload: nodes, methods and their binding (%ld)", s);
+    cJSON_Delete(o);
+    CHECKM(!strcmp(binding_state("scale"), "bound"), "binding bound once the method exists");
+    CHECKM(upload_nodeset("POST", "/nodesets", "again", xml, &o) == 409 &&
+               strstr(gw_json_str(o, "title", ""), "method-demo"),
+           "second upload of the same nodes refused, naming the owner");
+    cJSON_Delete(o);
+    CHECKM(upload_nodeset("POST", "/nodesets", "junk", "<html/>", NULL) == 422, "not a NodeSet2 document: 422");
+    s = upload_nodeset("POST", "/nodesets", "broken",
+                       "<UANodeSet><NamespaceUris><Uri>urn:e2e:broken</Uri></NamespaceUris>"
+                       "<UAObject NodeId=\"ns=1;i=1\" BrowseName=\"1:A\"><References>"
+                       "<Reference ReferenceType=\"Organizes\" IsForward=\"false\">i=85</Reference></References></UAObject>"
+                       "<UAObject NodeId=\"ns=1;i=2\" BrowseName=\"1:B\"><References>"
+                       "<Reference ReferenceType=\"HasTypeDefinition\">ns=1;i=999</Reference></References></UAObject>"
+                       "</UANodeSet>",
+                       NULL);
+    CHECKM(s == 422 && api("GET", "/nodesets/broken", NULL, NULL) == 404, "rejected document: 422, not listed (%ld)", s);
+
+    put_value("Calc/Result", "42.5");
+    put_value("Calc/Label", "\"ok\"");
+    double r = 0;
+    char *label = NULL;
+    UA_StatusCode st = ua_scale(3, 2, &r, &label);
+    CHECKM(st == UA_STATUSCODE_GOOD && r == 42.5 && label && !strcmp(label, "ok"),
+           "tags action: outputs from tags (%s, %g, %s)", UA_StatusCode_name(st), r, label ? label : "-");
+    free(label);
+    CHECKM(tag_num("Calc/Value") == 3 && tag_num("Calc/Factor") == 2, "tags action: inputs written to tags");
+    CHECKM(api("GET", "/method-bindings/scale", NULL, &o) == 200 && gw_json_num(o, "calls", 0) == 1 &&
+               gw_str_eq(gw_json_str(cJSON_GetArrayItem(cJSON_GetObjectItem(o, "outputs"), 1), "datatype", ""), "string"),
+           "binding reports calls and argument types");
+    cJSON_Delete(o);
+
+    /* connector_call through the builtin local connector: Scale -> demo Add */
+    s = api("PUT", "/method-bindings/scale",
+            "{\"method\":\"nsu=" DEMO_NS ";i=7000\",\"action\":{\"type\":\"connector_call\",\"connector\":\"local\","
+            "\"method\":\"nsu=urn:opcua-server:demo;s=Add\"}}",
+            NULL);
+    CHECKM(s == 200 && WAIT_FOR(!strcmp(binding_state("scale"), "bound"), 2000), "binding replaced (%ld)", s);
+    r = 0;
+    st = UA_STATUSCODE_BAD;
+    WAIT_FOR((st = ua_scale(3, 2, &r, NULL)) == UA_STATUSCODE_GOOD, 5000); /* local connector may still connect */
+    CHECKM(st == UA_STATUSCODE_GOOD && r == 5, "connector_call action: result of the called method (%s, %g)",
+           UA_StatusCode_name(st), r);
+    CHECKM(api("POST", "/method-bindings",
+               "{\"id\":\"twice\",\"method\":\"nsu=" DEMO_NS ";i=7000\",\"action\":{\"type\":\"tags\",\"outputs\":[]}}",
+               NULL) == 409,
+           "a method takes one binding");
+    CHECKM(api("POST", "/method-bindings",
+               "{\"id\":\"x\",\"method\":\"i=85\",\"action\":{\"type\":\"write\",\"connector\":\"nope\",\"address\":\"a\"}}",
+               NULL) == 404,
+           "unknown connector refused");
+
+    if (have_broker) {
+        const char *subs[] = {"calc/#", NULL};
+        peer *p = peer_new("e2e-ns", NULL, subs);
+        s = api("PUT", "/method-bindings/scale",
+                "{\"method\":\"nsu=" DEMO_NS ";i=7000\",\"action\":{\"type\":\"write\",\"connector\":\"mq\",\"address\":\"calc/scale\"}}",
+                NULL);
+        sleep_ms(300);
+        int64_t t = now_ms();
+        st = ua_scale(4, 5, NULL, NULL);
+        msg mm = {0};
+        bool got = wait_msg(p, "calc/scale", t, payload_has, "\"factor\":5", 3000, &mm);
+        CHECKM(s == 200 && st == UA_STATUSCODE_GOOD && got && strstr((char *)mm.payload, "\"method\":\"Scale\""),
+               "write action: {method, inputs} published (%s)", UA_StatusCode_name(st));
+        msg_clear(&mm);
+        peer_free(p);
+    }
+
+    /* persistence: the upload and the binding survive a restart */
+    stop(&server_pid);
+    up = start_server(c);
+    CHECKM(up && WAIT_FOR(api("GET", "/nodesets/method-demo", NULL, &o) == 200 &&
+                              gw_str_eq(gw_json_str(o, "status", ""), "loaded"),
+                          5000),
+           "upload restored after a restart");
+    cJSON_Delete(o);
+    CHECKM(WAIT_FOR(!strcmp(binding_state("scale"), "bound"), 3000), "binding restored and bound");
+
+    /* replace and delete */
+    CHECKM(upload_nodeset("PUT", "/nodesets/method-demo", NULL, xml, NULL) == 200 &&
+               !strcmp(binding_state("scale"), "bound"),
+           "replace keeps the binding bound");
+    s = api("DELETE", "/nodesets/method-demo", NULL, NULL);
+    CHECKM(s == 204 && !strcmp(binding_state("scale"), "unbound"), "deleting the nodeset unbinds (%ld)", s);
+    st = ua_scale(1, 1, NULL, NULL);
+    CHECKM(st == UA_STATUSCODE_BADNODEIDUNKNOWN || st == UA_STATUSCODE_BADMETHODINVALID, "its nodes are gone (%s)", UA_StatusCode_name(st));
+    CHECKM(upload_nodeset("POST", "/nodesets", "method-demo", xml, NULL) == 201 &&
+               !strcmp(binding_state("scale"), "bound"),
+           "uploading again rebinds");
+    CHECKM(api("DELETE", "/method-bindings/scale", NULL, NULL) == 204 &&
+               ua_scale(1, 1, NULL, NULL) != UA_STATUSCODE_GOOD,
+           "deleting the binding leaves the method unimplemented");
+    stop(&server_pid);
+out:
+    free(c);
+    free(state);
+    free(xml);
+}
+
 /* $E2E_ONLY: run only the scenarios whose name contains it */
 #define SCENARIO(fn)                                                         \
     do {                                                                     \
@@ -2125,6 +2350,8 @@ int main(int argc, char **argv) {
     mosquitto_lib_init();
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
     bool broker = start_broker();
+    have_broker = broker;
+    SCENARIO(test_nodesets);
     SCENARIO(test_password_env);
     SCENARIO(test_config_layering);
     SCENARIO(test_server_settings);

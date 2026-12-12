@@ -72,7 +72,10 @@ The API reference is served at <http://localhost:8080/api/v1/docs>. For a full w
 - **Demo content included.** It has `Sine`, `Ramp`, `Counter` and `Random` variables, the
   `Add(x, y)` and `Echo(s)` methods, periodic events, and configurable simulators.
 - **Your own information models.** List `nodeset2.xml` files in `nodeset_files` and the server
-  loads them at start-up. This works for companion specifications as well as your own models.
+  loads them at start-up, or upload them at runtime with `POST /api/v1/nodesets` (kept across
+  restarts). This works for companion specifications as well as your own models. Their methods
+  get an implementation through method bindings (a connector call, an MQTT/WebSocket/REST write,
+  or tags), also at runtime. See [docs/nodesets.md](docs/nodesets.md).
 - **The full open62541 feature set.** That covers subscriptions, methods, events, historizing,
   PubSub over UDP, MQTT and Ethernet, LDS and mDNS discovery, and diagnostics.
 

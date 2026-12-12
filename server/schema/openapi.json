@@ -2192,6 +2192,467 @@
     }
    }
   },
+  "/api/v1/nodesets": {
+   "get": {
+    "tags": [
+     "nodesets"
+    ],
+    "summary": "List Nodesets",
+    "operationId": "list_nodesets",
+    "description": "NodeSet2 files in the address space: uploads (origin api) and nodeset_files (origin config). `supported` is false when the build lacks the nodeset loader.",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Nodesets"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "nodesets"
+    ],
+    "summary": "Load Nodeset",
+    "operationId": "create_nodeset",
+    "description": "Loads a NodeSet2 document at runtime, without a restart. Refused with 409 when one of its nodes exists already; a document the loader rejects leaves no nodes behind (422). Uploads are kept across restarts when hub.persist is on.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "with an XML body"
+     },
+     {
+      "name": "description",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NodesetIn"
+       }
+      },
+      "application/xml": {
+       "schema": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Nodeset"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/nodesets/{nid}": {
+   "get": {
+    "tags": [
+     "nodesets"
+    ],
+    "summary": "Get Nodeset",
+    "operationId": "get_nodeset",
+    "description": "With its methods and their bindings; ?nodes=true adds every node id.",
+    "parameters": [
+     {
+      "name": "nid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Nid"
+      }
+     },
+     {
+      "name": "nodes",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Nodeset"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "nodesets"
+    ],
+    "summary": "Replace Nodeset",
+    "operationId": "replace_nodeset",
+    "description": "Removes the nodes of the current document and loads the new one; the old one is restored when the new one fails.",
+    "parameters": [
+     {
+      "name": "nid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Nid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NodesetReplace"
+       }
+      },
+      "application/xml": {
+       "schema": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Nodeset"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "nodesets"
+    ],
+    "summary": "Delete Nodeset",
+    "operationId": "delete_nodeset",
+    "description": "Removes its nodes. Its namespaces stay registered until the server restarts. Bindings of its methods become unbound.",
+    "parameters": [
+     {
+      "name": "nid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Nid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Deleted"
+     }
+    }
+   }
+  },
+  "/api/v1/nodesets/{nid}/xml": {
+   "get": {
+    "tags": [
+     "nodesets"
+    ],
+    "summary": "Nodeset XML",
+    "operationId": "get_nodeset_xml",
+    "parameters": [
+     {
+      "name": "nid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Nid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The document",
+      "content": {
+       "application/xml": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/method-bindings": {
+   "get": {
+    "tags": [
+     "method-bindings"
+    ],
+    "summary": "List Method Bindings",
+    "operationId": "list_method_bindings",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Method bindings"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "method-bindings"
+    ],
+    "summary": "Bind Method",
+    "operationId": "create_method_binding",
+    "description": "Implements a method node (e.g. from a nodeset) with a connector call, a connector write or tags. A binding whose method does not exist yet stays unbound until a nodeset brings it.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MethodBindingIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Method binding"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/method-bindings/{mid}": {
+   "get": {
+    "tags": [
+     "method-bindings"
+    ],
+    "summary": "Get Method Binding",
+    "operationId": "get_method_binding",
+    "parameters": [
+     {
+      "name": "mid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Mid"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Method binding"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "method-bindings"
+    ],
+    "summary": "Replace Method Binding",
+    "operationId": "replace_method_binding",
+    "parameters": [
+     {
+      "name": "mid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Mid"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MethodBindingIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Method binding"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "method-bindings"
+    ],
+    "summary": "Delete Method Binding",
+    "operationId": "delete_method_binding",
+    "parameters": [
+     {
+      "name": "mid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Mid"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Deleted"
+     }
+    }
+   }
+  },
   "/api/v1/stream": {
    "get": {
     "tags": [
@@ -5129,6 +5590,234 @@
       "required": [
        "host"
       ]
+     }
+    }
+   },
+   "NodesetIn": {
+    "type": "object",
+    "title": "NodesetIn",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "xml"
+    ],
+    "description": "A NodeSet2 document to load into the address space. Alternatively POST the XML itself (Content-Type: application/xml) with ?id=…&description=….",
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "examples": [
+       "machine-model"
+      ],
+      "description": "letters, digits, '.', '_' and '-'"
+     },
+     "xml": {
+      "type": "string",
+      "title": "Xml",
+      "description": "The NodeSet2 XML document"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     }
+    }
+   },
+   "NodesetReplace": {
+    "type": "object",
+    "title": "NodesetReplace",
+    "additionalProperties": false,
+    "required": [
+     "xml"
+    ],
+    "properties": {
+     "xml": {
+      "type": "string",
+      "title": "Xml"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     }
+    }
+   },
+   "MethodBindingAction": {
+    "type": "object",
+    "title": "MethodBindingAction",
+    "additionalProperties": true,
+    "required": [
+     "type"
+    ],
+    "description": "connector_call: {connector, method, object?, args: list|object, timeout_ms?}; write: {connector, address, options?}; tags: {inputs: [tag|null], outputs: [tag]}",
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "connector_call",
+       "write",
+       "tags"
+      ],
+      "title": "Type"
+     },
+     "connector": {
+      "type": "string",
+      "title": "Connector"
+     },
+     "method": {
+      "type": "string",
+      "title": "Method"
+     },
+     "object": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Object"
+     },
+     "args": {
+      "type": "string",
+      "enum": [
+       "list",
+       "object"
+      ],
+      "default": "list",
+      "title": "Args",
+      "description": "Pass the inputs by position or by argument name"
+     },
+     "timeout_ms": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 600000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timeout Ms"
+     },
+     "address": {
+      "type": "string",
+      "title": "Address"
+     },
+     "options": {
+      "anyOf": [
+       {
+        "type": "object",
+        "additionalProperties": true
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Options"
+     },
+     "inputs": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "title": "Inputs"
+     },
+     "outputs": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "title": "Outputs"
+     }
+    },
+    "examples": [
+     {
+      "type": "connector_call",
+      "connector": "plc",
+      "method": "nsu=urn:plc;s=Start",
+      "args": "list"
+     },
+     {
+      "type": "write",
+      "connector": "broker1",
+      "address": "plant/line1/commands"
+     },
+     {
+      "type": "tags",
+      "inputs": [
+       "Line1/Setpoint"
+      ],
+      "outputs": [
+       "Line1/State"
+      ]
+     }
+    ]
+   },
+   "MethodBindingIn": {
+    "type": "object",
+    "title": "MethodBindingIn",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "method",
+     "action"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id",
+      "examples": [
+       "start-line"
+      ]
+     },
+     "method": {
+      "type": "string",
+      "title": "Method",
+      "description": "NodeId of the method node",
+      "examples": [
+       "nsu=urn:example:machine;i=7001"
+      ]
+     },
+     "action": {
+      "$ref": "#/components/schemas/MethodBindingAction"
+     },
+     "enabled": {
+      "type": "boolean",
+      "default": true,
+      "title": "Enabled"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
      }
     }
    }
