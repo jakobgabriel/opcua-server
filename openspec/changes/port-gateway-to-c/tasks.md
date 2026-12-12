@@ -5,10 +5,10 @@ Requirements: this change's specs plus every spec of `add-rest-connector-interfa
 
 ## 1. Foundation
 
-- [ ] 1.1 Add libwebsockets, libmosquitto, protobuf-c and libcurl to CMake, the Dockerfile and `LICENSE-THIRD-PARTY`; verify the binary builds in the dev container
-- [ ] 1.2 Implement `gw_loop` (queue, timers, wake-up) and the gateway thread started from `main.c`; verify unit test for ordering, timers and cross-thread posting
+- [x] 1.1 Add libwebsockets, libmosquitto, protobuf-c and libcurl to CMake, the Dockerfile and `LICENSE-THIRD-PARTY`; verify the binary builds in the dev container
+- [x] 1.2 Implement `gw_loop` (queue, timers, wake-up) and the gateway thread started from `main.c`; verify unit test for ordering, timers and cross-thread posting
 - [ ] 1.3 Port values, datatypes, coercion, inference, JSON pointer, globs, topic matching, name sanitising and SHA-256; verify unit tests carrying over every Python unit case
-- [ ] 1.4 Implement the embedded schema and JSON Schema subset validator, `--validate`, and config loading of the `hub` section (tokens, env secrets, warning for `hub.server`); verify unit tests with pointer errors
+- [x] 1.4 Implement the embedded schema and JSON Schema subset validator, `--validate`, and config loading of the `hub` section (tokens, env secrets, warning for `hub.server`); verify unit tests with pointer errors
 
 ## 2. Tags and API
 
