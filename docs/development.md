@@ -122,8 +122,9 @@ same time:
 - points one OPC UA client connector at an endpoint that never exists.
 
 The run fails when the server exits, `/healthz` stops answering, or the sanitizers report anything,
-including leaks at shutdown. A connector that loses its peer reports `reconnecting`/`degraded` and
-its tags go to `bad` quality with a `status_detail`; it never takes the process down.
+including leaks at shutdown. A connector that loses its peer reports `reconnecting`/`degraded`, the tags it feeds go to
+`uncertain` or `bad` quality with a `status_detail` (routes: `source_loss`, see
+[REST API](rest-api.md#routes)), and it never takes the process down.
 
 ## Continuous integration
 

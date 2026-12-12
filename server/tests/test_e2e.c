@@ -900,9 +900,9 @@ static void test_modbus(void) {
         "\"timeout_ms\":300,\"poll_interval_ms\":100,\"reconnect_after_timeouts\":4,"
         "\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}}],"
         "\"routes\":[{\"id\":\"speed\",\"source\":\"mb:1/hr/10:float32\",\"target\":\"tag:MB/Speed\",\"poll_interval_ms\":100},"
-        "{\"id\":\"count\",\"source\":\"mb:hr/20:int32:cdab\",\"target\":\"tag:MB/Count\",\"poll_interval_ms\":100},"
+        "{\"id\":\"count\",\"source\":\"mb:hr/20:int32:cdab\",\"target\":\"tag:MB/Count\",\"poll_interval_ms\":100,\"source_loss\":\"bad\"},"
         "{\"id\":\"run\",\"source\":\"mb:1/coil/3\",\"target\":\"tag:MB/Run\",\"poll_interval_ms\":100},"
-        "{\"id\":\"label\",\"source\":\"mb:1/hr/30:string5\",\"target\":\"tag:MB/Label\"},"
+        "{\"id\":\"label\",\"source\":\"mb:1/hr/30:string5\",\"target\":\"tag:MB/Label\",\"source_loss\":\"keep\"},"
         "{\"id\":\"raw\",\"source\":\"mb:1/ir/5\",\"target\":\"tag:MB/Raw\"},"
         "{\"id\":\"sp\",\"source\":\"tag:MB/Setpoint\",\"target\":\"mb:1/hr/40:float32:cdab\"}]}}",
         HUB_AUTH, mb_port);
@@ -966,12 +966,20 @@ static void test_modbus(void) {
 
     mb_server_stop(&srv);
     CHECKM(WAIT_FOR(!connector_state_is("mb", "running"), 4000), "server gone -> connector reconnects");
+    CHECKM(WAIT_FOR(tag_field_is("MB/Speed", "quality", "uncertain"), 3000), "source lost -> last value uncertain");
+    CHECKM(tag_field_is("MB/Speed", "status_detail", "UncertainLastUsableValue") && tag_num("MB/Speed") == 30,
+           "... as UncertainLastUsableValue, the value kept");
+    CHECKM(WAIT_FOR(tag_field_is("MB/Count", "quality", "bad"), 3000) &&
+               tag_field_is("MB/Count", "status_detail", "BadCommunicationError"),
+           "source_loss bad -> BadCommunicationError");
+    CHECKM(tag_field_is("MB/Label", "quality", "good"), "source_loss keep -> stays good");
     st = api("POST", "/connectors/mb/write", "{\"address\":\"1/hr/60\",\"value\":1}", NULL);
     CHECKM(st == 503, "writes while reconnecting fail with 503 (%ld)", st);
     mb_set_hr(&srv, 10, 0x4120); /* 10.0f */
     CHECKM(mb_server_start(&srv), "Modbus test server restarts");
     CHECKM(WAIT_FOR(connector_state_is("mb", "running"), 5000), "connector reconnects");
     CHECKM(WAIT_FOR(tag_num("MB/Speed") == 10, 3000), "polling resumes");
+    CHECKM(WAIT_FOR(tag_field_is("MB/Count", "quality", "good"), 3000), "an unchanged value is good again");
     stop(&server_pid);
 out:
     mb_server_stop(&srv);
@@ -1170,6 +1178,40 @@ static void test_modbus_rtu(void) {
 }
 
 /* ---- opcua-to-mqtt */
+
+/* Routes from a subscription source: the broker goes away and comes back. */
+static void test_source_loss(void) {
+    char *c = cfg("\"demo\":{\"methods\":false,\"events\":false},\"hub\":{" HUB_AUTH
+                  "\"connectors\":[{\"id\":\"mq\",\"kind\":\"mqtt\",\"config\":{\"broker_url\":\"mqtt://127.0.0.1:%3$d\",\"reconnect\":{\"initial_ms\":200,\"max_ms\":500}}}],"
+                  "\"routes\":[{\"id\":\"a\",\"source\":\"mq:sl/a\",\"target\":\"tag:SL/A\"},"
+                  "{\"id\":\"b\",\"source\":\"mq:sl/b\",\"target\":\"tag:SL/B\",\"deadband\":{\"absolute\":5}}]}}");
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) return;
+    CHECKM(WAIT_FOR(connector_state_is("mq", "running"), 5000), "mqtt connector connects");
+    peer *p = peer_new("e2e-sl", NULL, NULL);
+    pubs(p, "sl/a", "1.5");
+    pubs(p, "sl/b", "10");
+    CHECKM(WAIT_FOR(tag_num("SL/A") == 1.5 && tag_num("SL/B") == 10, 4000), "values arrive");
+    CHECKM(tag_field_is("SL/A", "quality", "good"), "good while connected");
+    peer_free(p);
+    stop(&broker_pid);
+    CHECKM(WAIT_FOR(connector_state_is("mq", "reconnecting"), 4000), "broker gone -> reconnecting");
+    CHECKM(WAIT_FOR(tag_field_is("SL/A", "quality", "uncertain") && tag_field_is("SL/B", "quality", "uncertain"), 3000),
+           "subscribed tags -> uncertain");
+    CHECKM(tag_field_is("SL/A", "status_detail", "UncertainLastUsableValue") && tag_num("SL/A") == 1.5,
+           "UncertainLastUsableValue with the last value");
+    CHECKM(start_broker(), "broker restarts");
+    CHECKM(WAIT_FOR(connector_state_is("mq", "running"), 6000), "connector reconnects");
+    p = peer_new("e2e-sl2", NULL, NULL);
+    pubs(p, "sl/a", "1.5");
+    pubs(p, "sl/b", "10");
+    CHECKM(WAIT_FOR(tag_field_is("SL/A", "quality", "good"), 4000), "a fresh value is good again");
+    CHECKM(WAIT_FOR(tag_field_is("SL/B", "quality", "good"), 4000), "... also inside the deadband");
+    peer_free(p);
+    stop(&server_pid);
+}
 
 static void test_opcua_to_mqtt(void) {
     char *c = cfg("\"demo\":{\"methods\":true,\"events\":true},\"hub\":{" HUB_AUTH
@@ -2376,6 +2418,7 @@ int main(int argc, char **argv) {
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);
         SCENARIO(test_opcua_to_mqtt);
+        SCENARIO(test_source_loss);
         SCENARIO(test_sparkplug_to_opcua);
         SCENARIO(test_opcua_to_sparkplug);
         SCENARIO(test_throughput);

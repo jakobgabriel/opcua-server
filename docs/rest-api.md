@@ -214,6 +214,19 @@ the connector. `mode: "poll"` with `poll_interval_ms` (default: the connector's
 `poll_interval_ms` where the kind has one, such as `modbus`, else 1000) reads the source on a timer
 instead of subscribing.
 
+When the source of a connector → tag route is lost (the connector is `reconnecting`, `failed`
+or `stopped`, or a poll fails), the target tags keep their last value, but its quality changes
+so that no HMI or historian takes a frozen value for a live one. `source_loss` sets how:
+
+| `source_loss` | Tag quality | `status_detail` (OPC UA status of the node) |
+|---|---|---|
+| `uncertain` (default) | `uncertain` | `UncertainLastUsableValue` |
+| `bad` | `bad` | `BadCommunicationError` |
+| `keep` | unchanged | unchanged |
+
+The source timestamp stays that of the last real value. The next value from the source makes
+the tag good again, even when it is inside the deadband.
+
 ## Bridges
 
 Bridges mirror whole parts of one protocol into another (see [bridges.md](bridges.md)).

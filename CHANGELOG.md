@@ -15,6 +15,10 @@ Notable changes to opcua-server. The format follows
 - **Modbus TCP/RTU**: the `modbus` connector kind and the `modbus-to-opcua` bridge, with batched
   polling and write-back.
 - **OPC UA Studio** documentation: a guide to the web and desktop client, with a demo video.
+- **Quality on source loss**: tags fed by a route go to `uncertain`
+  (`UncertainLastUsableValue`) when the source connector disconnects or a poll fails, keeping
+  the last value and its source timestamp; `source_loss: "bad"` or `"keep"` per route. Before,
+  they stayed `good` with a frozen value.
 - **Robustness testing**: libFuzzer targets for every parser of outside input
   (`server/tests/fuzz`), an AddressSanitizer + UBSan run of the unit and end-to-end tests
   (`ci/sanitize.sh`) and a chaos run against the live server (`ci/chaos.sh`), in CI on every
