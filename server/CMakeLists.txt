@@ -68,6 +68,9 @@ set(GW_SRC
     src/gw/gw_kind_opcua.c
     src/gw/gw_kind_ws.c
     src/gw/gw_api_ws.c
+    src/gw/gw_sp_codec.c
+    src/gw/gw_kind_sparkplug.c
+    src/gw/sparkplug/sparkplug_b.pb-c.c
     src/gw/gw_api_connectors.c
     src/gw/gw_routes.c
     src/gw/gw_stubs.c

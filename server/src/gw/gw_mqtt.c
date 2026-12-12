@@ -27,7 +27,17 @@ struct gw_mqtt {
     gw_mqtt_on_message on_message;
     gw_mqtt_on_lost on_lost;
     void *ctx;
+    int acked[64]; /* ring of the latest acknowledged message ids (QoS > 0) */
+    unsigned nacked;
 };
+
+static void on_publish(struct mosquitto *m, void *obj, int mid, int rc, const mosquitto_property *props) {
+    gw_mqtt *c = obj;
+    pthread_mutex_lock(&c->mu);
+    c->acked[c->nacked++ % 64] = rc == 0 ? mid : -mid;
+    pthread_cond_broadcast(&c->cv);
+    pthread_mutex_unlock(&c->mu);
+}
 
 static void on_connect(struct mosquitto *m, void *obj, int rc, int flags, const mosquitto_property *props) {
     gw_mqtt *c = obj;
@@ -110,6 +120,7 @@ gw_mqtt *gw_mqtt_open(const cJSON *config, const char *client_id, bool v5, bool 
     mosquitto_connect_v5_callback_set(c->m, on_connect);
     mosquitto_disconnect_v5_callback_set(c->m, on_disconnect);
     mosquitto_message_v5_callback_set(c->m, on_msg);
+    mosquitto_publish_v5_callback_set(c->m, on_publish);
     mosquitto_reconnect_delay_set(c->m, 3600, 3600, false); /* the runtime reconnects, not libmosquitto */
     const char *user = gw_json_str(config, "username", NULL);
     if (user) mosquitto_username_pw_set(c->m, user, gw_json_str(config, "password", NULL));
@@ -212,6 +223,36 @@ bool gw_mqtt_publish(gw_mqtt *c, const char *topic, const void *payload, int len
     mosquitto_property_free_all(&props);
     if (rc != MOSQ_ERR_SUCCESS) return gw_fail(err, GW_E_IO, 0, "publish failed: %s", mosquitto_strerror(rc));
     return true;
+}
+
+bool gw_mqtt_publish_wait(gw_mqtt *c, const char *topic, const void *payload, int len, int qos, bool retain,
+                          int timeout_ms, gw_err *err) {
+    int mid = 0;
+    int rc = mosquitto_publish_v5(c->m, &mid, topic, len, payload, qos, retain, NULL);
+    if (rc != MOSQ_ERR_SUCCESS) return gw_fail(err, GW_E_IO, 0, "publish failed: %s", mosquitto_strerror(rc));
+    if (qos == 0) return true;
+    struct timespec dl;
+    clock_gettime(CLOCK_MONOTONIC, &dl);
+    long long ns = (long long)dl.tv_nsec + (long long)timeout_ms * 1000000LL;
+    dl.tv_sec += (time_t)(ns / 1000000000LL);
+    dl.tv_nsec = (long)(ns % 1000000000LL);
+    int result = 0; /* 1 acked, -1 refused */
+    pthread_mutex_lock(&c->mu);
+    for (;;) {
+        for (unsigned i = 0; i < 64 && i < c->nacked && !result; i++) {
+            int a = c->acked[(c->nacked - 1 - i) % 64];
+            if (a == mid) result = 1;
+            else if (a == -mid) result = -1;
+        }
+        if (result || !c->connected) break;
+        if (pthread_cond_timedwait(&c->cv, &c->mu, &dl) != 0) break;
+    }
+    bool connected = c->connected;
+    pthread_mutex_unlock(&c->mu);
+    if (result == 1) return true;
+    if (result == -1) return gw_fail(err, GW_E_IO, 0, "the broker refused the message on %s", topic);
+    if (!connected) return gw_fail(err, GW_E_IO, 0, "connection lost publishing on %s", topic);
+    return gw_fail(err, GW_E_IO, 0, "no acknowledgement within %d ms for %s", timeout_ms, topic);
 }
 
 /* ------------------------------------------------------------------ topics */

@@ -11,6 +11,7 @@
 #include "gw_err.h"
 #include "gw_loop.h"
 #include "gw_schema.h"
+#include "gw_sp_codec.h"
 #include "gw_util.h"
 #include "gw_value.h"
 #include "gw_test.h"
@@ -354,6 +355,125 @@ static void test_config_parse(void) {
     cJSON_Delete(doc);
 }
 
+static int sp_lookup_int8(void *ctx, const char *name, bool has_alias, uint64_t alias) {
+    (void)ctx;
+    (void)name;
+    return has_alias && alias == 1 ? GW_SP_INT8 : -1;
+}
+
+static gw_sp_metric *sp_find(gw_sp_payload *p, const char *name) {
+    for (size_t i = 0; i < p->n; i++)
+        if (p->m[i].name && !strcmp(p->m[i].name, name)) return &p->m[i];
+    return NULL;
+}
+
+static void test_sparkplug_codec(void) {
+    CHECK(gw_sp_type_code("Int32") == GW_SP_INT32);
+    CHECK(gw_sp_type_code("Nope") == -1);
+    CHECK_STR(gw_sp_tag_datatype(GW_SP_BOOLEANARRAY), "bool[]");
+    CHECK(gw_sp_unsupported(GW_SP_FILE) && !gw_sp_unsupported(GW_SP_TEMPLATE));
+    bool lossy;
+    gw_datatype dt = {GW_DT_JSON, false};
+    CHECK(gw_sp_type_for_tag(dt, &lossy) == GW_SP_STRING && lossy);
+    dt = (gw_datatype){GW_DT_INT16, true};
+    CHECK(gw_sp_type_for_tag(dt, &lossy) == GW_SP_INT16ARRAY && !lossy);
+    CHECK(gw_sp_check_id("a/b") != NULL && gw_sp_check_id("") != NULL && gw_sp_check_id("Line1") == NULL);
+
+    /* round trip of every value shape */
+    cJSON *doc = cJSON_Parse("{\"i8\":-5,\"i32\":-100000,\"i64\":-9000000000,\"u32\":4000000000,\"f\":1.5,"
+                             "\"d\":2.25,\"b\":true,\"s\":\"hi\",\"dt\":\"2025-12-11T10:00:00Z\",\"by\":\"AAEC\","
+                             "\"ba\":[true,false,true,true,false,false,false,false,true],"
+                             "\"sa\":[\"a\",\"\",\"c\"],\"ia\":[-1,2,-300],\"da\":[0.5,-1.25],"
+                             "\"ds\":{\"columns\":[\"x\",\"y\"],\"types\":[\"Int32\",\"String\"],"
+                             "\"rows\":[[1,\"a\"],[-2,\"b\"]]},\"tp\":{\"speed\":3,\"name\":\"m\"}}");
+    struct { const char *k; int t; } spec[] = {
+        {"i8", GW_SP_INT8}, {"i32", GW_SP_INT32}, {"i64", GW_SP_INT64}, {"u32", GW_SP_UINT32},
+        {"f", GW_SP_FLOAT}, {"d", GW_SP_DOUBLE}, {"b", GW_SP_BOOLEAN}, {"s", GW_SP_STRING},
+        {"dt", GW_SP_DATETIME}, {"by", GW_SP_BYTES}, {"ba", GW_SP_BOOLEANARRAY}, {"sa", GW_SP_STRINGARRAY},
+        {"ia", GW_SP_INT16ARRAY}, {"da", GW_SP_DOUBLEARRAY}, {"ds", GW_SP_DATASET}, {"tp", GW_SP_TEMPLATE},
+    };
+    size_t n = sizeof spec / sizeof *spec;
+    gw_sp_out out[20];
+    memset(out, 0, sizeof out);
+    cJSON *props = cJSON_Parse("{\"Quality\":500,\"unit\":\"m/s\",\"lim\":1.5,\"big\":5000000000,\"ro\":true}");
+    for (size_t i = 0; i < n; i++)
+        out[i] = (gw_sp_out){.name = spec[i].k, .datatype = spec[i].t, .value = cJSON_GetObjectItem(doc, spec[i].k),
+                             .has_alias = true, .alias = i + 1};
+    out[0].properties = props;
+    out[n] = (gw_sp_out){.name = "nul", .datatype = GW_SP_INT32, .value = NULL};
+    size_t len = 0;
+    char *why = NULL;
+    uint8_t *bytes = gw_sp_encode(out, n + 1, 7, 1765447200000, &len, &why);
+    CHECK(bytes != NULL);
+    CHECK(gw_sp_peek_seq(bytes, len) == 7);
+    gw_sp_payload p;
+    CHECK(gw_sp_decode(bytes, len, NULL, NULL, &p));
+    CHECK(p.n == n + 1 && p.seq == 7 && p.ts == 1765447200000);
+    for (size_t i = 0; i < n; i++) {
+        gw_sp_metric *m = sp_find(&p, spec[i].k);
+        CHECK(m && m->datatype == spec[i].t && m->has_alias && m->alias == i + 1);
+        if (!m) continue;
+        cJSON *want = cJSON_GetObjectItem(doc, spec[i].k);
+        if (spec[i].t == GW_SP_DATETIME) CHECK_STR(m->value->valuestring, "2025-12-11T10:00:00.000Z");
+        else if (!cJSON_Compare(m->value, want, true)) {
+            char *a = gw_json_print(m->value), *b = gw_json_print(want);
+            fprintf(stderr, "  %s: got %s want %s\n", spec[i].k, a, b);
+            free(a);
+            free(b);
+            CHECK(false);
+        }
+    }
+    gw_sp_metric *m0 = sp_find(&p, "i8");
+    CHECK(m0 && gw_sp_quality(m0->properties, "Quality") == GW_Q_UNCERTAIN);
+    CHECK(m0 && cJSON_Compare(m0->properties, props, true));
+    gw_value rec;
+    gw_sp_metric_record(m0, "Quality", &rec);
+    CHECK(rec.quality == GW_Q_UNCERTAIN && rec.source_ts == 1765447200000);
+    gw_value_clear(&rec);
+    gw_sp_metric *mn = sp_find(&p, "nul");
+    CHECK(mn && mn->is_null && cJSON_IsNull(mn->value));
+    gw_sp_payload_clear(&p);
+    free(bytes);
+
+    /* DATA without datatypes: typed by the lookup (by alias) */
+    out[0] = (gw_sp_out){.datatype = GW_SP_INT8, .value = cJSON_GetObjectItem(doc, "i8"), .has_alias = true,
+                         .alias = 1, .without_type = true};
+    bytes = gw_sp_encode(out, 1, 8, 0, &len, &why);
+    CHECK(gw_sp_decode(bytes, len, NULL, NULL, &p) && p.n == 1 && p.m[0].datatype == -1 && cJSON_IsNull(p.m[0].value));
+    gw_sp_payload_clear(&p);
+    CHECK(gw_sp_decode(bytes, len, sp_lookup_int8, NULL, &p) && p.n == 1 && p.m[0].value->valuedouble == -5);
+    gw_sp_payload_clear(&p);
+    free(bytes);
+
+    /* errors */
+    cJSON *bad = cJSON_CreateString("x");
+    out[0] = (gw_sp_out){.name = "a", .datatype = GW_SP_INT32, .value = bad};
+    CHECK(!gw_sp_encode(out, 1, -1, 0, &len, &why) && why && strstr(why, "integer"));
+    free(why);
+    cJSON_Delete(bad);
+    CHECK(!gw_sp_decode("\xff\xff\xff", 3, NULL, NULL, &p));
+
+    /* topics and STATE */
+    gw_sp_topic t;
+    CHECK(gw_sp_parse_topic("spBv1.0/G/DDATA/N/D", &t) && !strcmp(t.type, "DDATA") && !strcmp(t.device, "D"));
+    gw_sp_topic_clear(&t);
+    CHECK(gw_sp_parse_topic("spBv1.0/STATE/host1", &t) && !strcmp(t.host_id, "host1"));
+    gw_sp_topic_clear(&t);
+    CHECK(!gw_sp_parse_topic("spBv1.0/G/DDATA/N", &t));
+    CHECK(!gw_sp_parse_topic("spBv1.0/G/NDATA/N/D", &t));
+    CHECK(!gw_sp_parse_topic("other/G/NDATA/N", &t));
+    char *ts = gw_sp_topic_str("NCMD", "G", "N", NULL);
+    CHECK_STR(ts, "spBv1.0/G/NCMD/N");
+    free(ts);
+    char *st = gw_sp_state_payload(true, 42);
+    cJSON *sd = cJSON_Parse(st);
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItem(sd, "online")) && gw_json_num(sd, "timestamp", 0) == 42);
+    cJSON_Delete(sd);
+    free(st);
+    cJSON_Delete(props);
+    cJSON_Delete(doc);
+}
+
 int main(void) {
     RUN(test_repo_configs_validate);
     RUN(test_config_parse);
@@ -365,5 +485,6 @@ int main(void) {
     RUN(test_envelope);
     RUN(test_schema);
     RUN(test_loop);
+    RUN(test_sparkplug_codec);
     TEST_MAIN_END();
 }

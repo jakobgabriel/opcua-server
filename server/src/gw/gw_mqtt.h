@@ -40,6 +40,9 @@ void gw_mqtt_unsubscribe(gw_mqtt *c, const char *filter);
 /* props: consumed (freed) by the call; may be NULL. */
 bool gw_mqtt_publish(gw_mqtt *c, const char *topic, const void *payload, int len, int qos, bool retain,
                      mosquitto_property *props, gw_err *err);
+/* Publish and wait (QoS > 0) for the broker's acknowledgement, at most timeout_ms. */
+bool gw_mqtt_publish_wait(gw_mqtt *c, const char *topic, const void *payload, int len, int qos, bool retain,
+                          int timeout_ms, gw_err *err);
 
 /* ---- topics */
 const char *gw_mqtt_check_topic(const char *topic, bool wildcards); /* why invalid, or NULL */
