@@ -124,7 +124,7 @@ curl -s -X POST $HUB/api/v1/connectors/broker1/write -H "$AUTH" -H 'Content-Type
   -d '{"address": "plant/line1/cmd", "value": "start"}'
 curl -s "$HUB/api/v1/connectors/local/browse?address=i=85" -H "$AUTH"
 
-# change part of the config (the connector restarts); "***" keeps a stored secret
+# change part of the config (the connector restarts, unless only live keys change); "***" keeps a stored secret
 curl -s -X PATCH $HUB/api/v1/connectors/broker1 -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"config": {"port": 8883}}'
 curl -s -X POST $HUB/api/v1/connectors/broker1/stop -H "$AUTH"
@@ -132,6 +132,31 @@ curl -s -X DELETE "$HUB/api/v1/connectors/broker1?cascade=true" -H "$AUTH"
 ```
 
 See [connectors.md](connectors.md) for the address syntax of each kind.
+
+### Connector config resources
+
+Some connector kinds expose parts of their config as resources of their own, so a client can
+change one item without sending the whole config:
+
+| Request | Role | Result |
+|---|---|---|
+| `GET /connectors/{id}/{resource}` | viewer | `{"items": [...]}` |
+| `GET /connectors/{id}/{resource}/{item}` | viewer | the item, or 404 |
+| `PUT /connectors/{id}/{resource}/{item}` | admin | 201 (created) or 200 (replaced) |
+| `DELETE /connectors/{id}/{resource}/{item}` | admin | 204, or 409 when something still needs it |
+
+Each change is checked like a config change. Then every route and bridge that uses the
+connector is checked against the new config: a change that would break one is refused with
+409, naming it. The change is stored in the connector's config and kept like any API change.
+
+A kind can also mark config keys as **live**. A `PATCH` that changes only live keys is applied to
+the running connector, with no restart or reconnect. Any other change restarts the connector.
+
+| Kind | Resource | Live keys | Read |
+|---|---|---|---|
+| `s7` | `udts`: UDT layouts from TIA Portal source text (`text/plain`) or explicit members | `udts` | [Managing UDTs over REST](siemens-s7.md#managing-udts-over-rest) |
+
+A resource name a kind does not offer answers 404.
 
 ## OPC UA features through a connector
 
