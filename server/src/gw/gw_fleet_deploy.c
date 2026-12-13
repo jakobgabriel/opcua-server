@@ -439,5 +439,5 @@ cJSON *gw_fleet_kube_states(const cJSON *deployments, const cJSON *pods) {
 
 const char *gw_fleet_kube_message(const cJSON *status) {
     const cJSON *m = cJSON_GetObjectItem(status, "message");
-    return cJSON_IsString(m) ? m->valuestring : NULL;
+    return cJSON_IsString(m) && m->valuestring[0] ? m->valuestring : NULL; /* "" says nothing: the caller names the status */
 }

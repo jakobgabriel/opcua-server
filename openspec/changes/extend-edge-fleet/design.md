@@ -36,6 +36,16 @@ How it is built:
 - **One edge per UNS path.** Two edges at the same path would mix their variables and fight over
   the properties: the registry refuses it with `409 uns_path_in_use`.
 
+### Moving an edge
+
+Adding, deleting or moving an edge changes `{uns}` for that one edge node. The registry queues
+the edge ids (debounced 300 ms) and calls the generic `gw_bridges_relocate(type, "{uns}", id)`;
+the `sparkplug-to-opcua` bridge removes only that node's tags, status tags and `Rebirth()` and
+places them again from a births-only replay subscription to the connector (`+/<node>:#`, dropped
+after 3 s). Other edges' tags are not touched, so OPC UA subscriptions on them never see their
+nodes disappear. (Rebuilding the whole bridge took about 1 s per change at 10,000 tags and
+grows with the fleet.)
+
 ## Deploy on click
 
 ### Configuration
@@ -97,8 +107,9 @@ objects) and the annotation `opcua-server.io/edge-id: <id>`:
   it first; `DELETE` with `propagationPolicy=Background` removes it.
 - **A worker thread** owns libcurl and runs requests one after another; results are posted to the
   gateway thread. The gateway thread never blocks on the cluster.
-- **Status** comes from two list requests per `resync_s`, not per edge: Deployments and Pods with
-  the fleet label. Per edge: `pending`, `progressing`, `running`, `failed` (with the pod's waiting
+- **Status** comes from four list requests per `resync_s`, not per edge: Deployments, Pods,
+  ConfigMaps and PersistentVolumeClaims with the fleet label (the last two so orphans of every
+  kind are pruned). Per edge: `pending`, `progressing`, `running`, `failed` (with the pod's waiting
   reason such as `ImagePullBackOff` or `CrashLoopBackOff`, or `ProgressDeadlineExceeded`),
   `removing`, `error` (the API refused: RBAC, validation, with its message).
 - **Reconcile**: at start and every `resync_s`, edges whose objects are missing or whose rendered
@@ -139,7 +150,9 @@ deleted. The e2e deploys an ADS edge with a secret through it and sees its value
 
 1. registers `N` edges with `M` points each in the central registry (REST), so `{uns}` places
    them, and measures how long that takes;
-2. connects `N` simulated edge nodes (one MQTT session each, with NDEATH will), publishes NBIRTH
+2. connects `N` simulated edge nodes (one MQTT session each, with NDEATH will; past 300 edges
+   several edges share a session, as libmosquitto's `select()` loop cannot use descriptors above
+   1024 in one process), publishes NBIRTH
    and DBIRTH with `M` metrics, and waits until the central server has all `N × M` tags;
 3. publishes DDATA at `R` changes per second in total for `T` seconds, spread over the edges;
 4. measures the central process: RSS before and after (bytes per tag, per edge), CPU, changes

@@ -30,3 +30,10 @@ The registry SHALL refuse to give an edge a UNS path that another edge has, with
 #### Scenario: A copied entry
 - **WHEN** an operator registers edge `cell1-copy` with the UNS path of `cell1-ads`
 - **THEN** the request fails with `409 uns_path_in_use` and nothing is stored
+
+### Requirement: Moving one edge leaves the others alone
+When an edge is added, deleted or moved to another UNS path, the central part SHALL place only that edge's variables, status variables and methods again; the variables of other edges SHALL stay in place without interruption.
+
+#### Scenario: Moving a cell in a large fleet
+- **WHEN** an operator changes the UNS path of one edge in a fleet of 1,000 edges with 100,000 tags
+- **THEN** that edge's variables appear at the new path within seconds and an OPC UA client reading another edge's variable gets Good results throughout

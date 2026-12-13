@@ -258,6 +258,10 @@ def phase_api(until):
             ("GET", "/api/v1/fleet", None),
             ("GET", "/api/v1/edge", None),
             ("DELETE", "/api/v1/edges/fz", None),
+            ("POST", f"/api/v1/edges/{rnd.choice(['chaos-edge', 'fz', '%00'])}/deploy",
+             lambda: mutate({"secret": "chaos-edge", "node_selector": {"zone": "a"}})),
+            ("DELETE", f"/api/v1/edges/{rnd.choice(['chaos-edge', 'fz'])}/deploy", None),
+            ("GET", f"/api/v1/edges/{rnd.choice(['chaos-edge', 'fz', 'x' * 300])}/manifests", None),
         ]
         m, p, f = rnd.choice(ops)
         body = f() if f else None

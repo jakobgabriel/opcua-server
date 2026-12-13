@@ -10,12 +10,14 @@
 #     restarted now and then), for the s7 (snap7, $OPCUA_SNAP7_LIB) and s7plus connectors and their bridges,
 #   - the edge fleet runs in the same process (hub.fleet registry and an edge, hub.edge, whose PLC is the ADS proxy):
 #     its tag table changes now and then, and the config topic gets garbage, replayed, unsigned and forged configs,
+#   - ci/chaos/kube_chaos.py plays the Kubernetes API the fleet deploys that edge to, answering wrong, late, huge
+#     or not at all, while the API chaos deploys, undeploys and renders it,
 #   - the broker is killed and restarted, and one OPC UA endpoint never exists.
 # Fails when the server exits, stops answering /healthz or the sanitizers report anything.
 #
 #   ci/chaos.sh [path/to/opcua-server] [seconds]      (default: server/build-asan/opcua-server, 120 s)
 # Fixed ports: 18830 (MQTT), 15020 (Modbus), 11102 (S7), 11103/11104 (S7CommPlus emulator/proxy),
-# 11105/11106/11107 (ADS emulator/proxy/garbage), 48510 (OPC UA),
+# 11105/11106/11107 (ADS emulator/proxy/garbage), 11108 (Kubernetes API), 48510 (OPC UA),
 # 18180 (hub API).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,6 +31,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+echo chaos-kube-token >"$WORK/kube-token"
+# the Kubernetes API the fleet deploys the edge to: answers wrong, late, huge or not at all
+python3 "$ROOT/ci/chaos/kube_chaos.py" 11108 "$DURATION" >>"$WORK/kube_chaos.log" 2>&1 &
+KUBE=$!
 start_broker() { mosquitto -p 18830 >>"$WORK/mosquitto.log" 2>&1 & echo $! >"$WORK/mosq.pid"; sleep 0.5; }
 start_broker
 
@@ -37,10 +43,10 @@ UBSAN_OPTIONS="print_stacktrace=1:log_path=$WORK/ubsan" HUB_ADMIN_TOKEN=chaos-to
     "$BIN" -c "$ROOT/config/hub.json" -c "$ROOT/ci/chaos/chaos.json" --set endpoint.port=48510 \
     --set hub.listen=127.0.0.1:18180 --set hub.persist=false --set discovery.mdns_enabled=false \
     --set security.auto_cert.dir="$WORK/pki" --set hub.fleet.dir="$WORK/edges" \
-    --set hub.edge.config_file="$WORK/edge-config.json" \
+    --set hub.edge.config_file="$WORK/edge-config.json" --set hub.fleet.kubernetes.token_file="$WORK/kube-token" \
     >"$WORK/server.log" 2>&1 &
 SERVER=$!
-PIDS+=("$SERVER")
+PIDS+=("$SERVER" "$KUBE")   # the server first: the end waits for "${PIDS[@]:1}"
 for _ in $(seq 1 60); do curl -sf 127.0.0.1:18180/healthz >/dev/null && break; sleep 1; done
 if ! curl -sf 127.0.0.1:18180/healthz >/dev/null; then
     echo "chaos: the server did not come up"; tail -60 "$WORK/server.log"
@@ -57,7 +63,7 @@ edge_points() {
 curl -sf -o /dev/null -H "Authorization: Bearer chaos-token" -H "Content-Type: application/json" -X POST \
     127.0.0.1:18180/api/v1/edges -d '{"id":"chaos-edge","uns_path":"Chaos/Site/Line/Cell","group_id":"G1",'\
 '"connector":{"kind":"ads","config":{"host":"127.0.0.1","port":11106,"ams_net_id":"127.0.0.1.1.1","timeout_ms":500,'\
-'"reconnect":{"initial_ms":100,"max_ms":500}}},"points":'"$(edge_points)"'}' \
+'"reconnect":{"initial_ms":100,"max_ms":500}}},"deploy":{"enabled":true},"points":'"$(edge_points)"'}' \
     || { echo "chaos: cannot register the edge"; exit 1; }
 curl -sf -H "Authorization: Bearer chaos-token" 127.0.0.1:18180/api/v1/edges/chaos-edge/config >"$WORK/edge-v1.json"
 (

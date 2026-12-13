@@ -152,6 +152,7 @@ one PLC with the config it receives. Both are described in [Edge fleet](edge-fle
 | `hub.fleet.private_key` | | The signing key itself, `ed25519:<base64>`; overrides `key_file`. |
 | `hub.fleet.client_id` | `opcua-server` | MQTT client id. |
 | `hub.fleet.sparkplug_connector` | | Sparkplug host connector used for online state and drift. |
+| `hub.fleet.kubernetes` | | [Deploy on click](edge-fleet.md#deploy-on-click): the server creates each deployed edge's Deployment, ConfigMap and PersistentVolumeClaim. Keys `enabled`, `apply`, `api_url`, `token_file`, `ca_file`, `namespace`, `timeout_ms` (10000), `resync_s` (30, at least 5), `prune` (true), `image` (required), `image_pull_policy`, `image_pull_secrets`, `broker_url`, `broker_secret`, `host_id`, `storage` (`size`, `storage_class`), `resources`, `node_selector`, `tolerations`, `labels`, `log`. |
 | `hub.edge.id` | | Edge id, as registered. |
 | `hub.edge.broker` | | MQTT broker (as for the `mqtt` connector kind). |
 | `hub.edge.central.public_key` | | The registry's public key, `ed25519:<base64>`. |

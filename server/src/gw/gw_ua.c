@@ -49,8 +49,9 @@ struct gw_ua {
     pthread_cond_t cv;
     server_job *jobs;
     /* gateway thread state */
-    gw_strv folders;      /* created folder paths */
-    gw_strv pending;      /* tag names with a value to write */
+    gw_map *folders;      /* created folder paths (a set) */
+    gw_strv pending;      /* tag names with a value to write, in order; may repeat */
+    gw_map *pending_set;  /* the names in pending still to write */
     method *methods;
     gw_map *fprops; /* folder path -> fprops* */
     bool started;
@@ -71,21 +72,6 @@ UA_NodeId gw_ua_folder_id(gw_ua *ua, const char *path) {
 }
 
 UA_NodeId gw_ua_tag_id(gw_ua *ua, const char *name) { return sid(ua, name); }
-
-static bool strv_has(const gw_strv *v, const char *s) {
-    for (size_t i = 0; i < v->n; i++)
-        if (!strcmp(v->v[i], s)) return true;
-    return false;
-}
-
-static void strv_remove(gw_strv *v, const char *s) {
-    for (size_t i = 0; i < v->n; i++)
-        if (!strcmp(v->v[i], s)) {
-            free(v->v[i]);
-            v->v[i] = v->v[--v->n];
-            return;
-        }
-}
 
 /* ------------------------------------------------------------ server jobs */
 
@@ -197,7 +183,7 @@ static void props_hide(gw_ua *ua, const char *path);
 /* ------------------------------------------------------------- projection */
 
 static UA_StatusCode ensure_folder(gw_ua *ua, const char *path, const char *display) {
-    if (strv_has(&ua->folders, path)) return UA_STATUSCODE_GOOD;
+    if (gw_map_has(ua->folders, path)) return UA_STATUSCODE_GOOD;
     UA_NodeId parent;
     const char *name;
     char *head = NULL;
@@ -226,7 +212,7 @@ static UA_StatusCode ensure_folder(gw_ua *ua, const char *path, const char *disp
     free(head);
     if (rc == UA_STATUSCODE_BADNODEIDEXISTS) rc = UA_STATUSCODE_GOOD;
     if (rc == UA_STATUSCODE_GOOD) {
-        gw_strv_push(&ua->folders, path);
+        gw_map_set(ua->folders, path, ua);
         props_sync(ua, path);
     } else {
         GW_WARN("cannot create folder %s: %s", *path ? path : "Hub", UA_StatusCode_name(rc));
@@ -261,7 +247,9 @@ static void delete_node(gw_ua *ua, const char *idstr) {
 }
 
 static void mark_pending(gw_ua *ua, const char *name) {
-    if (!strv_has(&ua->pending, name)) gw_strv_push(&ua->pending, name);
+    if (gw_map_has(ua->pending_set, name)) return;
+    gw_map_set(ua->pending_set, name, ua);
+    gw_strv_push(&ua->pending, name);
 }
 
 static void create_node(gw_ua *ua, gw_tag *tag) {
@@ -347,7 +335,7 @@ static bool folder_in_use(gw_ua *ua, const char *path, const char *except) {
 }
 
 static void remove_node(gw_ua *ua, gw_tag *tag) {
-    strv_remove(&ua->pending, tag->name);
+    gw_map_del(ua->pending_set, tag->name); /* its entry in pending is skipped */
     char *a = gw_printf("%s#EngineeringUnits", tag->name), *b = gw_printf("%s#EURange", tag->name);
     delete_node(ua, a);
     delete_node(ua, b);
@@ -363,7 +351,7 @@ static void remove_node(gw_ua *ua, gw_tag *tag) {
         char *fid = gw_printf(ROOT_FOLDER "%s", path);
         delete_node(ua, fid);
         free(fid);
-        strv_remove(&ua->folders, path);
+        gw_map_del(ua->folders, path);
     }
     free(path);
 }
@@ -516,7 +504,7 @@ void gw_ua_set_folder_props(gw_ua *ua, const char *path, const cJSON *props) {
     }
     cJSON_Delete(p->want);
     p->want = cJSON_Duplicate(props, true);
-    if (strv_has(&ua->folders, path)) props_sync(ua, path);
+    if (gw_map_has(ua->folders, path)) props_sync(ua, path);
 }
 
 static void on_created(void *ctx, gw_tag *tag) {
@@ -539,6 +527,7 @@ void gw_ua_flush(gw_ua *ua) {
     gw_strv batch = ua->pending;
     memset(&ua->pending, 0, sizeof ua->pending);
     for (size_t i = 0; i < batch.n; i++) {
+        if (!gw_map_del(ua->pending_set, batch.v[i])) continue; /* deleted, or written already */
         gw_tag *tag = gw_tags_find(ua->gw->tags, batch.v[i]);
         if (!tag || !tag->cur.value || cJSON_IsNull(tag->cur.value)) continue; /* cannot write "no value" */
         UA_DataValue dv;
@@ -683,7 +672,7 @@ static void delete_method(gw_ua *ua, method *m) {
         char *fid = gw_printf(ROOT_FOLDER "%s", path);
         delete_node(ua, fid);
         free(fid);
-        strv_remove(&ua->folders, path);
+        gw_map_del(ua->folders, path);
         char *slash = strrchr(path, '/');
         if (!slash) break;
         *slash = 0;
@@ -953,6 +942,8 @@ bool gw_ua_history_insert(gw_ua *ua, const gw_tag *tag, const gw_value *recs, si
 
 gw_ua *gw_ua_new(gw_gateway *gw) {
     gw_ua *ua = calloc(1, sizeof *ua);
+    ua->folders = gw_map_new();
+    ua->pending_set = gw_map_new();
     ua->gw = gw;
     pthread_mutex_init(&ua->mu, NULL);
     pthread_cond_init(&ua->cv, NULL);
@@ -986,7 +977,8 @@ void gw_ua_free(gw_ua *ua) {
         free_method(ua->methods);
         ua->methods = n;
     }
-    gw_strv_free(&ua->folders);
+    gw_map_free(ua->folders);
+    gw_map_free(ua->pending_set);
     gw_strv_free(&ua->pending);
     if (ua->fprops) {
         const char *k;

@@ -135,7 +135,9 @@ Values files for the common variants are in
 | `hostNetwork`, `dnsPolicy` | `false`, — | `hostNetwork: true` for PubSub UDP multicast or LDS on the node network (`dnsPolicy` defaults to `ClusterFirstWithHostNet` then) |
 | `service.labels` | `{}` | |
 | `podAnnotations`, `podLabels`, `nodeSelector`, `tolerations`, `affinity` | | |
-| `serviceAccount.create`, `name`, `annotations` | `true` | the token is not mounted |
+| `serviceAccount.create`, `name`, `annotations` | `true` | the token is not mounted, unless `fleet.kubernetes.enabled` |
+| `fleet.kubernetes.enabled` | `false` | [deploy on click](#deploy-on-click): mount the service account token and grant it a Role for the edges' objects |
+| `fleet.kubernetes.namespace` | release namespace | where the Role goes (set `hub.fleet.kubernetes.namespace` to the same) |
 
 The chart refuses to render when `config.endpoint.port` is not 4840 or `config.hub.listen` does
 not use port 8080 (the container ports; publish other ports with `service.*Port`), and when
@@ -235,6 +237,31 @@ config:
 The edge keeps its config in `edge-config.json` next to `hub.state_file`, on the chart's volume,
 so it starts with its last config even while the broker is down. Its points, PLC address and UNS
 path are registered centrally (`POST /api/v1/edges`), not in the edge's values.
+
+### Deploy on click
+
+Instead of one release per PLC, the central server can create the edges itself
+([deploy on click](../edge-fleet.md#deploy-on-click)). Its values:
+
+```yaml
+fleet:
+  kubernetes:
+    enabled: true          # token mounted; Role + RoleBinding for configmaps, PVCs, deployments, pods
+config:
+  hub:
+    fleet:
+      broker: {broker_url: "mqtt://mosquitto:1883"}
+      sparkplug_connector: spb
+      kubernetes:
+        image: ghcr.io/jakobgabriel/opcua-server:1.2.0
+        broker_secret: edge-broker
+        storage: {size: 64Mi}
+    # connectors and bridges as above
+```
+
+Then `POST /api/v1/edges/<id>/deploy` per registered edge. The Role covers
+`configmaps`, `persistentvolumeclaims` and `apps/deployments` (`get, list, create, patch, delete`)
+and `pods` (`get, list`) in the release namespace, or in `fleet.kubernetes.namespace`.
 
 Helm merges your `config` into the default: keys you do not set keep the demo values (the demo
 simulators, for example), lists replace the default list, and a key set to `null` is removed:

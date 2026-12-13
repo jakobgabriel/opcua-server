@@ -596,7 +596,18 @@
    },
    "private_key": "ed25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
    "sparkplug_connector": "sph",
-   "client_id": "chaos"
+   "client_id": "chaos",
+   "kubernetes": {
+    "enabled": true,
+    "api_url": "http://127.0.0.1:11108",
+    "namespace": "chaos",
+    "image": "ghcr.io/example/opcua-server:chaos",
+    "timeout_ms": 1500,
+    "resync_s": 5,
+    "storage": {
+     "size": "64Mi"
+    }
+   }
   },
   "edge": {
    "id": "chaos-edge",

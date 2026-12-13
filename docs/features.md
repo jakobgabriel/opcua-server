@@ -38,7 +38,7 @@ configuration ([Architecture](architecture.md)).
 | Routes | connector address ⇄ tag, with JSON-pointer extract, scale, deadband, rate limit, wildcard fan-in | [REST API](rest-api.md#routes) |
 | Bridges | whole trees, nine directions: OPC UA ⇄ MQTT, OPC UA ⇄ Sparkplug B, OPC UA ⇄ WebSocket, Modbus → OPC UA and S7 and S7CommPlus → OPC UA (with write-back) | [Bridges](bridges.md), [Protocols](protocols.md) |
 | Write-back | values written on one side reach the other, with allow lists; Sparkplug writes confirmed by the returning value | [Bridges](bridges.md#write-back) |
-| Edge fleet | one container per PLC, configured from a central registry (signed configs over MQTT, kept in a local file); all PLCs in one OPC UA namespace at their UNS paths | [Edge fleet](edge-fleet.md) |
+| Edge fleet | one container per PLC, configured from a central registry (signed configs over MQTT, kept in a local file); all PLCs in one OPC UA namespace at their UNS paths, each machine folder with the edge's id, PLC kind, versions and online state as properties; deploy on click in Kubernetes; measured sizing | [Edge fleet](edge-fleet.md) |
 | Methods across protocols | MQTT, WebSocket and Sparkplug call OPC UA methods; MQTT and WebSocket commands and Sparkplug `Rebirth()` become OPC UA methods | [Methods](methods.md) |
 | Events | OPC UA events forwarded to MQTT, Sparkplug B and WebSocket | [Bridges](bridges.md#methods-and-events) |
 | REST API | tags, connectors, routes, bridges, browse, read, write, call, history; OpenAPI document and docs UI | [REST API](rest-api.md) |

@@ -54,6 +54,7 @@ struct gw_fleet {
     gw_link *link;
     gw_map *edges; /* id -> fedge* (tombstones included) */
     uint64_t sub, check_timer, rebuild_timer;
+    gw_map *moved;          /* ids of edges whose UNS path changed, until relocate_now */
     const void *sub_conn; /* the connector the subscription was made on (compared, never dereferenced) */
     /* deployments */
     cJSON *kcfg;      /* hub.fleet.kubernetes, NULL: not configured */
@@ -234,16 +235,22 @@ static void load_dir(gw_fleet *f) {
 
 /* ------------------------------------------------------------ the namespace */
 
-static void rebuild_now(void *arg) {
+static void relocate_now(void *arg) {
     gw_fleet *f = arg;
     f->rebuild_timer = 0;
-    gw_bridges_rebuild_matching(f->gw, "sparkplug-to-opcua", UNS_TEMPLATE);
+    gw_strv ids = gw_map_keys_sorted(f->moved);
+    gw_map_free(f->moved);
+    f->moved = gw_map_new();
+    for (size_t i = 0; i < ids.n; i++) gw_bridges_relocate(f->gw, "sparkplug-to-opcua", UNS_TEMPLATE, ids.v[i]);
+    gw_strv_free(&ids);
 }
 
-/* UNS paths changed: place the edges again (debounced, an import changes many). */
-static void rebuild_soon(gw_fleet *f) {
+/* An edge's UNS path changed (added, moved, deleted): place its tags again, only its own
+ * (debounced, an import changes many). */
+static void relocate_soon(gw_fleet *f, const char *id) {
+    gw_map_set(f->moved, id, f);
     if (f->rebuild_timer) return;
-    f->rebuild_timer = gw_loop_timer(f->gw->loop, 300, 0, rebuild_now, f, NULL);
+    f->rebuild_timer = gw_loop_timer(f->gw->loop, 300, 0, relocate_now, f, NULL);
 }
 
 /* ------------------------------------------------------------ machine folders */
@@ -889,6 +896,7 @@ bool gw_fleet_start(gw_gateway *gw, gw_err *err) {
     f->gw = gw;
     gw->fleet = f;
     f->edges = gw_map_new();
+    f->moved = gw_map_new();
     char *base = NULL;
     if (gw->cfg.state_file) {
         base = strdup(gw->cfg.state_file);
@@ -950,6 +958,7 @@ void gw_fleet_free(gw_gateway *gw) {
     void *v;
     for (size_t i = 0; gw_map_next(f->edges, &i, &k, &v);) fedge_free(v);
     gw_map_free(f->edges);
+    gw_map_free(f->moved);
     free(f->dir);
     free(f->key_file);
     if (f->priv) memset(f->priv, 0, strlen(f->priv));
@@ -1195,7 +1204,7 @@ static int store(gw_fleet *f, const char *id, const cJSON *body, bool create, fe
     publish_config(f, old);
     place(f, old);
     reconcile_edge(f, old, NULL, false);
-    if (moved) rebuild_soon(f);
+    if (moved) relocate_soon(f, id);
     GW_INFO("fleet: edge '%s' is at version %.0f", id, version);
     *out = old;
     return create ? 201 : 200;
@@ -1283,7 +1292,7 @@ static void h_delete(gw_gateway *gw, gw_req *req, char **p) {
     place(f, e);
     reconcile_edge(f, e, NULL, false); /* removes its objects */
     kube_soon(f, 2000);                /* and prunes what is left */
-    rebuild_soon(f);
+    relocate_soon(f, e->id);
     gw_http_respond(req, 204, NULL, NULL, 0);
 }
 

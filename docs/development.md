@@ -84,6 +84,7 @@ Scripts in `ci/`:
 | `sanitize.sh` | open62541 in `$OPEN62541_PREFIX`, Mosquitto | builds with AddressSanitizer + UBSan into `server/build-asan`, runs `test_gw_core` and the whole `test_e2e` suite; any sanitizer report from a test or a server the suite started fails the run |
 | `fuzz.sh [target...]` | clang, open62541 | builds the libFuzzer targets and runs each for `$FUZZ_SECONDS` (default 60) |
 | `chaos.sh [server] [seconds]` | Mosquitto, Python 3, a `sanitize.sh` build | the server under attack and outage, see below |
+| `load-fleet.sh [build dir] [out dir]` | Mosquitto, a release build with `fleet_load` | how many edges and tags one central server handles (memory, CPU, delivered rate, latency, browse), see [Edge fleet](edge-fleet.md#sizing) |
 
 ## Robustness testing
 
@@ -102,6 +103,7 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 | `fuzz_parsers` | Modbus addresses and word orders, NodeIds, MQTT topic filters, datatypes, qualities, `--set` paths and values |
 | `fuzz_config` | configuration documents: schema validation, layering (`$replace`, `$delete`), interpolation, masking, parsing |
 | `fuzz_edge` | edge-fleet messages from the broker: signed config envelopes, configs (also signed, to reach the parser behind the signature), secret references, status messages |
+| `fuzz_kube` | Kubernetes API responses of the deploy controller (Deployment and Pod lists, Status objects) and registry entries rendered into an edge's objects |
 
 ```bash
 CC=clang cmake -S server -B server/build-fuzz -G Ninja -DOPCUA_SERVER_FUZZ=ON \
@@ -138,6 +140,8 @@ same time:
   the config of edge `chaos-edge` (`hub.edge`, an ADS PLC behind the corrupting proxy), whose points
   change every few seconds, while forged, unsigned, replayed and broken configs and status
   messages are published on the `uns/$edge/...` topics and the API gets broken edge entries;
+- deploys that edge on click to a Kubernetes API that answers wrong, late, huge, truncated or not at
+  all (`ci/chaos/kube_chaos.py`), while the API is asked to deploy, undeploy and render edges;
 - points one OPC UA client connector at an endpoint that never exists.
 
 The run fails when the server exits, `/healthz` stops answering, or the sanitizers report anything,

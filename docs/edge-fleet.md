@@ -78,8 +78,9 @@ edge `cell1-ads`'s point `Counter` is
 Sparkplug nodes that are **not** in the registry, or registered without a `uns_path`, go below
 `<target.unregistered>/<group>/<node>` (default `Unregistered`), e.g.
 `UNS/Unregistered/Plant1/cell9/...`, so a forgotten or foreign edge never mixes with the plant
-hierarchy. When an edge is added, deleted or moved to another UNS path, the bridges using `{uns}`
-are rebuilt and the tags move.
+hierarchy. When an edge is added, deleted or moved to another UNS path, only that edge's tags move
+(within about a second, from the Sparkplug connector's last BIRTH); the tags of all other edges
+stay in place, so clients subscribed to them see no interruption.
 
 ### Writes
 
@@ -168,6 +169,31 @@ that id continues above the old version and an old config can never be replayed 
 `GET /api/v1/fleet` sums up: public key, number of edges, how many are up to date and online, and
 the broker session.
 
+### The machine folder in OPC UA
+
+The folder where an edge's UNS path ends in the central namespace, its **machine folder**, shows
+the edge's details as OPC UA properties, so a client browsing the plant sees which PLC is behind
+a cell and whether it is healthy without calling the REST API. For each `sparkplug-to-opcua`
+bridge whose `name_template` contains `{uns}`, the folder is the template up to `{uns}`: with
+`{root}/{uns}/{metric}`, root `UNS` and UNS path `Acme/Plant1/Line1/Cell1` it is
+`ns=<hub>;s=folder:UNS/Acme/Plant1/Line1/Cell1`.
+
+| Property | DataType | Value |
+|---|---|---|
+| `EdgeId` | String | the edge id |
+| `Kind` | String | the PLC connector kind (`ads`, `modbus`, `s7`, `s7plus`, ...) |
+| `ConfigVersion` | Int64 | the registry's version of the edge's config |
+| `AppliedVersion` | Int64 | the version the edge runs; empty before its first status |
+| `State` | String | `waiting_for_config`, `running`, `rejected`, `offline`, `unknown` |
+| `Online` | Boolean | the edge's Sparkplug node is born and not dead |
+| `PlcState` | String | the PLC connector's state on the edge |
+| `LastSeen` | DateTime | the last status, BIRTH or DATA, to the second |
+| `Deployment` | String | only with [deploy on click](#deploy-on-click): `not_deployed`, `pending`, `progressing`, `running`, `failed`, `removing`, `error` |
+
+The properties are read-only (`HasProperty`, NodeId `<folder NodeId>#<Name>`). They follow the
+edge: when it moves to another UNS path they move with it, and when it is deleted they go. Two
+edges cannot share a UNS path: registering the second one fails with `409 uns_path_in_use`.
+
 ## The edge
 
 An edge is the same `opcua-server` image with `hub.edge` in a small bootstrap file. It needs no
@@ -231,10 +257,130 @@ locally, which is useful for diagnosis on site; clients normally connect to the 
 One edge per PLC: one Deployment (or Compose service) per PLC, each with its bootstrap file, a
 small volume for `config_file` and the PLC password as a Secret in the environment. The central
 server needs a volume for `hub.fleet.dir` and the signing key (or `private_key` from a Secret). See
-[Helm](deployment/helm.md#an-edge-per-plc) for values.
+[Helm](deployment/helm.md#an-edge-per-plc) for values. In Kubernetes the central server can also
+create these objects itself:
 
-Sizing: an edge holds one PLC connection, its tags and a Sparkplug session. The central server
-holds every edge's tags in memory, like any bridge-owned tags; browse stays paged.
+### Deploy on click
+
+With `hub.fleet.kubernetes`, the central server creates, updates and deletes each edge's
+Kubernetes objects. Registering an edge and clicking *deploy* (or one `POST`) is all it takes to
+get a running container for a PLC.
+
+<!-- config: fleet-kubernetes -->
+```json
+{
+  "hub": {
+    "connectors": [{"id": "spb", "kind": "sparkplug",
+                    "config": {"broker_url": "mqtt://mosquitto:1883", "role": "host", "host_id": "central"}}],
+    "fleet": {
+      "broker": {"broker_url": "mqtt://mosquitto:1883"},
+      "sparkplug_connector": "spb",
+      "kubernetes": {
+        "image": "ghcr.io/jakobgabriel/opcua-server:1.2.0",
+        "broker_secret": "edge-broker",
+        "storage": {"size": "64Mi"},
+        "resources": {"requests": {"cpu": "10m", "memory": "32Mi"}, "limits": {"memory": "128Mi"}},
+        "node_selector": {"zone": "cells"}
+      }
+    }
+  }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | |
+| `apply` | `true` | `false`: only render the objects (`GET .../manifests`), never call the API, e.g. for GitOps |
+| `api_url`, `token_file`, `ca_file`, `namespace` | the pod's service account | The Kubernetes API and where the edges go |
+| `timeout_ms` | `10000` | Per API request |
+| `resync_s` | `30` (at least 5) | How often the state is read, missing or changed objects applied again and orphans pruned |
+| `prune` | `true` | Delete objects of this fleet whose edge is gone or not deployed |
+| `image` | | The `opcua-server` image the edges run (required) |
+| `image_pull_policy`, `image_pull_secrets` | `IfNotPresent` | |
+| `broker_url` | `hub.fleet.broker.broker_url` | The broker as the edges reach it |
+| `broker_secret` | | A Secret with keys `username` and `password` for the edges' broker login (the central server never reads it) |
+| `host_id` | that of `sparkplug_connector` | Sparkplug primary host the edges wait for |
+| `storage` | | `{size, storage_class}`: a PersistentVolumeClaim per edge for its `config_file`; without it an `emptyDir` (the edge gets its config again from the retained message after a restart) |
+| `resources` | requests cpu `10m`, memory `32Mi`; limit memory `256Mi` | Container resources |
+| `node_selector`, `tolerations`, `labels` | | For every edge (an edge's own `deploy.node_selector` is merged over it) |
+| `log` | level `info` | The edges' `log` section |
+
+An edge opts in with `deploy` in its registry entry:
+
+```json
+"deploy": {"enabled": true, "secret": "cell1-ads", "node_selector": {"kubernetes.io/hostname": "ipc-cell1"}}
+```
+
+`secret` names a Secret in the namespace with one key per `${secret:<name>}` the edge uses (e.g.
+`plc_password`); it is required when the edge references secrets. The values go into the pod as
+`secretKeyRef`s, never through the central server. Changing `deploy` does not raise the edge's
+config version.
+
+```sh
+kubectl -n plant1 create secret generic cell1-ads --from-literal=plc_password='...'
+curl -s -X POST $HUB/api/v1/edges/cell1-ads/deploy -H "$AUTH" -d '{"secret":"cell1-ads"}'   # 202
+curl -s $HUB/api/v1/edges/cell1-ads -H "$AUTH" | jq .status.deployment
+curl -s -X DELETE $HUB/api/v1/edges/cell1-ads/deploy -H "$AUTH"                            # 202
+curl -s $HUB/api/v1/edges/cell1-ads/manifests -H "$AUTH"                                   # a List
+```
+
+**Objects.** Per edge, named `opcua-edge-<id>` (lowercased, other characters as `-`, with a hash
+suffix when that changed the id or it is too long):
+
+- a **ConfigMap** with the edge's bootstrap file (`hub.edge` with id, broker, the registry's
+  public key and host id; the REST API on `127.0.0.1` only; OPC UA on 4840);
+- with `storage`, a **PersistentVolumeClaim**;
+- a **Deployment** with one replica, strategy `Recreate`, running as uid 10001 with a read-only
+  root file system and no capabilities, probed with `healthcheck.sh`, and restarted when its
+  ConfigMap changes (a hash annotation).
+
+All carry the labels `app.kubernetes.io/name: opcua-edge`,
+`app.kubernetes.io/managed-by: opcua-server-fleet`, `opcua-server.io/fleet: <fleet id>` (from the
+registry's public key, so two central servers in one namespace never touch each other's objects)
+and the annotation `opcua-server.io/edge-id`. The server applies them with server-side apply
+(field manager `opcua-server`) and deletes them with background propagation; deleting an edge
+from the registry deletes its objects too.
+
+**State.** Every `resync_s` the server lists the fleet's Deployments, Pods, ConfigMaps and
+PersistentVolumeClaims (four requests, whatever the number of edges) and shows per edge, in
+`status.deployment` and the `Deployment` property:
+
+| `state` | Meaning |
+|---|---|
+| `pending` | waiting for the first apply or listing |
+| `progressing` | applied, the pod is not ready yet |
+| `running` | the pod is ready |
+| `failed` | `reason` is the pod's: `ImagePullBackOff`, `CrashLoopBackOff`, `CreateContainerConfigError` (e.g. a missing Secret), ..., or `ProgressDeadlineExceeded` |
+| `removing` | undeploy in progress |
+| `error` | the API refused (`reason: api_error`, e.g. RBAC with its message), was unreachable (`unreachable`), or the objects cannot be rendered (`invalid`, e.g. secrets without `deploy.secret`) |
+
+Failed requests are retried at the next resync. A failed listing never prunes. `GET /api/v1/fleet`
+shows `kubernetes` (namespace, fleet id, `synced`, `last_error`).
+
+**Permissions.** The server's service account needs, in the namespace: `configmaps`,
+`persistentvolumeclaims` and `apps/deployments` with `get, list, create, patch, delete`, and
+`pods` with `get, list`. The Helm chart creates that Role with
+[`fleet.kubernetes.enabled`](deployment/helm.md#deploy-on-click).
+
+### Sizing
+
+An edge holds one PLC connection, its tags and a Sparkplug session. The central server holds every
+edge's tags in memory, like any bridge-owned tags; browse stays paged.
+
+SIZING_TABLE
+
+To measure on your own hardware (a release build, Mosquitto installed):
+
+```sh
+cmake --build server/build --target opcua-server fleet_load
+SCENARIOS="500x200@10000" SECONDS_PER=60 ci/load-fleet.sh server/build ./load-report
+```
+
+A scenario is `EDGESxPOINTS@CHANGES_PER_SECOND`. `fleet_load` registers the edges, plays them on
+the broker (NBIRTH, DBIRTH, then DDATA at the given rate), and measures the central process: RSS,
+CPU, changes delivered by the bridge, the latency from publish to an OPC UA data change on a
+subscriber, and browse times. The last scenario also runs one real edge with a Modbus PLC served
+by the tool.
 
 ## Security notes
 

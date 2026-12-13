@@ -8,6 +8,25 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Machine folder properties**: an edge's folder at its UNS path in the central namespace shows
+  `EdgeId`, `Kind`, `ConfigVersion`, `AppliedVersion`, `State`, `Online`, `PlcState`, `LastSeen`
+  and `Deployment` as OPC UA properties. Two edges at one UNS path are refused
+  (`409 uns_path_in_use`).
+- **Deploy on click** ([docs](docs/edge-fleet.md#deploy-on-click)): with `hub.fleet.kubernetes`
+  the central server creates each edge's Deployment, ConfigMap and PersistentVolumeClaim
+  (`POST`/`DELETE /api/v1/edges/{id}/deploy`, `GET .../manifests`), shows their state
+  (`status.deployment`: running, failed with `ImagePullBackOff`, `CrashLoopBackOff`, ...) and
+  prunes orphans. PLC secrets reach the pods as `secretKeyRef`s. The Helm chart grants the Role
+  with `fleet.kubernetes.enabled`. Fuzz target `kube`; a misbehaving Kubernetes API in the chaos
+  run.
+- **Fleet load test** (`ci/load-fleet.sh`, `fleet_load`): edges, tags, change rate; reports the
+  central server's memory, CPU, delivered changes, OPC UA latency and browse times. Measured
+  numbers are in [Edge fleet](docs/edge-fleet.md#sizing).
+- **Fleet scale**: adding, moving or deleting an edge places only that edge's tags again; other
+  edges' OPC UA nodes stay (before, every `{uns}` bridge was rebuilt). A Sparkplug BIRTH no longer
+  costs time proportional to all tags of the bridge, so 100,000 tags from 1,000 edges are placed in
+  seconds. Value updates and folder lookups in the OPC UA projection no longer search lists. The
+  image sets `MALLOC_ARENA_MAX=2` (about 30% less memory at 100,000 tags).
 - **Edge fleet: one container per PLC** ([docs](docs/edge-fleet.md)). `hub.fleet` makes a server
   the central registry of edges (PLC connection, points, UNS path) under `/api/v1/edges`. It
   signs each edge's config with Ed25519 and publishes it retained on `uns/$edge/<id>/config`.

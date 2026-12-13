@@ -68,6 +68,8 @@ Validation errors list each problem with a JSON pointer into the request:
 | `managed` | 409 | methods of the gateway's own namespace cannot be bound; on an edge, objects of origin `edge` come from the registry and cannot be changed |
 | `invalid_edge` | 422 | the edge entry does not validate, or a secret field holds a literal value instead of `${secret:<name>}` |
 | `fleet_disabled` | 404 | this server holds no edge registry (`hub.fleet`) |
+| `uns_path_in_use` | 409 | another edge is registered at that `uns_path` |
+| `kubernetes_disabled` | 409 | deploy and manifests need `hub.fleet.kubernetes` |
 
 ## Lists
 
@@ -308,6 +310,9 @@ container per PLC, each configured from here.
 | `DELETE /api/v1/edges/{id}` | admin | `204`; clears the edge's retained config |
 | `GET`/`PUT /api/v1/edges/{id}/points` | viewer / admin | only the tag table |
 | `GET /api/v1/edges/{id}/config` | admin | the signed message the edge receives |
+| `POST /api/v1/edges/{id}/deploy` | admin | [deploy on click](edge-fleet.md#deploy-on-click): sets `deploy.enabled` (the body may set `secret`, `node_selector`) and applies the edge's Kubernetes objects; `202` |
+| `DELETE /api/v1/edges/{id}/deploy` | admin | clears `deploy.enabled` and deletes the objects; `202` |
+| `GET /api/v1/edges/{id}/manifests` | admin | the edge's objects as a Kubernetes `List`; `422 invalid_edge` when they cannot be rendered |
 | `GET /api/v1/edge` | viewer | on an edge (`hub.edge`): its state, applied version and errors |
 
 ```sh
@@ -318,6 +323,11 @@ curl -s -X POST $HUB/api/v1/edges -H "$AUTH" -H 'Content-Type: application/json'
 curl -s $HUB/api/v1/edges/cell2-mb -H "$AUTH"
 # {..., "version": 1, "status": {"wanted": 1, "applied": 1, "up_to_date": true, "state": "running", "online": true, ...}}
 ```
+
+With `hub.fleet.kubernetes`, `status.deployment` shows the edge's Kubernetes state
+(`{"state": "running", "pod": "...", "ready": true, "restarts": 0}`, or `failed` with `reason`
+and `message`) and `GET /api/v1/fleet` has a `kubernetes` object (namespace, fleet id, `synced`,
+`last_error`).
 
 ## Nodesets and method bindings
 
