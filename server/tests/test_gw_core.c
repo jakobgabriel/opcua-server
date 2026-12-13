@@ -17,6 +17,9 @@
 #include "gw_s7.h"
 #include "gw_s7plus.h"
 #include "gw_ads.h"
+#include "gw_edge.h"
+#include "gw_fleet.h"
+#include "gw_sign.h"
 #include "gw_schema.h"
 #include "gw_sp_codec.h"
 #include "gw_util.h"
@@ -2175,6 +2178,87 @@ static void test_fuzz_regressions(void) {
     cJSON_Delete(over);
 }
 
+/* ---- edge fleet: signatures, config envelopes, secrets, status messages */
+static void test_edge_fleet(void) {
+    char *priv = gw_sign_keygen(), *other = gw_sign_keygen();
+    CHECK(gw_sign_is_key(priv) && strcmp(priv, other));
+    char *pub = gw_sign_public(priv), *opub = gw_sign_public(other);
+    CHECK(gw_sign_is_key(pub) && !gw_sign_public("ed25519:AAAA") && !gw_sign_public("rsa:x") && !gw_sign_public(NULL));
+    char *sig = gw_sign(priv, "hello", 5);
+    CHECK(sig && gw_sign_verify(pub, "hello", 5, sig));
+    CHECK(!gw_sign_verify(pub, "hellp", 5, sig) && !gw_sign_verify(opub, "hello", 5, sig));
+    CHECK(!gw_sign_verify(pub, "hello", 5, "ed25519:AAAA") && !gw_sign_verify("ed25519:", "hello", 5, sig) &&
+          !gw_sign_verify(pub, "hello", 5, "") && !gw_sign_verify(NULL, "hello", 5, sig) && !gw_sign_verify(pub, "hello", 5, NULL));
+    /* RFC 8032 test vector 1: the empty message */
+    char *vec = gw_sign_public("ed25519:nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=");
+    CHECK_STR(vec, "ed25519:11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=");
+    free(vec);
+
+    cJSON *doc = cJSON_Parse("{\"edge_id\":\"e1\",\"version\":7,\"points\":[]}");
+    char *msg = gw_edge_seal(doc, priv), *why = NULL;
+    cJSON *got = gw_edge_open_envelope(msg, strlen(msg), pub, "e1", &why);
+    CHECK(got && !why && gw_json_num(got, "version", 0) == 7);
+    cJSON_Delete(got);
+    got = gw_edge_open_envelope(msg, strlen(msg), opub, "e1", &why);
+    CHECK(!got && why && strstr(why, "signature"));
+    free(why);
+    got = gw_edge_open_envelope(msg, strlen(msg), pub, "e2", &why);
+    CHECK(!got && why && strstr(why, "'e1'"));
+    free(why);
+    got = gw_edge_open_envelope(msg, strlen(msg) - 1, pub, "e1", &why);
+    CHECK(!got && why);
+    free(why);
+    free(msg);
+    static const char *const BAD[] = {"{\"edge_id\":\"e1\",\"version\":0}", "{\"edge_id\":\"e1\",\"version\":1.5}",
+                                      "{\"edge_id\":\"e1\"}", "[1]", "{\"edge_id\":\"e1\",\"version\":1e300}"};
+    for (size_t i = 0; i < sizeof BAD / sizeof *BAD; i++) {
+        cJSON *d = cJSON_Parse(BAD[i]);
+        msg = gw_edge_seal(d, priv);
+        got = gw_edge_open_envelope(msg, strlen(msg), pub, "e1", &why);
+        CHECK(!got && why);
+        free(why);
+        free(msg);
+        cJSON_Delete(d);
+    }
+    CHECK(!gw_edge_seal(doc, "ed25519:AAAA"));
+    cJSON_Delete(doc);
+    got = gw_edge_open_envelope("{\"config\":1}", 12, pub, "e1", &why);
+    CHECK(!got && why);
+    free(why);
+
+    cJSON *secrets = cJSON_Parse("{\"pw\":\"s3cret\",\"user\":\"admin\"}");
+    cJSON *cfg = cJSON_Parse("{\"a\":\"${secret:pw}\",\"b\":[\"x${secret:user}y${secret:pw}\"],\"c\":{\"d\":\"${secret:nope}\"},"
+                             "\"e\":\"${secret:pw\",\"f\":7}");
+    gw_strv missing = {0};
+    gw_edge_resolve_secrets(cfg, secrets, &missing);
+    CHECK_STR(gw_json_str(cfg, "a", ""), "s3cret");
+    CHECK_STR(cJSON_GetArrayItem(cJSON_GetObjectItem(cfg, "b"), 0)->valuestring, "xadminys3cret");
+    CHECK(missing.n == 1 && !strcmp(missing.v[0], "nope"));
+    CHECK_STR(gw_json_str(cfg, "e", ""), "${secret:pw"); /* not a reference */
+    gw_strv_free(&missing);
+    cJSON_Delete(cfg);
+    cJSON_Delete(secrets);
+
+    CHECK(gw_edge_valid_id("plant1-line3.plc_17") && !gw_edge_valid_id("a/b") && !gw_edge_valid_id("a+b") &&
+          !gw_edge_valid_id("") && !gw_edge_valid_id(NULL) && !gw_edge_valid_id("a b"));
+    char *topic = gw_edge_topic("e1", "config");
+    CHECK_STR(topic, "uns/$edge/e1/config");
+    free(topic);
+    CHECK_STR(gw_edge_bridge_type("s7plus"), "s7plus-to-opcua");
+    CHECK(!gw_edge_bridge_type("rest") && !gw_edge_bridge_type(NULL));
+
+    cJSON *st = gw_fleet_parse_status("{\"state\":\"running\",\"applied\":3}", 33);
+    CHECK(st && gw_json_num(st, "applied", 0) == 3);
+    cJSON_Delete(st);
+    CHECK(!gw_fleet_parse_status("{\"state\":1}", 11) && !gw_fleet_parse_status("{\"state\":\"x\",\"applied\":\"3\"}", 28) &&
+          !gw_fleet_parse_status("", 0) && !gw_fleet_parse_status("nope", 4));
+    free(sig);
+    free(pub);
+    free(opub);
+    free(priv);
+    free(other);
+}
+
 int main(void) {
     RUN(test_repo_configs_validate);
     RUN(test_docs_examples_validate);
@@ -2195,6 +2279,7 @@ int main(void) {
     RUN(test_s7plus);
     RUN(test_ads);
     RUN(test_nodeset_scan);
+    RUN(test_edge_fleet);
     RUN(test_fuzz_regressions);
     TEST_MAIN_END();
 }

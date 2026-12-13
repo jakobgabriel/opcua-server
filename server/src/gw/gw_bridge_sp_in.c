@@ -17,11 +17,12 @@
 #include <string.h>
 
 #include "gw_bridge.h"
+#include "gw_fleet.h"
 #include "gw_sp_codec.h"
 #include "gw_ua.h"
 #include "gw_uaconv.h"
 
-static const char *const PLACEHOLDERS[] = {"root", "group", "node", "device", "metric", NULL};
+static const char *const PLACEHOLDERS[] = {"root", "group", "node", "device", "metric", "uns", NULL};
 #define DEFAULT_TEMPLATE "{root}/{group}/{node}/{device}/{metric}"
 #define REBIRTH "Node Control/Rebirth"
 
@@ -36,7 +37,8 @@ typedef struct {
 struct spi {
     gw_bridge *b;
     uint64_t sub;
-    gw_map *status; /* scope key -> sp_status* */
+    gw_map *status;  /* scope key -> sp_status* */
+    gw_map *confirm; /* item key -> gw_strv* of write tokens waiting for the value (write_back.confirm) */
 };
 
 typedef struct {
@@ -72,6 +74,11 @@ static gw_strv segments(gw_bridge *b, const char *g, const char *n, const char *
     else cJSON_AddNullToObject(vals, "device");
     if (metric) cJSON_AddStringToObject(vals, "metric", metric);
     else cJSON_AddNullToObject(vals, "metric");
+    /* {uns}: the edge's UNS path from the registry; edges it does not know go below target.unregistered */
+    const char *uns = gw_fleet_uns_path(b->gw, g, n);
+    char *fallback = uns ? NULL : gw_printf("%s/%s/%s", gw_json_str(b->target, "unregistered", "Unregistered"), g, n);
+    cJSON_AddStringToObject(vals, "uns", uns ? uns : fallback);
+    free(fallback);
     char *missing = NULL;
     gw_strv segs = gw_bridge_expand(tmpl, vals, &missing);
     free(missing);
@@ -266,8 +273,10 @@ static sp_status *ensure_status(spi *t, const char *g, const char *n, const char
     ss->node = strdup(n);
     ss->device = d ? strdup(d) : NULL;
     static const char *const LEAF[] = {"_Online", "_LastBirth"}, *const DT[] = {"bool", "datetime"};
+    bool own_folder = d && !strstr(gw_json_str(b->target, "name_template", DEFAULT_TEMPLATE), "{device}");
     for (int i = 0; i < 2; i++) {
         gw_strv segs = segments(b, g, n, d, NULL);
+        if (own_folder) gw_strv_push(&segs, d); /* not the node's folder: a folder of its own */
         gw_strv_push(&segs, LEAF[i]);
         char *src = gw_printf("%s/#%s", sk, LEAF[i]);
         const gw_mapped *m = gw_bridge_assign(b, src, &segs);
@@ -429,6 +438,11 @@ static void on_data(spi *t, const cJSON *ev, const char *g, const char *n, const
             gw_bridge_feed(b, it, &rec);
             gw_value_clear(&rec);
         }
+        gw_strv *waiting = gw_map_del(t->confirm, it->key); /* the value came back: the writes are done */
+        for (size_t k = 0; waiting && k < waiting->n; k++)
+            gw_bridge_write_done(b, strtoull(waiting->v[k], NULL, 10), true, NULL);
+        if (waiting) gw_strv_free(waiting);
+        free(waiting);
     }
     if (!hist_doc) return;
     const cJSON *arr;
@@ -517,8 +531,24 @@ static void wb_done(gw_bridge *b, void *ctx, gw_op *op) {
     if (!b) return;
     gw_bitem *it = gw_bridge_item(b, w->key);
     const sitem *si = it ? it->data : NULL;
-    if (!op->err.code && si && !si->device && !strcmp(si->metric, REBIRTH) && it->has_last)
+    bool control = si && !si->device && !strcmp(si->metric, REBIRTH);
+    if (!op->err.code && control && it->has_last)
         gw_bridge_write_tag(b, it->target, &it->last); /* a control write is a trigger, not a value */
+    if (!op->err.code && it && !control && gw_json_bool(cJSON_GetObjectItem(b->options, "write_back"), "confirm", false)) {
+        /* done when the edge reports the value (DDATA/NDATA), or failed by write_back.timeout_ms */
+        spi *t = b->st;
+        gw_strv *waiting = gw_map_get(t->confirm, it->key);
+        if (!waiting) {
+            waiting = calloc(1, sizeof *waiting);
+            gw_map_set(t->confirm, it->key, waiting);
+        }
+        if (waiting->n < 64) {
+            char tk[24];
+            snprintf(tk, sizeof tk, "%llu", (unsigned long long)w->token);
+            gw_strv_push(waiting, tk);
+        }
+        return;
+    }
     gw_bridge_write_done(b, w->token, !op->err.code, op->err.message);
 }
 
@@ -540,6 +570,7 @@ static void init(gw_bridge *b) {
     spi *t = calloc(1, sizeof *t);
     t->b = b;
     t->status = gw_map_new();
+    t->confirm = gw_map_new();
     b->st = t;
 }
 
@@ -549,6 +580,17 @@ static void setup(gw_bridge *b) {
     cJSON_AddStringToObject(opts, "format", "events");
     t->sub = gw_bridge_subscribe(b, gw_bridge_src_conn(b), "+/+:#", opts, on_event, t);
     cJSON_Delete(opts);
+}
+
+static void clear_confirm(spi *t) {
+    const char *k;
+    void *v;
+    for (size_t i = 0; gw_map_next(t->confirm, &i, &k, &v);) {
+        gw_strv_free(v);
+        free(v);
+    }
+    gw_map_free(t->confirm);
+    t->confirm = gw_map_new();
 }
 
 static void clear_status(spi *t) {
@@ -565,12 +607,15 @@ static void teardown(gw_bridge *b) {
     t->sub = 0;
     gw_ua_remove_methods_of(b->gw->ua, b->origin_tag); /* Rebirth() goes with the bridge; back with the BIRTHs */
     clear_status(t);
+    clear_confirm(t);
 }
 
 static void fini(gw_bridge *b) {
     spi *t = b->st;
     clear_status(t);
     gw_map_free(t->status);
+    clear_confirm(t);
+    gw_map_free(t->confirm);
     free(t);
     b->st = NULL;
 }

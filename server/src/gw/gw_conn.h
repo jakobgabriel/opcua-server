@@ -232,6 +232,11 @@ gw_conn *gw_conns_replace(gw_gateway *gw, const char *id, const cJSON *spec, gw_
 gw_conn *gw_conns_patch(gw_gateway *gw, const char *id, const cJSON *patch, gw_err *err);
 gw_conn *gw_conns_set_enabled(gw_gateway *gw, const char *id, bool enabled, gw_err *err);
 bool gw_conns_delete(gw_gateway *gw, const char *id, bool cascade, gw_err *err);
+/* For runtime features that own objects (edge mode): validate a spec without creating it;
+ * create or update (unchanged: no-op; another kind: recreated); remove with its routes and bridges. */
+bool gw_conns_check(gw_gateway *gw, const cJSON *spec, gw_err *err);
+gw_conn *gw_conns_put(gw_gateway *gw, const cJSON *spec, const char *origin, gw_err *err);
+void gw_conns_remove(gw_gateway *gw, const char *id);
 
 /* Routes and bridges using a connector (implemented by those modules). */
 cJSON *gw_routes_using_connector(gw_gateway *gw, const char *id);  /* array of ids */
@@ -245,6 +250,12 @@ int gw_conns_resource(gw_gateway *gw, const char *id, const char *name, const ch
 cJSON *gw_bridges_using_connector(gw_gateway *gw, const char *id); /* array of ids */
 bool gw_routes_delete(gw_gateway *gw, const char *id, bool force, gw_err *err);
 bool gw_bridges_delete(gw_gateway *gw, const char *id, bool force, gw_err *err);
+/* As gw_conns_check/put for bridges. check: the schema and the type's template only (connectors may not exist yet). */
+bool gw_bridges_check(gw_gateway *gw, const cJSON *spec, gw_err *err);
+bool gw_bridges_put(gw_gateway *gw, const cJSON *spec, const char *origin, gw_err *err);
+/* Rebuild the bridges of a type whose target.name_template contains template_part
+ * (NULL: all) from their specs: their items are placed again. */
+void gw_bridges_rebuild_matching(gw_gateway *gw, const char *type, const char *template_part);
 
 #define GW_BUILTIN_LOCAL_ID "local"
 

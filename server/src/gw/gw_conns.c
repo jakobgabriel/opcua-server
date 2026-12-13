@@ -1260,7 +1260,10 @@ gw_conn *gw_conns_create(gw_gateway *gw, const cJSON *spec, const char *origin, 
 static bool editable(gw_conn *c, gw_err *err) {
     if (gw_str_eq(c->origin, "builtin"))
         return gw_fail(err, "builtin", 409, "connector '%s' is built in and cannot be changed", c->id);
-    return true;
+    char *what = gw_printf("connector '%s'", c->id);
+    bool ok = gw_check_editable(c->origin, what, err);
+    free(what);
+    return ok;
 }
 
 /* True when the two configs differ only in the kind's live keys. */
@@ -1418,7 +1421,7 @@ int gw_conns_resource(gw_gateway *gw, const char *id, const char *name, const ch
 
 gw_conn *gw_conns_set_enabled(gw_gateway *gw, const char *id, bool enabled, gw_err *err) {
     gw_conn *c = gw_conn_get(gw, id, err);
-    if (!c) return NULL;
+    if (!c || (!gw_str_eq(c->origin, "builtin") && !editable(c, err))) return NULL;
     c->enabled = enabled;
     if (enabled) {
         if (c->state == GW_CS_FAILED) c->state = GW_CS_STOPPED;
@@ -1502,6 +1505,54 @@ bool gw_conns_delete(gw_gateway *gw, const char *id, bool cascade, gw_err *err) 
     free(cid);
     free(origin);
     return true;
+}
+
+/* ------------------------------------------------------------------ managed */
+
+bool gw_conns_check(gw_gateway *gw, const cJSON *spec, gw_err *err) {
+    const gw_conn_kind *k;
+    cJSON *config, *schema;
+    if (!validate_spec(gw, spec, NULL, &k, &config, &schema, err)) return false;
+    cJSON_Delete(config);
+    cJSON_Delete(schema);
+    return true;
+}
+
+void gw_conns_remove(gw_gateway *gw, const char *id) {
+    gw_conn *c = gw_conn_find(gw, id);
+    if (!c) return;
+    cJSON *routes = gw_routes_using_connector(gw, id), *bridges = gw_bridges_using_connector(gw, id);
+    const cJSON *it;
+    cJSON_ArrayForEach(it, bridges) gw_bridges_delete(gw, it->valuestring, true, NULL);
+    cJSON_ArrayForEach(it, routes) gw_routes_delete(gw, it->valuestring, true, NULL);
+    cJSON_Delete(routes);
+    cJSON_Delete(bridges);
+    conn_stop(c);
+    remove_conn(gw, c);
+    cJSON_DeleteItemFromObject(gw->state->connector_store, c->id);
+    destroy(c);
+}
+
+gw_conn *gw_conns_put(gw_gateway *gw, const cJSON *spec, const char *origin, gw_err *err) {
+    const char *id = gw_json_str(spec, "id", NULL);
+    gw_conn *c = id ? gw_conn_find(gw, id) : NULL;
+    if (!c) return gw_conns_create(gw, spec, origin, err);
+    if (!gw_str_eq(c->origin, origin)) {
+        char *what = gw_printf("connector '%s'", id);
+        gw_already_exists(err, what);
+        free(what);
+        return NULL;
+    }
+    if (!gw_str_eq(gw_json_str(spec, "kind", ""), c->kind->kind)) {
+        gw_conns_remove(gw, id);
+        return gw_conns_create(gw, spec, origin, err);
+    }
+    const cJSON *cfg = cJSON_GetObjectItem(spec, "config");
+    cJSON *empty = cJSON_CreateObject();
+    bool same = cJSON_Compare(cJSON_IsObject(cfg) ? cfg : empty, c->config, true) &&
+                gw_json_bool(spec, "enabled", true) == c->enabled;
+    cJSON_Delete(empty);
+    return same ? c : replace(gw, c, spec, err);
 }
 
 /* ------------------------------------------------------------------ hooks */

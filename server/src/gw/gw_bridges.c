@@ -1313,6 +1313,78 @@ bool gw_bridges_delete(gw_gateway *gw, const char *id, bool force, gw_err *err) 
     return true;
 }
 
+/* ------------------------------------------------------------ managed */
+
+bool gw_bridges_check(gw_gateway *gw, const cJSON *spec, gw_err *err) {
+    (void)gw;
+    if (!cJSON_IsObject(spec)) return invalid(err, NULL, "a bridge is an object"), false;
+    cJSON *errors = gw_schema_validate(gw_main_schema(), bridge_schema(), spec, "");
+    if (cJSON_GetArraySize(errors)) {
+        gw_fail(err, "invalid_bridge", 422, "bridge does not match the schema");
+        err->errors = errors;
+        return false;
+    }
+    cJSON_Delete(errors);
+    const gw_bridge_type *t = type_of(gw_json_str(spec, "type", ""));
+    if (!t) return invalid(err, "/type", "unknown bridge type"), false;
+    if (t->placeholders) {
+        char *why = gw_bridge_check_template(gw_json_str(cJSON_GetObjectItem(spec, "target"), "name_template",
+                                                         t->default_template),
+                                             t->placeholders);
+        if (why) {
+            invalid(err, "/target/name_template", "%s", why);
+            free(why);
+            return false;
+        }
+    }
+    return true;
+}
+
+static void discard(gw_bridge *b) {
+    bridge_destroy(b);
+    remove_from(mgr(b->gw), b);
+    drop_store(b);
+    bridge_free(b);
+}
+
+bool gw_bridges_put(gw_gateway *gw, const cJSON *spec, const char *origin, gw_err *err) {
+    gw_bridge *old = find(gw, gw_json_str(spec, "id", ""));
+    if (old && !gw_str_eq(old->origin, origin)) {
+        char *what = gw_printf("bridge '%s'", old->id);
+        gw_already_exists(err, what);
+        free(what);
+        return false;
+    }
+    if (old && cJSON_Compare(old->spec, spec, true)) return true;
+    if (!validate(gw, spec, err)) return false;
+    if (old) discard(old);
+    return create(gw, spec, origin, err) != NULL;
+}
+
+void gw_bridges_rebuild_matching(gw_gateway *gw, const char *type, const char *template_part) {
+    gw_bridges *m = mgr(gw);
+    gw_strv ids = {0};
+    for (size_t i = 0; i < m->n; i++) {
+        gw_bridge *b = m->v[i];
+        const char *tmpl = gw_json_str(b->target, "name_template", b->type->default_template);
+        if (gw_str_eq(b->type->type, type) && (!template_part || (tmpl && strstr(tmpl, template_part))))
+            gw_strv_push(&ids, b->id);
+    }
+    for (size_t i = 0; i < ids.n; i++) {
+        gw_bridge *b = find(gw, ids.v[i]);
+        if (!b) continue;
+        cJSON *spec = cJSON_Duplicate(b->spec, true);
+        char *origin = strdup(b->origin);
+        discard(b);
+        gw_err err = {0};
+        if (!create(gw, spec, origin, &err)) GW_ERROR("cannot rebuild bridge '%s': %s", ids.v[i], err.message);
+        gw_err_clear(&err);
+        cJSON_Delete(spec);
+        free(origin);
+    }
+    gw_strv_free(&ids);
+}
+
 /* ------------------------------------------------------------ API */
 
 static cJSON *bridge_json_at(void *ctx, size_t i) { return bridge_json(mgr(ctx)->v[i]); }
@@ -1363,6 +1435,15 @@ static void h_replace(gw_gateway *gw, gw_req *req, char **p) {
     }
     gw_bridge *old = get_or_404(gw, req, p[0]);
     if (!old) return;
+    {
+        char *what = gw_printf("bridge '%s'", old->id);
+        bool ok = gw_check_editable(old->origin, what, &err);
+        free(what);
+        if (!ok) {
+            gw_http_respond_err(req, &err);
+            return;
+        }
+    }
     cJSON *spec = cJSON_Duplicate(body, true);
     if (cJSON_IsObject(spec)) {
         cJSON_DeleteItemFromObject(spec, "id");

@@ -32,5 +32,6 @@ extern const gw_api_route gw_api_tag_routes[];
 extern const gw_api_route gw_api_connector_routes[];
 extern const gw_api_route gw_api_route_routes[];
 extern const gw_api_route gw_api_bridge_routes[];
+extern const gw_api_route gw_api_fleet_routes[]; /* gw_fleet.c: /fleet, /edge, /edges */
 
 #endif

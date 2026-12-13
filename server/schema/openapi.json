@@ -3133,6 +3133,523 @@
      }
     }
    }
+  },
+  "/api/v1/fleet": {
+   "get": {
+    "tags": [
+     "edges"
+    ],
+    "summary": "Edge Registry",
+    "description": "The registry's public key (for the edges' bootstrap), edge counts and broker connection. 404 fleet_disabled without hub.fleet.",
+    "operationId": "get_fleet_api_v1_fleet_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Fleet"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/edge": {
+   "get": {
+    "tags": [
+     "edges"
+    ],
+    "summary": "Edge Mode Status",
+    "description": "In edge mode (hub.edge): state, applied version, errors, PLC and broker state. 404 edge_disabled otherwise.",
+    "operationId": "get_edge_api_v1_edge_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Edge"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/edges": {
+   "get": {
+    "tags": [
+     "edges"
+    ],
+    "summary": "List Edges",
+    "description": "Edges of the registry with kind, number of points and status (paged).",
+    "operationId": "list_edges_api_v1_edges_get",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 100,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     },
+     {
+      "name": "prefix",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Prefix"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response List Edges"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "edges"
+    ],
+    "summary": "Create Edge",
+    "description": "Stores the edge with version 1 (or the version after a deleted edge of that id), signs its config and publishes it retained on uns/$edge/{id}/config. 422 for what the edge would refuse (schema, connector config, a literal secret, an unknown kind); 409 when the id exists.",
+    "operationId": "create_edge_api_v1_edges_post",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Edge"
+       },
+       "examples": {
+        "edge": {
+         "value": {
+          "id": "plant1-line3-plc17",
+          "uns_path": "Acme/Plant1/Assembly/Line3/PLC17",
+          "group_id": "Plant1",
+          "connector": {
+           "kind": "s7plus",
+           "config": {
+            "host": "10.3.17.10",
+            "password": "${secret:plc_password}"
+           }
+          },
+          "points": [
+           {
+            "name": "Motor",
+            "address": "Data.motor",
+            "expand": true,
+            "writable": true
+           },
+           {
+            "name": "Temp",
+            "address": "Data.temperature",
+            "unit": "°C"
+           }
+          ]
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Create Edge"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/edges/{id}": {
+   "get": {
+    "tags": [
+     "edges"
+    ],
+    "summary": "Get Edge",
+    "operationId": "get_edge_api_v1_edges__id__get",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Edge"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "edges"
+    ],
+    "summary": "Replace Edge",
+    "description": "A change gives the edge the next version and publishes it; an unchanged edge keeps its version. Creates the edge when it does not exist (201).",
+    "operationId": "replace_edge_api_v1_edges__id__put",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Edge"
+       },
+       "examples": {
+        "edge": {
+         "value": {
+          "id": "plant1-line3-plc17",
+          "uns_path": "Acme/Plant1/Assembly/Line3/PLC17",
+          "group_id": "Plant1",
+          "connector": {
+           "kind": "s7plus",
+           "config": {
+            "host": "10.3.17.10",
+            "password": "${secret:plc_password}"
+           }
+          },
+          "points": [
+           {
+            "name": "Motor",
+            "address": "Data.motor",
+            "expand": true,
+            "writable": true
+           },
+           {
+            "name": "Temp",
+            "address": "Data.temperature",
+            "unit": "°C"
+           }
+          ]
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Replace Edge"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "edges"
+    ],
+    "summary": "Delete Edge",
+    "description": "Removes the edge and clears its retained config; the edge keeps running its last config. Its version is kept for a new edge of that id.",
+    "operationId": "delete_edge_api_v1_edges__id__delete",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Deleted"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/edges/{id}/points": {
+   "get": {
+    "tags": [
+     "edges"
+    ],
+    "summary": "Get Edge Points",
+    "operationId": "get_edge_points_api_v1_edges__id__points_get",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/edge_points"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "edges"
+    ],
+    "summary": "Replace Edge Points",
+    "description": "Replaces the tag table only: the next version.",
+    "operationId": "replace_edge_points_api_v1_edges__id__points_put",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/edge_points"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Replace Edge Points"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/edges/{id}/config": {
+   "get": {
+    "tags": [
+     "edges"
+    ],
+    "summary": "Get Edge Config Message",
+    "description": "The signed message as published on uns/$edge/{id}/config: {config, signature}.",
+    "operationId": "get_edge_config_api_v1_edges__id__config_get",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Edge Config"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -4410,6 +4927,11 @@
       ],
       "default": "",
       "description": "mqtt-to-opcua: publish writes to <topic><suffix>"
+     },
+     "confirm": {
+      "type": "boolean",
+      "default": false,
+      "description": "sparkplug-to-opcua: a write is done when the edge reports the written metric again (DDATA/NDATA); without that report within timeout_ms it fails and the node shows the previous value"
      }
     }
    },
@@ -5265,7 +5787,13 @@
           },
           "name_template": {
            "type": "string",
-           "default": "{root}/{group}/{node}/{device}/{metric}"
+           "default": "{root}/{group}/{node}/{device}/{metric}",
+           "description": "Placeholders {root}, {group}, {node}, {device}, {metric}, {uns} (the edge's UNS path from the edge registry, hub.fleet)"
+          },
+          "unregistered": {
+           "type": "string",
+           "default": "Unregistered",
+           "description": "With {uns}: edge nodes the registry does not know are placed at <unregistered>/<group>/<node>"
           }
          }
         },
@@ -6595,6 +7123,170 @@
        }
       ],
       "title": "Description"
+     }
+    }
+   },
+   "edge_connector": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "kind",
+     "config"
+    ],
+    "properties": {
+     "kind": {
+      "enum": [
+       "ads",
+       "modbus",
+       "s7",
+       "s7plus"
+      ]
+     },
+     "config": {
+      "type": "object",
+      "description": "As for the connector kind; secret fields reference the edge's secrets as ${secret:<name>}"
+     }
+    }
+   },
+   "edge_points": {
+    "type": "array",
+    "maxItems": 100000,
+    "items": {
+     "type": "object",
+     "required": [
+      "name",
+      "address"
+     ],
+     "properties": {
+      "name": {
+       "type": "string",
+       "minLength": 1
+      },
+      "address": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    },
+    "description": "Points as for the connector kind's <kind>-to-opcua bridge (source.points)"
+   },
+   "edge_entry": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "An edge in the central registry (hub.fleet, /api/v1/edges)",
+    "required": [
+     "id",
+     "group_id",
+     "connector",
+     "points"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+     },
+     "description": {
+      "type": "string"
+     },
+     "uns_path": {
+      "type": "string",
+      "pattern": "^[^/]+(/[^/]+)*$",
+      "description": "Where the edge's variables appear in OPC UA: Enterprise/Site/Area/Line/Cell/Machine"
+     },
+     "group_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^/+#]+$",
+      "description": "Sparkplug group of the edge"
+     },
+     "device_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^/+#]+$",
+      "default": "PLC",
+      "description": "Sparkplug device the points are published as"
+     },
+     "connector": {
+      "$ref": "#/components/schemas/edge_connector"
+     },
+     "source": {
+      "type": "object"
+     },
+     "points": {
+      "$ref": "#/components/schemas/edge_points"
+     },
+     "options": {
+      "type": "object"
+     }
+    }
+   },
+   "Edge": {
+    "$ref": "#/components/schemas/edge_entry"
+   },
+   "EdgeStatus": {
+    "type": "object",
+    "description": "The registry's view of an edge",
+    "properties": {
+     "wanted": {
+      "type": "integer",
+      "description": "The registry's version"
+     },
+     "applied": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "The version the edge reports"
+     },
+     "up_to_date": {
+      "type": "boolean"
+     },
+     "state": {
+      "type": "string",
+      "description": "From the edge's status: waiting_for_config, running, rejected, offline; unknown before the first status"
+     },
+     "errors": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "rejected": {
+      "type": "integer"
+     },
+     "plc": {
+      "type": "string",
+      "description": "State of the edge's PLC connector"
+     },
+     "last_seen": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "online": {
+      "type": "boolean",
+      "description": "Its Sparkplug edge node is online (hub.fleet.sparkplug_connector)"
+     },
+     "drift": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "properties": {
+       "drifted": {
+        "type": "boolean"
+       },
+       "missing": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "group": {
+        "type": "string"
+       }
+      }
      }
     }
    }

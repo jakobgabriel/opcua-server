@@ -8,6 +8,8 @@
 #   - ci/chaos/s7_chaos.py plays an S7comm PLC that answers wrong, short, late or not at all, and corrupts the
 #     replies of the S7CommPlus emulator (tests/fixtures/s7plus_emulator.py, when $S7PLUS_PYTHON can run it;
 #     restarted now and then), for the s7 (snap7, $OPCUA_SNAP7_LIB) and s7plus connectors and their bridges,
+#   - the edge fleet runs in the same process (hub.fleet registry and an edge, hub.edge, whose PLC is the ADS proxy):
+#     its tag table changes now and then, and the config topic gets garbage, replayed, unsigned and forged configs,
 #   - the broker is killed and restarted, and one OPC UA endpoint never exists.
 # Fails when the server exits, stops answering /healthz or the sanitizers report anything.
 #
@@ -34,7 +36,8 @@ ASAN_OPTIONS="detect_leaks=1:log_path=$WORK/asan" LSAN_OPTIONS="suppressions=$RO
 UBSAN_OPTIONS="print_stacktrace=1:log_path=$WORK/ubsan" HUB_ADMIN_TOKEN=chaos-token \
     "$BIN" -c "$ROOT/config/hub.json" -c "$ROOT/ci/chaos/chaos.json" --set endpoint.port=48510 \
     --set hub.listen=127.0.0.1:18180 --set hub.persist=false --set discovery.mdns_enabled=false \
-    --set security.auto_cert.dir="$WORK/pki" \
+    --set security.auto_cert.dir="$WORK/pki" --set hub.fleet.dir="$WORK/edges" \
+    --set hub.edge.config_file="$WORK/edge-config.json" \
     >"$WORK/server.log" 2>&1 &
 SERVER=$!
 PIDS+=("$SERVER")
@@ -44,6 +47,27 @@ if ! curl -sf 127.0.0.1:18180/healthz >/dev/null; then
     for f in "$WORK"/asan* "$WORK"/ubsan*; do [ -f "$f" ] && { echo "--- $f"; head -60 "$f"; }; done
     exit 1
 fi
+
+# the edge of the fleet: registered here, its PLC behind the mutating ADS proxy; its tag table changes now and then
+edge_points() {
+    local extra=""; [ $((RANDOM % 2)) = 0 ] && extra=',{"name":"Flag","address":"MAIN.flag","datatype":"bool"}'
+    echo '[{"name":"Counter","address":"MAIN.counter","datatype":"int32"},{"name":"Temp","address":"MAIN.temp","writable":true},'\
+'{"name":"Motor","address":"GVL.motor","expand":true,"writable":true}'"$extra]"
+}
+curl -sf -o /dev/null -H "Authorization: Bearer chaos-token" -H "Content-Type: application/json" -X POST \
+    127.0.0.1:18180/api/v1/edges -d '{"id":"chaos-edge","uns_path":"Chaos/Site/Line/Cell","group_id":"G1",'\
+'"connector":{"kind":"ads","config":{"host":"127.0.0.1","port":11106,"ams_net_id":"127.0.0.1.1.1","timeout_ms":500,'\
+'"reconnect":{"initial_ms":100,"max_ms":500}}},"points":'"$(edge_points)"'}' \
+    || { echo "chaos: cannot register the edge"; exit 1; }
+curl -sf -H "Authorization: Bearer chaos-token" 127.0.0.1:18180/api/v1/edges/chaos-edge/config >"$WORK/edge-v1.json"
+(
+    end=$((SECONDS + DURATION))
+    while [ $SECONDS -lt "$end" ]; do
+        sleep $((4 + RANDOM % 8))
+        curl -s -o /dev/null -H "Authorization: Bearer chaos-token" -H "Content-Type: application/json" -X PUT \
+            127.0.0.1:18180/api/v1/edges/chaos-edge/points -d "$(edge_points)" || true
+    done
+) & PIDS+=($!)
 
 python3 "$ROOT/ci/chaos/modbus_garbage.py" 15020 "$DURATION" & PIDS+=($!)
 python3 "$ROOT/ci/chaos/s7_chaos.py" s7 11102 "$DURATION" >>"$WORK/s7_chaos.log" 2>&1 & PIDS+=($!)
@@ -86,7 +110,7 @@ python3 "$ROOT/ci/chaos/ads_chaos.py" garbage 11107 "$DURATION" >>"$WORK/ads_cha
 (   # broker: garbage for a few seconds, every fifth round a kill and restart
     end=$((SECONDS + DURATION)); n=0
     while [ $SECONDS -lt "$end" ]; do
-        python3 "$ROOT/ci/chaos/mqtt_garbage.py" 18830 4 >>"$WORK/mqtt_garbage.log" 2>&1 || true
+        python3 "$ROOT/ci/chaos/mqtt_garbage.py" 18830 4 "$WORK/edge-v1.json" >>"$WORK/mqtt_garbage.log" 2>&1 || true
         n=$((n + 1))
         if [ $((n % 5)) = 0 ]; then kill "$(cat "$WORK/mosq.pid")" 2>/dev/null || true; sleep $((RANDOM % 4)); start_broker; fi
         sleep 1

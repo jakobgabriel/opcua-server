@@ -101,6 +101,7 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 | `fuzz_value` | JSON values coerced to every datatype, envelopes, JSON pointers, Modbus encode/decode at a parsed address |
 | `fuzz_parsers` | Modbus addresses and word orders, NodeIds, MQTT topic filters, datatypes, qualities, `--set` paths and values |
 | `fuzz_config` | configuration documents: schema validation, layering (`$replace`, `$delete`), interpolation, masking, parsing |
+| `fuzz_edge` | edge-fleet messages from the broker: signed config envelopes, configs (also signed, to reach the parser behind the signature), secret references, status messages |
 
 ```bash
 CC=clang cmake -S server -B server/build-fuzz -G Ninja -DOPCUA_SERVER_FUZZ=ON \
@@ -133,6 +134,10 @@ same time:
   goes through online changes, STOP/RUN and restarts; a second `ads` connector talks to a PLC
   that answers with random frames (`ci/chaos/ads_chaos.py`). Both run routes and an
   `ads-to-opcua` bridge with `expand`;
+- runs an [edge fleet](edge-fleet.md) in the same process: the registry (`hub.fleet`) publishes
+  the config of edge `chaos-edge` (`hub.edge`, an ADS PLC behind the corrupting proxy), whose points
+  change every few seconds, while forged, unsigned, replayed and broken configs and status
+  messages are published on the `uns/$edge/...` topics and the API gets broken edge entries;
 - points one OPC UA client connector at an endpoint that never exists.
 
 The run fails when the server exits, `/healthz` stops answering, or the sanitizers report anything,

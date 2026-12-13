@@ -127,8 +127,10 @@ registry it places them at the edge's UNS path instead:
 Objects/Hub/UNS/Enterprise/Plant1/Assembly/Line3/Cell2/PLC17/Motor/speed
 ```
 
-- **NodeIds** are string NodeIds in one namespace, `urn:opcua-server:uns`, built from the UNS
-  path: `ns=<uns>;s=Plant1/Assembly/Line3/Cell2/PLC17/Motor/speed`. They do not depend on the
+- **NodeIds** are string NodeIds in one namespace, the gateway namespace `urn:opcua-server:hub`,
+  built from the UNS path: `ns=<hub>;s=UNS/Plant1/Assembly/Line3/Cell2/PLC17/Motor/speed`. The
+  placement is the `{uns}` placeholder of the `sparkplug-to-opcua` name template
+  (`{root}/{uns}/{metric}`), resolved by the edge's node id through a runtime hook. They do not depend on the
   Sparkplug group, the edge's container or its aliases, so clients keep their subscriptions when
   an edge is redeployed.
 - **Folders** are ISA-95 levels from the registry; each machine folder carries the edge's
@@ -139,9 +141,11 @@ Objects/Hub/UNS/Enterprise/Plant1/Assembly/Line3/Cell2/PLC17/Motor/speed
   `UncertainLastUsableValue`; the PLC connector's own quality (PLC in STOP, a bad address) arrives
   per metric with the Sparkplug `Quality` property, as today.
 - **Reads** are answered from memory: no OPC UA read goes to a PLC. **Writes** become DCMD to the
-  edge, which writes the PLC; the central part answers the OPC UA write when the new value comes
-  back in DDATA or reports `BadTimeout` after `write_timeout_ms`. Sparkplug has no write
-  acknowledgement; the returning value is the acknowledgement.
+  edge, which writes the PLC. Bridge writes into OPC UA are asynchronous (the OPC UA write is
+  accepted at once); with `write_back.confirm` the write counts as done when the new value comes
+  back in DDATA, else after `write_back.timeout_ms` it is recorded as `write_failed` and the node
+  shows its previous value again. Sparkplug has no write acknowledgement; the returning value is
+  the acknowledgement.
 - **Browse** stays in memory and paged, as for 100,000 PLC symbols today.
 
 Edges not in the registry (a test edge, a third-party Sparkplug node) can still be placed by the
@@ -167,7 +171,7 @@ plain `{group}/{node}` rule below a separate folder, so nothing on the broker is
 - **Phase 2**: the central part, given a Kubernetes service account, creates and deletes edge
   Deployments, Secrets and ConfigMaps from the registry ("deploy on click"), and shows their pod
   state next to their Sparkplug state.
-- Resource budget per edge: one process, one PLC, no OPC UA server. Target (to measure, task 6.2):
+- Resource budget per edge: one process, one PLC, an OPC UA server on its own variables only. Target (to measure, task 6.2):
   below 20 MB RSS and a few millicores at 1,000 points per second.
 
 ## Scale
@@ -199,9 +203,23 @@ The registry stays one, and each shard serves the edges of its groups.
 - **Edges pulling config over HTTP**: needs the central part reachable from every cell and a poll
   interval; the retained message gives the same with the connection the edge already has.
 
-## Open questions
+## Decisions taken while building
 
-- Who may change the registry: roles per site/area in the REST API, or one admin token?
-- UNS path depth: fixed ISA-95 levels, or free paths with a configurable depth?
-- Should the central part also publish the UNS path to MQTT (a JSON mirror under
-  `uns/Enterprise/...`) for consumers that do not speak Sparkplug?
+- **Registry changes** use the existing `admin` role; reading is `viewer`.
+- **UNS paths** are free `/`-separated paths, no fixed depth.
+- **No plain-JSON MQTT mirror** in this change; an `opcua-to-mqtt` bridge in the central part can
+  provide one.
+- **The edge keeps its OPC UA server.** The edge's pipeline is PLC → `<kind>-to-opcua` →
+  local OPC UA variables → `opcua-to-sparkplug`, reusing the existing bridges unchanged; the
+  bridges reach each other through the built-in `local` connector, so the server stays. It serves
+  only the edge's variables and is useful for diagnosis on site.
+- **The four objects an edge builds** (connector `plc`, bridge `points`, connector `uns`, bridge
+  `publish`) have origin `edge`; the edge's REST API refuses to change them (`409 managed`) and
+  they are not written to its state file.
+- **The dry run** before applying is the schema and the connector and bridge checks
+  (`gw_conns_check`, `gw_bridges_check`). Checks that need the PLC happen while applying; if
+  applying fails, the previous config is restored and the new one reported `rejected`.
+- **The registry module** is `gw_fleet.[ch]`; signing is `gw_sign.[ch]` (Ed25519 through
+  OpenSSL); the MQTT session that both the registry and the edge use is `gw_link.[ch]`.
+- **Not in this change**: CSV import/export (`add-point-import-export`), machine folder properties
+  (task 4.2), Helm-created edge Deployments (phase 2) and the load test (task 6.2).

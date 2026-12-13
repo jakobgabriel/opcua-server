@@ -709,6 +709,156 @@
               "description": "Delay before persisting state after a change"
             }
           }
+        },
+        "edge": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "broker",
+            "central"
+          ],
+          "description": "Edge mode: this server runs one PLC and is configured by the central registry over the broker (the bootstrap)",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$",
+              "description": "Edge id: the Sparkplug edge node id and the registry key"
+            },
+            "broker": {
+              "type": "object",
+              "description": "Broker settings, as for the mqtt connector kind",
+              "required": [
+                "broker_url"
+              ],
+              "properties": {
+                "broker_url": {
+                  "type": "string",
+                  "pattern": "^(mqtt|mqtts|tcp|ssl)://"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "password": {
+                  "type": "string"
+                },
+                "tls": {
+                  "type": "object"
+                },
+                "keepalive_s": {
+                  "type": "integer",
+                  "minimum": 5
+                },
+                "connect_timeout_s": {
+                  "type": "number",
+                  "minimum": 1
+                },
+                "protocol_version": {
+                  "enum": [
+                    "3.1.1",
+                    "5"
+                  ]
+                }
+              }
+            },
+            "central": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "public_key"
+              ],
+              "properties": {
+                "public_key": {
+                  "type": "string",
+                  "pattern": "^ed25519:",
+                  "description": "The registry's public key (GET /api/v1/fleet)"
+                },
+                "host_id": {
+                  "type": "string",
+                  "description": "Sparkplug primary host id of the central part: NBIRTH only while it is online"
+                }
+              }
+            },
+            "config_file": {
+              "type": "string",
+                      "description": "Where the last applied config is kept (default: <dir of hub.state_file>/edge-config.json, else /data/edge-config.json)"
+            },
+            "secrets": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Values for ${secret:<name>} in the received config (use ${ENV} references here)"
+            }
+          }
+        },
+        "fleet": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The central edge registry: edges, their UNS paths and tag tables; signs and publishes each edge's config",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": true
+            },
+            "broker": {
+              "type": "object",
+              "description": "Broker settings, as for the mqtt connector kind",
+              "required": [
+                "broker_url"
+              ],
+              "properties": {
+                "broker_url": {
+                  "type": "string",
+                  "pattern": "^(mqtt|mqtts|tcp|ssl)://"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "password": {
+                  "type": "string"
+                },
+                "tls": {
+                  "type": "object"
+                },
+                "keepalive_s": {
+                  "type": "integer",
+                  "minimum": 5
+                },
+                "connect_timeout_s": {
+                  "type": "number",
+                  "minimum": 1
+                },
+                "protocol_version": {
+                  "enum": [
+                    "3.1.1",
+                    "5"
+                  ]
+                }
+              }
+            },
+            "dir": {
+              "type": "string",
+              "description": "One file per edge (default: <dir of hub.state_file>/edges, else /data/edges)"
+            },
+            "key_file": {
+              "type": "string",
+              "description": "Ed25519 signing key, generated when missing (default: <dir of hub.state_file>/fleet-signing.key)"
+            },
+            "private_key": {
+              "type": "string",
+              "pattern": "^ed25519:",
+              "description": "The signing key itself (e.g. ${FLEET_KEY}); overrides key_file"
+            },
+            "client_id": {
+              "type": "string",
+              "default": "opcua-server"
+            },
+            "sparkplug_connector": {
+              "type": "string",
+              "description": "The sparkplug connector (role host or both) whose BIRTHs show online state and drift"
+            }
+          }
         }
       }
     },
@@ -917,6 +1067,11 @@
           ],
           "default": "",
           "description": "mqtt-to-opcua: publish writes to <topic><suffix>"
+        },
+        "confirm": {
+          "type": "boolean",
+          "default": false,
+          "description": "sparkplug-to-opcua: a write is done when the edge reports the written metric again (DDATA/NDATA); without that report within timeout_ms it fails and the node shows the previous value"
         }
       }
     },
@@ -1772,7 +1927,13 @@
                   },
                   "name_template": {
                     "type": "string",
-                    "default": "{root}/{group}/{node}/{device}/{metric}"
+                    "default": "{root}/{group}/{node}/{device}/{metric}",
+                    "description": "Placeholders {root}, {group}, {node}, {device}, {metric}, {uns} (the edge's UNS path from the edge registry, hub.fleet)"
+                  },
+                  "unregistered": {
+                    "type": "string",
+                    "default": "Unregistered",
+                    "description": "With {uns}: edge nodes the registry does not know are placed at <unregistered>/<group>/<node>"
                   }
                 }
               },
@@ -2482,6 +2643,161 @@
           }
         }
       ]
+    },
+    "edge_points": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "address"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "address": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "description": "Points as for the connector kind's <kind>-to-opcua bridge (source.points)"
+    },
+    "edge_connector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "config"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "ads",
+            "modbus",
+            "s7",
+            "s7plus"
+          ]
+        },
+        "config": {
+          "type": "object",
+          "description": "As for the connector kind; secret fields reference the edge's secrets as ${secret:<name>}"
+        }
+      }
+    },
+    "edge_config": {
+      "type": "object",
+      "description": "The config an edge receives from the central registry (signed, retained on uns/$edge/<id>/config)",
+      "required": [
+        "edge_id",
+        "version",
+        "sparkplug",
+        "connector",
+        "points"
+      ],
+      "properties": {
+        "edge_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "issued": {
+          "type": "string"
+        },
+        "uns_path": {
+          "type": "string"
+        },
+        "sparkplug": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "group_id"
+          ],
+          "properties": {
+            "group_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^/+#]+$"
+            },
+            "device_id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^/+#]+$",
+              "default": "PLC"
+            }
+          }
+        },
+        "connector": {
+          "$ref": "#/$defs/edge_connector"
+        },
+        "source": {
+          "type": "object",
+          "description": "Further source keys of the points bridge (poll_interval_ms, cycle_time_ms, mode, ...)"
+        },
+        "points": {
+          "$ref": "#/$defs/edge_points"
+        },
+        "options": {
+          "type": "object",
+          "description": "options of the points bridge (deadband, min_interval_ms, ...)"
+        }
+      }
+    },
+    "edge_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "An edge in the central registry (hub.fleet, /api/v1/edges)",
+      "required": [
+        "id",
+        "group_id",
+        "connector",
+        "points"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "description": {
+          "type": "string"
+        },
+        "uns_path": {
+          "type": "string",
+          "pattern": "^[^/]+(/[^/]+)*$",
+          "description": "Where the edge's variables appear in OPC UA: Enterprise/Site/Area/Line/Cell/Machine"
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^/+#]+$",
+          "description": "Sparkplug group of the edge"
+        },
+        "device_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^/+#]+$",
+          "default": "PLC",
+          "description": "Sparkplug device the points are published as"
+        },
+        "connector": {
+          "$ref": "#/$defs/edge_connector"
+        },
+        "source": {
+          "type": "object"
+        },
+        "points": {
+          "$ref": "#/$defs/edge_points"
+        },
+        "options": {
+          "type": "object"
+        }
+      }
     }
   }
 }

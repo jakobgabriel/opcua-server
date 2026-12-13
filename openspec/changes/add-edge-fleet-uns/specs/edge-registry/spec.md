@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Central registry of edges
-The central part SHALL hold the single source of truth for every edge: its id, UNS path, Sparkplug group, connector kind and config, tag table (points), poll groups, and config version. It SHALL persist the registry with one file per edge and serve it at `/api/v1/edges`.
+The central part SHALL hold the single source of truth for every edge: its id, UNS path, Sparkplug group, connector kind and config, tag table (points), further source and bridge options, and config version. It SHALL persist the registry with one file per edge and serve it at `/api/v1/edges`.
 
 #### Scenario: Adding a PLC
 - **WHEN** an operator creates edge `plant1-line3-plc17` with an `s7plus` connector and 500 points

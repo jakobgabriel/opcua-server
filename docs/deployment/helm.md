@@ -190,6 +190,52 @@ config:
     - /var/lib/opcua-server/nodesets/MyModel.NodeSet2.xml
 ```
 
+### An edge per PLC
+
+For an [edge fleet](../edge-fleet.md), install the chart once for the central server and once per
+PLC. The central server's values:
+
+```yaml
+secretEnv:
+  FLEET_KEY: "ed25519:..."          # or leave private_key out: a key is generated on the volume
+config:
+  simulators: null
+  hub:
+    fleet:
+      broker: {broker_url: "mqtt://mosquitto:1883"}
+      private_key: "${FLEET_KEY}"
+      sparkplug_connector: spb
+    connectors:
+      - {id: spb, kind: sparkplug, config: {broker_url: "mqtt://mosquitto:1883", role: host, host_id: central}}
+    bridges:
+      - id: uns
+        type: sparkplug-to-opcua
+        source: {connector: spb}
+        target: {root: UNS, name_template: "{root}/{uns}/{metric}"}
+        options: {write_back: {enabled: true, allow: ["*"], confirm: true}}
+```
+
+Each edge (`helm install cell1-ads ... -f edge-common.yaml --set config.hub.edge.id=cell1-ads`):
+
+```yaml
+secretEnv:
+  PLC_PASSWORD: "..."
+resources:
+  requests: {cpu: 20m, memory: 32Mi}
+config:
+  simulators: null
+  hub:
+    edge:
+      id: cell1-ads
+      broker: {broker_url: "mqtt://mosquitto:1883"}
+      central: {public_key: "ed25519:...", host_id: central}   # GET /api/v1/fleet on the central server
+      secrets: {plc_password: "${PLC_PASSWORD}"}
+```
+
+The edge keeps its config in `edge-config.json` next to `hub.state_file`, on the chart's volume,
+so it starts with its last config even while the broker is down. Its points, PLC address and UNS
+path are registered centrally (`POST /api/v1/edges`), not in the edge's values.
+
 Helm merges your `config` into the default: keys you do not set keep the demo values (the demo
 simulators, for example), lists replace the default list, and a key set to `null` is removed:
 

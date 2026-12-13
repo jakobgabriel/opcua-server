@@ -8,6 +8,20 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Edge fleet: one container per PLC** ([docs](docs/edge-fleet.md)). `hub.fleet` makes a server
+  the central registry of edges (PLC connection, points, UNS path) under `/api/v1/edges`. It
+  signs each edge's config with Ed25519 and publishes it retained on `uns/$edge/<id>/config`.
+  `hub.edge` makes a server an edge: it checks signature, id and version, keeps the config in a
+  local file, runs the PLC connector and publishes it as Sparkplug B. It reports its state on
+  `uns/$edge/<id>/status`. Secrets stay on the edge (`${secret:<name>}`). The registry shows
+  wanted and applied versions, online state and drift between the edge's BIRTH and its points.
+  Objects an edge got from the registry answer `409 managed`.
+- **`{uns}` in `sparkplug-to-opcua` templates**: places each registered edge at its UNS path in
+  one namespace; unknown Sparkplug nodes go below `target.unregistered` (default `Unregistered`).
+- **`write_back.confirm`** on `sparkplug-to-opcua`: an OPC UA write completes when DATA brings
+  the metric back, else it fails after `timeout_ms` and the old value is restored.
+- **Fuzz target `edge`** (config envelopes, configs, status messages) and edge-fleet traffic in
+  the chaos run (forged, replayed and broken configs; points changed while running).
 - **S7 arrays and UDTs** (`s7` kind): `DB1.DBB0:real[10]` reads an array, `DB10.DBB0:UDT_Motor[4]`
   UDTs, each in one range, as JSON. UDT layouts come from TIA Portal `.udt` sources
   (`udts.files`, offsets computed by the rules for non-optimized blocks) or explicit members

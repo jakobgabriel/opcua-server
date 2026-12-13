@@ -23,7 +23,7 @@ what it runs.
 ## What Changes
 
 - **Edge mode** of the same image: one PLC connector, its source bridge, a Sparkplug edge
-  connector, no OPC UA server. It boots from a small bootstrap file (identity, broker, the central
+  connector; its OPC UA server serves only the edge's own variables. It boots from a small bootstrap file (identity, broker, the central
   part's public key) plus the config it last received, kept in a local file.
 - **Edge registry** in the central part: every edge with its UNS path, connector config, tag table
   (points), poll groups, and the version it should run. REST API, import/export, persisted.
@@ -43,9 +43,10 @@ what it runs.
 
 ## Impact
 
-- New: `gw_edge.[ch]` (edge mode: bootstrap, local config file, apply, status), `gw_registry.[ch]`
-  (central registry, signing, publishing, drift), a `uns-to-opcua` placement in the Sparkplug host
-  bridge, REST resources `/api/v1/edges`, Helm `mode: edge`.
+- New: `gw_edge.[ch]` (edge mode: bootstrap, local config file, apply, status), `gw_fleet.[ch]`
+  (central registry, publishing, drift), `gw_sign.[ch]` (Ed25519), `gw_link.[ch]` (MQTT session
+  for runtime features), the `{uns}` placeholder in `sparkplug-to-opcua`, REST resources
+  `/api/v1/edges`, Helm values for an edge per PLC.
 - Builds on: Sparkplug host/edge (births, deaths, rebirth, primary host STATE), the PLC bridges,
   `add-telemetry-store-and-forward` (edge buffer), `add-poll-rate-groups`,
   `add-point-import-export`, `add-opcua-aggregation-bridge` (sharding the central part),
