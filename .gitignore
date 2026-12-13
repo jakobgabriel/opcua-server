@@ -14,3 +14,8 @@ compile_commands.json
 build-asan/
 build-fuzz/
 __pycache__/
+
+# outputs of the test emulators when run from the repository root
+/mem.json
+/stats.json
+/tags.json

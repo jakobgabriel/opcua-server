@@ -1,0 +1,28 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Connector protocols in own code
+The server SHALL implement S7comm, Modbus TCP/RTU, MQTT and the Sparkplug B payload encoding in its own code. Once the phase for a protocol is done, the server SHALL NOT link or load snap7, libmodbus, libmosquitto or protobuf-c, and SHALL NOT ship the Tahu `.proto` file or code generated from it.
+
+#### Scenario: Server image without copyleft connector libraries
+- **WHEN** the runtime image is built after the S7comm, Modbus and MQTT phases
+- **THEN** it contains no snap7, libmodbus or libmosquitto library, and `LICENSE-THIRD-PARTY` lists none of them
+
+#### Scenario: Behaviour unchanged
+- **WHEN** a protocol moves to own code
+- **THEN** configs, REST responses, OPC UA nodes and the bytes on the wire stay compatible, and the end-to-end tests against independent peers pass unchanged
+
+### Requirement: S7 connector without a run-time library
+The `s7` kind SHALL work without any library loaded at run time. `OPCUA_SNAP7_LIB` SHALL be ignored.
+
+#### Scenario: Connect to an S7-1500 in PUT/GET mode
+- **WHEN** an `s7` connector with `host`, `rack` and `slot` starts and the PLC accepts the connection
+- **THEN** the connector reaches `connected` and reads DB values with no `libsnap7` on the system
+
+### Requirement: Own parsers are hardened
+Every parser added by this change SHALL check every length from the network against the bytes received, SHALL have a libFuzzer target with a seed corpus, and SHALL run under ASan/UBSan and in the chaos run.
+
+#### Scenario: An S7 reply longer than the request
+- **WHEN** a PLC answers a read var with more data bytes than requested or than the packet holds
+- **THEN** the read fails as an invalid PLC answer and no byte past the buffer is read or written

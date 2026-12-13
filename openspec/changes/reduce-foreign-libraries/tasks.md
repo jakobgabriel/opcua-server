@@ -1,0 +1,25 @@
+# Tasks
+
+## 0. Repository
+- [x] 0.1 Remove emulator outputs committed at the root and ignore them
+
+## 1. S7comm (snap7, LGPL-3.0)
+- [ ] 1.1 Own S7comm client: ISO-on-TCP, setup communication, read/write var, SZL CPU state
+- [ ] 1.2 `s7` kind on the own client; snap7 loading, `OPCUA_SNAP7_LIB`, build script and patch removed from the server image
+- [ ] 1.3 Unit tests, fuzz target and corpus for replies; e2e against an independent S7 server; chaos
+
+## 2. Modbus (libmodbus, LGPL-2.1)
+- [ ] 2.1 Own Modbus TCP and RTU client in the `modbus` kind; libmodbus not linked by the server
+- [ ] 2.2 Unit tests, fuzz target for replies; e2e and chaos passing
+
+## 3. MQTT and Sparkplug (libmosquitto, Tahu proto, protobuf-c)
+- [ ] 3.1 Own MQTT 3.1.1/5 client behind `gw_mqtt.h`; libmosquitto removed
+- [ ] 3.2 Own Sparkplug B payload codec; generated code, `.proto` and protobuf-c removed
+- [ ] 3.3 Unit tests, fuzz targets; e2e against Mosquitto; chaos
+
+## 4. Permissive libraries (optional)
+- [ ] 4.1 Own HTTP/1.1 client for the `rest` kind and the Kubernetes API; libcurl removed
+- [ ] 4.2 Own HTTP/WebSocket server and WebSocket client; libwebsockets removed
+
+## 5. Docs and checks
+- [ ] 5.1 Protocol pages, development.md, CHANGELOG, LICENSE-THIRD-PARTY per phase; docs build
