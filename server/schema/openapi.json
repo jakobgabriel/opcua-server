@@ -5207,7 +5207,8 @@
        "modbus-to-opcua",
        "s7-to-opcua",
        "s7plus-to-opcua",
-       "ads-to-opcua"
+       "ads-to-opcua",
+       "fins-to-opcua"
       ]
      },
      "enabled": {
@@ -6171,6 +6172,137 @@
           "root": {
            "type": "string",
            "default": "Modbus"
+          },
+          "name_template": {
+           "type": "string",
+           "default": "{root}/{connector}/{name}"
+          }
+         }
+        },
+        "options": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "remove_grace_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 60
+          },
+          "max_items": {
+           "type": "integer",
+           "minimum": 1,
+           "default": 10000
+          },
+          "deadband": {
+           "$ref": "#/components/schemas/bridge_deadband"
+          },
+          "min_interval_ms": {
+           "type": "integer",
+           "minimum": 0,
+           "default": 0
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "if": {
+       "properties": {
+        "type": {
+         "const": "fins-to-opcua"
+        }
+       }
+      },
+      "then": {
+       "properties": {
+        "source": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "connector",
+          "points"
+         ],
+         "properties": {
+          "connector": {
+           "type": "string",
+           "description": "A fins connector"
+          },
+          "poll_interval_ms": {
+           "type": "integer",
+           "minimum": 50,
+           "description": "Default: the connector's poll_interval_ms, else 1000"
+          },
+          "points": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+             "name",
+             "address"
+            ],
+            "properties": {
+             "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Tag path below the bridge's folder, '/'-separated"
+             },
+             "address": {
+              "type": "string",
+              "description": "A FINS address: <area><word>[.<bit>][:<type>[:<order>]], e.g. D100:float32, CIO0.05"
+             },
+             "datatype": {
+              "type": "string",
+              "description": "Tag datatype; default from the address type (double when scaled)"
+             },
+             "unit": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string"
+             },
+             "eu_range": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+               "low",
+               "high"
+              ],
+              "properties": {
+               "low": {
+                "type": "number"
+               },
+               "high": {
+                "type": "number"
+               }
+              }
+             },
+             "scale": {
+              "type": "number",
+              "description": "value = raw * scale + offset"
+             },
+             "offset": {
+              "type": "number"
+             },
+             "writable": {
+              "type": "boolean",
+              "default": false,
+              "description": "OPC UA clients may write it (coil and hr only)"
+             }
+            }
+           }
+          }
+         }
+        },
+        "target": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "root": {
+           "type": "string",
+           "default": "FINS"
           },
           "name_template": {
            "type": "string",
@@ -7256,6 +7388,7 @@
      "kind": {
       "enum": [
        "ads",
+       "fins",
        "modbus",
        "s7",
        "s7plus"

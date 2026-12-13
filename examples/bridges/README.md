@@ -11,6 +11,7 @@ names must exist first. See [docs/bridges.md](../../docs/bridges.md) for every o
 | `opcua-to-mqtt.json` | Nodes under `Objects/Hub/Sparkplug/Plant1` → MQTT topics under `uns/` | `local`, `broker1` (`mqtt`) |
 | `mqtt-to-opcua.json` | MQTT `factory/line2/#` → nodes under `Objects/Hub/UNS`, plus the OPC UA method `UNS/Line2/Reset(reason)` | `broker1` |
 | `opcua-to-websocket.json` | Nodes under `Objects/Hub/Line1` → WebSocket topics under `plant/`, write-back allowed for `Line1/Setpoint` | `local`, `ws-dash` (`websocket`) |
+| `fins-to-opcua.json` | DM words (REAL, INT, UDINT, a string), a CIO bit, a work bit and a BCD timer of an Omron press → nodes under `Objects/Hub/FINS/press2`, with writable setpoint, door bit and recipe | `press2` (`fins`) |
 | `modbus-to-opcua.json` | Holding/input registers, a discrete input and a coil of a press → nodes under `Objects/Hub/Modbus/press1`, scaled, with writable setpoint and heater coil | `press1` (`modbus`) |
 | `websocket-to-opcua.json` | WebSocket topics `devices/#` → nodes under `Objects/Hub/WebSocket`, plus the OPC UA method `WebSocket/Devices/Identify(device)` | `ws-dash` |
 

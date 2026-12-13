@@ -8,6 +8,15 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Omron FINS**: the `fins` connector kind, an own C implementation of FINS/TCP (with the node
+  address handshake) and FINS/UDP for Omron CS/CJ/CP and NJ/NX controllers. Addresses are memory
+  areas (`D100:float32`, `CIO0.05`, `W10.3`, `E0_100`, `T0`, `TF0`) with 16/32/64-bit integers,
+  REAL/LREAL, BCD and strings, low word first by default. Reads are batched into Memory Area Reads
+  per area (`max_words`, `max_gap`), with a one-by-one fallback when the PLC refuses a batch; bits
+  are written with the area's bit code. The CPU model is logged at connect, and PROGRAM mode
+  makes the connector degraded and values uncertain. Also the `fins-to-opcua` bridge, `fins` as
+  an edge PLC kind, a stdlib FINS emulator for the tests, `fuzz_fins` and a FINS chaos run
+  (`ci/chaos/fins_chaos.py`). See `docs/omron-fins.md`.
 - **Architecture diagrams**: a layered overview (field, edge, transport, this server, north)
   (`docs/architecture.svg`, also the README image), a picture of the edge fleet, and sequence
   diagrams for a value's way through the gateway, an edge's config rollout and deploy on click.

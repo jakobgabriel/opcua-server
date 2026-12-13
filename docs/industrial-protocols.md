@@ -24,7 +24,7 @@ Facts about libraries and licences were checked in December 2026; links are list
 | 5 | **MTConnect** | No new kind; document a recipe for the `rest` and `mqtt` connectors | — | XS |
 | 6 | **Beckhoff ADS** | **Done:** the [`ads` connector kind](beckhoff-ads.md) and the `ads-to-opcua` bridge, an own C implementation | own (C) | M |
 | 7 | **BACnet/IP** | Only for facility and energy data | bacnet-stack (GPL-2.0+ with linking exception) | M |
-| 8 | Mitsubishi SLMP, Omron FINS | Only if a plant needs them | no C library for SLMP; libfins (MIT) | M |
+| 8 | Mitsubishi SLMP, **Omron FINS** | FINS **done:** the [`fins` connector kind](omron-fins.md) and the `fins-to-opcua` bridge, an own C implementation; SLMP only if a plant needs it | no C library for SLMP; own (C) for FINS | M |
 | 9 | Kafka, AMQP | Not in the server; bridge at the broker | librdkafka | — |
 | — | DNP3, IEC 60870-5-104, IEC 61850 | Out of scope (utility protocols; licences don't fit) | — | — |
 | — | PROFINET, EtherCAT, PROFIBUS, IO-Link (raw) | Out of scope (real-time fieldbuses) | — | — |
@@ -250,9 +250,11 @@ Worth it if energy dashboards per line become a use case. Otherwise, low priorit
   Implementations exist in Java (Apache PLC4X), Rust, C# and Python. Building one would mean
   writing the 3E/4E frame protocol in C from the spec. It is feasible (binary, request/response,
   device-code addressing), but only with a plant to test against.
-- **Omron FINS.** [libfins](https://github.com/lammertb/libfins) is MIT-licensed C but small: a
-  client over FINS/TCP only. Newer Omron NX/NJ controllers are better reached through CIP
-  (libplctag, item 3) or their OPC UA server.
+- **Omron FINS. Done:** the [`fins` connector kind](omron-fins.md) and the `fins-to-opcua`
+  bridge, an own C implementation of FINS/TCP and FINS/UDP. [libfins](https://github.com/lammertb/libfins)
+  (MIT, C, FINS/TCP only) and the Python `fins` package served as references. Newer Omron NX/NJ
+  controllers can also be reached through CIP (libplctag, item 3) or their OPC UA server, which
+  address variables by name.
 
 ## 9. Kafka and AMQP
 

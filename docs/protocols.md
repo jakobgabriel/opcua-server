@@ -19,6 +19,7 @@ server) appear in the other protocol.
 | **Modbus** TCP / RTU | `modbus-to-opcua` bridge (point list, one batched poll); `modbus` connector + routes (polled register or coil → tag) | `modbus-to-opcua` write-back of `writable` points; routes (tag → holding register or coil) |
 | **Siemens S7** | `s7-to-opcua` / `s7plus-to-opcua` bridges (point list, batched reads); `s7` and `s7plus` connectors + routes | write-back of `writable` points; routes (tag → data block, M, Q) |
 | **Beckhoff ADS** | `ads-to-opcua` bridge (point list, device notifications); `ads` connector + routes | write-back of `writable` points; routes (tag → symbol) |
+| **Omron FINS** | `fins-to-opcua` bridge (point list, one batched poll); `fins` connector + routes | write-back of `writable` points; routes (tag → DM, CIO, W, H, A, EM word or bit) |
 | **HTTP / REST** | REST API (`PUT /tags/{name}/value`, batch writes); `rest` connector polling and webhooks + routes | REST API (read, history), SSE `/api/v1/stream`; `rest` connector push + routes |
 
 All six bridge directions and the throughput path (1000 changes/s, nothing lost) are covered by
@@ -46,7 +47,7 @@ connector kinds in [connectors.md](connectors.md) and [sparkplug.md](sparkplug.m
   tag (or a remote node); every outbound path can start at a tag or any node of any OPC UA server.
 - **Connectors** are protocol endpoints: `opcua` (the built-in `local` is this server), `mqtt`,
   `sparkplug` (role `host`, `edge` or `both`), `websocket` (mode `client` or `server`), `rest`,
-  `modbus` (TCP or RTU), `s7` (Siemens S7comm), `s7plus` (S7CommPlus, symbolic) and `ads` (Beckhoff TwinCAT).
+  `modbus` (TCP or RTU), `s7` (Siemens S7comm), `s7plus` (S7CommPlus, symbolic) `ads` (Beckhoff TwinCAT) and `fins` (Omron).
 - **Routes** move single values between a tag and a connector address, with extract, scale,
   deadband and rate limit.
 - **Bridges** mirror a whole tree and follow it as items appear and disappear.

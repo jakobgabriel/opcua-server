@@ -103,6 +103,10 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 | `fuzz_parsers` | Modbus addresses and word orders, NodeIds, MQTT topic filters, datatypes, qualities, `--set` paths and values |
 | `fuzz_config` | configuration documents: schema validation, layering (`$replace`, `$delete`), interpolation, masking, parsing |
 | `fuzz_edge` | edge-fleet messages from the broker: signed config envelopes, configs (also signed, to reach the parser behind the signature), secret references, status messages |
+| `fuzz_s7` | S7 addresses, PLC memory decoded by type, values encoded for the PLC, UDT layouts (TIA sources, JSON) |
+| `fuzz_s7plus` | S7CommPlus replies from a PLC (frames, PValues, Get/SetMulti, CreateObject, explore, protection), symbols, values |
+| `fuzz_ads` | ADS replies from a PLC (AMS/TCP frames, symbol and datatype uploads, sum replies, notifications, route replies), symbol paths, values |
+| `fuzz_fins` | FINS replies from a PLC (FINS/TCP stream, FINS/UDP datagrams, end codes, controller data and status), FINS addresses, values decoded and encoded |
 | `fuzz_kube` | Kubernetes API responses of the deploy controller (Deployment and Pod lists, Status objects) and registry entries rendered into an edge's objects |
 
 ```bash
@@ -116,7 +120,7 @@ server/build-fuzz/fuzz_sp_decode crash-<hash>   # reproduce a finding
 Every input a fuzzer found becomes a case in `test_fuzz_regressions` (`test_gw_core`).
 
 **Chaos** (`ci/chaos.sh`) starts the sanitizer build with MQTT, Sparkplug host and edge, Modbus,
-S7, S7CommPlus, ADS, WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
+S7, S7CommPlus, ADS, FINS, WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
 same time:
 
 - sends malformed HTTP, oversized headers and bodies, hundreds of idle and half-sent connections,
@@ -136,6 +140,12 @@ same time:
   goes through online changes, STOP/RUN and restarts; a second `ads` connector talks to a PLC
   that answers with random frames (`ci/chaos/ads_chaos.py`). Both run routes and an
   `ads-to-opcua` bridge with `expand`;
+- sits between a `fins` connector and the FINS emulator, corrupting the PLC's FINS/TCP answers
+  (lengths, FINS/TCP commands and error codes, foreign service ids, end codes, data of the wrong
+  length, truncated, split and duplicated frames, stalls, resets), while the emulator switches to
+  PROGRAM mode, hangs, refuses reads and restarts; two more `fins` connectors talk to a PLC that
+  answers garbage over FINS/TCP and FINS/UDP (`ci/chaos/fins_chaos.py`). They run routes and
+  `fins-to-opcua` bridges;
 - runs an [edge fleet](edge-fleet.md) in the same process: the registry (`hub.fleet`) publishes
   the config of edge `chaos-edge` (`hub.edge`, an ADS PLC behind the corrupting proxy), whose points
   change every few seconds, while forged, unsigned, replayed and broken configs and status

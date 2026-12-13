@@ -144,6 +144,19 @@ changes. Above `max_notifications` the connector polls with sum reads. Structure
 as JSON. Browse uses the uploaded symbol table and pages it. The connector can add its route on
 the controller. See [Beckhoff ADS](beckhoff-ads.md).
 
+### `fins`
+
+```json
+{"id": "press1", "kind": "fins", "config": {"host": "192.168.250.1"}}
+```
+
+Omron CS/CJ/CP and NJ/NX controllers over FINS/TCP (default) or FINS/UDP, with an own C
+implementation. Addresses are memory areas: `D100:float32`, `CIO0.05`, `W10.3`, `H5`, `E0_100`,
+timers and counters (`T0`, `C2`, `TF0`). 32-bit values default to Omron's word order, low word
+first. Reads are batched into Memory Area Reads per area; a refused batch is read address by
+address. Bits are written with the area's bit code. PROGRAM mode makes the connector degraded and
+values uncertain. See [Omron FINS](omron-fins.md).
+
 ### `modbus`
 
 ```json

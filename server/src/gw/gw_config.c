@@ -11,7 +11,7 @@
 
 extern const char gw_res_main_schema[];
 extern const char gw_res_openapi[];
-extern const char gw_res_kind_ads[], gw_res_kind_modbus[], gw_res_kind_opcua[], gw_res_kind_mqtt[], gw_res_kind_rest[], gw_res_kind_sparkplug[],
+extern const char gw_res_kind_ads[], gw_res_kind_fins[], gw_res_kind_modbus[], gw_res_kind_opcua[], gw_res_kind_mqtt[], gw_res_kind_rest[], gw_res_kind_sparkplug[],
     gw_res_kind_websocket[], gw_res_kind_s7[], gw_res_kind_s7plus[];
 
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
@@ -28,7 +28,7 @@ static void load_resources(void) {
     cJSON_AddStringToObject(g_bridge, "$ref", "#/$defs/bridge");
     g_kinds = cJSON_CreateArray();
     /* sorted by id */
-    const char *docs[] = {gw_res_kind_ads, gw_res_kind_modbus, gw_res_kind_mqtt, gw_res_kind_opcua, gw_res_kind_rest, gw_res_kind_s7,
+    const char *docs[] = {gw_res_kind_ads, gw_res_kind_fins, gw_res_kind_modbus, gw_res_kind_mqtt, gw_res_kind_opcua, gw_res_kind_rest, gw_res_kind_s7,
                           gw_res_kind_s7plus, gw_res_kind_sparkplug, gw_res_kind_websocket};
     for (size_t i = 0; i < sizeof docs / sizeof *docs; i++) {
         cJSON *d = cJSON_Parse(docs[i]);
