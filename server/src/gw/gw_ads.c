@@ -837,21 +837,24 @@ static cJSON *decode_base(ads_base b, uint32_t slen, const uint8_t *p, size_t n,
 }
 
 static cJSON *decode_r(const ads_dtypes *dt, const char *type, uint32_t adst, const uint8_t *p, size_t n, int depth,
-                       char **why);
+                       size_t *left, char **why);
 
+/* The datatype table comes from the PLC: its dimensions and sizes are not trusted. Every
+ * element must take bytes of the value (no zero-size blocks, no overflowing products), and
+ * a decode creates at most a number of JSON nodes proportional to the value's size. */
 static cJSON *decode_array(const ads_dtypes *dt, const char *elem, const ads_dim *dims, uint16_t nd, size_t es,
-                           const uint8_t *p, size_t n, int depth, char **why) {
-    cJSON *a = cJSON_CreateArray();
+                           const uint8_t *p, size_t n, int depth, size_t *left, char **why) {
     size_t block = es;
-    for (uint16_t i = 1; i < nd; i++) block *= dims[i].count;
+    for (uint16_t i = 1; i < nd; i++) {
+        if (!dims[i].count || block > n / dims[i].count) return fail_why(why, "%zu bytes for the array", n);
+        block *= dims[i].count;
+    }
+    if (!block || dims[0].count > n / block) return fail_why(why, "%zu bytes for the array", n);
+    cJSON *a = cJSON_CreateArray();
     for (uint32_t i = 0; i < dims[0].count; i++) {
-        if ((size_t)i * block + block > n) {
-            cJSON_Delete(a);
-            return fail_why(why, "%zu bytes for the array", n);
-        }
         cJSON *e = nd > 1 ? decode_array(dt, elem, dims + 1, (uint16_t)(nd - 1), es, p + (size_t)i * block, block,
-                                         depth + 1, why)
-                          : decode_r(dt, elem, 0, p + (size_t)i * block, block, depth + 1, why);
+                                         depth + 1, left, why)
+                          : decode_r(dt, elem, 0, p + (size_t)i * block, block, depth + 1, left, why);
         if (!e) {
             cJSON_Delete(a);
             return NULL;
@@ -862,8 +865,10 @@ static cJSON *decode_array(const ads_dtypes *dt, const char *elem, const ads_dim
 }
 
 static cJSON *decode_r(const ads_dtypes *dt, const char *type, uint32_t adst, const uint8_t *p, size_t n, int depth,
-                       char **why) {
+                       size_t *left, char **why) {
     if (depth > ADS_MAX_DEPTH) return fail_why(why, "types nested too deep");
+    if (!*left) return fail_why(why, "more members than the value has bytes for");
+    (*left)--;
     resolved r;
     if (!resolve_type(dt, type, adst, (uint32_t)(n > UINT32_MAX ? UINT32_MAX : n), depth, &r))
         return fail_why(why, "unknown type %s", type && *type ? type : "(none)");
@@ -876,7 +881,7 @@ static cJSON *decode_r(const ads_dtypes *dt, const char *type, uint32_t adst, co
             const ads_dtype *m = &r.struct_->sub[i];
             if (m->offs > n || m->size > n - m->offs) continue; /* e.g. a member behind a reference */
             char *mw = NULL;
-            cJSON *v = decode_r(dt, m->type, m->adst, p + m->offs, m->size, depth + 1, &mw);
+            cJSON *v = decode_r(dt, m->type, m->adst, p + m->offs, m->size, depth + 1, left, &mw);
             free(mw);
             if (!v) continue; /* a member we cannot decode (a reference, an interface): left out */
             cJSON_AddItemToObject(out, m->name, v);
@@ -886,7 +891,7 @@ static cJSON *decode_r(const ads_dtypes *dt, const char *type, uint32_t adst, co
         if (!es || r.ndims == 0) {
             fail_why(why, "unknown element type %s", r.elem);
         } else {
-            out = decode_array(dt, r.elem, r.dims, r.ndims, es, p, n, depth, why);
+            out = decode_array(dt, r.elem, r.dims, r.ndims, es, p, n, depth, left, why);
         }
     } else {
         out = decode_base(r.base, r.slen, p, n, why);
@@ -896,7 +901,10 @@ static cJSON *decode_r(const ads_dtypes *dt, const char *type, uint32_t adst, co
 }
 
 cJSON *ads_decode(const ads_dtypes *dt, const char *type, uint32_t adst, const uint8_t *p, size_t n, char **why) {
-    return decode_r(dt, type, adst, p, n, 0, why);
+    /* every leaf takes at least a byte; structures add a node each, nested at most
+     * ADS_MAX_DEPTH deep, and BIT members may share a byte */
+    size_t left = 256 + (n < SIZE_MAX / 16 ? n * 16 : SIZE_MAX);
+    return decode_r(dt, type, adst, p, n, 0, &left, why);
 }
 
 /* ---- encode */

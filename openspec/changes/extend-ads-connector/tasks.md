@@ -11,5 +11,9 @@
 - [x] 2.3 Fix: a loss reported while a connector is still starting makes it reconnect
       (`gw_conns.c`); e2e regression with the emulator's `--break-at-start`
 
+- [x] 2.4 Fix: datatype tables with zero-size, overflowing or fanned-out arrays and structures
+      no longer exhaust memory when decoding (found by `fuzz_ads`); unit regression
+- [x] 2.5 `ci/chaos.sh` reports the server log and sanitizer output when the server does not start
+
 ## 3. Docs
 - [x] 3.1 `beckhoff-ads.md` (expand, robustness), `bridges.md`, `development.md`, CHANGELOG

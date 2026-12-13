@@ -78,6 +78,11 @@ Notable changes to opcua-server. The format follows
 - **A connector could stay `running` on a dead connection** when the connection broke while the
   connector was still starting (for `ads`: a bad frame right after the last start request). The
   runtime dropped that report; it now reconnects. Found by the ADS chaos run.
+- **ADS datatype tables with zero-size or huge arrays**: a PLC's datatype table could make the
+  decoder build millions of JSON nodes from a few bytes (an array dimension of 0, an overflowing
+  product, zero-size nested structures), running out of memory. Dimensions are checked against
+  the value's size and a decode creates at most a number of nodes proportional to it. Found by
+  `fuzz_ads`.
 - **Docker builds** failed because the build context left out `ci/build-snap7.sh` and
   `ci/snap7-bounds.patch`.
 - **S7 replies that claim more data than asked for**: snap7 copies as many bytes as a PLC's reply

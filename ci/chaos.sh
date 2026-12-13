@@ -38,6 +38,11 @@ UBSAN_OPTIONS="print_stacktrace=1:log_path=$WORK/ubsan" HUB_ADMIN_TOKEN=chaos-to
 SERVER=$!
 PIDS+=("$SERVER")
 for _ in $(seq 1 60); do curl -sf 127.0.0.1:18180/healthz >/dev/null && break; sleep 1; done
+if ! curl -sf 127.0.0.1:18180/healthz >/dev/null; then
+    echo "chaos: the server did not come up"; tail -60 "$WORK/server.log"
+    for f in "$WORK"/asan* "$WORK"/ubsan*; do [ -f "$f" ] && { echo "--- $f"; head -60 "$f"; }; done
+    exit 1
+fi
 
 python3 "$ROOT/ci/chaos/modbus_garbage.py" 15020 "$DURATION" & PIDS+=($!)
 python3 "$ROOT/ci/chaos/s7_chaos.py" s7 11102 "$DURATION" >>"$WORK/s7_chaos.log" 2>&1 & PIDS+=($!)
@@ -91,7 +96,8 @@ rc=0
 python3 "$ROOT/ci/chaos/http_ws_chaos.py" 127.0.0.1:18180 chaos-token "$SERVER" "$DURATION" || rc=1
 wait "${PIDS[@]:1}" 2>/dev/null || true
 kill -0 "$SERVER" 2>/dev/null || { echo "server exited"; rc=1; }
-kill -TERM "$SERVER" 2>/dev/null; wait "$SERVER" 2>/dev/null || true   # leak check runs at exit
+kill -TERM "$SERVER" 2>/dev/null || true   # (set -e: the server may be gone already)
+wait "$SERVER" 2>/dev/null || true         # the leak check runs at exit
 reports=$(grep -lE "ERROR: |runtime error" "$WORK"/asan* "$WORK"/ubsan* 2>/dev/null || true)
 if [ -n "$reports" ]; then
     for f in $reports; do echo "--- $f"; head -60 "$f"; done

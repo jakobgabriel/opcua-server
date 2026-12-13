@@ -1952,6 +1952,45 @@ static void test_ads(void) {
           motor->sub[3].dims[0].lower == 1 && motor->sub[3].offs == 8);
     ads_buf_free(&dt);
 
+    /* datatypes from a hostile PLC: an array whose inner dimension is 0 (every element
+     * "fits" in no bytes), and zero-size structures that fan out 64 ways per level. Both
+     * must fail or stay small instead of building millions of JSON nodes (fuzz_ads OOM). */
+    {
+        ads_buf h = {0};
+        ads_dt_entry(&h, "T_Zero", "INT", 0, 0, ADST_INT16, (ads_tdim[]){{0, 0x7FFFFFFF}, {0, 0}}, 2, NULL, 0);
+        const char *names[4] = {"ST_L0", "ST_L1", "ST_L2", "ST_L3"};
+        for (int l = 3; l >= 0; l--) {
+            ads_buf ms[64] = {{0}};
+            for (int i = 0; i < 64; i++) {
+                char mn[8];
+                snprintf(mn, sizeof mn, "m%d", i);
+                if (l == 3) ads_dt_entry(&ms[i], mn, "BYTE", 1, 0, ADST_UINT8, NULL, 0, NULL, 0);
+                else ads_dt_entry(&ms[i], mn, names[l + 1], 0, 0, ADST_BIGTYPE, NULL, 0, NULL, 0);
+            }
+            ads_dt_entry(&h, names[l], "", l ? 0 : 1, 0, ADST_BIGTYPE, NULL, 0, ms, 64);
+            for (int i = 0; i < 64; i++) ads_buf_free(&ms[i]);
+        }
+        ads_dtypes ht = {0};
+        CHECK(ads_parse_dtypes(h.p, h.n, &ht, &why));
+        free(why);
+        why = NULL;
+        uint8_t v16[16] = {0};
+        char *dw = NULL;
+        cJSON *j = ads_decode(&ht, "T_Zero", ADST_INT16, v16, sizeof v16, &dw);
+        CHECK(!j && dw);
+        free(dw);
+        dw = NULL;
+        j = ads_decode(&ht, "ST_L0", ADST_BIGTYPE, v16, 1, &dw);
+        int nodes = 0;
+        for (cJSON *a1 = j ? j->child : NULL; a1; a1 = a1->next)
+            for (cJSON *a2 = a1->child; a2; a2 = a2->next) nodes++;
+        CHECK(nodes < 1000);
+        cJSON_Delete(j);
+        free(dw);
+        ads_dtypes_free(&ht);
+        ads_buf_free(&h);
+    }
+
     /* types: elementary names, strings, arrays; the tag datatype of each */
     uint32_t len = 0;
     CHECK(ads_base_parse("STRING(20)", &len) == ADS_T_STRING && len == 20 && ads_base_size(ADS_T_STRING, len) == 21);
