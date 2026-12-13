@@ -16,7 +16,8 @@
           "tcp",
           "rtu"
         ],
-        "default": "tcp"
+        "default": "tcp",
+        "description": "tcp: Modbus TCP to host; rtu: Modbus RTU on the serial port device"
       },
       "host": {
         "type": "string",
@@ -29,7 +30,8 @@
         "type": "integer",
         "minimum": 1,
         "maximum": 65535,
-        "default": 502
+        "default": 502,
+        "description": "mode tcp: TCP port of the device or gateway"
       },
       "device": {
         "type": "string",
@@ -41,7 +43,8 @@
       "baud": {
         "type": "integer",
         "minimum": 300,
-        "default": 19200
+        "default": 19200,
+        "description": "mode rtu: baud rate"
       },
       "parity": {
         "enum": [
@@ -49,7 +52,8 @@
           "even",
           "odd"
         ],
-        "default": "none"
+        "default": "none",
+        "description": "mode rtu: parity"
       },
       "data_bits": {
         "enum": [
@@ -58,14 +62,16 @@
           7,
           8
         ],
-        "default": 8
+        "default": 8,
+        "description": "mode rtu: data bits"
       },
       "stop_bits": {
         "enum": [
           1,
           2
         ],
-        "default": 1
+        "default": 1,
+        "description": "mode rtu: stop bits"
       },
       "rs485": {
         "type": "boolean",
@@ -107,7 +113,8 @@
       "timeout_ms": {
         "type": "integer",
         "minimum": 10,
-        "default": 1000
+        "default": 1000,
+        "description": "How long to wait for each reply; a timeout makes the values of the request bad"
       },
       "byte_timeout_ms": {
         "type": "integer",
@@ -171,25 +178,30 @@
           "initial_ms": {
             "type": "integer",
             "minimum": 10,
-            "default": 1000
+            "default": 1000,
+            "description": "First delay before reconnecting"
           },
           "factor": {
             "type": "number",
             "minimum": 1,
-            "default": 2
+            "default": 2,
+            "description": "Each further delay is the previous one times this factor"
           },
           "max_ms": {
             "type": "integer",
             "minimum": 10,
-            "default": 60000
+            "default": 60000,
+            "description": "Longest delay between two attempts"
           },
           "jitter": {
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "default": 0.2
+            "default": 0.2,
+            "description": "Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step"
           }
-        }
+        },
+        "description": "Back-off between connection attempts after a failure or a lost connection"
       }
     },
     "if": {

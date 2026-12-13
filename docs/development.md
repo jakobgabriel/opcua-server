@@ -167,7 +167,7 @@ including leaks at shutdown. A connector that loses its peer reports `reconnecti
 | `e2e.yml` | pushes to `main`, pull requests | `ci/e2e.sh` (30 s throughput), `ci/pod-smoke.sh`, `ci/k8s-check.sh`, `ci/kind-e2e.sh` |
 | `release.yml` | pushes to `main`, tags `v*.*.*` | pushes the image to GHCR; on tags also the Helm chart |
 | `robustness.yml` | pushes to `main`, pull requests that change `server/`, `config/` or `ci/`, weekly | `ci/sanitize.sh`, `ci/chaos.sh` (120 s; 15 min weekly), `ci/fuzz.sh` (60 s per target; 30 min weekly) |
-| `docs.yml` | pushes to `main`, pull requests that change `docs/` or `website/` | builds the site (fails on broken links); on `main` deploys it to GitHub Pages |
+| `docs.yml` | pushes to `main`, pull requests that change `docs/`, `website/` or the connector schemas | builds the site (fails on broken links and an out-of-date connector reference); on `main` deploys it to GitHub Pages |
 
 ## Documentation site
 
@@ -177,8 +177,13 @@ The site is [Docusaurus](https://docusaurus.io) in `website/`; its content is `d
 cd website
 npm ci
 npm start          # live preview on http://localhost:3000/opcua-server/
-npm run build      # fails on broken links
+npm run build      # fails on broken links, and runs ci/connector_docs.py --check first
 ```
+
+[Connector reference](connector-reference.md) is generated from the connector kinds' JSON
+Schemas (`server/schema/connectors/*.json`): after changing a schema, run
+`python3 ci/connector_docs.py`. Every setting needs a `description`; `test_gw_core` and the
+check both fail on one without.
 
 Pages are plain Markdown (not MDX), so they read the same on GitHub. Links to other pages are
 relative `.md` links; links to files outside `docs/` (configs, scripts) become links to GitHub.

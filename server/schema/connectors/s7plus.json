@@ -26,7 +26,8 @@
         "type": "integer",
         "minimum": 1,
         "maximum": 65535,
-        "default": 102
+        "default": 102,
+        "description": "ISO-on-TCP port"
       },
       "tls": {
         "enum": [
@@ -69,25 +70,30 @@
           "initial_ms": {
             "type": "integer",
             "minimum": 10,
-            "default": 1000
+            "default": 1000,
+            "description": "First delay before reconnecting"
           },
           "factor": {
             "type": "number",
             "minimum": 1,
-            "default": 2
+            "default": 2,
+            "description": "Each further delay is the previous one times this factor"
           },
           "max_ms": {
             "type": "integer",
             "minimum": 10,
-            "default": 60000
+            "default": 60000,
+            "description": "Longest delay between two attempts"
           },
           "jitter": {
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "default": 0.2
+            "default": 0.2,
+            "description": "Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step"
           }
-        }
+        },
+        "description": "Back-off between connection attempts after a failure or a lost connection"
       }
     }
   }

@@ -8,6 +8,13 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Connector reference**: `docs/connector-reference.md` lists every setting of every connector
+  kind with its type, limits, default and meaning, generated from the kinds' JSON Schemas by
+  `ci/connector_docs.py`; the docs build fails when it is out of date. Every setting in the
+  schemas now has a description, so `GET /api/v1/connector-kinds` explains them too.
+  `connectors.md` gained an overview of what each kind can do and fuller descriptions of the
+  MQTT, REST and Sparkplug kinds.
+
 - **Omron FINS**: the `fins` connector kind, an own C implementation of FINS/TCP (with the node
   address handshake) and FINS/UDP for Omron CS/CJ/CP and NJ/NX controllers. Addresses are memory
   areas (`D100:float32`, `CIO0.05`, `W10.3`, `E0_100`, `T0`, `TF0`) with 16/32/64-bit integers,

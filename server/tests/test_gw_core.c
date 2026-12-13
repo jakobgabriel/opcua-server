@@ -323,6 +323,25 @@ static int validate_file(const char *path, const cJSON *schema) {
     return n;
 }
 
+static int count_undescribed(const char *kind, const cJSON *schema, const char *prefix) {
+    int n = 0;
+    const cJSON *p;
+    cJSON_ArrayForEach(p, cJSON_GetObjectItem(schema, "properties")) {
+        char key[256];
+        snprintf(key, sizeof key, "%s%s", prefix, p->string);
+        if (!*gw_json_str(p, "description", "")) {
+            fprintf(stderr, "  connector kind %s: setting %s has no description\n", kind, key);
+            n++;
+        }
+        if (cJSON_GetObjectItem(p, "properties")) {
+            char sub[260];
+            snprintf(sub, sizeof sub, "%s.", key);
+            n += count_undescribed(kind, p, sub);
+        }
+    }
+    return n;
+}
+
 static void test_repo_configs_validate(void) {
     glob_t g;
     CHECK(glob(SOURCE_ROOT "/config/*.json", 0, NULL, &g) == 0 && g.gl_pathc >= 3);
@@ -360,6 +379,13 @@ static void test_repo_configs_validate(void) {
     globfree(&g);
     CHECK(cJSON_GetArraySize(gw_connector_kind_docs()) == 10);
     CHECK(gw_connector_kind_doc("websocket") != NULL);
+    /* every setting of every kind is described (docs/connector-reference.md is generated from them) */
+    const cJSON *kd;
+    cJSON_ArrayForEach(kd, gw_connector_kind_docs()) {
+        int undescribed = count_undescribed(gw_json_str(kd, "id", "?"), cJSON_GetObjectItem(kd, "config_schema"), "");
+        CHECK(undescribed == 0);
+        CHECK(*gw_json_str(kd, "title", "") && *gw_json_str(kd, "address_syntax", ""));
+    }
     CHECK(strstr(gw_openapi_json(), "/api/v1/tags") != NULL);
 }
 

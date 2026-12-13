@@ -9,7 +9,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths: ["docs/**", "website/**", ".github/workflows/docs.yml"]
+    paths: ["docs/**", "website/**", "server/schema/connectors/**", "ci/connector_docs.py", ".github/workflows/docs.yml"]
   workflow_dispatch:
 
 permissions:
@@ -29,7 +29,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: website/package-lock.json
-      - name: build (fails on broken links)
+      - name: build (fails on broken links and an out-of-date connector reference)
         working-directory: website
         run: |
           npm ci
