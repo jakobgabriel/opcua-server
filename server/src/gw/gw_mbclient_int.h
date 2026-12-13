@@ -7,7 +7,15 @@
 struct mbcli {
     int fd;
     bool rtu;
-    int in_flight;           /* TCP requests in flight at most */
+    int in_flight;           /* TCP requests in flight at most (auto: the current level) */
+    int max_in_flight;       /* auto: the configured top */
+    bool auto_in_flight;     /* adapt in_flight to how the device copes */
+    int ceiling;             /* auto: the level that is known to work at most */
+    int clean;               /* auto: batches in a row that went well and wanted more */
+    int rts;                 /* RTU: this client switches RTS, 1 high or -1 low while sending */
+    int64_t rts_delay_us;
+    mbcl_trace_fn trace;
+    void *trace_ctx;
     bool quickack;           /* TCP with requests in flight: acknowledge replies at once */
     int64_t timeout_us;      /* for the first byte of a reply */
     int64_t byte_timeout_us; /* between bytes of a reply */

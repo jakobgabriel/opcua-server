@@ -121,6 +121,7 @@ static cJSON *check_config(const cJSON *config) {
 }
 
 static bool validate_address(const cJSON *config, const char *address, gw_addr_role role, gw_err *err) {
+    if (role == GW_ADDR_METHOD) return s7k_valid_method(address, err);
     s7_addr a;
     char *why = NULL;
     pthread_mutex_lock(&cache_mu);
@@ -195,6 +196,7 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     c->udts = u;
     if (u) gw_conn_log(x, GW_LOG_INFO, "%zu UDT layouts loaded", s7_udts_count(u));
     c->max_gap = (int)gw_json_num(config, "max_gap", 16);
+    c->allow_control = cJSON_IsTrue(cJSON_GetObjectItem(config, "allow_plc_control"));
     c->cpu_check_ms = (int)gw_json_num(config, "cpu_state_check_ms", 5000);
     const char *host = gw_json_str(config, "host", "");
     int port = (int)gw_json_num(config, "port", 102);
@@ -430,6 +432,7 @@ const gw_conn_kind gw_kind_s7 = {
     .write = write_value,
     .browse = s7k_browse,
     .describe = s7k_describe,
+    .call = s7k_call,
     .live_keys = LIVE_KEYS,
     .reconfigure = s7k_reconfigure,
     .resources = RESOURCES,

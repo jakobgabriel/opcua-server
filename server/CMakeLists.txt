@@ -94,6 +94,7 @@ set(GW_SRC
     src/gw/gw_mbclient_pdu.c
     src/gw/gw_mbclient_serial.c
     src/gw/gw_kind_modbus.c
+    src/gw/gw_kind_modbus_call.c
     src/gw/gw_s7.c
     src/gw/gw_s7_value.c
     src/gw/gw_s7_udt.c
@@ -101,8 +102,11 @@ set(GW_SRC
     src/gw/gw_s7comm.c
     src/gw/gw_s7comm_rw.c
     src/gw/gw_s7comm_ud.c
+    src/gw/gw_s7comm_ctl.c
+    src/gw/gw_s7comm_blocks.c
     src/gw/gw_kind_s7.c
     src/gw/gw_kind_s7_info.c
+    src/gw/gw_kind_s7_call.c
     src/gw/gw_kind_s7_udts.c
     src/gw/gw_s7plus.c
     src/gw/gw_s7plus_req.c

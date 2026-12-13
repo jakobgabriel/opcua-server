@@ -8,6 +8,23 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **S7 PLC services as methods**: the own S7comm client now has every client service of snap7,
+  and the `s7` connector offers them on `POST /connectors/{id}/call`: `get_clock`, `read_szl`,
+  `szl_list`, `list_blocks`, `block_info`, `upload_block`, `db_get`, `get_protection`,
+  `get_cp_info` and the session password always; `set_clock`, `plc_stop`, `plc_hot_start`,
+  `plc_cold_start`, `copy_ram_to_rom`, `compress`, `download_block`, `delete_block`, `db_fill` and
+  `exchange` (a raw PDU) only with the new setting `allow_plc_control`. Several items are written
+  in one request where the PDU allows. See `docs/siemens-s7.md`.
+
+- **Modbus**: the own client has every master function of libmodbus and more: report server id
+  (17), mask write register (22), read/write multiple registers (23), read device identification
+  (43/14) and raw requests, as `modbus` methods (`report_server_id`, `mask_write_register`,
+  `read_write_registers`, `read_device_identification`, `in_flight`, and `raw_request` with the
+  new `allow_raw_requests`). Register bits are addresses (`hr/40.3`) and are written with function
+  22 (`mask_write`; read, change, write for devices without it). `max_in_flight: "auto"` finds how
+  many requests in flight a device copes with and keeps the ceiling across restarts. `rts` and
+  `rts_delay_us` switch an RS-485 driver by RTS; `trace` logs every frame at debug level.
+
 - **Allen-Bradley EtherNet/IP**: the `cip` connector kind, an own C implementation of
   EtherNet/IP and CIP explicit messaging for ControlLogix, CompactLogix, Micro800 and other
   controllers with CIP symbolic tags. Addresses are tag names (`Motor1.Speed`,

@@ -4,8 +4,9 @@
  * Address: "[<unit>/]<table>/<offset>[:<type>[:<order>]]"
  *   unit   0..255, defaults to the connector's unit_id
  *   table  coil | di (discrete input) | ir (input register) | hr (holding register)
- *   offset 0..65535 after subtracting the connector's address_base (0 or 1)
- *   type   bool (coil, di) | int16 uint16 int32 uint32 int64 uint64 float32 float64 | string<n> (n bytes)
+ *   offset 0..65535 after subtracting the connector's address_base (0 or 1); in ir and hr
+ *          "<offset>.<bit>" (bit 0..15, 0 the least significant) is one bit of a register
+ *   type   bool (coil, di, a register bit) | int16 uint16 int32 uint32 int64 uint64 float32 float64 | string<n> (n bytes)
  *   order  abcd (big endian) | cdab (word swap) | badc (byte swap) | dcba (little endian);
  *          defaults to the connector's byte_order */
 #ifndef GW_MODBUS_H
@@ -28,6 +29,8 @@ typedef struct {
     int strlen;     /* MB_STRING: bytes */
     bool byte_swap; /* within each 16-bit word */
     bool word_swap; /* reverse the word order */
+    bool has_bit;   /* a bit of a register (ir, hr): type bool */
+    int bit;        /* 0..15 */
 } mb_addr;
 
 /* Defaults an address falls back to. */

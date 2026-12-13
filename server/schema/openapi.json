@@ -3316,7 +3316,7 @@
            {
             "name": "Temp",
             "address": "Data.temperature",
-            "unit": "°C"
+            "unit": "\u00b0C"
            }
           ]
          }
@@ -3442,7 +3442,7 @@
            {
             "name": "Temp",
             "address": "Data.temperature",
-            "unit": "°C"
+            "unit": "\u00b0C"
            }
           ]
          }
@@ -7071,9 +7071,10 @@
     "version": "1.0.0",
     "capabilities": [
      "read",
-     "write"
+     "write",
+     "call"
     ],
-    "address_syntax": "[<unit>/]<table>/<offset>[:<type>[:<order>]]  table coil|di|ir|hr; type bool|int16|uint16|int32|uint32|int64|uint64|float32|float64|string<n>; order abcd|cdab|badc|dcba  e.g. 1/hr/100:float32:cdab, 3/coil/7",
+    "address_syntax": "[<unit>/]<table>/<offset>[.<bit>][:<type>[:<order>]]  table coil|di|ir|hr; .<bit> 0..15 a bit of an ir/hr register (bool); type bool|int16|uint16|int32|uint32|int64|uint64|float32|float64|string<n>; order abcd|cdab|badc|dcba  e.g. 1/hr/100:float32:cdab, 3/coil/7, hr/40.3",
     "config_schema": {
      "type": "object",
      "additionalProperties": false,
@@ -7099,11 +7100,18 @@
        "default": 502
       },
       "max_in_flight": {
-       "type": "integer",
-       "minimum": 1,
-       "maximum": 16,
+       "oneOf": [
+        {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 16
+        },
+        {
+         "const": "auto"
+        }
+       ],
        "default": 1,
-       "description": "mode tcp: requests sent before the first reply comes back; replies are matched by transaction id. Raise it for devices and gateways that accept several (most Modbus TCP gateways do): a poll of many ranges then costs about one round trip per this many requests"
+       "description": "mode tcp: requests sent before the first reply comes back; replies are matched by transaction id. Raise it for devices and gateways that accept several (most Modbus TCP gateways do): a poll of many ranges then costs about one round trip per this many requests. \"auto\" starts at 1 and doubles (up to 16) while the device answers every request well; on a timeout or a reply out of step it goes back to 1 and remembers half the level that failed as its ceiling (kept across restarts)"
       },
       "device": {
        "type": "string",
@@ -7145,6 +7153,22 @@
        "type": "boolean",
        "default": false,
        "description": "mode rtu: switch the serial port to RS-485 (the driver must support it)"
+      },
+      "rts": {
+       "enum": [
+        "none",
+        "high",
+        "low"
+       ],
+       "default": "none",
+       "description": "mode rtu: switch an RS-485 driver with RTS from the gateway (for adapters without automatic direction control and drivers without the kernel's RS-485 mode): high or low while sending"
+      },
+      "rts_delay_us": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 100000,
+       "default": 0,
+       "description": "mode rtu, rts: the wait after switching the driver on and before switching it off, in microseconds"
       },
       "broadcast_delay_ms": {
        "type": "integer",
@@ -7233,6 +7257,11 @@
        "default": true,
        "description": "Use function 5/6 for one coil or register (false: always 15/16)"
       },
+      "mask_write": {
+       "type": "boolean",
+       "default": true,
+       "description": "write a register bit (hr/N.b) with mask write register (function 22), which changes the bit alone on the device. false, or a device that answers function 22 with exception 1: the register is read, the bit changed and the register written back, which is not atomic"
+      },
       "max_queue": {
        "type": "integer",
        "minimum": 0,
@@ -7265,6 +7294,16 @@
          "default": 0.2
         }
        }
+      },
+      "allow_raw_requests": {
+       "type": "boolean",
+       "default": false,
+       "description": "allow the raw_request method, which sends any Modbus function the caller gives to the device"
+      },
+      "trace": {
+       "type": "boolean",
+       "default": false,
+       "description": "log every frame sent and received, as hex, at debug level"
       }
      },
      "if": {
@@ -7297,7 +7336,7 @@
      "id",
      "xml"
     ],
-    "description": "A NodeSet2 document to load into the address space. Alternatively POST the XML itself (Content-Type: application/xml) with ?id=…&description=….",
+    "description": "A NodeSet2 document to load into the address space. Alternatively POST the XML itself (Content-Type: application/xml) with ?id=\u2026&description=\u2026.",
     "properties": {
      "id": {
       "type": "string",

@@ -9,11 +9,15 @@
 - [x] 1.3 Unit tests, fuzz target and corpus for replies; e2e against an independent S7 server; chaos
 - [x] 1.4 S7 code split into modules of at most 500 lines with internal headers; `ci/module_size.py` enforces the limit in CI
 - [x] 1.5 Parts of large writes pipelined like reads; benchmark against snap7
+- [x] 1.6 Every snap7 client service in the own client (multi-item write, raw PDU, SZL list, protection, CP info, clock, start/stop, copy RAM to ROM, compress, block list/info, upload, download, delete, DB get/fill, clear password), with unit tests, fuzz modes and seeds
+- [x] 1.7 The services as `s7` methods; those that change the PLC behind `allow_plc_control`; method names validated by the runtime (`GW_ADDR_METHOD`); e2e
 
 ## 2. Modbus (libmodbus, LGPL-2.1)
 - [x] 2.1 Own Modbus TCP and RTU client in the `modbus` kind; libmodbus not linked by the server
 - [x] 2.2 Unit tests, fuzz target for replies; e2e and chaos passing
 - [x] 2.3 TCP requests in flight (`max_in_flight`), replies matched by transaction id; benchmark against libmodbus
+- [x] 2.4 Every libmodbus master function in the own client: 17, 22, 23, raw requests, RTS switching, frame tracing; plus read device identification (43/14) and RTU reply lengths of every defined function
+- [x] 2.5 `max_in_flight: "auto"` with the learned ceiling kept in the connector's store; register-bit addresses written with function 22; `modbus` methods; unit, fuzz and e2e tests
 
 ## 3. MQTT and Sparkplug (libmosquitto, Tahu proto, protobuf-c)
 - [ ] 3.1 Own MQTT 3.1.1/5 client behind `gw_mqtt.h`; libmosquitto removed

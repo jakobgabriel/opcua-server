@@ -5,7 +5,8 @@
   "capabilities": [
     "read",
     "write",
-    "browse"
+    "browse",
+    "call"
   ],
   "address_syntax": "DB<n>.DBX<byte>.<bit> | DB<n>.DB{B|W|D}<byte> | {I|Q|M}{X|B|W|D}<byte>[.<bit>] | T<n> | C<n>, then optionally :<type> (bool byte sint usint char word int uint dword dint udint real lword lint ulint lreal date time tod s5time dt dtl string[n] wstring[n]), :<type>[<count>] for an array, or :<UDT>[<count>] for a UDT declared in udts (read as JSON)  e.g. DB1.DBD4:real, DB10.DBB20:string[16], M10.3, QW2:int, DB1.DBB0:real[10], DB10.DBB0:UDT_Motor, DB10.DBB0:\"UDT_Motor\"[4]",
   "config_schema": {
@@ -73,6 +74,11 @@
         "maxLength": 8,
         "description": "Protection-level password (S7-300/400), sent after connecting",
         "x-secret": true
+      },
+      "allow_plc_control": {
+        "type": "boolean",
+        "default": false,
+        "description": "Allow the methods that change the PLC (plc_stop, plc_hot_start, plc_cold_start, set_clock, download_block, delete_block, db_fill, copy_ram_to_rom, compress, exchange). The reading methods are always there"
       },
       "timeout_ms": {
         "type": "integer",

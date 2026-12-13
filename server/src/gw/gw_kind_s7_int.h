@@ -17,6 +17,7 @@ typedef struct {
     int64_t cpu_checked;
     bool cpu_stop;
     s7_udts *udts; /* NULL: none declared */
+    bool allow_control; /* allow_plc_control: the services that change the PLC */
 } s7c;
 
 bool s7k_conn_error(int code);
@@ -25,6 +26,9 @@ bool s7k_lost(s7c *c, int code, gw_err *err);
 bool s7k_tc(s7_area a);
 cJSON *s7k_browse(void *p, const char *node, gw_err *err);
 cJSON *s7k_describe(void *p, const char *address, gw_err *err);
+bool s7k_valid_method(const char *name, gw_err *err);
+cJSON *s7k_call(void *p, const char *method, const char *object, const cJSON *args, const cJSON *options,
+                gw_err *err);
 void s7k_reconfigure(void *p, const cJSON *config);
 int s7k_resource(const cJSON *config, const char *name, const char *method, const char *item, const cJSON *json,
                  const char *text, cJSON **new_config, cJSON **out, gw_err *err);

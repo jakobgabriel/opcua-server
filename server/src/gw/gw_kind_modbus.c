@@ -10,6 +10,14 @@
  * batched request draws a Modbus exception its addresses are read one by one (again
  * in one run), so one bad address does not fail its neighbours.
  *
+ * max_in_flight "auto" starts at one request in flight and goes up while the device answers
+ * well (gw_mbclient.h); the ceiling it learns is kept in the connector's store, so a restart
+ * does not learn it again the hard way.
+ *
+ * A bit of a register (hr/N.b) is written with mask write register (22); a device without it
+ * (exception 1) gets read, change, write instead (not atomic: mask_write false says so at once).
+ * The device's other services are methods (gw_kind_modbus_call.c).
+ *
  * Errors: a Modbus exception, a CRC error or a timeout makes the affected values
  * bad; anything else (connection reset, refused, closed) is a lost connection,
  * which the runtime retries with backoff. */
@@ -20,9 +28,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "gw_conn.h"
-#include "gw_mbclient.h"
-#include "gw_modbus.h"
+#include "gw_kind_modbus_int.h"
 
 /* ------------------------------------------------------------------ config */
 
@@ -48,10 +54,14 @@ static cJSON *check_config(const cJSON *config) {
         add_err(errs, "/device", "device is required in mode rtu");
     if (!strcmp(mode, "rtu") && !mbcl_baud_supported((int)gw_json_num(config, "baud", 19200)))
         add_err(errs, "/baud", "the serial port cannot be set to this baud rate");
+    const cJSON *mif = cJSON_GetObjectItem(config, "max_in_flight");
+    if (cJSON_IsString(mif) && strcmp(mif->valuestring, "auto"))
+        add_err(errs, "/max_in_flight", "a number from 1 to 16, or \"auto\"");
     return errs;
 }
 
 static bool validate_address(const cJSON *config, const char *address, gw_addr_role role, gw_err *err) {
+    if (role == GW_ADDR_METHOD) return mbk_valid_method(address, err);
     mb_defaults d;
     defaults_of(config, &d);
     mb_addr a;
@@ -73,15 +83,14 @@ static bool validate_address(const cJSON *config, const char *address, gw_addr_r
 
 /* --------------------------------------------------------------- instance */
 
-typedef struct {
-    gw_conn_ctx *x;
-    mbcli *cli;
-    mb_defaults d;
-    int max_regs, max_bits, max_gap;
-    bool single_write;
-    int timeouts, reconnect_after; /* consecutive timeouts; reconnect after that many (0: never) */
-    bool degraded;
-} mbc;
+/* Frames at debug level, as hex */
+static void trace(void *ctx, bool sent, const uint8_t *f, size_t n) {
+    char hex[3 * 260 + 1];
+    size_t k = 0;
+    for (size_t i = 0; i < n && i < 260; i++) k += (size_t)snprintf(hex + k, sizeof hex - k, i ? " %02X" : "%02X", f[i]);
+    hex[k] = 0;
+    gw_conn_log(ctx, GW_LOG_DEBUG, "%s %s", sent ? ">>" : "<<", hex);
+}
 
 static void stop(void *p) {
     mbc *m = p;
@@ -97,24 +106,37 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     m->max_bits = (int)gw_json_num(config, "max_bits", 2000);
     m->max_gap = (int)gw_json_num(config, "max_gap", 0);
     m->single_write = gw_json_bool(config, "single_write", true);
+    m->mask_write = gw_json_bool(config, "mask_write", true);
+    m->allow_raw = gw_json_bool(config, "allow_raw_requests", false);
+    const cJSON *mif = cJSON_GetObjectItem(config, "max_in_flight");
+    m->auto_in_flight = cJSON_IsString(mif) && !strcmp(mif->valuestring, "auto");
+    m->ceiling = (int)gw_json_num(gw_conn_store(x), "in_flight_ceiling", 0);
     const char *mode = gw_json_str(config, "mode", "tcp");
     const char *parity = gw_json_str(config, "parity", "none");
+    const char *rts = gw_json_str(config, "rts", "none");
     mbcl_opts o = {
         .rtu = !strcmp(mode, "rtu"),
         .host = gw_json_str(config, "host", ""),
         .port = (int)gw_json_num(config, "port", 502),
-        .max_in_flight = (int)gw_json_num(config, "max_in_flight", 1),
+        .max_in_flight = m->auto_in_flight ? MBCL_MAX_IN_FLIGHT : (int)gw_json_num(config, "max_in_flight", 1),
+        .auto_in_flight = m->auto_in_flight,
+        .auto_ceiling = m->ceiling,
         .device = gw_json_str(config, "device", ""),
         .baud = (int)gw_json_num(config, "baud", 19200),
         .parity = !strcmp(parity, "even") ? 'E' : !strcmp(parity, "odd") ? 'O' : 'N',
         .data_bits = (int)gw_json_num(config, "data_bits", 8),
         .stop_bits = (int)gw_json_num(config, "stop_bits", 1),
         .rs485 = gw_json_bool(config, "rs485", false),
+        .rts = !strcmp(rts, "high") ? 1 : !strcmp(rts, "low") ? -1 : 0,
+        .rts_delay_us = (int)gw_json_num(config, "rts_delay_us", 0),
+        .trace = gw_json_bool(config, "trace", false) ? trace : NULL,
+        .trace_ctx = x,
         .broadcast_delay_ms = (int)gw_json_num(config, "broadcast_delay_ms", 100),
         .timeout_ms = (int)gw_json_num(config, "timeout_ms", 1000),
         .byte_timeout_ms = (int)gw_json_num(config, "byte_timeout_ms", 500),
         .request_delay_ms = (int)gw_json_num(config, "request_delay_ms", 0),
     };
+    m->rtu = o.rtu;
     m->reconnect_after = (int)gw_json_num(config, "reconnect_after_timeouts", o.rtu ? 0 : 3);
     char *where = o.rtu ? strdup(o.device) : gw_printf("%s:%d", o.host, o.port);
     char why[256];
@@ -126,6 +148,9 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
         return NULL;
     }
     if (o.rtu) gw_conn_log(x, GW_LOG_INFO, "opened %s (%d baud)", where, o.baud);
+    else if (m->auto_in_flight && o.request_delay_ms <= 0)
+        gw_conn_log(x, GW_LOG_INFO, "connected to %s (requests in flight: auto, up to %d)", where,
+                    m->ceiling > 0 ? m->ceiling : MBCL_MAX_IN_FLIGHT);
     else gw_conn_log(x, GW_LOG_INFO, "connected to %s (%d requests in flight)", where,
                      o.request_delay_ms > 0 ? 1 : o.max_in_flight < 1 ? 1 : o.max_in_flight);
     free(where);
@@ -162,20 +187,36 @@ static bool account(mbc *m, int rc) {
     return true;
 }
 
-/* Run requests and account for their timeouts. 0, or the lost connection's error (gw_conn_lost
- * already reported unless it is -ECONNABORTED: timeouts made account() give up). */
-static int run(mbc *m, mbcl_req *r, size_t n) {
+/* Auto in flight: keep the ceiling the client learned in the store, so it survives restarts */
+static void keep_ceiling(mbc *m) {
+    int level, ceiling;
+    mbcl_in_flight(m->cli, &level, &ceiling);
+    if (ceiling == m->ceiling) return;
+    gw_conn_log(m->x, GW_LOG_INFO, "requests in flight: the device copes with %d at most", ceiling);
+    m->ceiling = ceiling;
+    cJSON *st = gw_conn_store(m->x);
+    cJSON_DeleteItemFromObject(st, "in_flight_ceiling");
+    cJSON_AddNumberToObject(st, "in_flight_ceiling", ceiling);
+    gw_conn_store_changed(m->x);
+}
+
+int mbk_run(mbc *m, mbcl_req *r, size_t n) {
     int rc = mbcl_run(m->cli, r, n);
-    if (rc < 0) return rc;
+    if (m->auto_in_flight) keep_ceiling(m);
+    if (rc < 0) {
+        char b[128];
+        gw_conn_lost(m->x, "%s", mbcl_strerror(rc, b, sizeof b));
+        return rc;
+    }
     for (size_t i = 0; i < n; i++)
         if (!account(m, r[i].result)) return -ECONNABORTED;
     return 0;
 }
 
-static bool conn_failed(mbc *m, int rc, gw_err *err) {
+bool mbk_conn_failed(mbc *m, int rc, gw_err *err) {
+    (void)m;
     char b[128];
     const char *why = rc == -ECONNABORTED ? "requests keep timing out" : mbcl_strerror(rc, b, sizeof b);
-    if (rc != -ECONNABORTED) gw_conn_lost(m->x, "%s", why);
     return gw_fail(err, GW_E_IO, 0, "%s", why);
 }
 
@@ -249,8 +290,8 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
     }
     uint16_t *regs = malloc((total ? total : 1) * sizeof *regs), *at = regs;
     for (size_t b = 0; b < nb; at += rq[b].count, b++) rq[b].regs = at;
-    int rc = run(m, rq, nb);
-    bool ok = rc >= 0 || conn_failed(m, rc, err);
+    int rc = mbk_run(m, rq, nb);
+    bool ok = rc >= 0 || mbk_conn_failed(m, rc, err);
     /* addresses of batches that drew an exception, read one by one */
     size_t nr = 0;
     mbcl_req *one = NULL;
@@ -279,8 +320,8 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
         }
     }
     if (ok && nr) {
-        rc = run(m, one, nr);
-        if (rc < 0) ok = conn_failed(m, rc, err);
+        rc = mbk_run(m, one, nr);
+        if (rc < 0) ok = mbk_conn_failed(m, rc, err);
         for (size_t q = 0; q < nr && ok; q++) {
             const item *it = &items[who[q]];
             if (!one[q].result) decode_into(&out[it->index], &it->a, one[q].regs);
@@ -310,6 +351,7 @@ static bool write_value(void *p, const char *address, const gw_value *v, const c
         return gw_invalid_address(err, address, "%s is read-only", mb_table_name(a.table));
     uint16_t regs[128];
     if (!mb_encode(&a, v->value, regs, err)) return false;
+    if (a.has_bit) return mbk_write_bit(m, &a, regs[0] != 0, err);
     int n = mb_count(&a);
     if (a.table == MB_HR && n > MBCL_MAX_WRITE_REGS)
         return gw_invalid_address(err, address, "a write carries at most %d registers", MBCL_MAX_WRITE_REGS);
@@ -324,8 +366,8 @@ static bool write_value(void *p, const char *address, const gw_value *v, const c
     }
     /* RTU unit 0 is a broadcast: every unit acts, none answers; the client waits
      * broadcast_delay_ms for the devices' turnaround instead of a reply. */
-    int rc = run(m, &r, 1);
-    if (rc < 0) return conn_failed(m, rc, err);
+    int rc = mbk_run(m, &r, 1);
+    if (rc < 0) return mbk_conn_failed(m, rc, err);
     if (!r.result) return true;
     char eb[128];
     return gw_fail(err, GW_E_IO, 0, "%s", mbcl_strerror(r.result, eb, sizeof eb));
@@ -341,4 +383,5 @@ const gw_conn_kind gw_kind_modbus = {
     .stop = stop,
     .read = read_values,
     .write = write_value,
+    .call = mbk_call,
 };

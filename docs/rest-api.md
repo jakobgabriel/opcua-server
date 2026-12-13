@@ -181,6 +181,13 @@ server, makes every data-plane feature of an OPC UA server available over HTTP:
 Security, users, PubSub and discovery are server configuration
 ([config-reference.md](config-reference.md)), not API calls.
 
+`POST /connectors/{id}/call` works the same for the other kinds with methods: an `s7` connector
+calls its PLC services (`get_clock`, `upload_block`, `plc_stop`, …; see
+[Siemens S7](siemens-s7.md#plc-services-as-methods)) and a `modbus` connector its device's
+functions (`read_device_identification`, `mask_write_register`, `read_write_registers`, …; see
+[connectors](connectors.md#modbus)). An unknown method answers 422; a method a setting must allow
+first (`allow_plc_control`, `allow_raw_requests`) answers 403.
+
 ```sh
 # what does Add take?
 curl -s "$HUB/api/v1/connectors/local/node?address=nsu=urn:opcua-server:demo;s=Add" -H "$AUTH"

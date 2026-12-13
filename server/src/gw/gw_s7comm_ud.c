@@ -1,5 +1,5 @@
 /* S7comm client: user-data functions (system status lists, CPU state and identification, block
- * list, block info, session password) and error texts. */
+ * session password) and error texts. Blocks: gw_s7comm_blocks.c; control and clock: gw_s7comm_ctl.c. */
 #define _GNU_SOURCE
 #include "gw_s7comm.h"
 
@@ -39,8 +39,9 @@ int s7c_parse_userdata(const uint8_t *s7, size_t len, uint16_t ref, uint8_t grou
     return 0;
 }
 
-/* A user-data function with its continuations; the payloads, concatenated, into out. */
-static int userdata(s7cli *c, uint8_t group, uint8_t sub, const uint8_t *arg, size_t alen, uint8_t *out, size_t cap,
+/* A user-data function with its continuations; the payloads, concatenated, into out. arg NULL:
+ * the request carries no data (return code 0x0A). */
+int s7ci_userdata(s7cli *c, uint8_t group, uint8_t sub, const uint8_t *arg, size_t alen, uint8_t *out, size_t cap,
                     size_t *len) {
     uint8_t req[HDR_JOB + 12 + 4 + 32];
     if (alen > 32) return S7C_E_PROTO;
@@ -53,11 +54,15 @@ static int userdata(s7cli *c, uint8_t group, uint8_t sub, const uint8_t *arg, si
         s7ci_put16(req + 4, ref);
         uint8_t *p = req + HDR_JOB;
         if (!frag) {
-            plen = 8, dlen = 4 + alen;
+            plen = 8, dlen = 4 + (arg ? alen : 0);
             memcpy(p, (uint8_t[]){0, 1, 0x12, 4, 0x11, (uint8_t)(0x40 | group), sub, 0}, 8);
-            p[8] = 0xFF, p[9] = 0x09;
-            s7ci_put16(p + 10, (unsigned)alen);
-            memcpy(p + 12, arg, alen);
+            if (arg) {
+                p[8] = 0xFF, p[9] = 0x09;
+                s7ci_put16(p + 10, (unsigned)alen);
+                memcpy(p + 12, arg, alen);
+            } else {
+                memcpy(p + 8, (uint8_t[]){0x0A, 0, 0, 0}, 4);
+            }
         } else {
             plen = 12, dlen = 4;
             memcpy(p, (uint8_t[]){0, 1, 0x12, 8, 0x12, (uint8_t)(0x40 | group), sub, seq, 0, 0, 0, 0}, 12);
@@ -84,7 +89,7 @@ int s7c_szl(s7cli *c, uint16_t id, uint16_t index, uint8_t *out, size_t cap, siz
     uint8_t a[4];
     s7ci_put16(a, id);
     s7ci_put16(a + 2, index);
-    return userdata(c, 4, 1, a, 4, out, cap, len);
+    return s7ci_userdata(c, 4, 1, a, 4, out, cap, len);
 }
 
 int s7c_parse_cpu_state(const uint8_t *szl, size_t len) {
@@ -146,35 +151,6 @@ int s7c_get_cpu_info(s7cli *c, s7c_cpu_info *info) {
     return ra && rb ? ra : 0;
 }
 
-int s7c_list_dbs(s7cli *c, uint16_t *list, size_t cap, size_t *count) {
-    size_t blen = cap * 4 + 4;
-    uint8_t *b = malloc(blen);
-    if (!b) return S7C_E_NOMEM;
-    size_t n;
-    int rc = userdata(c, 3, 2, (const uint8_t[]){0x30, 0x41}, 2, b, blen, &n);
-    *count = 0;
-    if (!rc)
-        for (size_t i = 0; i + 4 <= n && *count < cap; i += 4) list[(*count)++] = s7ci_be16(b + i);
-    free(b);
-    return rc;
-}
-
-int s7c_db_size(s7cli *c, int db, int *mc7_size) {
-    if (db < 0 || db > 99999) return S7C_R_RANGE;
-    uint8_t a[8] = {0x30, 0x41};
-    char digits[6];
-    snprintf(digits, sizeof digits, "%05d", db);
-    memcpy(a + 2, digits, 5);
-    a[7] = 0x41;
-    uint8_t b[512];
-    size_t n;
-    int rc = userdata(c, 3, 3, a, sizeof a, b, sizeof b, &n);
-    if (rc) return rc;
-    if (n < 42) return S7C_E_PROTO;
-    *mc7_size = s7ci_be16(b + 40);
-    return 0;
-}
-
 int s7c_password(s7cli *c, const char *password) {
     uint8_t pw[8];
     size_t n = strnlen(password, 8);
@@ -185,7 +161,7 @@ int s7c_password(s7cli *c, const char *password) {
     for (int i = 2; i < 8; i++) pw[i] = (uint8_t)(pw[i] ^ 0x55 ^ pw[i - 2]);
     uint8_t b[64];
     size_t len;
-    int rc = userdata(c, 5, 1, pw, sizeof pw, b, sizeof b, &len);
+    int rc = s7ci_userdata(c, 5, 1, pw, sizeof pw, b, sizeof b, &len);
     return rc == S7C_R_MISSING ? 0 : rc; /* the answer carries no data */
 }
 
@@ -206,6 +182,9 @@ const char *s7c_strerror(int code, char *buf, size_t len) {
     case S7C_R_TYPE: return "the data type is not supported";
     case S7C_R_SIZE: return "the data type or size does not match";
     case S7C_R_MISSING: return "the PLC does not have this object";
+    case S7C_ALREADY: return "the CPU is already in that state";
+    case S7C_E_ROOM: return "the answer does not fit the buffer";
+    case S7C_E_BLOCK: return "not a valid S7 block image";
     }
     if (code & S7C_HDR)
         snprintf(buf, len, "the PLC refused the request (error class 0x%02x, code 0x%02x)", (code >> 8) & 0xFF,

@@ -47,3 +47,22 @@ The `modbus` kind SHALL send up to `max_in_flight` (1 to 16, default 1) Modbus T
 #### Scenario: A late reply after a timeout
 - **WHEN** a device answers a request only after the request has timed out, just before the reply to the next request
 - **THEN** the late reply is dropped, the timed-out request's values are bad, and the next request gets its own reply
+
+### Requirement: Own clients cover the replaced libraries
+The own S7comm client SHALL offer every client service of snap7 except the asynchronous calls, and the own Modbus client every master function of libmodbus. The `s7` and `modbus` kinds SHALL expose the services that are not reads or writes as methods on `POST /connectors/{id}/call`. Services that change a PLC's program or operating state, and raw requests, SHALL be refused with 403 unless the connector's configuration allows them (`allow_plc_control`, `allow_raw_requests`).
+
+#### Scenario: Stopping a PLC without permission
+- **WHEN** `plc_stop` is called on an `s7` connector without `allow_plc_control`
+- **THEN** the call answers 403 and nothing is sent to the PLC
+
+#### Scenario: Writing one bit of a holding register
+- **WHEN** `true` is written to `hr/74.3` and the device supports function 22
+- **THEN** a mask write sets bit 3 alone and the other bits of the register keep their values
+
+### Requirement: Modbus requests in flight found automatically
+With `max_in_flight: "auto"` the `modbus` kind SHALL start at one request in flight, SHALL raise the level while the device answers every request well, and SHALL go back to one with a lower ceiling when a request times out, a reply is cut off or the stream is out of step at a level above one. The ceiling SHALL survive a restart of the connector.
+
+#### Scenario: A device that takes one request at a time
+- **WHEN** a device loses requests that arrive while it is answering another, and `max_in_flight` is `"auto"`
+- **THEN** the level goes back to one after the first loss, and the ceiling stays at one
+

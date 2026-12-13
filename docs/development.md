@@ -105,8 +105,8 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 | `fuzz_config` | configuration documents: schema validation, layering (`$replace`, `$delete`), interpolation, masking, parsing |
 | `fuzz_edge` | edge-fleet messages from the broker: signed config envelopes, configs (also signed, to reach the parser behind the signature), secret references, status messages |
 | `fuzz_s7` | S7 addresses, PLC memory decoded by type, values encoded for the PLC, UDT layouts (TIA sources, JSON) |
-| `fuzz_s7comm` | The S7comm client: COTP data units, setup, read/write var and user-data replies, CPU state and identification, and the whole client (reassembly, pipelining, references, continuations) on a socket pair |
-| `fuzz_modbus` | The Modbus client: replies to every function, RTU frame lengths and CRC, MBAP headers, and the whole client (TCP with transactions in flight, RTU with unit and CRC checks, broadcasts) on a socket pair |
+| `fuzz_s7comm` | The S7comm client: COTP data units, setup, read/write var and user-data replies, CPU state and identification, the clock, block info, lists and images, start and stop, and the whole client (reassembly, pipelining, references, continuations, every PLC service with a hostile reply) on a socket pair |
+| `fuzz_modbus` | The Modbus client: replies to every function (with 17, 22, 23, 43 and raw requests), RTU frame lengths and CRC, MBAP headers, device identification, and the whole client (TCP with transactions in flight and auto in flight, RTU with unit and CRC checks, broadcasts) on a socket pair |
 | `fuzz_s7plus` | S7CommPlus replies from a PLC (frames, PValues, Get/SetMulti, CreateObject, explore, protection), symbols, values |
 | `fuzz_ads` | ADS replies from a PLC (AMS/TCP frames, symbol and datatype uploads, sum replies, notifications, route replies), symbol paths, values |
 | `fuzz_fins` | FINS replies from a PLC (FINS/TCP stream, FINS/UDP datagrams, end codes, controller data and status), FINS addresses, values decoded and encoded |

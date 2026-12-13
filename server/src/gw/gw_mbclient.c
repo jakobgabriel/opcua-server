@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <termios.h>
 #include <time.h>
@@ -20,6 +21,8 @@
 
 #define PENDING 0x2FF /* a request's result until it has one */
 #define RX_CAP 4096 /* > MBCL_MAX_IN_FLIGHT replies of at most 260 bytes */
+#define AUTO_STEP 8     /* auto: good batches before going up a level */
+#define AUTO_RETRY 1024 /* auto: good batches at the ceiling before trying above it again */
 
 static int64_t now_us(void) {
     struct timespec ts;
@@ -44,9 +47,16 @@ static mbcli *new_client(int fd, const mbcl_opts *o) {
     c->delay_us = (int64_t)(o->request_delay_ms > 0 ? o->request_delay_ms : 0) * 1000;
     c->broadcast_us = (int64_t)(o->broadcast_delay_ms > 0 ? o->broadcast_delay_ms : 100) * 1000;
     int inflight = o->max_in_flight < 1 ? 1 : o->max_in_flight > MBCL_MAX_IN_FLIGHT ? MBCL_MAX_IN_FLIGHT : o->max_in_flight;
-    c->in_flight = c->delay_us ? 1 : inflight;
+    c->max_in_flight = c->delay_us ? 1 : inflight;
+    c->auto_in_flight = o->auto_in_flight && !o->rtu && c->max_in_flight > 1;
+    c->ceiling = o->auto_ceiling > 0 && o->auto_ceiling < c->max_in_flight ? o->auto_ceiling : c->max_in_flight;
+    c->in_flight = c->auto_in_flight ? 1 : c->max_in_flight;
+    c->rts = o->rtu ? o->rts : 0;
+    c->rts_delay_us = o->rts_delay_us > 0 ? o->rts_delay_us : 0;
+    c->trace = o->trace;
+    c->trace_ctx = o->trace_ctx;
     c->silence_us = mbcl_silence_us(o);
-    c->quickack = !c->rtu && c->in_flight > 1;
+    c->quickack = !c->rtu && c->max_in_flight > 1;
     c->rx = malloc(RX_CAP);
     if (!c->rx) {
         free(c);
@@ -118,6 +128,9 @@ mbcli *mbcl_connect(const mbcl_opts *o, char *why, size_t n) {
     if (!c) {
         close(fd);
         snprintf(why, n, "out of memory");
+    } else if (c->rts) {
+        int bit = TIOCM_RTS;
+        ioctl(fd, c->rts > 0 ? TIOCMBIC : TIOCMBIS, &bit); /* not sending: driver off */
     }
     return c;
 }
@@ -205,6 +218,7 @@ static int tcp_send(mbcli *c, mbcl_req *r, slot *s) {
     adu[4] = (uint8_t)((n + 1) >> 8);
     adu[5] = (uint8_t)(n + 1);
     adu[6] = r->unit;
+    if (c->trace) c->trace(c->trace_ctx, true, adu, 7 + n);
     int rc = send_all(c, adu, 7 + n);
     s->tid = tid;
     s->deadline = now_us() + c->timeout_us;
@@ -244,6 +258,7 @@ static int run_tcp(mbcli *c, mbcl_req *r, size_t n) {
         }
         if (rc) return rc == MBCL_E_BADDATA ? -EPROTO : rc; /* cut off part way: out of step */
         const uint8_t *pdu = c->rx + c->rx_off + 7;
+        if (c->trace) c->trace(c->trace_ctx, false, c->rx + c->rx_off, 7 + (size_t)len);
         size_t i = 0;
         while (i < nfly && fly[i].tid != tid) i++;
         if (i < nfly) { /* else a late reply to a request that timed out: dropped */
@@ -275,11 +290,29 @@ static void rtu_drain(mbcli *c) {
     c->rx_off = c->rx_n = 0;
 }
 
+/* RS-485 by hand: RTS switches the driver on for the frame and off once it has left the UART. */
+static int rtu_send(mbcli *c, const uint8_t *p, size_t n) {
+    if (!c->rts) return send_all(c, p, n);
+    int bit = TIOCM_RTS;
+    ioctl(c->fd, c->rts > 0 ? TIOCMBIS : TIOCMBIC, &bit);
+    sleep_us(c->rts_delay_us);
+    int rc = send_all(c, p, n);
+    tcdrain(c->fd);
+    sleep_us(c->rts_delay_us);
+    ioctl(c->fd, c->rts > 0 ? TIOCMBIC : TIOCMBIS, &bit);
+    return rc;
+}
+
+/* Functions with a reply that nobody can send for all units at once */
+static bool asks(uint8_t fc) {
+    return fc <= MBCL_FC_READ_IR || fc == MBCL_FC_REPORT_ID || fc == MBCL_FC_READ_WRITE || fc == MBCL_FC_MEI;
+}
+
 static int rtu_one(mbcli *c, mbcl_req *r) {
     uint8_t adu[1 + MBCL_MAX_PDU + 2];
     size_t n = mbcl_pdu_build(r, adu + 1);
     bool broadcast = r->unit == 0;
-    if (!n || (broadcast && r->fc <= MBCL_FC_READ_IR)) return r->result = MBCL_E_REQUEST, 0;
+    if (!n || (broadcast && asks(r->fc)) || !mbcl_rtu_len_known(r->fc)) return r->result = MBCL_E_REQUEST, 0;
     adu[0] = r->unit;
     uint16_t crc = mbcl_crc16(adu, 1 + n);
     adu[1 + n] = (uint8_t)crc;
@@ -288,7 +321,8 @@ static int rtu_one(mbcli *c, mbcl_req *r) {
     sleep_us(c->last_io + c->silence_us - now_us()); /* the silence that ends the previous frame */
     tcflush(c->fd, TCIFLUSH);
     c->rx_off = c->rx_n = 0;
-    int rc = send_all(c, adu, 3 + n);
+    if (c->trace) c->trace(c->trace_ctx, true, adu, 3 + n);
+    int rc = rtu_send(c, adu, 3 + n);
     if (rc) return rc;
     c->last_io = now_us();
     if (broadcast) { /* nobody answers: give the devices their turnaround */
@@ -299,9 +333,10 @@ static int rtu_one(mbcli *c, mbcl_req *r) {
     int64_t first = now_us() + c->timeout_us;
     int len = 0;
     rc = fill(c, 2, first);
-    while (!rc && !(len = mbcl_rtu_frame_len(r->fc, c->rx, c->rx_n))) rc = fill(c, 3, first);
+    while (!rc && !(len = mbcl_rtu_frame_len(r->fc, c->rx, c->rx_n))) rc = fill(c, c->rx_n + 1, first);
     if (!rc && len < 0) rc = MBCL_E_BADDATA;
     if (!rc) rc = fill(c, (size_t)len, first);
+    if (!rc && c->trace) c->trace(c->trace_ctx, false, c->rx, (size_t)len);
     if (!rc && c->rx[0] != r->unit) rc = MBCL_E_BADDATA;
     if (!rc && mbcl_crc16(c->rx, (size_t)len - 2) != (uint16_t)(c->rx[len - 2] | c->rx[len - 1] << 8)) rc = MBCL_E_CRC;
     if (!rc) rc = mbcl_pdu_parse(r, c->rx + 1, (size_t)len - 3);
@@ -310,6 +345,36 @@ static int rtu_one(mbcli *c, mbcl_req *r) {
     c->last_io = now_us();
     c->rx_off = c->rx_n = 0;
     return r->result = rc, 0;
+}
+
+/* Auto in flight. A device that copes with requests in flight answers each in turn; one that
+ * does not times out, cuts replies off or answers out of step. So: start at one, double the
+ * level after AUTO_STEP good batches that wanted more, and on trouble above one go back to one
+ * with the ceiling at half the level that failed. Trouble at one is the device's or the
+ * network's, not the level's. */
+static void auto_adapt(mbcli *c, const mbcl_req *r, size_t n, int rc) {
+    bool trouble = rc == -EPROTO;
+    for (size_t i = 0; i < n && !trouble; i++)
+        trouble = r[i].result == MBCL_E_TIMEOUT || r[i].result == MBCL_E_BADDATA;
+    if (trouble) {
+        if (c->in_flight > 1) c->ceiling = c->in_flight / 2;
+        c->in_flight = 1;
+        c->clean = 0;
+        return;
+    }
+    if (rc < 0 || n <= (size_t)c->in_flight) return; /* the batch did not need more */
+    if (++c->clean < (c->in_flight < c->ceiling ? AUTO_STEP : AUTO_RETRY)) return;
+    c->clean = 0;
+    if (c->in_flight >= c->ceiling) { /* long fine at the ceiling: it may have been bad luck */
+        if (c->ceiling >= c->max_in_flight) return;
+        c->ceiling = c->ceiling * 2 < c->max_in_flight ? c->ceiling * 2 : c->max_in_flight;
+    }
+    c->in_flight = c->in_flight * 2 < c->ceiling ? c->in_flight * 2 : c->ceiling;
+}
+
+void mbcl_in_flight(const mbcli *c, int *level, int *ceiling) {
+    if (level) *level = c->in_flight;
+    if (ceiling) *ceiling = c->ceiling;
 }
 
 int mbcl_run(mbcli *c, mbcl_req *r, size_t n) {
@@ -322,5 +387,26 @@ int mbcl_run(mbcli *c, mbcl_req *r, size_t n) {
     }
     for (size_t i = 0; i < n; i++) /* not answered: they share the connection's fate */
         if (r[i].result == PENDING) r[i].result = rc < 0 ? rc : MBCL_E_TIMEOUT;
+    if (c->auto_in_flight) auto_adapt(c, r, n, rc);
     return rc;
+}
+
+int mbcl_read_device_id(mbcli *c, uint8_t unit, int category, mbcl_device_id *out) {
+    if (category < 1 || category > 3) return MBCL_E_REQUEST;
+    out->n = 0;
+    out->conformity = 0;
+    uint8_t next = 0, reply[MBCL_MAX_PDU];
+    for (int round = 0; round < 256; round++) {
+        uint8_t ask[3] = {0x0E, (uint8_t)category, next};
+        mbcl_req q = {.unit = unit, .fc = MBCL_FC_MEI, .data = ask, .data_len = 3, .out = reply, .out_cap = sizeof reply};
+        int rc = mbcl_run(c, &q, 1);
+        if (rc) return rc;
+        if (q.result) return q.result;
+        bool more;
+        uint8_t at = next;
+        rc = mbcl_parse_device_id(reply, q.out_len, out, &more, &next);
+        if (rc || !more) return rc;
+        if (next <= at) return MBCL_E_BADDATA; /* "more" that does not move on */
+    }
+    return MBCL_E_BADDATA;
 }

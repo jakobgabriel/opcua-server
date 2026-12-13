@@ -324,7 +324,7 @@ static void op_call(ws_client *c, const cJSON *id, const cJSON *msg) {
         gw_fail_ptr(&err, "invalid_request", 422, "/args", "must be a list or an object", "args must be a list or an object");
     }
     gw_conn *conn = err.code ? NULL : gw_conn_get(c->gw, cid, &err);
-    if (!conn || !gw_conn_validate_address(conn, method, GW_ADDR_TARGET, &err) ||
+    if (!conn || !gw_conn_validate_address(conn, method, GW_ADDR_METHOD, &err) ||
         (object && !gw_conn_validate_address(conn, object, GW_ADDR_TARGET, &err))) {
         send_error(c, id, &err);
         return;

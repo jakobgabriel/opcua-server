@@ -25,12 +25,12 @@ Settings that every kind shares:
 | Kind | Title | Capabilities |
 |---|---|---|
 | [`opcua`](#opcua) | OPC UA client | browse, method calls, events, history, read, subscribe, write |
-| [`s7`](#s7) | Siemens S7 (S7comm, PUT/GET) | read, write, browse |
+| [`s7`](#s7) | Siemens S7 (S7comm, PUT/GET) | read, write, browse, method calls |
 | [`s7plus`](#s7plus) | Siemens S7-1200/1500 (S7CommPlus, symbolic) | read, write, browse |
 | [`ads`](#ads) | Beckhoff TwinCAT (ADS) | read, write, subscribe, browse |
 | [`fins`](#fins) | Omron FINS (TCP / UDP) | read, write |
 | [`cip`](#cip) | EtherNet/IP (CIP): Allen-Bradley Logix, Micro800, Omron NJ/NX | read, write, browse |
-| [`modbus`](#modbus) | Modbus TCP / RTU | read, write |
+| [`modbus`](#modbus) | Modbus TCP / RTU | read, write, method calls |
 | [`mqtt`](#mqtt) | MQTT client (3.1.1 / 5) | publish, subscribe, write |
 | [`sparkplug`](#sparkplug) | Sparkplug B 3.0 (host application and/or edge node) | browse, read, subscribe, write |
 | [`rest`](#rest) | REST / HTTP JSON | inbound (webhooks / peers), read, write |
@@ -71,7 +71,7 @@ Settings that every kind shares:
 
 **Siemens S7 (S7comm, PUT/GET).** How it works: [Siemens S7](siemens-s7.md).
 
-- Capabilities: `read`, `write`, `browse`
+- Capabilities: `read`, `write`, `browse`, `call`
 - Addresses: `DB<n>.DBX<byte>.<bit> | DB<n>.DB{B|W|D}<byte> | {I|Q|M}{X|B|W|D}<byte>[.<bit>] | T<n> | C<n>, then optionally :<type> (bool byte sint usint char word int uint dword dint udint real lword lint ulint lreal date time tod s5time dt dtl string[n] wstring[n]), :<type>[<count>] for an array, or :<UDT>[<count>] for a UDT declared in udts (read as JSON)  e.g. DB1.DBD4:real, DB10.DBB20:string[16], M10.3, QW2:int, DB1.DBB0:real[10], DB10.DBB0:UDT_Motor, DB10.DBB0:"UDT_Motor"[4]`
 
 | Setting | Type | Default | Description |
@@ -84,6 +84,7 @@ Settings that every kind shares:
 | `remote_tsap` | string |  | Remote TSAP, e.g. 02.00 (LOGO!) or 03.01 |
 | `connection_type` | `pg` \| `op` \| `basic` | `pg` | Connection resource the PLC assigns: pg (programming device), op (HMI), basic |
 | `password` | string (up to 8 characters) |  | Protection-level password (S7-300/400), sent after connecting |
+| `allow_plc_control` | boolean | `false` | Allow the methods that change the PLC (plc_stop, plc_hot_start, plc_cold_start, set_clock, download_block, delete_block, db_fill, copy_ram_to_rom, compress, exchange). The reading methods are always there |
 | `timeout_ms` | integer (100–60000) | `2000` | Connect, send and reply timeout. A reply that does not come in time ends the connection |
 | `pdu_size` | integer (240–960) | `960` | PDU size to request; the PLC may grant less (S7-300: 240) |
 | `max_gap` | integer (0–512) | `16` | Unused bytes a batched read may span to join two addresses |
@@ -218,21 +219,23 @@ Settings that every kind shares:
 
 **Modbus TCP / RTU.** How it works: [Connectors](connectors.md#modbus).
 
-- Capabilities: `read`, `write`
-- Addresses: `[<unit>/]<table>/<offset>[:<type>[:<order>]]  table coil|di|ir|hr; type bool|int16|uint16|int32|uint32|int64|uint64|float32|float64|string<n>; order abcd|cdab|badc|dcba  e.g. 1/hr/100:float32:cdab, 3/coil/7`
+- Capabilities: `read`, `write`, `call`
+- Addresses: `[<unit>/]<table>/<offset>[.<bit>][:<type>[:<order>]]  table coil|di|ir|hr; .<bit> 0..15 a bit of an ir/hr register (bool); type bool|int16|uint16|int32|uint32|int64|uint64|float32|float64|string<n>; order abcd|cdab|badc|dcba  e.g. 1/hr/100:float32:cdab, 3/coil/7, hr/40.3`
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
 | `mode` | `tcp` \| `rtu` | `tcp` | tcp: Modbus TCP to host; rtu: Modbus RTU on the serial port device |
 | `host` | string |  | mode tcp: the device or gateway |
 | `port` | integer (1–65535) | `502` | mode tcp: TCP port of the device or gateway |
-| `max_in_flight` | integer (1–16) | `1` | mode tcp: requests sent before the first reply comes back; replies are matched by transaction id. Raise it for devices and gateways that accept several (most Modbus TCP gateways do): a poll of many ranges then costs about one round trip per this many requests |
+| `max_in_flight` |  | `1` | mode tcp: requests sent before the first reply comes back; replies are matched by transaction id. Raise it for devices and gateways that accept several (most Modbus TCP gateways do): a poll of many ranges then costs about one round trip per this many requests. "auto" starts at 1 and doubles (up to 16) while the device answers every request well; on a timeout or a reply out of step it goes back to 1 and remembers half the level that failed as its ceiling (kept across restarts) |
 | `device` | string |  | mode rtu: the serial port |
 | `baud` | integer (≥ 300) | `19200` | mode rtu: baud rate |
 | `parity` | `none` \| `even` \| `odd` | `none` | mode rtu: parity |
 | `data_bits` | `5` \| `6` \| `7` \| `8` | `8` | mode rtu: data bits |
 | `stop_bits` | `1` \| `2` | `1` | mode rtu: stop bits |
 | `rs485` | boolean | `false` | mode rtu: switch the serial port to RS-485 (the driver must support it) |
+| `rts` | `none` \| `high` \| `low` | `none` | mode rtu: switch an RS-485 driver with RTS from the gateway (for adapters without automatic direction control and drivers without the kernel's RS-485 mode): high or low while sending |
+| `rts_delay_us` | integer (0–100000) | `0` | mode rtu, rts: the wait after switching the driver on and before switching it off, in microseconds |
 | `broadcast_delay_ms` | integer (1–10000) | `100` | mode rtu: pause after a write to unit 0 (broadcast), which no device answers |
 | `unit_id` | integer (0–255) | `1` | Unit (slave) id of addresses without one |
 | `address_base` | `0` \| `1` | `0` | 1 when the device documents register numbers starting at 1 |
@@ -246,12 +249,15 @@ Settings that every kind shares:
 | `max_bits` | integer (1–2000) | `2000` | Coils or discrete inputs per read request |
 | `max_gap` | integer (0–124) | `0` | Unused registers a batched read may span to join two addresses |
 | `single_write` | boolean | `true` | Use function 5/6 for one coil or register (false: always 15/16) |
+| `mask_write` | boolean | `true` | write a register bit (hr/N.b) with mask write register (function 22), which changes the bit alone on the device. false, or a device that answers function 22 with exception 1: the register is read, the bit changed and the register written back, which is not atomic |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
 | `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
 | `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |
 | `reconnect.factor` | number (≥ 1) | `2` | Each further delay is the previous one times this factor |
 | `reconnect.max_ms` | integer (≥ 10) | `60000` | Longest delay between two attempts |
 | `reconnect.jitter` | number (0–1) | `0.2` | Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step |
+| `allow_raw_requests` | boolean | `false` | allow the raw_request method, which sends any Modbus function the caller gives to the device |
+| `trace` | boolean | `false` | log every frame sent and received, as hex, at debug level |
 
 ## `mqtt`
 

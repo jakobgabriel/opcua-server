@@ -33,8 +33,8 @@ static int item_bytes(uint8_t ts, unsigned len) {
     }
 }
 
-static int ack_header(const uint8_t *s7, size_t len, uint16_t ref, const uint8_t **par, size_t *plen,
-                      const uint8_t **data, size_t *dlen) {
+int s7ci_ack(const uint8_t *s7, size_t len, uint16_t ref, const uint8_t **par, size_t *plen, const uint8_t **data,
+             size_t *dlen) {
     if (len < HDR_ACK || s7[0] != 0x32 || (s7[1] != 2 && s7[1] != 3) || s7ci_be16(s7 + 4) != ref) return S7C_E_PROTO;
     *plen = s7ci_be16(s7 + 6);
     *dlen = s7ci_be16(s7 + 8);
@@ -48,7 +48,7 @@ static int ack_header(const uint8_t *s7, size_t len, uint16_t ref, const uint8_t
 int s7c_parse_read(const uint8_t *s7, size_t len, uint16_t ref, s7c_part *parts, size_t n) {
     const uint8_t *p, *d;
     size_t plen, dlen;
-    int rc = ack_header(s7, len, ref, &p, &plen, &d, &dlen);
+    int rc = s7ci_ack(s7, len, ref, &p, &plen, &d, &dlen);
     if (rc < 0) return rc;
     if (rc > 0) {
         for (size_t i = 0; i < n; i++) parts[i].result = rc;
@@ -199,37 +199,55 @@ int s7c_read(s7cli *c, s7c_item *items, size_t n) {
 
 /* -------------------------------------------------------------- write var */
 
-int s7c_parse_write(const uint8_t *s7, size_t len, uint16_t ref, size_t n) {
+int s7c_parse_write_items(const uint8_t *s7, size_t len, uint16_t ref, int *results, size_t n) {
     const uint8_t *p, *d;
     size_t plen, dlen;
-    int rc = ack_header(s7, len, ref, &p, &plen, &d, &dlen);
-    if (rc) return rc;
+    int rc = s7ci_ack(s7, len, ref, &p, &plen, &d, &dlen);
+    if (rc < 0) return rc;
+    for (size_t i = 0; i < n; i++) results[i] = rc;
+    if (rc) return 0;
     if (plen < 2 || p[0] != 0x05 || p[1] != n || dlen < n) return S7C_E_PROTO;
-    for (size_t i = 0; i < n; i++)
-        if (d[i] != 0xFF) return S7C_ITEM | d[i];
+    for (size_t i = 0; i < n; i++) results[i] = d[i] == 0xFF ? 0 : S7C_ITEM | d[i];
     return 0;
 }
 
-/* One write request: k units from off. */
-static int send_write(s7cli *c, const s7c_item *it, int off, int k, uint16_t *ref) {
+int s7c_parse_write(const uint8_t *s7, size_t len, uint16_t ref, size_t n) {
+    int res[S7C_MAX_ITEMS];
+    if (n > S7C_MAX_ITEMS) return S7C_E_PROTO;
+    int rc = s7c_parse_write_items(s7, len, ref, res, n);
+    for (size_t i = 0; !rc && i < n; i++)
+        if (res[i]) return res[i];
+    return rc;
+}
+
+/* The address of k units from off, and their data item (header and bytes) at d: its length. */
+static int write_addr(const s7c_item *it, int off) {
+    return it->wordlen == S7C_WL_BYTE ? (it->start + off) * 8 : it->start + off;
+}
+
+static size_t put_wdata(uint8_t *d, const s7c_item *it, int off, int k) {
     int ub = unit_bytes(it->wordlen), bytes = k * ub;
-    uint8_t req[HDR_JOB + 14 + 4 + 1024];
-    if (bytes > 1024) return S7C_E_PROTO;
-    *ref = s7ci_next_ref(c);
-    req[0] = 0x32, req[1] = 1, req[2] = 0, req[3] = 0;
-    s7ci_put16(req + 4, *ref);
-    s7ci_put16(req + 6, 14);
-    s7ci_put16(req + 8, (unsigned)(4 + bytes));
-    req[10] = 0x05, req[11] = 1;
-    int addr = it->wordlen == S7C_WL_BYTE ? (it->start + off) * 8 : it->start + off;
-    put_item(req + 12, it->wordlen, k, it->db, it->area, addr);
-    uint8_t *d = req + HDR_JOB + 14;
     d[0] = 0;
     if (it->wordlen == S7C_WL_BIT) d[1] = 0x03, s7ci_put16(d + 2, 1);
     else if (it->wordlen == S7C_WL_BYTE) d[1] = 0x04, s7ci_put16(d + 2, (unsigned)bytes * 8);
     else d[1] = 0x09, s7ci_put16(d + 2, (unsigned)bytes);
     memcpy(d + 4, it->data + (size_t)off * (size_t)ub, (size_t)bytes);
-    return s7ci_send_pdu(c, req, HDR_JOB + 14 + 4 + (size_t)bytes);
+    return 4 + (size_t)bytes;
+}
+
+/* One write request: k units from off. */
+static int send_write(s7cli *c, const s7c_item *it, int off, int k, uint16_t *ref) {
+    uint8_t req[HDR_JOB + 14 + 4 + 1024];
+    if (k * unit_bytes(it->wordlen) > 1024) return S7C_E_PROTO;
+    *ref = s7ci_next_ref(c);
+    req[0] = 0x32, req[1] = 1, req[2] = 0, req[3] = 0;
+    s7ci_put16(req + 4, *ref);
+    s7ci_put16(req + 6, 14);
+    req[10] = 0x05, req[11] = 1;
+    put_item(req + 12, it->wordlen, k, it->db, it->area, write_addr(it, off));
+    size_t dl = put_wdata(req + HDR_JOB + 14, it, off, k);
+    s7ci_put16(req + 8, (unsigned)dl);
+    return s7ci_send_pdu(c, req, HDR_JOB + 14 + dl);
 }
 
 /* A write larger than a PDU goes out in parts, pipelined like reads: up to c->jobs in flight,
@@ -263,4 +281,101 @@ int s7c_write(s7cli *c, const s7c_item *it) {
         } /* no part with this reference: a late reply, dropped */
     }
     return first;
+}
+
+/* ------------------------------------------------------ write several items */
+
+static size_t item_bytes_w(const s7c_item *it) {
+    return it->wordlen == S7C_WL_BIT ? 1 : (size_t)it->amount * (size_t)unit_bytes(it->wordlen);
+}
+
+typedef struct {
+    size_t first, n; /* into ord */
+    uint16_t ref;
+    bool done;
+} wreq;
+
+static int send_multi(s7cli *c, const s7c_item *items, const size_t *ord, wreq *r) {
+    uint8_t req[HDR_JOB + 2048];
+    size_t plen = 2 + 12 * r->n, dl = 0;
+    r->ref = s7ci_next_ref(c);
+    req[0] = 0x32, req[1] = 1, req[2] = 0, req[3] = 0;
+    s7ci_put16(req + 4, r->ref);
+    req[10] = 0x05, req[11] = (uint8_t)r->n;
+    for (size_t j = 0; j < r->n; j++) {
+        const s7c_item *it = &items[ord[r->first + j]];
+        int k = it->wordlen == S7C_WL_BIT ? 1 : it->amount;
+        put_item(req + HDR_JOB + 2 + 12 * j, it->wordlen, k, it->db, it->area, write_addr(it, 0));
+        dl += put_wdata(req + HDR_JOB + plen + dl, it, 0, k);
+        if (j + 1 < r->n && dl % 2) req[HDR_JOB + plen + dl++] = 0; /* fill byte between items */
+    }
+    s7ci_put16(req + 6, (unsigned)plen);
+    s7ci_put16(req + 8, (unsigned)dl);
+    return s7ci_send_pdu(c, req, HDR_JOB + plen + dl);
+}
+
+int s7c_write_multi(s7cli *c, s7c_item *items, size_t n) {
+    size_t room = (size_t)c->pdu - HDR_JOB, nord = 0, nr = 0;
+    size_t *ord = calloc(n ? n : 1, sizeof *ord);
+    wreq *rq = calloc(n ? n : 1, sizeof *rq);
+    if (!ord || !rq) return free(ord), free(rq), S7C_E_NOMEM;
+    /* pack the items that fit one request alone; consecutive ones share a request */
+    size_t used = 0;
+    for (size_t i = 0; i < n; i++) {
+        items[i].result = 0;
+        size_t need = 12 + 4 + item_bytes_w(&items[i]) + 1;
+        if (2 + need > room) continue; /* written on its own, in parts */
+        if (!nr || rq[nr - 1].n == S7C_MAX_ITEMS || used + need > room) rq[nr++] = (wreq){.first = nord}, used = 2;
+        rq[nr - 1].n++;
+        used += need;
+        ord[nord++] = i;
+    }
+    int rc = 0;
+    size_t sent = 0, inflight = 0;
+    while (!rc && (sent < nr || inflight)) {
+        while (!rc && sent < nr && inflight < (size_t)c->jobs) rc = send_multi(c, items, ord, &rq[sent++]), inflight++;
+        if (rc) break;
+        size_t len;
+        if ((rc = s7ci_recv_pdu(c, &len))) break;
+        int ref = s7ci_reply_ref(c->rx, len);
+        if (ref < 0) {
+            rc = S7C_E_PROTO;
+            break;
+        }
+        for (size_t k = 0; k < sent; k++) {
+            if (rq[k].done || rq[k].ref != ref) continue;
+            int res[S7C_MAX_ITEMS];
+            rc = s7c_parse_write_items(c->rx, len, rq[k].ref, res, rq[k].n);
+            for (size_t j = 0; !rc && j < rq[k].n; j++) items[ord[rq[k].first + j]].result = res[j];
+            rq[k].done = true;
+            inflight--;
+            break;
+        } /* no request with this reference: a late reply, dropped */
+    }
+    /* the items too large for one request */
+    for (size_t i = 0, o = 0; !rc && i < n; i++) {
+        if (o < nord && ord[o] == i) {
+            o++;
+            continue;
+        }
+        int r = s7c_write(c, &items[i]);
+        if (r < 0) rc = r;
+        else items[i].result = r;
+    }
+    free(ord), free(rq);
+    return rc;
+}
+
+int s7c_exchange(s7cli *c, const uint8_t *req, size_t len, uint8_t *out, size_t cap, size_t *olen) {
+    uint8_t b[2048];
+    if (len < HDR_JOB || len > sizeof b || req[0] != 0x32) return S7C_E_PROTO;
+    memcpy(b, req, len);
+    s7ci_put16(b + 4, s7ci_next_ref(c));
+    size_t rlen;
+    int rc = s7ci_transact(c, b, len, &rlen);
+    if (rc) return rc;
+    if (rlen > cap) return S7C_E_ROOM;
+    memcpy(out, c->rx, rlen);
+    *olen = rlen;
+    return 0;
 }
