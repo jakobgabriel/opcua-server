@@ -18,12 +18,18 @@
  * timeout or a broken connection is a lost connection: snap7 does not match
  * replies to requests, so a late reply could otherwise be taken for the answer
  * to the next request. While the CPU is in STOP the connector is degraded and
- * values are uncertain (the process image is frozen). */
+ * values are uncertain (the process image is frozen).
+ *
+ * UDTs: the config's "udts" names layouts (TIA Portal .udt sources and/or explicit
+ * members, gw_s7.h); an address typed with a UDT, or with [n], reads the whole
+ * struct or array in one range as a JSON value. */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "gw_conn.h"
 #include "gw_s7.h"
@@ -46,8 +52,65 @@ static int parse_tsap(const char *s) {
     return (int)(hi << 8 | lo);
 }
 
+/* ---- UDT sets for address validation, which has the config but no instance: a few
+ * loaded sets, keyed by the udts config and the files' sizes and times. */
+
+#define UDT_CACHE 8
+static pthread_mutex_t cache_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+    char *key;
+    s7_udts *u; /* NULL: the config does not load */
+} cache[UDT_CACHE];
+static int cache_next;
+
+static char *udts_key(const cJSON *udts) {
+    char *json = cJSON_PrintUnformatted(udts);
+    gw_sb sb = {0};
+    gw_sb_add(&sb, json ? json : "");
+    free(json);
+    const cJSON *f;
+    cJSON_ArrayForEach(f, cJSON_GetObjectItem(udts, "files")) {
+        struct stat st;
+        if (cJSON_IsString(f) && stat(f->valuestring, &st) == 0)
+            gw_sb_addf(&sb, "|%lld.%lld", (long long)st.st_size, (long long)st.st_mtime);
+        else gw_sb_add(&sb, "|-");
+    }
+    return gw_sb_take(&sb);
+}
+
+/* The set for a config; call with cache_mu held, and use it only while holding it. */
+static const s7_udts *cached_udts(const cJSON *config) {
+    const cJSON *udts = cJSON_GetObjectItem(config, "udts");
+    if (!udts) return NULL;
+    char *key = udts_key(udts);
+    for (int i = 0; i < UDT_CACHE; i++)
+        if (cache[i].key && !strcmp(cache[i].key, key)) {
+            free(key);
+            return cache[i].u;
+        }
+    char *why = NULL, *where = NULL;
+    s7_udts *u = s7_udts_load(udts, &why, &where);
+    free(why);
+    free(where);
+    int i = cache_next++ % UDT_CACHE;
+    free(cache[i].key);
+    s7_udts_free(cache[i].u);
+    cache[i].key = key;
+    cache[i].u = u;
+    return u;
+}
+
 static cJSON *check_config(const cJSON *config) {
     cJSON *errs = cJSON_CreateArray();
+    const cJSON *udts = cJSON_GetObjectItem(config, "udts");
+    if (udts) {
+        char *why = NULL, *where = NULL;
+        s7_udts *u = s7_udts_load(udts, &why, &where);
+        if (!u) add_err(errs, where, why);
+        s7_udts_free(u);
+        free(why);
+        free(where);
+    }
     if (!*gw_json_str(config, "host", "")) add_err(errs, "/host", "host is required");
     const char *l = gw_json_str(config, "local_tsap", NULL), *r = gw_json_str(config, "remote_tsap", NULL);
     if ((l != NULL) != (r != NULL)) add_err(errs, l ? "/remote_tsap" : "/local_tsap", "local_tsap and remote_tsap go together");
@@ -57,15 +120,17 @@ static cJSON *check_config(const cJSON *config) {
 }
 
 static bool validate_address(const cJSON *config, const char *address, gw_addr_role role, gw_err *err) {
-    (void)config;
     s7_addr a;
     char *why = NULL;
-    if (!s7_parse_address(address, &a, &why)) {
+    pthread_mutex_lock(&cache_mu);
+    bool ok = s7_parse_address_udt(address, cached_udts(config), &a, &why);
+    const char *nw = ok && role == GW_ADDR_TARGET ? s7_not_writable(&a) : NULL;
+    pthread_mutex_unlock(&cache_mu);
+    if (!ok) {
         gw_invalid_address(err, address, "%s", why);
         free(why);
         return false;
     }
-    const char *nw = role == GW_ADDR_TARGET ? s7_not_writable(&a) : NULL;
     if (nw) return gw_invalid_address(err, address, "%s", nw);
     return true;
 }
@@ -82,6 +147,7 @@ typedef struct {
     int cpu_check_ms;
     int64_t cpu_checked;
     bool cpu_stop;
+    s7_udts *udts; /* NULL: none declared */
 } s7c;
 
 static const char *err_text(int code, char *buf, int len) { return gw_snap7_error(code, buf, len); }
@@ -113,6 +179,7 @@ static void stop(void *p) {
         c->s7->Cli_Destroy(&c->cli);
     }
     free(c->where);
+    s7_udts_free(c->udts);
     free(c);
 }
 
@@ -137,9 +204,23 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
         gw_fail(err, GW_E_PERMANENT, 0, "%s", why);
         return NULL;
     }
+    const cJSON *udts = cJSON_GetObjectItem(config, "udts");
+    s7_udts *u = NULL;
+    if (udts) {
+        char *uwhy = NULL, *where = NULL;
+        u = s7_udts_load(udts, &uwhy, &where);
+        if (!u) {
+            gw_fail(err, GW_E_PERMANENT, 0, "udts: %s", uwhy);
+            free(uwhy);
+            free(where);
+            return NULL;
+        }
+    }
     s7c *c = calloc(1, sizeof *c);
     c->x = x;
     c->s7 = s7;
+    c->udts = u;
+    if (u) gw_conn_log(x, GW_LOG_INFO, "%zu UDT layouts loaded", s7_udts_count(u));
     c->max_gap = (int)gw_json_num(config, "max_gap", 16);
     c->cpu_check_ms = (int)gw_json_num(config, "cpu_state_check_ms", 5000);
     const char *host = gw_json_str(config, "host", "");
@@ -246,7 +327,7 @@ typedef struct {
 static void decode_into(s7c *c, const s7_addr *a, const uint8_t *at, gw_value *v) {
     uint8_t bit;
     const uint8_t *src = at;
-    if (a->type == S7_BOOL) {
+    if (a->type == S7_BOOL && !a->count) {
         bit = (uint8_t)(at[0] >> a->bit & 1);
         src = &bit;
     }
@@ -272,7 +353,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
     for (size_t i = 0; i < n; i++) {
         char *why = NULL;
         items[i].index = i;
-        if (!s7_parse_address(addresses[i], &items[i].a, &why)) {
+        if (!s7_parse_address_udt(addresses[i], c->udts, &items[i].a, &why)) {
             gw_invalid_address(err, addresses[i], "%s", why);
             free(why);
             free(items);
@@ -350,12 +431,12 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
                     bad(v, item_why(r->result, eb, sizeof eb));
                 } else {
                     range one = {.start = a->start, .n = units(a)};
-                    uint8_t b[S7_MAX_WSTRING * 2 + 8];
-                    one.buf = b;
+                    one.buf = calloc(1, (size_t)one.n * (size_t)unit_bytes(a->area));
                     int rc = read_area(c, &one, a);
-                    if (!rc) decode_into(c, a, b, v);
+                    if (!rc) decode_into(c, a, one.buf, v);
                     else if (conn_error(rc)) ok = lost(c, rc, err);
                     else bad(v, item_why(rc, eb, sizeof eb));
+                    free(one.buf);
                 }
             }
         }
@@ -372,7 +453,7 @@ static bool write_value(void *p, const char *address, const gw_value *v, const c
     s7c *c = p;
     s7_addr a;
     char *why = NULL;
-    if (!s7_parse_address(address, &a, &why)) {
+    if (!s7_parse_address_udt(address, c->udts, &a, &why)) {
         gw_invalid_address(err, address, "%s", why);
         free(why);
         return false;
@@ -489,7 +570,7 @@ static cJSON *describe(void *p, const char *address, gw_err *err) {
     s7c *c = p;
     s7_addr a;
     char *why = NULL;
-    if (!s7_parse_address(address, &a, &why)) {
+    if (!s7_parse_address_udt(address, c->udts, &a, &why)) {
         gw_invalid_address(err, address, "%s", why);
         free(why);
         return NULL;
@@ -514,8 +595,14 @@ static cJSON *describe(void *p, const char *address, gw_err *err) {
     }
     cJSON_AddNumberToObject(o, tc(a.area) ? "number" : "byte", a.start);
     if (a.type == S7_BOOL) cJSON_AddNumberToObject(o, "bit", a.bit);
-    cJSON_AddStringToObject(o, "type", s7_type_name(a.type));
+    cJSON_AddStringToObject(o, "type", a.type == S7_UDT ? s7_struct_name(a.udt) : s7_type_name(a.type));
+    if (a.count) cJSON_AddNumberToObject(o, "count", a.count);
     cJSON_AddNumberToObject(o, "size", s7_size(&a));
+    if (a.type == S7_UDT) {
+        cJSON_AddNumberToObject(o, "udt_size", s7_struct_size(a.udt));
+        /* the members of the first element, each with its own address */
+        cJSON_AddItemToObject(o, "members", s7_struct_members(&a, 2000));
+    }
     cJSON_AddStringToObject(o, "datatype", s7_datatype(&a));
     cJSON_AddBoolToObject(o, "writable", !s7_not_writable(&a));
     cJSON_AddItemToObject(o, "cpu", cpu);

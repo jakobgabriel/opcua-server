@@ -8,6 +8,11 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **S7 arrays and UDTs** (`s7` kind): `DB1.DBB0:real[10]` reads an array, `DB10.DBB0:UDT_Motor[4]`
+  UDTs, each in one range, as JSON. UDT layouts come from TIA Portal `.udt` sources
+  (`udts.files`, offsets computed by the rules for non-optimized blocks) or explicit members
+  (`udts.types`). Describe lists a UDT's members with their absolute addresses. Bridge points with
+  such addresses become `json` tags (OPC UA String variables holding JSON).
 - **Runtime nodesets**: upload, replace and delete NodeSet2 documents through `/api/v1/nodesets`
   without a restart; uploads are kept across restarts.
 - **Method bindings** (`/api/v1/method-bindings`): implement nodeset methods with a connector

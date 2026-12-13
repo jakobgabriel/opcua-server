@@ -59,7 +59,9 @@ static const char *datatype_of(const cJSON *p, const s7_addr *a) {
 static bool parse_point(const cJSON *p, s7_addr *a, gw_err *err) {
     const char *address = gw_json_str(p, "address", "");
     char *why = NULL;
-    if (!s7_parse_address(address, a, &why)) {
+    /* UDT layouts belong to the connector, which validated the address: any UDT name
+     * parses here, as a json point */
+    if (!s7_parse_address_udt(address, S7_UDTS_ANY, a, &why)) {
         gw_invalid_address(err, address, "%s", why);
         free(why);
         return false;

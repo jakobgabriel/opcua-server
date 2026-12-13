@@ -45,6 +45,7 @@ The gateway talks to Siemens SIMATIC controllers directly. It has two connector 
 | `cpu_state_check_ms` | 5000 | How often to check RUN/STOP while polling (0: never). |
 | `poll_interval_ms` | 1000 | Poll interval of the routes and bridges from this connector that set none. |
 | `max_queue` | 0 | Writes held while reconnecting; with 0 they fail with 503. |
+| `udts` | — | UDT layouts for addresses typed with a UDT: `files` (TIA Portal sources) and/or `types` (explicit members). See [Arrays and UDTs](#arrays-and-udts). |
 
 ### Addresses
 
@@ -85,6 +86,113 @@ How values are represented:
 - **`string`** is Latin-1 in the PLC and **`wstring`** is UTF-16; both are UTF-8 here.
 - **Writing a string** sets the maximum length and the current length. A character that
   `string` cannot hold is refused.
+
+### Arrays and UDTs
+
+An address can name a whole array or UDT. It is read in one range and returned as one JSON
+value: a JSON array, or a JSON object with the UDT's member names.
+
+| Address | Value |
+|---|---|
+| `DB1.DBB0:real[10]` | 10 `real` back to back: `[21.5, 22.0, …]` |
+| `DB1.DBX4.0:bool[16]` | 16 bits from DBX4.0: `[true, false, …]` |
+| `DB1.DBB20:string[16][4]` | 4 strings of 18 bytes: `["M1", "M2", "", ""]` |
+| `DB10.DBB0:UDT_Motor` | `{"speed": 21.5, "running": true, "fault": false, "count": 7, "name": "M1"}` |
+| `DB10.DBB0:UDT_Motor[4]` | 4 motors back to back: `[{…}, {…}, {…}, {…}]` |
+
+- `[n]` after a type is a count of elements. For `string[n]`, the first `[n]` is still the length.
+- Arrays and UDTs start at a byte address (`DBB`, `MB`); a `bool` array at a bit address.
+- A UDT name may be quoted, as in TIA Portal: `DB10.DBB0:"UDT_Motor"`.
+- Single members stay addressable as before: `DB10.DBD0:real`, `DB10.DBX4.0`.
+- A whole array or UDT is read only. Write its members one by one; a whole write is refused with 422.
+- A member the PLC holds in a form the type cannot represent (an unset `dt`) is `null`. The rest
+  of the value stays good.
+
+S7comm carries no symbols, so the connector needs the UDT's layout. Declare it under `udts`, in
+either of two ways, or both; types may refer to each other.
+
+**1. TIA Portal sources.** In the project tree, right-click the PLC data type and choose
+**Generate source from blocks**. Copy the `.udt` file to the gateway and list it:
+
+```json
+{"id": "press1", "kind": "s7", "config": {
+  "host": "192.168.0.10",
+  "udts": {"files": ["/etc/opcua-server/udt/UDT_Motor.udt"]}}}
+```
+
+```text
+TYPE "UDT_Motor"
+VERSION : 0.1
+   STRUCT
+      speed : Real;                // 0.0
+      running : Bool;              // 4.0
+      fault : Bool;                // 4.1
+      count : Int := 5;            // 6.0
+      name : String[16];           // 8.0
+      axis : "UDT_Axis";           // 26.0 (declared in this or another file)
+      vals : Array[1..3] of Int;
+      st : Struct
+         a : Bool;
+         b : Int;
+      END_STRUCT;
+   END_STRUCT;
+END_TYPE
+```
+
+- One file may hold several `TYPE … END_TYPE` blocks. STEP 7 classic sources (`TYPE UDT 17`) work too.
+- The parser skips comments (`//`, `(* *)`), attributes (`{ … }`), `TITLE`/`VERSION` lines and
+  initial values (`:= …`).
+- Supported:
+  - every type in the table above, also spelt `Date_And_Time` and `Time_Of_Day`;
+  - nested `Struct`;
+  - `Array[a..b, c..d] of …` with up to 6 dimensions;
+  - other UDTs.
+- Not supported: `LTime`, `LTOD`, `LDT`, `WChar`, and array bounds given by constants. These
+  give an error naming the file and line.
+
+**2. Explicit layouts**, with the offsets from the block's **Offset** column in TIA Portal:
+
+```json
+"udts": {"types": {"UDT_Valve": {
+  "members": [
+    {"name": "open", "type": "bool", "offset": 0.1},
+    {"name": "pos", "type": "int", "offset": 2},
+    {"name": "hist", "type": "real[3]", "offset": 4}],
+  "size": 20}}}
+```
+
+- `offset` is `<byte>` or `<byte>.<bit>`, as a number or a string (`"4.1"`).
+- Leave out every offset and the members are laid out by the same rules as a source.
+- `size` is optional. Give it when the UDT is larger than its members, so arrays of it step correctly.
+
+**The layout rules** are those of blocks without optimized access, as TIA Portal shows them in
+the **Offset** column:
+
+- `bool`s pack into consecutive bits.
+- `byte`, `char`, `sint` and `usint` take the next byte.
+- Everything larger starts at an even byte.
+- Arrays, structs and UDTs start at an even byte and take an even number of bytes.
+  - In an array, `bool`s pack into bits. Elements larger than a byte start at even bytes.
+- `string[n]` takes n + 2 bytes; `wstring[n]` takes 2n + 4.
+
+The layouts load when the connector starts. The config check fails, naming the file and line, on:
+
+- a source that does not parse;
+- an unknown type;
+- a UDT that contains itself.
+
+**Describe** of a UDT address lists its members, each with its own absolute address. Use these to
+create single-member tags:
+
+```text
+GET /connectors/press1/node?address=DB10.DBB0:UDT_Motor
+→ {"type": "UDT_Motor", "size": 26, "datatype": "json",
+   "members": [{"name": "speed", "address": "DB10.DBB0:real", "offset": 0}, …,
+               {"name": "fault", "address": "DB10.DBX4.1", "offset": 4, "bit": 1}, …]}
+```
+
+Before relying on a layout, compare it with TIA Portal's **Offset** column. Also compare the size
+that describe shows with the data block's size (`db_size` in describe of `DB10.DBB0`).
 
 ### Reading and writing
 
@@ -297,6 +405,36 @@ is up to the PLC.
   "target": {"root": "S7"}
 }
 ```
+
+### Structs, arrays and UDTs in OPC UA
+
+A whole struct, array or UDT becomes **one OPC UA variable of DataType `String`**. Its value is
+the JSON text, such as `{"speed":21.5,"running":true,…}`.
+
+- In `s7-to-opcua`, a point with an array or UDT address gets `datatype: json` by itself. In
+  `s7plus-to-opcua`, and on route target tags, set `datatype: json`.
+- Clients see one consistent snapshot: all members come from the same read. Every change of any
+  member publishes the whole value again.
+- The JSON passes unchanged to MQTT (`opcua-to-mqtt`) and the REST and WebSocket APIs. There it
+  is a real JSON object, not a string.
+
+A generic OPC UA client (UaExpert, a SCADA, a historian) cannot browse into a JSON string or
+trend one member of it. For those clients, make each member its own typed variable: one point
+per member. **Describe** of a UDT address lists every member with its absolute address and type.
+Copy them into the points:
+
+```json
+"points": [
+  {"name": "Motor1/Speed",   "address": "DB10.DBB0:real", "unit": "rpm"},
+  {"name": "Motor1/Running", "address": "DB10.DBX4.0"},
+  {"name": "Motor1/Fault",   "address": "DB10.DBX4.1"},
+  {"name": "Motor1/Count",   "address": "DB10.DBB6:int"}
+]
+```
+
+The points sit next to each other, so the batched read still fetches them in one range. Both
+forms can run side by side: the JSON value for MQTT and applications, the member variables for
+OPC UA clients.
 
 ## From the PLC to MQTT
 

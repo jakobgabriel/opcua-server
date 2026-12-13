@@ -29,7 +29,7 @@ static const struct {
     {"tod", S7_TOD, 4, "uint32"},       {"lword", S7_LWORD, 8, "uint64"},  {"lint", S7_LINT, 8, "int64"},
     {"ulint", S7_ULINT, 8, "uint64"},   {"lreal", S7_LREAL, 8, "double"},  {"dt", S7_DT, 8, "datetime"},
     {"dtl", S7_DTL, 12, "datetime"},    {"string", S7_STRING, 0, "string"}, {"wstring", S7_WSTRING, 0, "string"},
-    {"counter", S7_COUNTER, 2, "uint16"},
+    {"counter", S7_COUNTER, 2, "uint16"}, {"struct", S7_UDT, 0, "json"},
 };
 #define NTYPES (sizeof TYPES / sizeof TYPES[0])
 
@@ -40,15 +40,35 @@ static int type_index(s7_type t) {
 }
 
 const char *s7_type_name(s7_type t) { return TYPES[type_index(t)].name; }
-const char *s7_datatype(const s7_addr *a) { return TYPES[type_index(a->type)].dt; }
+bool s7_is_composite(const s7_addr *a) { return a->count > 0 || a->type == S7_UDT; }
+const char *s7_datatype(const s7_addr *a) { return s7_is_composite(a) ? "json" : TYPES[type_index(a->type)].dt; }
+
+/* One element's bytes (a bool: 1). */
+static int scalar_size(s7_type t, int len, const s7_struct *udt) {
+    if (t == S7_STRING) return len + 2;
+    if (t == S7_WSTRING) return 2 * len + 4;
+    if (t == S7_UDT) return udt ? s7_struct_size(udt) : 0;
+    return TYPES[type_index(t)].size;
+}
+
+/* Distance between array elements in bits: bools pack, anything larger than a byte
+ * starts at an even byte. */
+static long stride_bits(s7_type t, int len, const s7_struct *udt) {
+    if (t == S7_BOOL) return 1;
+    int n = scalar_size(t, len, udt);
+    return (long)(n > 1 && n % 2 ? n + 1 : n) * 8;
+}
 
 int s7_size(const s7_addr *a) {
-    if (a->type == S7_STRING) return a->len + 2;
-    if (a->type == S7_WSTRING) return 2 * a->len + 4;
-    return TYPES[type_index(a->type)].size;
+    if (a->count > 0) {
+        if (a->type == S7_BOOL) return (a->bit + a->count + 7) / 8;
+        return (int)((a->count - 1) * stride_bits(a->type, a->len, a->udt) / 8) + scalar_size(a->type, a->len, a->udt);
+    }
+    return scalar_size(a->type, a->len, a->udt);
 }
 
 bool s7_is_numeric(const s7_addr *a) {
+    if (s7_is_composite(a)) return false;
     switch (a->type) {
     case S7_BOOL:
     case S7_CHAR:
@@ -65,6 +85,7 @@ bool s7_is_integral(const s7_addr *a) { return s7_is_numeric(a) && a->type != S7
 
 const char *s7_not_writable(const s7_addr *a) {
     if (a->area == S7_I) return "inputs are written by the process image, not by clients";
+    if (s7_is_composite(a)) return "a whole array or UDT is read only: write its members one by one";
     return NULL;
 }
 
@@ -88,39 +109,94 @@ static bool digits(const char **p, long hi, long *out) {
     return true;
 }
 
-static bool parse_type(const char *s, s7_addr *out, char **why) {
-    char name[16];
+/* Elementary type by name (case-insensitive; TIA spellings DATE_AND_TIME and
+ * TIME_OF_DAY too); -1 when it is not one. */
+static int elementary(const char *name) {
+    char n[24];
+    size_t i = 0;
+    for (; name[i] && i < sizeof n - 1; i++) n[i] = (char)tolower((unsigned char)name[i]);
+    if (name[i]) return -1;
+    n[i] = 0;
+    if (!strcmp(n, "date_and_time")) return S7_DT;
+    if (!strcmp(n, "time_of_day")) return S7_TOD;
+    for (size_t k = 0; k < NTYPES; k++)
+        if (!strcmp(TYPES[k].name, n) && TYPES[k].type != S7_COUNTER && TYPES[k].type != S7_UDT) return (int)TYPES[k].type;
+    return -1;
+}
+
+#define S7_NAME_MAX 128
+
+/* "<type>[<len>][<count>]" or "<UDT>[<count>]" (a UDT name may be quoted). Sets type, len
+ * and count; a name that is no elementary type goes to ref (S7_UDT). */
+static bool parse_typestr(const char *s, s7_type *type, int *len, int *count, char ref[S7_NAME_MAX + 1], char **why) {
+    char name[S7_NAME_MAX + 1];
     size_t n = 0;
-    while (s[n] && s[n] != '[' && n < sizeof name - 1) {
-        name[n] = (char)tolower((unsigned char)s[n]);
-        n++;
+    const char *p = s;
+    bool quoted = *p == '"';
+    if (quoted) {
+        p++;
+        while (*p && *p != '"' && n < S7_NAME_MAX) name[n++] = *p++;
+        if (*p != '"') return fail(why, gw_printf("unterminated or too long type name in \"%s\"", s));
+        p++;
+    } else {
+        while (*p && *p != '[' && n < S7_NAME_MAX) name[n++] = *p++;
+        if (*p && *p != '[') return fail(why, gw_printf("the type name in \"%s\" is too long", s));
     }
     name[n] = 0;
-    const char *rest = s + n;
-    for (size_t i = 0; i < NTYPES; i++) {
-        if (strcmp(TYPES[i].name, name) != 0 || TYPES[i].type == S7_COUNTER) continue;
-        out->type = TYPES[i].type;
-        if (out->type == S7_STRING || out->type == S7_WSTRING) {
-            long max = out->type == S7_STRING ? S7_MAX_STRING : S7_MAX_WSTRING, len = max;
-            if (*rest == '[') {
-                rest++;
-                if (!digits(&rest, max, &len) || len < 1 || *rest != ']')
-                    return fail(why, gw_printf("%s[<n>] takes a length of 1..%ld", name, max));
-                rest++;
-            }
-            out->len = (int)len;
-        }
-        if (*rest) return fail(why, gw_printf("unexpected \"%s\" after the type", rest));
-        return true;
+    if (!n) return fail(why, strdup("empty type"));
+    int t = quoted ? -1 : elementary(name);
+    *len = 0;
+    *count = 0;
+    ref[0] = 0;
+    if (t < 0) {
+        *type = S7_UDT;
+        memcpy(ref, name, n + 1);
+    } else {
+        *type = (s7_type)t;
     }
-    return fail(why, gw_printf("unknown type \"%s\"", s));
+    if (*type == S7_STRING || *type == S7_WSTRING) {
+        long max = *type == S7_STRING ? S7_MAX_STRING : S7_MAX_WSTRING, l = max;
+        if (*p == '[') {
+            p++;
+            if (!digits(&p, max, &l) || l < 1 || *p != ']')
+                return fail(why, gw_printf("%s[<n>] takes a length of 1..%ld", *type == S7_STRING ? "string" : "wstring", max));
+            p++;
+        }
+        *len = (int)l;
+    }
+    if (*p == '[') {
+        long c;
+        p++;
+        if (!digits(&p, 65536, &c) || c < 1 || *p != ']')
+            return fail(why, gw_printf("[<n>] after a type takes a count of 1..65536 elements"));
+        p++;
+        *count = (int)c;
+    }
+    if (*p) return fail(why, gw_printf("unexpected \"%s\" after the type", p));
+    return true;
+}
+
+static bool parse_type(const char *s, const s7_udts *udts, s7_addr *out, char **why) {
+    char ref[S7_NAME_MAX + 1];
+    if (!parse_typestr(s, &out->type, &out->len, &out->count, ref, why)) return false;
+    if (out->type != S7_UDT) return true;
+    if (udts == S7_UDTS_ANY) return true; /* layout unknown to the caller */
+    out->udt = udts ? s7_udts_find(udts, ref) : NULL;
+    if (!out->udt)
+        return fail(why, udts ? gw_printf("unknown type \"%s\": not an S7 type nor a UDT of this connector", ref)
+                              : gw_printf("unknown type \"%s\" (declare UDTs in the connector's udts)", ref));
+    return true;
 }
 
 bool s7_parse_address(const char *address, s7_addr *out, char **why) {
+    return s7_parse_address_udt(address, NULL, out, why);
+}
+
+bool s7_parse_address_udt(const char *address, const s7_udts *udts, s7_addr *out, char **why) {
     memset(out, 0, sizeof *out);
     *why = NULL;
-    if (!address || !*address || strlen(address) > 64) return fail(why, strdup("expected an S7 address such as DB1.DBW4"));
-    char loc[72];
+    if (!address || !*address || strlen(address) > 200) return fail(why, strdup("expected an S7 address such as DB1.DBW4"));
+    char loc[208];
     snprintf(loc, sizeof loc, "%s", address);
     char *colon = strchr(loc, ':');
     const char *type = NULL;
@@ -176,18 +252,21 @@ bool s7_parse_address(const char *address, s7_addr *out, char **why) {
                 return true;
             return fail(why, gw_printf("%s takes no type", out->area == S7_T ? "a timer" : "a counter"));
         }
-        if (!parse_type(type, out, why)) return false;
+        if (!parse_type(type, udts, out, why)) return false;
         int sz = s7_size(out);
+        if (s7_is_composite(out) && out->type != S7_BOOL && size != 'B')
+            return fail(why, strdup("an array or UDT starts at a byte address (DBB/B)"));
         if (size == 'X' && out->type != S7_BOOL) return fail(why, strdup("a bit address holds a bool"));
         if (size != 'X' && out->type == S7_BOOL) return fail(why, strdup("a bool needs a bit address (DBX/X with .<bit>)"));
-        if (size == 'W' && sz != 2) return fail(why, gw_printf("%s does not fit a word (W): use B", s7_type_name(out->type)));
+        if (out->count) {
+        } else if (size == 'W' && sz != 2) return fail(why, gw_printf("%s does not fit a word (W): use B", s7_type_name(out->type)));
         if (size == 'D' && sz != 4) return fail(why, gw_printf("%s does not fit a double word (D): use B", s7_type_name(out->type)));
     } else if (!timer_counter) {
         out->type = size == 'X' ? S7_BOOL : size == 'B' ? S7_BYTE : size == 'W' ? S7_WORD : S7_DWORD;
     } else if (type) {
         return fail(why, strdup("empty type"));
     }
-    if (out->area != S7_T && out->area != S7_C && (long)out->start + s7_size(out) > 65536)
+    if (out->area != S7_T && out->area != S7_C && (long)out->start + (long)s7_size(out) > 65536)
         return fail(why, strdup("the value runs past byte 65535"));
     return true;
 }
@@ -310,7 +389,10 @@ static cJSON *s5time_json(const uint8_t *b) {
     return cJSON_CreateNumber((double)count * BASE[b[0] >> 4 & 3]);
 }
 
+static cJSON *decode_composite(const s7_addr *a, const uint8_t *b);
+
 cJSON *s7_decode(const s7_addr *a, const uint8_t *b) {
+    if (s7_is_composite(a)) return decode_composite(a, b);
     switch (a->type) {
     case S7_BOOL: return cJSON_CreateBool(b[0] != 0);
     case S7_BYTE:
@@ -377,8 +459,8 @@ cJSON *s7_decode(const s7_addr *a, const uint8_t *b) {
         if (n > a->len) n = a->len;
         return utf16_json(b + 4, n);
     }
+    default: return NULL;
     }
-    return NULL;
 }
 
 /* ---- encode ---- */
@@ -463,6 +545,7 @@ static bool encode_string(const s7_addr *a, const char *s, uint8_t *b, gw_err *e
 }
 
 bool s7_encode(const s7_addr *a, const cJSON *value, uint8_t *b, gw_err *err) {
+    if (s7_is_composite(a)) return bad_value(err, a, s7_not_writable(a));
     memset(b, 0, (size_t)s7_size(a));
     if (a->area == S7_T || a->area == S7_C) {
         if (a->area == S7_C) {
@@ -539,4 +622,760 @@ bool s7_encode(const s7_addr *a, const cJSON *value, uint8_t *b, gw_err *err) {
     uint64_t u = d < 0 ? (uint64_t)(int64_t)d : (uint64_t)d;
     put_be(b, u, n);
     return true;
+}
+
+/* ======================================================================
+ * UDTs: layouts from TIA Portal / STEP 7 sources and explicit JSON
+ * ====================================================================== */
+
+#define S7_MAX_DIMS 6
+#define S7_MAX_DEPTH 32
+
+typedef struct {
+    char *name;
+    s7_type type; /* S7_UDT: sub */
+    int len;
+    char *ref;           /* UDT name until resolved */
+    s7_struct *sub;
+    int ndims;           /* 0: not an array */
+    int lo[S7_MAX_DIMS], n[S7_MAX_DIMS];
+    long total;          /* elements (1 when not an array) */
+    long offset;         /* bits from the start of the struct */
+    bool placed;         /* explicit offset */
+} s7_member;
+
+struct s7_struct {
+    char *name;  /* NULL: an inline STRUCT */
+    char *where; /* "file:line" or "types/<name>", for messages */
+    s7_member *m;
+    int n, cap;
+    int size;       /* bytes, even */
+    int fixed_size; /* explicit "size"; 0: computed */
+    int state;      /* 0 new, 1 being laid out, 2 done */
+};
+
+struct s7_udts {
+    gw_map *by_name; /* lower-case name -> s7_struct */
+    s7_struct **all;
+    size_t n, cap;
+};
+
+static void lower(char *d, const char *s, size_t cap) {
+    size_t i = 0;
+    for (; s[i] && i < cap - 1; i++) d[i] = (char)tolower((unsigned char)s[i]);
+    d[i] = 0;
+}
+
+s7_udts *s7_udts_new(void) {
+    s7_udts *u = calloc(1, sizeof *u);
+    u->by_name = gw_map_new();
+    return u;
+}
+
+void s7_udts_free(s7_udts *u) {
+    if (!u || u == S7_UDTS_ANY) return;
+    for (size_t i = 0; i < u->n; i++) {
+        s7_struct *s = u->all[i];
+        for (int k = 0; k < s->n; k++) {
+            free(s->m[k].name);
+            free(s->m[k].ref);
+        }
+        free(s->m);
+        free(s->name);
+        free(s->where);
+        free(s);
+    }
+    free(u->all);
+    gw_map_free(u->by_name);
+    free(u);
+}
+
+size_t s7_udts_count(const s7_udts *u) { return u && u != S7_UDTS_ANY ? gw_map_count(u->by_name) : 0; }
+
+const s7_struct *s7_udts_find(const s7_udts *u, const char *name) {
+    if (!u || u == S7_UDTS_ANY || !name) return NULL;
+    char k[S7_NAME_MAX + 1];
+    lower(k, name, sizeof k);
+    const s7_struct *s = gw_map_get(u->by_name, k);
+    return s && s->state == 2 ? s : NULL;
+}
+
+const char *s7_struct_name(const s7_struct *s) { return s && s->name ? s->name : "struct"; }
+int s7_struct_size(const s7_struct *s) { return s ? s->size : 0; }
+
+static s7_struct *new_struct(s7_udts *u, const char *name, char *where) {
+    s7_struct *s = calloc(1, sizeof *s);
+    s->name = name ? strdup(name) : NULL;
+    s->where = where;
+    if (u->n == u->cap) {
+        u->cap = u->cap ? 2 * u->cap : 16;
+        u->all = realloc(u->all, u->cap * sizeof *u->all);
+    }
+    u->all[u->n++] = s;
+    return s;
+}
+
+static bool name_struct(s7_udts *u, s7_struct *s, char **why) {
+    char k[S7_NAME_MAX + 1];
+    lower(k, s->name, sizeof k);
+    if (elementary(s->name) >= 0) return fail(why, gw_printf("%s: \"%s\" is the name of an S7 type", s->where, s->name));
+    s7_struct *old = gw_map_get(u->by_name, k);
+    if (old) return fail(why, gw_printf("%s: UDT \"%s\" is also declared at %s", s->where, s->name, old->where));
+    gw_map_set(u->by_name, k, s);
+    return true;
+}
+
+static s7_member *add_member(s7_struct *s, const char *name, char **why) {
+    for (int i = 0; i < s->n; i++)
+        if (!strcasecmp(s->m[i].name, name))
+            return fail(why, gw_printf("%s: member \"%s\" is declared twice", s->where, name)), NULL;
+    if (s->n == s->cap) {
+        s->cap = s->cap ? 2 * s->cap : 8;
+        s->m = realloc(s->m, (size_t)s->cap * sizeof *s->m);
+    }
+    s7_member *m = &s->m[s->n++];
+    memset(m, 0, sizeof *m);
+    m->name = strdup(name);
+    m->total = 1;
+    return m;
+}
+
+/* ---- layout ---- */
+
+/* Bits a member takes, padding included (arrays, structs, UDTs: an even number of bytes). */
+static long member_bits(const s7_member *m) {
+    if (!m->ndims) {
+        if (m->type == S7_BOOL) return 1;
+        return (long)scalar_size(m->type, m->len, m->sub) * 8;
+    }
+    long bits = m->total * stride_bits(m->type, m->len, m->sub);
+    return (bits + 15) / 16 * 16;
+}
+
+static bool lay_out(s7_udts *u, s7_struct *s, int depth, char **why) {
+    if (s->state == 2) return true;
+    if (s->state == 1 || depth > S7_MAX_DEPTH)
+        return fail(why, gw_printf("%s: %s contains itself", s->where, s7_struct_name(s)));
+    s->state = 1;
+    for (int i = 0; i < s->n; i++) {
+        s7_member *m = &s->m[i];
+        if (m->ref) {
+            char k[S7_NAME_MAX + 1];
+            lower(k, m->ref, sizeof k);
+            m->sub = gw_map_get(u->by_name, k);
+            if (!m->sub)
+                return fail(why, gw_printf("%s: member \"%s\": unknown type \"%s\"", s->where, m->name, m->ref));
+        }
+        if (m->sub && !lay_out(u, m->sub, depth + 1, why)) return false;
+    }
+    bool placed = s->n && s->m[0].placed;
+    long cur = 0, end = 0;
+    for (int i = 0; i < s->n; i++) {
+        s7_member *m = &s->m[i];
+        if (m->placed != placed)
+            return fail(why, gw_printf("%s: give every member an offset, or none", s->where));
+        long bits = member_bits(m);
+        if (!placed) {
+            if (m->ndims || m->type != S7_BOOL) {
+                cur = (cur + 7) / 8 * 8;
+                if (m->ndims || m->type == S7_UDT || scalar_size(m->type, m->len, m->sub) > 1) cur = (cur + 15) / 16 * 16;
+            }
+            m->offset = cur;
+            cur += bits;
+        } else {
+            if ((m->ndims || m->type != S7_BOOL) && m->offset % 8)
+                return fail(why, gw_printf("%s: member \"%s\": only a bool takes a bit offset", s->where, m->name));
+        }
+        if (m->offset + bits > end) end = m->offset + bits;
+        if (end > 65536L * 8)
+            return fail(why, gw_printf("%s: %s is larger than 65536 bytes", s->where, s7_struct_name(s)));
+    }
+    if (!s->n) return fail(why, gw_printf("%s: %s has no members", s->where, s7_struct_name(s)));
+    long size = (end + 15) / 16 * 2;
+    if (s->fixed_size) {
+        if (s->fixed_size < (end + 7) / 8)
+            return fail(why, gw_printf("%s: size %d is smaller than the members (%ld bytes)", s->where, s->fixed_size, (end + 7) / 8));
+        size = s->fixed_size;
+    }
+    s->size = (int)size;
+    s->state = 2;
+    return true;
+}
+
+bool s7_udts_finish(s7_udts *u, char **why) {
+    *why = NULL;
+    for (size_t i = 0; i < u->n; i++)
+        if (!lay_out(u, u->all[i], 0, why)) return false;
+    return true;
+}
+
+/* ---- decode ---- */
+
+static cJSON *decode_at(s7_type t, int len, const s7_struct *sub, const uint8_t *b, long bit, int depth);
+
+static cJSON *decode_struct(const s7_struct *s, const uint8_t *b, int depth);
+
+/* Elements of a member, nested by dimension (the last index runs fastest). */
+static cJSON *decode_dims(const s7_member *m, const uint8_t *b, long base, int d, long *k, int depth) {
+    cJSON *arr = cJSON_CreateArray();
+    long stride = stride_bits(m->type, m->len, m->sub);
+    for (int i = 0; i < m->n[d]; i++) {
+        cJSON *v = d + 1 < m->ndims ? decode_dims(m, b, base, d + 1, k, depth)
+                                    : decode_at(m->type, m->len, m->sub, b, base + (*k)++ * stride, depth);
+        cJSON_AddItemToArray(arr, v);
+    }
+    return arr;
+}
+
+/* One value at a bit position; JSON null for a value the type cannot hold (an unset DT). */
+static cJSON *decode_at(s7_type t, int len, const s7_struct *sub, const uint8_t *b, long bit, int depth) {
+    if (t == S7_BOOL) return cJSON_CreateBool(b[bit / 8] >> (bit % 8) & 1);
+    if (t == S7_UDT) return decode_struct(sub, b + bit / 8, depth + 1);
+    s7_addr e = {.area = S7_DB, .type = t, .len = len};
+    cJSON *j = s7_decode(&e, b + bit / 8);
+    return j ? j : cJSON_CreateNull();
+}
+
+static cJSON *decode_struct(const s7_struct *s, const uint8_t *b, int depth) {
+    if (!s || depth > S7_MAX_DEPTH) return cJSON_CreateNull();
+    cJSON *o = cJSON_CreateObject();
+    for (int i = 0; i < s->n; i++) {
+        const s7_member *m = &s->m[i];
+        long k = 0;
+        cJSON_AddItemToObject(o, m->name,
+                              m->ndims ? decode_dims(m, b, m->offset, 0, &k, depth)
+                                       : decode_at(m->type, m->len, m->sub, b, m->offset, depth));
+    }
+    return o;
+}
+
+static cJSON *decode_composite(const s7_addr *a, const uint8_t *b) {
+    if (a->type == S7_UDT && !a->udt) return NULL;
+    if (!a->count) return decode_struct(a->udt, b, 0);
+    cJSON *arr = cJSON_CreateArray();
+    long stride = stride_bits(a->type, a->len, a->udt);
+    long base = a->type == S7_BOOL ? a->bit : 0;
+    for (long i = 0; i < a->count; i++)
+        cJSON_AddItemToArray(arr, decode_at(a->type, a->len, a->udt, b, base + i * stride, 0));
+    return arr;
+}
+
+/* ---- members of an address, for describe ---- */
+
+static void type_text(char *out, size_t cap, s7_type t, int len, const s7_struct *sub) {
+    if (t == S7_STRING || t == S7_WSTRING) snprintf(out, cap, "%s[%d]", s7_type_name(t), len);
+    else if (t == S7_UDT) snprintf(out, cap, "%s", s7_struct_name(sub));
+    else snprintf(out, cap, "%s", s7_type_name(t));
+}
+
+static void leaf(cJSON *arr, const s7_addr *a, const char *path, s7_type t, int len, long bit) {
+    char ty[S7_NAME_MAX + 16], addr[S7_NAME_MAX + 64];
+    type_text(ty, sizeof ty, t, len, NULL);
+    long byte = a->start + bit / 8;
+    const char *ar = s7_area_name(a->area);
+    if (a->area == S7_DB) {
+        if (t == S7_BOOL) snprintf(addr, sizeof addr, "DB%d.DBX%ld.%ld", a->db, byte, bit % 8);
+        else snprintf(addr, sizeof addr, "DB%d.DBB%ld:%s", a->db, byte, ty);
+    } else {
+        if (t == S7_BOOL) snprintf(addr, sizeof addr, "%sX%ld.%ld", ar, byte, bit % 8);
+        else snprintf(addr, sizeof addr, "%sB%ld:%s", ar, byte, ty);
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "name", path);
+    cJSON_AddStringToObject(o, "address", addr);
+    cJSON_AddStringToObject(o, "type", ty);
+    cJSON_AddNumberToObject(o, "offset", (double)(bit / 8));
+    if (t == S7_BOOL) cJSON_AddNumberToObject(o, "bit", (double)(bit % 8));
+    cJSON_AddItemToArray(arr, o);
+}
+
+static void walk(cJSON *arr, const s7_addr *a, const s7_struct *s, const char *prefix, long base, int depth, int max);
+
+static void walk_elem(cJSON *arr, const s7_addr *a, const s7_member *m, const char *path, long bit, int depth, int max) {
+    if (cJSON_GetArraySize(arr) >= max) return;
+    if (m->type == S7_UDT) walk(arr, a, m->sub, path, bit, depth + 1, max);
+    else leaf(arr, a, path, m->type, m->len, bit);
+}
+
+static void walk(cJSON *arr, const s7_addr *a, const s7_struct *s, const char *prefix, long base, int depth, int max) {
+    if (!s || depth > S7_MAX_DEPTH) return;
+    for (int i = 0; i < s->n && cJSON_GetArraySize(arr) < max; i++) {
+        const s7_member *m = &s->m[i];
+        char *path = *prefix ? gw_printf("%s.%s", prefix, m->name) : strdup(m->name);
+        if (!m->ndims) {
+            walk_elem(arr, a, m, path, base + m->offset, depth, max);
+        } else {
+            long stride = stride_bits(m->type, m->len, m->sub);
+            for (long k = 0; k < m->total && cJSON_GetArraySize(arr) < max; k++) {
+                gw_sb sb = {0};
+                gw_sb_addf(&sb, "%s[", path);
+                long rest = k;
+                int idx[S7_MAX_DIMS];
+                for (int d = m->ndims - 1; d >= 0; d--) {
+                    idx[d] = m->lo[d] + (int)(rest % m->n[d]);
+                    rest /= m->n[d];
+                }
+                for (int d = 0; d < m->ndims; d++) gw_sb_addf(&sb, d ? ",%d" : "%d", idx[d]);
+                gw_sb_addc(&sb, ']');
+                char *p = gw_sb_take(&sb);
+                walk_elem(arr, a, m, p, base + m->offset + k * stride, depth, max);
+                free(p);
+            }
+        }
+        free(path);
+    }
+}
+
+cJSON *s7_struct_members(const s7_addr *a, int max) {
+    cJSON *arr = cJSON_CreateArray();
+    if (a->type == S7_UDT && a->udt) walk(arr, a, a->udt, "", 0, 0, max);
+    return arr;
+}
+
+/* ---- explicit layouts (JSON) ---- */
+
+bool s7_udts_add_json(s7_udts *u, const char *name, const cJSON *def, char **why) {
+    *why = NULL;
+    char *where = gw_printf("types/%s", name);
+    if (!*name || strlen(name) > S7_NAME_MAX) {
+        free(where);
+        return fail(why, gw_printf("a UDT name has 1..%d characters", S7_NAME_MAX));
+    }
+    s7_struct *s = new_struct(u, name, where);
+    if (!name_struct(u, s, why)) return false;
+    const cJSON *members = cJSON_GetObjectItem(def, "members");
+    if (!cJSON_IsArray(members) || !cJSON_GetArraySize(members))
+        return fail(why, gw_printf("%s: needs members: [{name, type, offset}, ...]", where));
+    const cJSON *size = cJSON_GetObjectItem(def, "size");
+    if (size) {
+        if (!cJSON_IsNumber(size) || size->valuedouble < 1 || size->valuedouble > 65536 ||
+            size->valuedouble != floor(size->valuedouble))
+            return fail(why, gw_printf("%s: size is a number of bytes (1..65536)", where));
+        s->fixed_size = (int)size->valuedouble;
+    }
+    const cJSON *it;
+    int i = 0;
+    cJSON_ArrayForEach(it, members) {
+        const char *mn = gw_json_str(it, "name", ""), *ty = gw_json_str(it, "type", "");
+        if (!*mn || strlen(mn) > S7_NAME_MAX)
+            return fail(why, gw_printf("%s: member %d needs a name (1..%d characters)", where, i, S7_NAME_MAX));
+        s7_member *m = add_member(s, mn, why);
+        if (!m) return false;
+        char ref[S7_NAME_MAX + 1], *e = NULL;
+        int count;
+        if (!parse_typestr(ty, &m->type, &m->len, &count, ref, &e)) {
+            fail(why, gw_printf("%s: member \"%s\": %s", where, mn, e));
+            free(e);
+            return false;
+        }
+        if (*ref) m->ref = strdup(ref);
+        if (count) {
+            m->ndims = 1;
+            m->n[0] = count;
+            m->total = count;
+        }
+        const cJSON *off = cJSON_GetObjectItem(it, "offset");
+        if (off) {
+            long byte = -1, bit = 0;
+            if (cJSON_IsNumber(off) && off->valuedouble >= 0 && off->valuedouble < 65536) {
+                byte = (long)floor(off->valuedouble);
+                double frac = (off->valuedouble - (double)byte) * 10;
+                bit = lround(frac);
+                if (fabs(frac - (double)bit) > 1e-6) byte = -1;
+            } else if (cJSON_IsString(off)) {
+                const char *p = off->valuestring;
+                if (!digits(&p, 65535, &byte)) byte = -1;
+                else if (*p == '.' && (p++, !digits(&p, 7, &bit))) byte = -1;
+                if (*p) byte = -1;
+            }
+            if (byte < 0 || bit > 7)
+                return fail(why, gw_printf("%s: member \"%s\": offset is <byte> or <byte>.<bit> (bit 0..7)", where, mn));
+            if (bit && (m->ndims || m->type != S7_BOOL))
+                return fail(why, gw_printf("%s: member \"%s\": only a bool takes a bit offset", where, mn));
+            m->offset = byte * 8 + bit;
+            m->placed = true;
+        }
+        i++;
+    }
+    return true;
+}
+
+/* ---- sources (SCL: TYPE "name" ... STRUCT ... END_STRUCT; END_TYPE) ---- */
+
+enum { T_EOF, T_ID, T_QID, T_NUM, T_PUNCT };
+
+typedef struct {
+    const char *p, *file;
+    int line;
+    s7_udts *u;
+    char *err;
+} scl;
+
+typedef struct {
+    int kind;
+    char text[S7_NAME_MAX + 1];
+    long num;
+    int line;
+} tok;
+
+static bool scl_fail(scl *x, int line, char *msg) {
+    if (!x->err) x->err = gw_printf("%s:%d: %s", x->file, line, msg);
+    free(msg);
+    return false;
+}
+
+/* Whitespace, comments (// (* *) / * * /) and attributes { ... }. */
+static bool skip_ws(scl *x) {
+    for (;;) {
+        const char *p = x->p;
+        if (*p == '\n') x->line++, x->p++;
+        else if (isspace((unsigned char)*p)) x->p++;
+        else if (p[0] == '/' && p[1] == '/') {
+            while (*x->p && *x->p != '\n') x->p++;
+        } else if ((p[0] == '(' && p[1] == '*') || (p[0] == '/' && p[1] == '*')) {
+            char close = p[0] == '(' ? ')' : '/';
+            int line = x->line;
+            x->p += 2;
+            while (*x->p && !(x->p[0] == '*' && x->p[1] == close)) {
+                if (*x->p == '\n') x->line++;
+                x->p++;
+            }
+            if (!*x->p) return scl_fail(x, line, strdup("unterminated comment"));
+            x->p += 2;
+        } else if (*p == '{') {
+            int line = x->line;
+            char q = 0;
+            x->p++;
+            while (*x->p && (q || *x->p != '}')) {
+                if (*x->p == '\n') x->line++;
+                if (q && *x->p == q) q = 0;
+                else if (!q && (*x->p == '\'' || *x->p == '"')) q = *x->p;
+                x->p++;
+            }
+            if (!*x->p) return scl_fail(x, line, strdup("unterminated attribute { ... }"));
+            x->p++;
+        } else return true;
+    }
+}
+
+static bool next(scl *x, tok *t) {
+    memset(t, 0, sizeof *t);
+    if (!skip_ws(x)) return false;
+    t->line = x->line;
+    const char *p = x->p;
+    if (!*p) {
+        t->kind = T_EOF;
+        return true;
+    }
+    if (isalpha((unsigned char)*p) || *p == '_') {
+        size_t n = 0;
+        while (isalnum((unsigned char)*p) || *p == '_') {
+            if (n == S7_NAME_MAX) return scl_fail(x, t->line, strdup("name too long"));
+            t->text[n++] = *p++;
+        }
+        t->kind = T_ID;
+    } else if (*p == '"') {
+        size_t n = 0;
+        p++;
+        while (*p && *p != '"' && *p != '\n') {
+            if (n == S7_NAME_MAX) return scl_fail(x, t->line, strdup("name too long"));
+            t->text[n++] = *p++;
+        }
+        if (*p != '"') return scl_fail(x, t->line, strdup("unterminated \"name\""));
+        p++;
+        t->kind = T_QID;
+    } else if (isdigit((unsigned char)*p) || (*p == '-' && isdigit((unsigned char)p[1]))) {
+        bool neg = *p == '-';
+        if (neg) p++;
+        long v = 0;
+        while (isdigit((unsigned char)*p)) {
+            if (v > 1000000) return scl_fail(x, t->line, strdup("number too large"));
+            v = v * 10 + (*p++ - '0');
+        }
+        while (*p == '.' && isdigit((unsigned char)p[1])) /* 0.1 (a version); not 0..3 */
+            for (p++; isdigit((unsigned char)*p); p++) {}
+        t->num = neg ? -v : v;
+        t->kind = T_NUM;
+    } else if ((p[0] == ':' && p[1] == '=') || (p[0] == '.' && p[1] == '.')) {
+        t->text[0] = p[0], t->text[1] = p[1];
+        p += 2;
+        t->kind = T_PUNCT;
+    } else if (strchr(":;[],=#.", *p)) {
+        t->text[0] = *p++;
+        t->kind = T_PUNCT;
+    } else {
+        return scl_fail(x, t->line, gw_printf("unexpected character '%c'", isprint((unsigned char)*p) ? *p : '?'));
+    }
+    x->p = p;
+    return true;
+}
+
+static bool is_kw(const tok *t, const char *k) { return t->kind == T_ID && !strcasecmp(t->text, k); }
+static bool is_p(const tok *t, const char *s) { return t->kind == T_PUNCT && !strcmp(t->text, s); }
+
+static bool expect_p(scl *x, const char *s, const char *what) {
+    tok t;
+    if (!next(x, &t)) return false;
+    if (is_p(&t, s)) return true;
+    return scl_fail(x, t.line, gw_printf("expected %s", what));
+}
+
+/* An initial value after ":=", up to the ';' that ends the declaration. */
+static bool skip_init(scl *x) {
+    int depth = 0, line = x->line;
+    char q = 0;
+    for (; *x->p; x->p++) {
+        char c = *x->p;
+        if (c == '\n') x->line++;
+        if (q) {
+            if (c == q) q = 0;
+        } else if (c == '\'' || c == '"') q = c;
+        else if (c == '[' || c == '(') depth++;
+        else if ((c == ']' || c == ')') && depth) depth--;
+        else if (c == ';' && !depth) return true;
+    }
+    return scl_fail(x, line, strdup("initial value without ';'"));
+}
+
+static bool parse_members(scl *x, s7_struct *s, int depth);
+
+/* The type after "name :". */
+static bool parse_typespec(scl *x, s7_struct *s, s7_member *m, int depth) {
+    tok t;
+    if (!next(x, &t)) return false;
+    if (depth > S7_MAX_DEPTH) return scl_fail(x, t.line, strdup("structs nested too deep"));
+    if (is_kw(&t, "STRUCT")) {
+        s7_struct *sub = new_struct(x->u, NULL, gw_printf("%s:%d", x->file, t.line));
+        m->type = S7_UDT;
+        m->sub = sub;
+        return parse_members(x, sub, depth + 1);
+    }
+    if (is_kw(&t, "ARRAY")) {
+        if (m->ndims) return scl_fail(x, t.line, strdup("an array of arrays: use Array[a..b, c..d]"));
+        if (!expect_p(x, "[", "[ after Array")) return false;
+        for (;;) {
+            tok lo, hi, sep;
+            if (!next(x, &lo)) return false;
+            if (lo.kind != T_NUM)
+                return scl_fail(x, lo.line, strdup("array bounds are numbers (a constant name is not supported)"));
+            if (!expect_p(x, "..", "..")) return false;
+            if (!next(x, &hi)) return false;
+            if (hi.kind != T_NUM)
+                return scl_fail(x, hi.line, strdup("array bounds are numbers (a constant name is not supported)"));
+            if (hi.num < lo.num || hi.num - lo.num >= 65536)
+                return scl_fail(x, hi.line, strdup("array bounds are numbers lo..hi with hi >= lo"));
+            if (m->ndims == S7_MAX_DIMS) return scl_fail(x, hi.line, strdup("more than 6 array dimensions"));
+            m->lo[m->ndims] = (int)lo.num;
+            m->n[m->ndims] = (int)(hi.num - lo.num + 1);
+            m->total *= m->n[m->ndims++];
+            if (m->total > 65536 * 8) return scl_fail(x, hi.line, strdup("the array is too large"));
+            if (!next(x, &sep)) return false;
+            if (is_p(&sep, "]")) break;
+            if (!is_p(&sep, ",")) return scl_fail(x, sep.line, strdup("expected , or ] in the array bounds"));
+        }
+        tok of;
+        if (!next(x, &of)) return false;
+        if (!is_kw(&of, "OF")) return scl_fail(x, of.line, strdup("expected OF after the array bounds"));
+        return parse_typespec(x, s, m, depth);
+    }
+    if (t.kind == T_QID) {
+        m->type = S7_UDT;
+        m->ref = strdup(t.text);
+        return true;
+    }
+    if (t.kind != T_ID) return scl_fail(x, t.line, strdup("expected a type"));
+    int e = elementary(t.text);
+    if (e == S7_STRING || e == S7_WSTRING) {
+        m->type = (s7_type)e;
+        long max = e == S7_STRING ? S7_MAX_STRING : S7_MAX_WSTRING;
+        m->len = (int)max;
+        const char *save = x->p;
+        int sl = x->line;
+        tok b;
+        if (!next(x, &b)) return false;
+        if (is_p(&b, "[")) {
+            tok n;
+            if (!next(x, &n)) return false;
+            if (n.kind != T_NUM || n.num < 1 || n.num > max)
+                return scl_fail(x, n.line, gw_printf("%s length is 1..%ld", t.text, max));
+            m->len = (int)n.num;
+            if (!expect_p(x, "]", "]")) return false;
+        } else {
+            x->p = save;
+            x->line = sl;
+        }
+        return true;
+    }
+    if (e >= 0) {
+        m->type = (s7_type)e;
+        return true;
+    }
+    static const char *const UNSUPPORTED[] = {"ltime", "ltod", "ldt", "wchar", "timer", "any", "pointer", "variant",
+                                              "block_db", "block_fb", "block_fc", "time_of_day_l", NULL};
+    for (int i = 0; UNSUPPORTED[i]; i++)
+        if (!strcasecmp(UNSUPPORTED[i], t.text))
+            return scl_fail(x, t.line, gw_printf("type %s is not supported", t.text));
+    m->type = S7_UDT;
+    /* STEP 7 classic: UDT 17 */
+    if (!strcasecmp(t.text, "UDT")) {
+        const char *save = x->p;
+        int sl = x->line;
+        tok n;
+        if (!next(x, &n)) return false;
+        if (n.kind == T_NUM) {
+            m->ref = gw_printf("UDT%ld", n.num);
+            return true;
+        }
+        x->p = save;
+        x->line = sl;
+    }
+    m->ref = strdup(t.text);
+    return true;
+}
+
+/* Members up to END_STRUCT. */
+static bool parse_members(scl *x, s7_struct *s, int depth) {
+    for (;;) {
+        tok t;
+        if (!next(x, &t)) return false;
+        if (is_kw(&t, "END_STRUCT")) return true;
+        if (t.kind == T_EOF) return scl_fail(x, t.line, strdup("END_STRUCT missing"));
+        if (t.kind != T_ID && t.kind != T_QID) return scl_fail(x, t.line, strdup("expected a member name"));
+        char *e = NULL;
+        s7_member *m = add_member(s, t.text, &e);
+        if (!m) return scl_fail(x, t.line, e);
+        if (!expect_p(x, ":", ": after the member name")) return false;
+        if (!parse_typespec(x, s, m, depth)) return false;
+        tok end;
+        if (!next(x, &end)) return false;
+        if (is_p(&end, ":=")) {
+            if (!skip_init(x) || !next(x, &end)) return false;
+        }
+        if (!is_p(&end, ";")) return scl_fail(x, end.line, gw_printf("expected ; after member \"%s\"", m->name));
+    }
+}
+
+static bool parse_type_decl(scl *x, int line) {
+    tok t;
+    if (!next(x, &t)) return false;
+    char name[S7_NAME_MAX + 1];
+    if (t.kind == T_QID) snprintf(name, sizeof name, "%s", t.text);
+    else if (is_kw(&t, "UDT")) {
+        tok n;
+        if (!next(x, &n)) return false;
+        if (n.kind != T_NUM) return scl_fail(x, n.line, strdup("expected UDT <number>"));
+        snprintf(name, sizeof name, "UDT%ld", n.num);
+    } else if (t.kind == T_ID) snprintf(name, sizeof name, "%s", t.text);
+    else return scl_fail(x, t.line, strdup("expected the type name after TYPE"));
+    /* header: TITLE, VERSION, AUTHOR, FAMILY, NAME, KNOW_HOW_PROTECT, ... up to STRUCT */
+    for (;;) {
+        if (!next(x, &t)) return false;
+        if (is_kw(&t, "STRUCT")) break;
+        if (t.kind == T_EOF || is_kw(&t, "END_TYPE"))
+            return scl_fail(x, t.line, gw_printf("type \"%s\": expected STRUCT", name));
+        if (is_kw(&t, "TITLE"))
+            while (*x->p && *x->p != '\n') x->p++;
+    }
+    char *where = gw_printf("%s:%d", x->file, line);
+    s7_struct *s = new_struct(x->u, name, where);
+    char *e = NULL;
+    if (!name_struct(x->u, s, &e)) {
+        if (!x->err) x->err = e;
+        else free(e);
+        return false;
+    }
+    if (!parse_members(x, s, 0)) return false;
+    for (;;) {
+        if (!next(x, &t)) return false;
+        if (is_kw(&t, "END_TYPE")) return true;
+        if (!is_p(&t, ";")) return scl_fail(x, t.line, gw_printf("type \"%s\": expected END_TYPE", name));
+    }
+}
+
+bool s7_udts_add_source(s7_udts *u, const char *text, const char *file, char **why) {
+    *why = NULL;
+    scl x = {.p = text, .file = file ? file : "source", .line = 1, .u = u};
+    int types = 0;
+    for (;;) {
+        tok t;
+        if (!next(&x, &t)) break;
+        if (t.kind == T_EOF) {
+            if (!types) scl_fail(&x, t.line, strdup("no TYPE ... END_TYPE declaration"));
+            break;
+        }
+        if (!is_kw(&t, "TYPE")) {
+            scl_fail(&x, t.line, gw_printf("expected TYPE (a UDT source), found \"%s\"", t.text));
+            break;
+        }
+        if (!parse_type_decl(&x, t.line)) break;
+        types++;
+    }
+    if (x.err) {
+        *why = x.err;
+        return false;
+    }
+    return true;
+}
+
+/* ---- from a connector's config ---- */
+
+#define S7_MAX_SOURCE (4 << 20)
+
+static char *read_text(const char *path, char **why) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return fail(why, gw_printf("%s: %s", path, strerror(errno))), NULL;
+    gw_sb sb = {0};
+    char buf[8192];
+    size_t n, total = 0;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) {
+        total += n;
+        if (total > S7_MAX_SOURCE) {
+            fclose(f);
+            gw_sb_free(&sb);
+            return fail(why, gw_printf("%s: larger than 4 MiB", path)), NULL;
+        }
+        gw_sb_addn(&sb, buf, n);
+    }
+    fclose(f);
+    char *s = gw_sb_take(&sb);
+    if (strlen(s) != total) {
+        free(s);
+        return fail(why, gw_printf("%s: not a text file (or UTF-16: save it as UTF-8)", path)), NULL;
+    }
+    /* a UTF-8 byte order mark */
+    if (!strncmp(s, "\xEF\xBB\xBF", 3)) memmove(s, s + 3, strlen(s + 3) + 1);
+    return s;
+}
+
+s7_udts *s7_udts_load(const cJSON *config, char **why, char **where) {
+    *why = NULL;
+    *where = NULL;
+    s7_udts *u = s7_udts_new();
+    const cJSON *files = cJSON_GetObjectItem(config, "files"), *types = cJSON_GetObjectItem(config, "types");
+    const cJSON *it;
+    int i = 0;
+    cJSON_ArrayForEach(it, files) {
+        char *text = cJSON_IsString(it) ? read_text(it->valuestring, why) : (fail(why, strdup("expected a file path")), NULL);
+        if (!text || !s7_udts_add_source(u, text, it->valuestring, why)) {
+            free(text);
+            *where = gw_printf("/udts/files/%d", i);
+            s7_udts_free(u);
+            return NULL;
+        }
+        free(text);
+        i++;
+    }
+    cJSON_ArrayForEach(it, types) {
+        if (!s7_udts_add_json(u, it->string, it, why)) {
+            *where = gw_printf("/udts/types/%s", it->string);
+            s7_udts_free(u);
+            return NULL;
+        }
+    }
+    if (!s7_udts_finish(u, why)) {
+        *where = strdup("/udts");
+        s7_udts_free(u);
+        return NULL;
+    }
+    return u;
 }

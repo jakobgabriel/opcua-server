@@ -27,6 +27,6 @@
 
 ## 5. Structs and arrays
 - [x] 5.1 `s7plus`: a whole struct or array reads as JSON (objects, arrays nested per dimension, arrays of structs), batched, at most 2000 values; e2e with a 2D array and an array of structs
-- [ ] 5.2 Idea: `s7` arrays by count (`DB1.DBD0:real[10]` -> a JSON array in one request)
-- [ ] 5.3 Idea: `s7` structs from a UDT layout declared in the config, decoded to JSON
+- [x] 5.2 `s7` arrays by count (`DB1.DBD0:real[10]` -> a JSON array in one request)
+- [x] 5.3 `s7` UDTs from TIA Portal sources (`udts.files`) or explicit layouts (`udts.types`), decoded to JSON: S7 non-optimized offsets, nested UDTs and structs, multi-dimensional arrays, describe lists members with absolute addresses; unit tests against TIA offsets, fuzzing, e2e (route, API, bridge, OPC UA)
 - [ ] 5.4 Idea: `s7plus` writes of a whole struct or array (or a partial object)

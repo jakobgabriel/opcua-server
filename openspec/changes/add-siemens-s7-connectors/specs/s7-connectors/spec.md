@@ -54,3 +54,18 @@ The `s7plus` kind SHALL read a whole struct as a JSON object and a whole array a
 #### Scenario: A struct to a JSON tag
 - **WHEN** a route reads `plc:Data.motor`, a struct with `rpm` 1500 and `on` false, into a `json` tag
 - **THEN** the tag value is `{"rpm":1500,"on":false}` with quality `good`
+
+### Requirement: S7 arrays and UDT layouts
+The `s7` kind SHALL read an address typed `<type>[n]` as a JSON array, and one typed with a UDT name (optionally `[n]`) as a JSON object (or array of objects), each in one range. Layouts SHALL come from the `udts` config (`files`: TIA Portal SCL sources; `types`: explicit members), laid out by the rules for blocks without optimized access when no offsets are given. Whole writes SHALL be refused.
+
+#### Scenario: A layout that does not resolve
+- **WHEN** a source names an unknown type
+- **THEN** the config check fails, naming the file and line
+
+#### Scenario: A UDT from a TIA source
+- **WHEN** the connector lists a `.udt` source declaring `UDT_Motor` (Real, Bool, Bool, Int, String[16]) and a route reads `plc:DB3.DBB26:UDT_Motor` into a `json` tag
+- **THEN** the members are taken from offsets 0, 4.0, 4.1, 6 and 8 and the tag value is a JSON object with the member names
+
+#### Scenario: A whole UDT write
+- **WHEN** a client writes `DB3.DBB0:UDT_Motor`
+- **THEN** the write is refused with 422

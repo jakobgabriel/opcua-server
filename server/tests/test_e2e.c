@@ -301,6 +301,16 @@ static bool ua_read_double(UA_Client *c, UA_UInt16 ns, const char *id, double *o
     return ok;
 }
 
+static bool ua_read_string(UA_Client *c, UA_UInt16 ns, const char *id, char **out) {
+    UA_Variant v;
+    UA_Variant_init(&v);
+    bool ok = UA_Client_readValueAttribute(c, UA_NODEID_STRING(ns, (char *)id), &v) == UA_STATUSCODE_GOOD &&
+              UA_Variant_hasScalarType(&v, &UA_TYPES[UA_TYPES_STRING]);
+    if (ok) *out = gw_bytes_str((const char *)((UA_String *)v.data)->data, ((UA_String *)v.data)->length);
+    UA_Variant_clear(&v);
+    return ok;
+}
+
 static UA_StatusCode ua_write_double(UA_Client *c, UA_UInt16 ns, const char *id, double d) {
     UA_Variant v;
     UA_Variant_setScalar(&v, &d, &UA_TYPES[UA_TYPES_DOUBLE]);
@@ -1189,7 +1199,7 @@ static void test_modbus_rtu(void) {
  * (snap7's own Srv_Stop can leave a connection accepted during the stop). */
 
 typedef struct {
-    uint8_t db1[64], db2[16], mk[16], pa[8], pe[8];
+    uint8_t db1[64], db2[16], db3[2048], mk[16], pa[8], pe[8];
     volatile int cpu;     /* S7_CPU_RUN / S7_CPU_STOP, applied by the child */
     volatile int started; /* 1 listening, -1 failed */
 } s7_mem;
@@ -1211,6 +1221,7 @@ static bool s7_server_start(s7_server *s) {
         api->Srv_SetParam(srv, S7P_LOCAL_PORT, &port);
         api->Srv_RegisterArea(srv, S7SRV_DB, 1, s->m->db1, sizeof s->m->db1);
         api->Srv_RegisterArea(srv, S7SRV_DB, 2, s->m->db2, sizeof s->m->db2);
+        api->Srv_RegisterArea(srv, S7SRV_DB, 3, s->m->db3, sizeof s->m->db3);
         api->Srv_RegisterArea(srv, S7SRV_MK, 0, s->m->mk, sizeof s->m->mk);
         api->Srv_RegisterArea(srv, S7SRV_PA, 0, s->m->pa, sizeof s->m->pa);
         api->Srv_RegisterArea(srv, S7SRV_PE, 0, s->m->pe, sizeof s->m->pe);
@@ -1261,9 +1272,28 @@ static void test_s7(void) {
     memcpy(srv.m->db1 + 8, (uint8_t[]){10, 5, 'P', 'u', 'm', 'p', '1'}, 7); /* DBB8 string[10] */
     memcpy(srv.m->db1 + 20, (uint8_t[]){0x07, 0xE8, 2, 29, 5, 13, 45, 30, 0x07, 0x54, 0xD4, 0xC0}, 12); /* DTL */
     srv.m->mk[0] = 0x01;                                               /* M0.0 */
+    /* DB3: UDT_Motor (26 bytes, TIA source) back to back, UDT_Valve (explicit layout) at 1600 */
+    for (int i = 0; i < 60; i++) {
+        uint8_t *m = srv.m->db3 + 26 * i;
+        memcpy(m, (uint8_t[]){0x41, 0xAC, 0, 0}, 4); /* speed 21.5 */
+        m[4] = i % 2 ? 0x02 : 0x01;                  /* running / fault */
+        m[6] = 0, m[7] = (uint8_t)i;                 /* count */
+        memcpy(m + 8, (uint8_t[]){16, 2, 'M', (uint8_t)('0' + i % 10)}, 4);
+    }
+    memcpy(srv.m->db3 + 1600, (uint8_t[]){0x01, 0, 0, 42}, 4);
+    char udt_path[64];
+    snprintf(udt_path, sizeof udt_path, "/tmp/opcua-e2e-%d.udt", (int)getpid());
+    FILE *uf = fopen(udt_path, "w");
+    if (uf) {
+        fputs("TYPE \"UDT_Motor\"\nVERSION : 0.1\n   STRUCT\n      speed : Real;\n      running : Bool;\n"
+              "      fault : Bool;\n      count : Int := 5;   // counts\n      name : String[16];\n   END_STRUCT;\n\nEND_TYPE\n",
+              uf);
+        fclose(uf);
+    }
     bool listening = s7_server_start(&srv);
     CHECKM(listening, "snap7 test server listens on %d", s7_port);
     if (!listening) {
+        unlink(udt_path);
         munmap(srv.m, sizeof *srv.m);
         return;
     }
@@ -1272,18 +1302,20 @@ static void test_s7(void) {
         "\"tags\":[{\"name\":\"S7/Temp\",\"datatype\":\"double\"},{\"name\":\"S7/Count\",\"datatype\":\"int16\"},"
         "{\"name\":\"S7/Run\",\"datatype\":\"bool\"},{\"name\":\"S7/Name\",\"datatype\":\"string\"},"
         "{\"name\":\"S7/Flag\",\"datatype\":\"bool\"},{\"name\":\"S7/Stamp\",\"datatype\":\"datetime\"},"
-        "{\"name\":\"S7/Setpoint\",\"datatype\":\"double\"}],"
+        "{\"name\":\"S7/Setpoint\",\"datatype\":\"double\"},{\"name\":\"S7/Motor\",\"datatype\":\"json\"}],"
         "\"connectors\":[{\"id\":\"plc\",\"kind\":\"s7\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
         "\"rack\":0,\"slot\":2,\"timeout_ms\":500,\"poll_interval_ms\":100,\"cpu_state_check_ms\":200,"
-        "\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}}],"
+        "\"reconnect\":{\"initial_ms\":200,\"max_ms\":400},\"udts\":{\"files\":[\"%s\"],\"types\":{\"UDT_Valve\":"
+        "{\"members\":[{\"name\":\"open\",\"type\":\"bool\",\"offset\":0.0},{\"name\":\"pos\",\"type\":\"int\",\"offset\":2}]}}}}}],"
         "\"routes\":[{\"id\":\"temp\",\"source\":\"plc:DB1.DBD0:real\",\"target\":\"tag:S7/Temp\"},"
         "{\"id\":\"count\",\"source\":\"plc:DB1.DBW4:int\",\"target\":\"tag:S7/Count\",\"source_loss\":\"bad\"},"
         "{\"id\":\"run\",\"source\":\"plc:DB1.DBX6.1\",\"target\":\"tag:S7/Run\"},"
         "{\"id\":\"name\",\"source\":\"plc:DB1.DBB8:string[10]\",\"target\":\"tag:S7/Name\"},"
         "{\"id\":\"flag\",\"source\":\"plc:M0.0\",\"target\":\"tag:S7/Flag\"},"
         "{\"id\":\"stamp\",\"source\":\"plc:DB1.DBB20:dtl\",\"target\":\"tag:S7/Stamp\"},"
+        "{\"id\":\"motor\",\"source\":\"plc:DB3.DBB26:UDT_Motor\",\"target\":\"tag:S7/Motor\"},"
         "{\"id\":\"sp\",\"source\":\"tag:S7/Setpoint\",\"target\":\"plc:DB2.DBD0:real\"}]}}",
-        HUB_AUTH, s7_port);
+        HUB_AUTH, s7_port, udt_path);
     char *c = cfg(body);
     free(body);
     bool up = start_server(c);
@@ -1327,11 +1359,11 @@ static void test_s7(void) {
     free(br);
     cJSON_Delete(res);
     st = api("GET", "/connectors/plc/browse?limit=2", NULL, &res);
-    CHECKM(st == 200 && cJSON_GetArraySize(cJSON_GetObjectItem(res, "items")) == 2 && gw_json_num(res, "total", 0) == 5 &&
+    CHECKM(st == 200 && cJSON_GetArraySize(cJSON_GetObjectItem(res, "items")) == 2 && gw_json_num(res, "total", 0) == 6 &&
                gw_json_num(res, "next_offset", -1) == 2,
            "browse pages: limit, total, next_offset (%ld)", st);
     cJSON_Delete(res);
-    st = api("GET", "/connectors/plc/browse?offset=4&limit=2", NULL, &res);
+    st = api("GET", "/connectors/plc/browse?offset=5&limit=2", NULL, &res);
     CHECKM(st == 200 && cJSON_GetArraySize(cJSON_GetObjectItem(res, "items")) == 1 &&
                cJSON_IsNull(cJSON_GetObjectItem(res, "next_offset")),
            "browse: the last page (%ld)", st);
@@ -1401,6 +1433,75 @@ static void test_s7(void) {
              "\"points\":[{\"name\":\"X\",\"address\":\"DB1.DBB8:string[10]\",\"scale\":2}]}}",
              NULL);
     CHECKM(st == 422, "bridge: scaled string refused (%ld)", st);
+
+    /* UDTs and arrays: one range each, a JSON value */
+    CHECKM(WAIT_FOR(tag_value_json("S7/Motor", "{\"speed\":21.5,\"running\":false,\"fault\":true,\"count\":1,\"name\":\"M1\"}"),
+                    3000),
+           "route: UDT (from a TIA source) -> json tag");
+    st = api("POST", "/connectors/plc/read",
+             "{\"addresses\":[\"DB3.DBB0:UDT_Motor\",\"DB3.DBB0:UDT_Motor[60]\",\"DB3.DBB1600:UDT_Valve\",\"DB3.DBB26:real[2]\","
+             "\"DB3.DBX4.0:bool[10]\",\"DB3.DBB2040:UDT_Motor[2]\",\"DB3.DBB6:int\"]}",
+             &res);
+    cJSON *arr = cJSON_GetObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(res, "items"), 1), "value");
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "{\"speed\":21.5,\"running\":true,\"fault\":false,\"count\":0,\"name\":\"M0\"}"),
+           "read a UDT (%ld)", st);
+    CHECKM(read_item_is(res, 1, "good", NULL) && cJSON_GetArraySize(arr) == 60 &&
+               gw_json_num(cJSON_GetArrayItem(arr, 59), "count", 0) == 59 &&
+               !strcmp(gw_json_str(cJSON_GetArrayItem(arr, 59), "name", ""), "M9"),
+           "an array of 60 UDTs (1560 bytes, more than a PDU) in one value");
+    CHECKM(read_item_is(res, 2, "good", "{\"open\":true,\"pos\":42}"), "an explicit layout");
+    cJSON *reals = cJSON_GetObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(res, "items"), 3), "value");
+    CHECKM(read_item_is(res, 3, "good", NULL) && cJSON_GetArraySize(reals) == 2 &&
+               cJSON_GetArrayItem(reals, 0)->valuedouble == 21.5,
+           "an elementary array");
+    CHECKM(read_item_is(res, 4, "good", "[true,false,false,false,false,false,false,false,false,false]"), "a bool array");
+    CHECKM(read_item_is(res, 5, "bad", NULL), "a UDT array past the end of the data block -> bad");
+    CHECKM(read_item_is(res, 6, "good", "0"), "single members stay addressable");
+    cJSON_Delete(res);
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"DB3.DBB0:UDT_Pump\"]}", NULL);
+    CHECKM(st == 422, "an unknown UDT is an invalid address (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"DB3.DBB0:UDT_Motor\",\"value\":{}}", NULL);
+    CHECKM(st == 422, "whole UDT writes are refused (%ld)", st);
+    st = api("GET", "/connectors/plc/node?address=DB3.DBB26:UDT_Motor", NULL, &res);
+    br = res ? cJSON_PrintUnformatted(cJSON_GetObjectItem(res, "members")) : NULL;
+    CHECKM(st == 200 && gw_json_num(res, "size", 0) == 26 && !strcmp(gw_json_str(res, "datatype", ""), "json") && br &&
+               strstr(br, "\"DB3.DBB32:int\"") && strstr(br, "\"DB3.DBX30.1\""),
+           "describe: the UDT's members with their addresses (%ld)", st);
+    free(br);
+    cJSON_Delete(res);
+    st = api("POST", "/bridges",
+             "{\"id\":\"udt\",\"type\":\"s7-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,"
+             "\"points\":[{\"name\":\"Motor2\",\"address\":\"DB3.DBB52:UDT_Motor\"},{\"name\":\"Speeds\",\"address\":\"DB3.DBB0:real[1]\"}]}}",
+             NULL);
+    CHECKM(st == 201 || st == 200, "bridge with UDT points (%ld)", st);
+    CHECKM(WAIT_FOR(tag_field_is("S7/plc/Motor2", "datatype", "json") &&
+                        tag_value_json("S7/plc/Motor2", "{\"speed\":21.5,\"running\":true,\"fault\":false,\"count\":2,\"name\":\"M2\"}"),
+                    3000),
+           "bridge: UDT point -> json tag");
+    CHECKM(WAIT_FOR(tag_value_json("S7/plc/Speeds", "[21.5]"), 2000), "bridge: array point -> json tag");
+    st = api("POST", "/bridges",
+             "{\"id\":\"udt2\",\"type\":\"s7-to-opcua\",\"source\":{\"connector\":\"plc\","
+             "\"points\":[{\"name\":\"X\",\"address\":\"DB3.DBB0:UDT_Motor\",\"writable\":true}]}}",
+             NULL);
+    CHECKM(st == 422, "bridge: a writable UDT point is refused (%ld)", st);
+    st = api("POST", "/bridges",
+             "{\"id\":\"udt3\",\"type\":\"s7-to-opcua\",\"source\":{\"connector\":\"plc\","
+             "\"points\":[{\"name\":\"X\",\"address\":\"DB3.DBB0:UDT_Nope\"}]}}",
+             NULL);
+    CHECKM(st == 422, "bridge: an unknown UDT is refused (%ld)", st);
+    {
+        UA_Client *u2 = ua_connect();
+        char *text = NULL;
+        if (u2) {
+            UA_UInt16 ns = ua_ns(u2, "urn:opcua-server:hub");
+            CHECKM(ua_read_string(u2, ns, "S7/plc/Motor2", &text) && text && strstr(text, "\"count\":2"),
+                   "OPC UA: the UDT is a String variable holding JSON (%s)", text ? text : "-");
+            free(text);
+            UA_Client_disconnect(u2);
+            UA_Client_delete(u2);
+        }
+    }
+    api("DELETE", "/bridges/udt", NULL, NULL);
 
     /* The whole chain: PLC -> OPC UA node (read by a client) -> opcua-to-mqtt -> MQTT message with the value */
     UA_Client *ua = ua_connect();
@@ -1473,6 +1574,7 @@ static void test_s7(void) {
     stop(&server_pid);
 out:
     s7_server_stop(&srv);
+    unlink(udt_path);
     munmap(srv.m, sizeof *srv.m);
 }
 
