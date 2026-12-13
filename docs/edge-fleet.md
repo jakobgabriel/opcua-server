@@ -367,7 +367,37 @@ shows `kubernetes` (namespace, fleet id, `synced`, `last_error`).
 An edge holds one PLC connection, its tags and a Sparkplug session. The central server holds every
 edge's tags in memory, like any bridge-owned tags; browse stays paged.
 
-SIZING_TABLE
+Measured with `ci/load-fleet.sh`: simulated Sparkplug edges publish to Mosquitto, the central
+server places their tags under `UNS/` through the `{uns}` bridge, and an OPC UA client subscribes to
+probe tags and measures how long a change takes from the edge to the client. Each row ran 30 s.
+The machine had 4 CPUs, 16 GB, Linux 6.18.44-fc-v1607 (Intel(R) Xeon(R) Processor @ 2.10GHz). Mosquitto, the simulated edges and the measuring client ran on
+the same machine.
+
+| Edges | Points each | Tags | Changes/s sent | Delivered/s | RSS MB placed / max | Bytes per tag | CPU cores idle / load | Latency ms p50 / p95 / p99 | Register s / births to tags s | Browse machine folder ms |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 100 | 10,000 | 1,000 | 1,020 | 88 / 88 | 6,212 | 0.09 / 0.14 | 15.7 / 26.8 / 29.2 | 0.2 / 1.33 | 0.3 |
+| 100 | 100 | 10,000 | 10,000 | 10,008 | 88 / 88 | 6,224 | 0.09 / 0.54 | 15.8 / 25.5 / 29.2 | 0.24 / 1.35 | 0.4 |
+| 100 | 1,000 | 100,000 | 10,000 | 10,009 | 668 / 668 | 6,707 | 0.09 / 0.71 | 17 / 28 / 30.1 | 1.03 / 14.44 | 2.8 |
+| 500 | 200 | 100,000 | 10,000 | 10,010 | 683 / 683 | 6,865 | 0.09 / 0.62 | 16.6 / 29.5 / 79.6 | 1.54 / 12.03 | 1.3 |
+| 1,000 | 100 | 100,000 | 10,000 | 10,008 | 689 / 689 | 6,924 | 0.10 / 0.59 | 16.8 / 34 / 97.9 | 2.22 / 11.85 | 0.3 |
+| 100 | 1,000 | 100,000 | 50,000 | 44,853 | 668 / 922 | 6,705 | 0.10 / 1.65 | 399.1 / 532.4 / 532.4 | 0.95 / 14.11 | 2.3 |
+| 1,000 | 100 | 100,000 | 50,000 | 46,863 | 690 / 1016 | 6,938 | 0.10 / 1.63 | 330.2 / 849.4 / 849.4 | 2.18 / 11.86 | 0.3 |
+
+- *Delivered/s* counts the changes the bridge wrote to OPC UA tags. No change was dropped in any row.
+- *Births to tags* is the time from all edges connecting until every tag exists in the address space.
+- Moving one edge to another `uns_path` took 0.3–0.6 s with 100 points per edge and 1.4 s with
+  1,000. The other edges' tags were not touched.
+- One edge process with 1,000 Modbus registers polled every second (1,000 changes/s): 60.2 MB RSS (max 60.2 MB), 0.129 CPU cores.
+
+**Reading the table.** Memory grows with tags, at about 6.5–7 KB per tag, whether they come from
+few large or many small edges. 100,000 tags fit in about 700 MB. Up to 10,000 changes/s the server
+uses under one core and keeps a change under 30 ms at p95. Around 45,000 changes/s it is at its limit
+on this machine: changes queue up and latency rises to 0.3–0.9 s. That is the ceiling for one
+central server here.
+
+For planning: 500 edges with 200 tags each, changing 10,000 values a second, need about 1 GB of
+memory and one core. Above that, split the edges over several central servers, for example one per
+plant area.
 
 To measure on your own hardware (a release build, Mosquitto installed):
 
