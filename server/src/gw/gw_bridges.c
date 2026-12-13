@@ -1385,6 +1385,15 @@ void gw_bridges_rebuild_matching(gw_gateway *gw, const char *type, const char *t
     gw_strv_free(&ids);
 }
 
+void gw_bridges_visit(gw_gateway *gw, const char *type, gw_bridge_visit_fn fn, void *ctx) {
+    gw_bridges *m = mgr(gw);
+    for (size_t i = 0; m && i < m->n; i++) {
+        gw_bridge *b = m->v[i];
+        if (gw_str_eq(b->type->type, type))
+            fn(ctx, b->id, b->target, gw_json_str(b->target, "name_template", b->type->default_template));
+    }
+}
+
 /* ------------------------------------------------------------ API */
 
 static cJSON *bridge_json_at(void *ctx, size_t i) { return bridge_json(mgr(ctx)->v[i]); }

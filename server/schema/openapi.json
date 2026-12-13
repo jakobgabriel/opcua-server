@@ -3140,7 +3140,7 @@
      "edges"
     ],
     "summary": "Edge Registry",
-    "description": "The registry's public key (for the edges' bootstrap), edge counts and broker connection. 404 fleet_disabled without hub.fleet.",
+    "description": "The registry's public key (for the edges' bootstrap), edge counts, broker connection and, with hub.fleet.kubernetes, the deployment settings (namespace, fleet_id, synced, last_error). 404 fleet_disabled without hub.fleet.",
     "operationId": "get_fleet_api_v1_fleet_get",
     "responses": {
      "200": {
@@ -3644,6 +3644,125 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/edges/{id}/deploy": {
+   "post": {
+    "tags": [
+     "edges"
+    ],
+    "summary": "Deploy Edge",
+    "description": "Admin. Sets deploy.enabled (the body may set secret and node_selector) and applies the edge's Kubernetes objects now. The config version does not change. 409 kubernetes_disabled without hub.fleet.kubernetes.",
+    "operationId": "deploy_edge_api_v1_edges__id__deploy_post",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "secret": {
+          "type": "string"
+         },
+         "node_selector": {
+          "type": "object",
+          "additionalProperties": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted: the objects are being applied; see status.deployment",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Edge"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "edges"
+    ],
+    "summary": "Undeploy Edge",
+    "description": "Admin. Sets deploy.enabled false and deletes the edge's Deployment, ConfigMap and PersistentVolumeClaim.",
+    "operationId": "undeploy_edge_api_v1_edges__id__deploy_delete",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Accepted: the objects are being deleted",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Edge"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/edges/{id}/manifests": {
+   "get": {
+    "tags": [
+     "edges"
+    ],
+    "summary": "Edge Manifests",
+    "description": "Admin. The edge's Kubernetes objects as a List, as the registry would apply them (also with kubernetes.apply false). Secret values are never included: they are secretKeyRefs.",
+    "operationId": "get_edge_manifests_api_v1_edges__id__manifests_get",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A Kubernetes List",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true
         }
        }
       }
@@ -7217,6 +7336,28 @@
      },
      "options": {
       "type": "object"
+     },
+     "deploy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Deployment by the registry (hub.fleet.kubernetes); does not change the edge's config version",
+      "properties": {
+       "enabled": {
+        "type": "boolean",
+        "default": false
+       },
+       "secret": {
+        "type": "string",
+        "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+        "description": "Secret holding a key per ${secret:<name>} the edge references"
+       },
+       "node_selector": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "string"
+        }
+       }
+      }
      }
     }
    },
@@ -7284,6 +7425,35 @@
         }
        },
        "group": {
+        "type": "string"
+       }
+      }
+     },
+     "deployment": {
+      "type": "object",
+      "description": "With hub.fleet.kubernetes and deploy.enabled: the deployment's state",
+      "properties": {
+       "state": {
+        "type": "string",
+        "description": "pending, applying, progressing, running, failed, removing, error, manifests_only"
+       },
+       "reason": {
+        "type": "string",
+        "description": "e.g. ImagePullBackOff, CrashLoopBackOff, CreateContainerConfigError, ProgressDeadlineExceeded, api_error"
+       },
+       "message": {
+        "type": "string"
+       },
+       "ready": {
+        "type": "boolean"
+       },
+       "restarts": {
+        "type": "integer"
+       },
+       "pod": {
+        "type": "string"
+       },
+       "phase": {
         "type": "string"
        }
       }

@@ -857,6 +857,131 @@
             "sparkplug_connector": {
               "type": "string",
               "description": "The sparkplug connector (role host or both) whose BIRTHs show online state and drift"
+            },
+            "kubernetes": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Deploy edges on Kubernetes from the registry (POST /api/v1/edges/{id}/deploy): ConfigMap, Deployment, PersistentVolumeClaim per edge",
+              "required": [
+                "image"
+              ],
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "apply": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "false: only render manifests (GET /api/v1/edges/{id}/manifests), never call the API"
+                },
+                "api_url": {
+                  "type": "string",
+                  "pattern": "^https?://",
+                  "description": "Default: in-cluster (KUBERNETES_SERVICE_HOST)"
+                },
+                "token_file": {
+                  "type": "string",
+                  "description": "Default: the service account token"
+                },
+                "ca_file": {
+                  "type": "string",
+                  "description": "Default: the service account CA"
+                },
+                "namespace": {
+                  "type": "string",
+                  "description": "Default: the service account's namespace"
+                },
+                "timeout_ms": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "default": 10000
+                },
+                "resync_s": {
+                  "type": "integer",
+                  "minimum": 5,
+                  "default": 30,
+                  "description": "Status refresh, reconcile and prune interval"
+                },
+                "prune": {
+                  "type": "boolean",
+                  "default": true,
+                  "description": "Delete objects of this fleet whose edge is not deployed"
+                },
+                "image": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The opcua-server image the edges run"
+                },
+                "image_pull_policy": {
+                  "enum": [
+                    "Always",
+                    "IfNotPresent",
+                    "Never"
+                  ],
+                  "default": "IfNotPresent"
+                },
+                "image_pull_secrets": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "broker_url": {
+                  "type": "string",
+                  "pattern": "^(mqtt|mqtts|tcp|ssl)://",
+                  "description": "Broker the edges use (default: hub.fleet.broker.broker_url)"
+                },
+                "broker_secret": {
+                  "type": "string",
+                  "description": "Secret with keys username and password for the edges' broker login"
+                },
+                "host_id": {
+                  "type": "string",
+                  "description": "Sparkplug primary host id the edges wait for (default: that of sparkplug_connector)"
+                },
+                "storage": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "A PersistentVolumeClaim per edge for its local config file; without it an emptyDir",
+                  "properties": {
+                    "size": {
+                      "type": "string",
+                      "default": "64Mi"
+                    },
+                    "storage_class": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "resources": {
+                  "type": "object",
+                  "description": "Container resources (default: requests cpu 10m, memory 32Mi; limits memory 256Mi)"
+                },
+                "node_selector": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "tolerations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "labels": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Extra labels on every object"
+                },
+                "log": {
+                  "type": "object",
+                  "description": "The edges' log section (default: level info)"
+                }
+              }
             }
           }
         }
@@ -2796,6 +2921,28 @@
         },
         "options": {
           "type": "object"
+        },
+        "deploy": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Deployment by the registry (hub.fleet.kubernetes); does not change the edge's config version",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "secret": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+              "description": "Secret holding a key per ${secret:<name>} the edge references"
+            },
+            "node_selector": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     }

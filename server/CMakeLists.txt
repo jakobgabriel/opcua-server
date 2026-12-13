@@ -77,6 +77,8 @@ set(GW_SRC
     src/gw/gw_http.c
     src/gw/gw_state.c
     src/gw/gw_sign.c
+    src/gw/gw_kube.c
+    src/gw/gw_fleet_deploy.c
     src/gw/gw_link.c
     src/gw/gw_edge.c
     src/gw/gw_fleet.c

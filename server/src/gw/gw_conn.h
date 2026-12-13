@@ -256,6 +256,9 @@ bool gw_bridges_put(gw_gateway *gw, const cJSON *spec, const char *origin, gw_er
 /* Rebuild the bridges of a type whose target.name_template contains template_part
  * (NULL: all) from their specs: their items are placed again. */
 void gw_bridges_rebuild_matching(gw_gateway *gw, const char *type, const char *template_part);
+/* Call fn for every bridge of type (enabled or not), with its target and its name template. */
+typedef void (*gw_bridge_visit_fn)(void *ctx, const char *id, const cJSON *target, const char *name_template);
+void gw_bridges_visit(gw_gateway *gw, const char *type, gw_bridge_visit_fn fn, void *ctx);
 
 #define GW_BUILTIN_LOCAL_ID "local"
 

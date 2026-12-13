@@ -44,6 +44,13 @@ void gw_call_done(gw_ua *ua, gw_call *call, UA_StatusCode status, const cJSON *o
 const char *gw_call_session_user(const gw_call *call);
 
 UA_NodeId gw_ua_folder_id(gw_ua *ua, const char *path); /* s=folder:<path> */
+
+/* Read-only properties (HasProperty) of the folder at path, NodeIds s=folder:<path>#<name>.
+ * props: {name: value} where value is a string, a boolean, a number (Int64), null, or
+ * {"type": "String"|"Boolean"|"Int64"|"Double"|"DateTime", "value": ...} (DateTime: ms since the
+ * epoch; null: no value). They are shown while the folder exists (it comes and goes with its tags)
+ * and come back with it; changed values are written, others left alone. props NULL removes them. */
+void gw_ua_set_folder_props(gw_ua *ua, const char *path, const cJSON *props);
 UA_NodeId gw_ua_tag_id(gw_ua *ua, const char *name);    /* s=<name> */
 
 #endif

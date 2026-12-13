@@ -52,8 +52,14 @@ struct gw_ua {
     gw_strv folders;      /* created folder paths */
     gw_strv pending;      /* tag names with a value to write */
     method *methods;
+    gw_map *fprops; /* folder path -> fprops* */
     bool started;
 };
+
+typedef struct {
+    cJSON *want;  /* the registered properties */
+    cJSON *shown; /* what the nodes hold; NULL: no nodes */
+} fprops;
 
 static UA_NodeId sid(gw_ua *ua, const char *s) { return UA_NODEID_STRING_ALLOC(ua->gw->ns, s); }
 
@@ -183,6 +189,11 @@ static void on_client_write(UA_Server *server, const UA_NodeId *sessionId, void 
     gw_loop_post(ua->gw->loop, apply_client_write, w);
 }
 
+/* ------------------------------------------------------------- folder properties */
+
+static void props_sync(gw_ua *ua, const char *path);
+static void props_hide(gw_ua *ua, const char *path);
+
 /* ------------------------------------------------------------- projection */
 
 static UA_StatusCode ensure_folder(gw_ua *ua, const char *path, const char *display) {
@@ -214,8 +225,12 @@ static UA_StatusCode ensure_folder(gw_ua *ua, const char *path, const char *disp
     if (*path) UA_NodeId_clear(&parent);
     free(head);
     if (rc == UA_STATUSCODE_BADNODEIDEXISTS) rc = UA_STATUSCODE_GOOD;
-    if (rc == UA_STATUSCODE_GOOD) gw_strv_push(&ua->folders, path);
-    else GW_WARN("cannot create folder %s: %s", *path ? path : "Hub", UA_StatusCode_name(rc));
+    if (rc == UA_STATUSCODE_GOOD) {
+        gw_strv_push(&ua->folders, path);
+        props_sync(ua, path);
+    } else {
+        GW_WARN("cannot create folder %s: %s", *path ? path : "Hub", UA_StatusCode_name(rc));
+    }
     return rc;
 }
 
@@ -344,12 +359,164 @@ static void remove_node(gw_ua *ua, gw_tag *tag) {
     while ((slash = strrchr(path, '/'))) {
         *slash = 0;
         if (folder_in_use(ua, path, tag->name)) break;
+        props_hide(ua, path);
         char *fid = gw_printf(ROOT_FOLDER "%s", path);
         delete_node(ua, fid);
         free(fid);
         strv_remove(&ua->folders, path);
     }
     free(path);
+}
+
+/* A property value as a variant of its type; false when the value does not fit it. */
+static bool prop_variant(const cJSON *v, UA_Variant *out, UA_UInt32 *type) {
+    UA_Variant_init(out);
+    const cJSON *val = v;
+    const char *t = NULL;
+    if (cJSON_IsObject(v)) {
+        t = gw_json_str(v, "type", NULL);
+        val = cJSON_GetObjectItem(v, "value");
+        if (!t) return false;
+    } else if (cJSON_IsString(v)) {
+        t = "String";
+    } else if (cJSON_IsBool(v)) {
+        t = "Boolean";
+    } else if (cJSON_IsNumber(v) || cJSON_IsNull(v)) {
+        t = "Int64";
+    } else {
+        return false;
+    }
+    bool none = !val || cJSON_IsNull(val);
+    if (!strcmp(t, "String")) {
+        *type = UA_NS0ID_STRING;
+        if (none) return true;
+        if (!cJSON_IsString(val)) return false;
+        UA_String s = UA_STRING(val->valuestring);
+        return UA_Variant_setScalarCopy(out, &s, &UA_TYPES[UA_TYPES_STRING]) == UA_STATUSCODE_GOOD;
+    }
+    if (!strcmp(t, "Boolean")) {
+        *type = UA_NS0ID_BOOLEAN;
+        if (none) return true;
+        if (!cJSON_IsBool(val)) return false;
+        UA_Boolean b = cJSON_IsTrue(val);
+        return UA_Variant_setScalarCopy(out, &b, &UA_TYPES[UA_TYPES_BOOLEAN]) == UA_STATUSCODE_GOOD;
+    }
+    if (!cJSON_IsNumber(val) && !none) return false;
+    if (!strcmp(t, "Int64")) {
+        *type = UA_NS0ID_INT64;
+        if (none) return true;
+        UA_Int64 i = (UA_Int64)val->valuedouble;
+        return UA_Variant_setScalarCopy(out, &i, &UA_TYPES[UA_TYPES_INT64]) == UA_STATUSCODE_GOOD;
+    }
+    if (!strcmp(t, "Double")) {
+        *type = UA_NS0ID_DOUBLE;
+        if (none) return true;
+        UA_Double d = val->valuedouble;
+        return UA_Variant_setScalarCopy(out, &d, &UA_TYPES[UA_TYPES_DOUBLE]) == UA_STATUSCODE_GOOD;
+    }
+    if (!strcmp(t, "DateTime")) {
+        *type = UA_NS0ID_DATETIME;
+        if (none) return true;
+        UA_DateTime d = gw_ua_datetime((int64_t)val->valuedouble);
+        return UA_Variant_setScalarCopy(out, &d, &UA_TYPES[UA_TYPES_DATETIME]) == UA_STATUSCODE_GOOD;
+    }
+    return false;
+}
+
+static UA_NodeId prop_id(gw_ua *ua, const char *path, const char *name) {
+    char *s = gw_printf(ROOT_FOLDER "%s#%s", path, name);
+    UA_NodeId id = sid(ua, s);
+    free(s);
+    return id;
+}
+
+static void prop_add(gw_ua *ua, const char *path, const char *name, const cJSON *v) {
+    UA_Variant value;
+    UA_UInt32 type = UA_NS0ID_BASEDATATYPE;
+    if (!prop_variant(v, &value, &type)) return;
+    UA_VariableAttributes attr = UA_VariableAttributes_default;
+    attr.displayName = UA_LOCALIZEDTEXT("", (char *)name);
+    attr.dataType = UA_NODEID_NUMERIC(0, type);
+    attr.valueRank = UA_VALUERANK_SCALAR;
+    attr.accessLevel = UA_ACCESSLEVELMASK_READ;
+    attr.userAccessLevel = UA_ACCESSLEVELMASK_READ;
+    attr.value = value;
+    UA_NodeId id = prop_id(ua, path, name), parent = gw_ua_folder_id(ua, path);
+    UA_StatusCode rc = UA_Server_addVariableNode(ua->gw->server, id, parent, UA_NODEID_NUMERIC(0, UA_NS0ID_HASPROPERTY),
+                                                 UA_QUALIFIEDNAME(ua->gw->ns, (char *)name),
+                                                 UA_NODEID_NUMERIC(0, UA_NS0ID_PROPERTYTYPE), attr, NULL, NULL);
+    if (rc != UA_STATUSCODE_GOOD) GW_WARN("property %s of folder %s: %s", name, path, UA_StatusCode_name(rc));
+    UA_Variant_clear(&value);
+    UA_NodeId_clear(&id);
+    UA_NodeId_clear(&parent);
+}
+
+static void prop_write(gw_ua *ua, const char *path, const char *name, const cJSON *v) {
+    UA_Variant value;
+    UA_UInt32 type;
+    if (!prop_variant(v, &value, &type)) return;
+    UA_NodeId id = prop_id(ua, path, name);
+    UA_StatusCode rc = UA_Server_writeValue(ua->gw->server, id, value);
+    if (rc != UA_STATUSCODE_GOOD) GW_WARN("property %s of folder %s: %s", name, path, UA_StatusCode_name(rc));
+    UA_Variant_clear(&value);
+    UA_NodeId_clear(&id);
+}
+
+static void prop_delete(gw_ua *ua, const char *path, const char *name) {
+    UA_NodeId id = prop_id(ua, path, name);
+    UA_Server_deleteNode(ua->gw->server, id, true);
+    UA_NodeId_clear(&id);
+}
+
+/* Bring the nodes of path's properties in line with what is registered (folder present). */
+static void props_sync(gw_ua *ua, const char *path) {
+    fprops *p = ua->fprops ? gw_map_get(ua->fprops, path) : NULL;
+    if (!p || !ua->started) return;
+    cJSON *shown = p->shown ? p->shown : cJSON_CreateObject();
+    const cJSON *it;
+    cJSON_ArrayForEach(it, shown) {
+        if (!cJSON_GetObjectItem(p->want, it->string)) prop_delete(ua, path, it->string);
+    }
+    cJSON_ArrayForEach(it, p->want) {
+        const cJSON *old = cJSON_GetObjectItem(shown, it->string);
+        if (!old) prop_add(ua, path, it->string, it);
+        else if (!cJSON_Compare(old, it, true)) prop_write(ua, path, it->string, it);
+    }
+    cJSON_Delete(shown);
+    p->shown = cJSON_Duplicate(p->want, true);
+}
+
+/* The folder goes away: its property nodes too; the registration stays. */
+static void props_hide(gw_ua *ua, const char *path) {
+    fprops *p = ua->fprops ? gw_map_get(ua->fprops, path) : NULL;
+    if (!p || !p->shown) return;
+    const cJSON *it;
+    cJSON_ArrayForEach(it, p->shown) prop_delete(ua, path, it->string);
+    cJSON_Delete(p->shown);
+    p->shown = NULL;
+}
+
+void gw_ua_set_folder_props(gw_ua *ua, const char *path, const cJSON *props) {
+    if (!ua || !path) return;
+    if (!ua->fprops) ua->fprops = gw_map_new();
+    fprops *p = gw_map_get(ua->fprops, path);
+    if (!props) {
+        if (!p) return;
+        props_hide(ua, path);
+        gw_map_del(ua->fprops, path);
+        cJSON_Delete(p->want);
+        free(p);
+        return;
+    }
+    if (!p) {
+        p = calloc(1, sizeof *p);
+        gw_map_set(ua->fprops, path, p);
+    } else if (cJSON_Compare(p->want, props, true)) {
+        return;
+    }
+    cJSON_Delete(p->want);
+    p->want = cJSON_Duplicate(props, true);
+    if (strv_has(&ua->folders, path)) props_sync(ua, path);
 }
 
 static void on_created(void *ctx, gw_tag *tag) {
@@ -512,6 +679,7 @@ static void delete_method(gw_ua *ua, method *m) {
     /* remove the folder chain if it is now empty */
     char *path = strdup(m->folder);
     while (*path && !folder_in_use(ua, path, "")) {
+        props_hide(ua, path);
         char *fid = gw_printf(ROOT_FOLDER "%s", path);
         delete_node(ua, fid);
         free(fid);
@@ -820,6 +988,17 @@ void gw_ua_free(gw_ua *ua) {
     }
     gw_strv_free(&ua->folders);
     gw_strv_free(&ua->pending);
+    if (ua->fprops) {
+        const char *k;
+        void *v;
+        for (size_t i = 0; gw_map_next(ua->fprops, &i, &k, &v);) {
+            fprops *p = v;
+            cJSON_Delete(p->want);
+            cJSON_Delete(p->shown);
+            free(p);
+        }
+        gw_map_free(ua->fprops);
+    }
     pthread_mutex_destroy(&ua->mu);
     pthread_cond_destroy(&ua->cv);
     free(ua);
