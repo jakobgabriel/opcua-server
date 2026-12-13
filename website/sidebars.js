@@ -15,7 +15,7 @@ const sidebars = {
       type: 'category',
       label: 'Gateway',
       collapsed: false,
-      items: ['bridges', 'connectors', 'siemens-s7', 'beckhoff-ads', 'sparkplug', 'edge-fleet', 'pubsub'],
+      items: ['bridges', 'connectors', 'connector-reference', 'siemens-s7', 'beckhoff-ads', 'omron-fins', 'allen-bradley-cip', 'sparkplug', 'edge-fleet', 'pubsub'],
     },
     {
       type: 'category',

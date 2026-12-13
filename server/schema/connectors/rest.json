@@ -17,13 +17,15 @@
         "pattern": "^https?://",
         "examples": [
           "https://mes.example.com"
-        ]
+        ],
+        "description": "Base URL that route addresses (paths) are relative to, e.g. https://mes.example.com/api. Optional for a webhook-only connector"
       },
       "headers": {
         "type": "object",
         "additionalProperties": {
           "type": "string"
-        }
+        },
+        "description": "Extra HTTP headers sent with every request, by name"
       },
       "auth": {
         "type": "object",
@@ -36,58 +38,72 @@
               "bearer",
               "api_key"
             ],
-            "default": "none"
+            "default": "none",
+            "description": "none; basic (username, password); bearer (token); api_key (header: value)"
           },
           "username": {
-            "type": "string"
+            "type": "string",
+            "description": "auth.type basic: user name"
           },
           "password": {
             "type": "string",
-            "x-secret": true
+            "x-secret": true,
+            "description": "auth.type basic: password"
           },
           "token": {
             "type": "string",
-            "x-secret": true
+            "x-secret": true,
+            "description": "auth.type bearer: the token sent as Authorization: Bearer <token>"
           },
           "header": {
             "type": "string",
-            "default": "X-API-Key"
+            "default": "X-API-Key",
+            "description": "auth.type api_key: the header name"
           },
           "value": {
             "type": "string",
-            "x-secret": true
+            "x-secret": true,
+            "description": "auth.type api_key: the header value"
           }
-        }
+        },
+        "description": "Authentication of outgoing requests"
       },
       "timeout_ms": {
         "type": "integer",
         "minimum": 100,
-        "default": 5000
+        "default": 5000,
+        "description": "Timeout of each HTTP request"
       },
       "retries": {
         "type": "integer",
         "minimum": 0,
         "maximum": 10,
-        "default": 2
+        "default": 2,
+        "description": "Retries of a failed write (5xx, 408, 429, network errors), with back-off; a route may set its own"
       },
       "tls": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "ca_file": {
-            "type": "string"
+            "type": "string",
+            "description": "CA certificate(s) (PEM) the server certificate must chain to. Default: the system's trust store"
           },
           "client_cert": {
-            "type": "string"
+            "type": "string",
+            "description": "Client certificate (PEM) for servers that require mutual TLS"
           },
           "client_key": {
-            "type": "string"
+            "type": "string",
+            "description": "Private key (PEM) of client_cert"
           },
           "insecure_skip_verify": {
             "type": "boolean",
-            "default": false
+            "default": false,
+            "description": "Accept any server certificate and host name. For tests only"
           }
-        }
+        },
+        "description": "TLS settings for https:// URLs"
       },
       "inbound": {
         "type": "boolean",
@@ -106,25 +122,30 @@
           "initial_ms": {
             "type": "integer",
             "minimum": 10,
-            "default": 1000
+            "default": 1000,
+            "description": "First delay before reconnecting"
           },
           "factor": {
             "type": "number",
             "minimum": 1,
-            "default": 2
+            "default": 2,
+            "description": "Each further delay is the previous one times this factor"
           },
           "max_ms": {
             "type": "integer",
             "minimum": 10,
-            "default": 60000
+            "default": 60000,
+            "description": "Longest delay between two attempts"
           },
           "jitter": {
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "default": 0.2
+            "default": 0.2,
+            "description": "Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step"
           }
-        }
+        },
+        "description": "Back-off between connection attempts after a failure or a lost connection"
       }
     }
   }

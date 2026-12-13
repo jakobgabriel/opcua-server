@@ -15,7 +15,7 @@ central server, each at its place in the plant hierarchy (its *UNS path*).
 
 ![The central server with its registry, bridge and deploy controller; the MQTT broker; one edge container per PLC; Kubernetes running the edges](edge-fleet.svg)
 
-Supported PLC kinds on an edge: `ads`, `modbus`, `s7`, `s7plus`.
+Supported PLC kinds on an edge: `ads`, `cip`, `fins`, `modbus`, `s7`, `s7plus`.
 
 ## The central server
 
@@ -171,7 +171,7 @@ bridge whose `name_template` contains `{uns}`, the folder is the template up to 
 | Property | DataType | Value |
 |---|---|---|
 | `EdgeId` | String | the edge id |
-| `Kind` | String | the PLC connector kind (`ads`, `modbus`, `s7`, `s7plus`, ...) |
+| `Kind` | String | the PLC connector kind (`ads`, `cip`, `fins`, `modbus`, `s7`, `s7plus`) |
 | `ConfigVersion` | Int64 | the registry's version of the edge's config |
 | `AppliedVersion` | Int64 | the version the edge runs; empty before its first status |
 | `State` | String | `waiting_for_config`, `running`, `rejected`, `offline`, `unknown` |

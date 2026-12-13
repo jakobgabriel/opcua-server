@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "scripts": {
+    "prebuild": "python3 ../ci/connector_docs.py --check",
     "start": "docusaurus start",
     "build": "docusaurus build",
     "serve": "docusaurus serve",

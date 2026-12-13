@@ -48,6 +48,8 @@ char *gw_edge_topic(const char *edge_id, const char *leaf) { return gw_printf(GW
 
 const char *gw_edge_bridge_type(const char *kind) {
     static const char *const MAP[][2] = {{"ads", "ads-to-opcua"},
+                                         {"fins", "fins-to-opcua"},
+                                         {"cip", "cip-to-opcua"},
                                          {"modbus", "modbus-to-opcua"},
                                          {"s7", "s7-to-opcua"},
                                          {"s7plus", "s7plus-to-opcua"}};
@@ -198,7 +200,7 @@ static void build_specs(gw_edge *e, const cJSON *doc, edge_specs *out, cJSON *er
     const char *kind = gw_json_str(conn, "kind", "");
     const char *btype = gw_edge_bridge_type(kind);
     if (!btype) {
-        add_error(errors, "connector kind '%s' cannot run at an edge (ads, modbus, s7, s7plus)", kind);
+        add_error(errors, "connector kind '%s' cannot run at an edge (ads, cip, fins, modbus, s7, s7plus)", kind);
         return;
     }
     const char *device = device_of(doc);

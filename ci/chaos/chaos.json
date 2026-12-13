@@ -152,6 +152,84 @@
       "max_ms": 500
      }
     }
+   },
+   {
+    "id": "finsbad",
+    "kind": "fins",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11110,
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "max_gap": 20,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "finsjunk",
+    "kind": "fins",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11111,
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 200,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "finsudp",
+    "kind": "fins",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11111,
+     "transport": "udp",
+     "src_node": 25,
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "cipbad",
+    "kind": "cip",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11113,
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "cipjunk",
+    "kind": "cip",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11114,
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 200,
+     "max_packet": 100,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
    }
   ],
   "tags": [
@@ -234,6 +312,42 @@
    },
    {
     "name": "ADS/JunkMotor",
+    "datatype": "json"
+   },
+   {
+    "name": "FINS/Temp",
+    "datatype": "double"
+   },
+   {
+    "name": "FINS/Label",
+    "datatype": "string"
+   },
+   {
+    "name": "FINS/Out",
+    "datatype": "int16"
+   },
+   {
+    "name": "FINS/Junk",
+    "datatype": "double"
+   },
+   {
+    "name": "FINS/Udp",
+    "datatype": "double"
+   },
+   {
+    "name": "CIP/Speed",
+    "datatype": "double"
+   },
+   {
+    "name": "CIP/Motor",
+    "datatype": "json"
+   },
+   {
+    "name": "CIP/Out",
+    "datatype": "int32"
+   },
+   {
+    "name": "CIP/Junk",
     "datatype": "json"
    }
   ],
@@ -335,6 +449,51 @@
     "id": "ads-junkmotor",
     "source": "adsjunk:GVL.motor",
     "target": "tag:ADS/JunkMotor"
+   },
+   {
+    "id": "fins-temp",
+    "source": "finsbad:D100:float32",
+    "target": "tag:FINS/Temp"
+   },
+   {
+    "id": "fins-label",
+    "source": "finsbad:D302:string6",
+    "target": "tag:FINS/Label"
+   },
+   {
+    "id": "fins-out",
+    "source": "tag:FINS/Out",
+    "target": "finsbad:D200:int16"
+   },
+   {
+    "id": "fins-junk",
+    "source": "finsjunk:D100:float64",
+    "target": "tag:FINS/Junk"
+   },
+   {
+    "id": "fins-udp",
+    "source": "finsudp:D0:bcd32",
+    "target": "tag:FINS/Udp"
+   },
+   {
+    "id": "cip-speed",
+    "source": "cipbad:Speed",
+    "target": "tag:CIP/Speed"
+   },
+   {
+    "id": "cip-motor",
+    "source": "cipbad:Motor1",
+    "target": "tag:CIP/Motor"
+   },
+   {
+    "id": "cip-out",
+    "source": "tag:CIP/Out",
+    "target": "cipbad:Setpoint"
+   },
+   {
+    "id": "cip-junk",
+    "source": "cipjunk:Motors[1].Drive",
+    "target": "tag:CIP/Junk"
    }
   ],
   "bridges": [
@@ -587,6 +746,172 @@
       "confirm": true,
       "timeout_ms": 2000
      }
+    }
+   },
+   {
+    "id": "fins-points",
+    "type": "fins-to-opcua",
+    "source": {
+     "connector": "finsbad",
+     "poll_interval_ms": 100,
+     "points": [
+      {
+       "name": "Temp",
+       "address": "D100:float32",
+       "writable": true
+      },
+      {
+       "name": "Words",
+       "address": "D0:uint64"
+      },
+      {
+       "name": "Bit",
+       "address": "CIO0.05",
+       "writable": true
+      },
+      {
+       "name": "T",
+       "address": "T0:bcd16"
+      },
+      {
+       "name": "Done",
+       "address": "TF0"
+      },
+      {
+       "name": "Em",
+       "address": "E0_100",
+       "scale": 0.5
+      },
+      {
+       "name": "Far",
+       "address": "D40000"
+      }
+     ]
+    }
+   },
+   {
+    "id": "fins-junk-points",
+    "type": "fins-to-opcua",
+    "source": {
+     "connector": "finsjunk",
+     "poll_interval_ms": 100,
+     "points": [
+      {
+       "name": "Temp",
+       "address": "D100:float32",
+       "writable": true
+      },
+      {
+       "name": "Words",
+       "address": "D0:uint64"
+      },
+      {
+       "name": "Bit",
+       "address": "CIO0.05",
+       "writable": true
+      },
+      {
+       "name": "T",
+       "address": "T0:bcd16"
+      },
+      {
+       "name": "Done",
+       "address": "TF0"
+      },
+      {
+       "name": "Em",
+       "address": "E0_100",
+       "scale": 0.5
+      },
+      {
+       "name": "Far",
+       "address": "D40000"
+      }
+     ]
+    }
+   },
+   {
+    "id": "cip-points",
+    "type": "cip-to-opcua",
+    "source": {
+     "connector": "cipbad",
+     "poll_interval_ms": 100,
+     "points": [
+      {
+       "name": "Speed",
+       "address": "Speed:REAL",
+       "writable": true
+      },
+      {
+       "name": "Trend",
+       "address": "Trend[0]{200}"
+      },
+      {
+       "name": "Bit",
+       "address": "Status.3",
+       "writable": true
+      },
+      {
+       "name": "Name",
+       "address": "Motors[1].Name:STRING",
+       "writable": true
+      },
+      {
+       "name": "Main",
+       "address": "Program:Main.Count:DINT",
+       "scale": 0.5
+      },
+      {
+       "name": "Grid",
+       "address": "Grid[2,3]"
+      },
+      {
+       "name": "Far",
+       "address": "Speeds[99]"
+      }
+     ]
+    }
+   },
+   {
+    "id": "cip-junk-points",
+    "type": "cip-to-opcua",
+    "source": {
+     "connector": "cipjunk",
+     "poll_interval_ms": 100,
+     "points": [
+      {
+       "name": "Speed",
+       "address": "Speed:REAL",
+       "writable": true
+      },
+      {
+       "name": "Trend",
+       "address": "Trend[0]{200}"
+      },
+      {
+       "name": "Bit",
+       "address": "Status.3",
+       "writable": true
+      },
+      {
+       "name": "Name",
+       "address": "Motors[1].Name:STRING",
+       "writable": true
+      },
+      {
+       "name": "Main",
+       "address": "Program:Main.Count:DINT",
+       "scale": 0.5
+      },
+      {
+       "name": "Grid",
+       "address": "Grid[2,3]"
+      },
+      {
+       "name": "Far",
+       "address": "Speeds[99]"
+      }
+     ]
     }
    }
   ],

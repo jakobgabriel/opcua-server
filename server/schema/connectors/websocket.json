@@ -2,59 +2,199 @@
   "id": "websocket",
   "title": "WebSocket (client or server)",
   "version": "1.0.0",
-  "capabilities": ["inbound", "publish", "subscribe", "write"],
+  "capabilities": [
+    "inbound",
+    "publish",
+    "subscribe",
+    "write"
+  ],
   "address_syntax": "Channel: '/'-separated levels; sources may use + and # wildcards (whole levels); '' is the channel of raw messages",
   "config_schema": {
     "type": "object",
     "additionalProperties": false,
     "properties": {
-      "mode": {"enum": ["client", "server"], "default": "client",
-               "description": "client: connect to an external WebSocket server; server: accept clients at /api/v1/connectors/{id}/ws"},
-      "url": {"type": "string", "pattern": "^wss?://", "examples": ["wss://scada.example.com/ws"]},
-      "headers": {"type": "object", "additionalProperties": {"type": "string"}},
-      "subprotocol": {"type": "string"},
+      "mode": {
+        "enum": [
+          "client",
+          "server"
+        ],
+        "default": "client",
+        "description": "client: connect to an external WebSocket server; server: accept clients at /api/v1/connectors/{id}/ws"
+      },
+      "url": {
+        "type": "string",
+        "pattern": "^wss?://",
+        "examples": [
+          "wss://scada.example.com/ws"
+        ],
+        "description": "mode client: the server, ws://host[:port]/path or wss://... for TLS"
+      },
+      "headers": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "mode client: extra HTTP headers of the upgrade request, by name"
+      },
+      "subprotocol": {
+        "type": "string",
+        "description": "mode client: the WebSocket subprotocol to ask for (Sec-WebSocket-Protocol)"
+      },
       "auth": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["type"],
+        "required": [
+          "type"
+        ],
         "properties": {
-          "type": {"enum": ["none", "bearer", "basic"]},
-          "token": {"type": "string", "x-secret": true},
-          "username": {"type": "string"},
-          "password": {"type": "string", "x-secret": true}
-        }
+          "type": {
+            "enum": [
+              "none",
+              "bearer",
+              "basic"
+            ],
+            "description": "none; bearer (token); basic (username, password)"
+          },
+          "token": {
+            "type": "string",
+            "x-secret": true,
+            "description": "auth.type bearer: the token"
+          },
+          "username": {
+            "type": "string",
+            "description": "auth.type basic: user name"
+          },
+          "password": {
+            "type": "string",
+            "x-secret": true,
+            "description": "auth.type basic: password"
+          }
+        },
+        "description": "mode client: authentication of the upgrade request"
       },
       "tls": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "ca_file": {"type": "string"},
-          "client_cert": {"type": "string"},
-          "client_key": {"type": "string"},
-          "insecure_skip_verify": {"type": "boolean", "default": false}
-        }
+          "ca_file": {
+            "type": "string",
+            "description": "CA certificate(s) (PEM) the server certificate must chain to. Default: the system's trust store"
+          },
+          "client_cert": {
+            "type": "string",
+            "description": "Client certificate (PEM) for servers that require mutual TLS"
+          },
+          "client_key": {
+            "type": "string",
+            "description": "Private key (PEM) of client_cert"
+          },
+          "insecure_skip_verify": {
+            "type": "boolean",
+            "default": false,
+            "description": "Accept any server certificate and host name. For tests only"
+          }
+        },
+        "description": "TLS settings for wss:// URLs"
       },
-      "on_connect": {"type": "array", "items": {}, "description": "JSON messages sent after every (re)connect, e.g. a subscribe request"},
-      "ping_interval_s": {"type": "integer", "minimum": 0, "default": 30},
-      "inbound_token": {"type": "string", "minLength": 8, "x-secret": true},
-      "max_clients": {"type": "integer", "minimum": 1, "maximum": 1024, "default": 32},
-      "format": {"enum": ["json", "raw"], "default": "json"},
-      "topic_pointer": {"type": "string", "default": "/topic"},
-      "value_pointer": {"type": "string"},
-      "max_queue": {"type": "integer", "minimum": 1, "default": 10000},
+      "on_connect": {
+        "type": "array",
+        "items": {},
+        "description": "JSON messages sent after every (re)connect, e.g. a subscribe request"
+      },
+      "ping_interval_s": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 30,
+        "description": "mode client: send a ping after this many idle seconds and drop the connection when none comes back in twice that; 0 never"
+      },
+      "inbound_token": {
+        "type": "string",
+        "minLength": 8,
+        "x-secret": true,
+        "description": "mode server (required): the token peers send in X-Hub-Token or the query parameter token"
+      },
+      "max_clients": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1024,
+        "default": 32,
+        "description": "mode server: peers connected at once; more are refused with 503"
+      },
+      "format": {
+        "enum": [
+          "json",
+          "raw"
+        ],
+        "default": "json",
+        "description": "json: JSON messages with a channel and a value; raw: the frame text is the value of the channel \"\""
+      },
+      "topic_pointer": {
+        "type": "string",
+        "default": "/topic",
+        "description": "JSON pointer of the channel (topic) in a received message"
+      },
+      "value_pointer": {
+        "type": "string",
+        "description": "JSON pointer of the value in a received message. Default: the envelope rules ({value, quality, timestamp}, or the message itself)"
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 10000,
+        "description": "Writes kept while the connection is down; the oldest are dropped beyond this"
+      },
       "reconnect": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "initial_ms": {"type": "integer", "minimum": 10, "default": 1000},
-          "factor": {"type": "number", "minimum": 1, "default": 2},
-          "max_ms": {"type": "integer", "minimum": 10, "default": 60000},
-          "jitter": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.2}
-        }
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000,
+            "description": "First delay before reconnecting"
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2,
+            "description": "Each further delay is the previous one times this factor"
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000,
+            "description": "Longest delay between two attempts"
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2,
+            "description": "Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step"
+          }
+        },
+        "description": "Back-off between connection attempts after a failure or a lost connection"
       }
     },
-    "if": {"properties": {"mode": {"const": "server"}}, "required": ["mode"]},
-    "then": {"required": ["inbound_token"]},
-    "else": {"required": ["url"]}
+    "if": {
+      "properties": {
+        "mode": {
+          "const": "server"
+        }
+      },
+      "required": [
+        "mode"
+      ]
+    },
+    "then": {
+      "required": [
+        "inbound_token"
+      ]
+    },
+    "else": {
+      "required": [
+        "url"
+      ]
+    }
   }
 }

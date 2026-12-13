@@ -1,0 +1,19 @@
+{
+  "id": "press2-points",
+  "type": "fins-to-opcua",
+  "source": {
+    "connector": "press2",
+    "poll_interval_ms": 500,
+    "points": [
+      {"name": "Zone1/Temp", "address": "D100:float32", "unit": "°C", "description": "Zone 1 actual"},
+      {"name": "Zone1/Setpoint", "address": "D102:int16", "scale": 0.1, "unit": "°C", "writable": true},
+      {"name": "Cycles", "address": "D200:uint32"},
+      {"name": "Running", "address": "CIO0.05"},
+      {"name": "Door", "address": "W10.3", "writable": true},
+      {"name": "Dwell", "address": "T5:bcd16", "scale": 0.1, "unit": "s"},
+      {"name": "Recipe", "address": "D300:string20", "writable": true}
+    ]
+  },
+  "target": {"root": "FINS"},
+  "options": {"deadband": {"absolute": 0.1}}
+}

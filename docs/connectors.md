@@ -104,7 +104,26 @@ The hub refuses operations and routes a kind cannot serve
 
 ## Built-in kinds
 
-`GET /api/v1/connector-kinds` returns the full config schema of each kind.
+`GET /api/v1/connector-kinds` returns the full config schema of each kind. Every setting of every
+kind, with its type, default and meaning, is listed in the
+[connector reference](connector-reference.md), which is generated from those schemas.
+
+| Kind | For | Read | Write | Subscribe | Browse | More |
+|---|---|---|---|---|---|---|
+| [`opcua`](#opcua) | OPC UA servers | ✓ | ✓ | monitored items | ✓ | methods, events, history |
+| [`s7`](#s7) | Siemens S7-300/400/1200/1500, LOGO! (PUT/GET) | ✓ batched | ✓ | polled | data blocks | UDTs, arrays, CPU state |
+| [`s7plus`](#s7plus) | Siemens S7-1200/1500, optimized DBs | ✓ | ✓ | polled | symbols | TLS, access-level password |
+| [`ads`](#ads) | Beckhoff TwinCAT 2/3 | ✓ sum reads | ✓ | device notifications | symbol table | structs, arrays, route setup |
+| [`fins`](#fins) | Omron CS/CJ/CP, NJ/NX | ✓ batched | ✓ | polled | — | CPU mode and errors |
+| [`cip`](#cip) | Allen-Bradley ControlLogix, CompactLogix, Micro800 (EtherNet/IP) | ✓ Multiple Service Packets | ✓ | polled | tag list, UDT members | UDTs, arrays, mode and faults |
+| [`modbus`](#modbus) | Modbus TCP and RTU devices | ✓ batched | ✓ | polled | — | broadcast, RS-485 |
+| [`mqtt`](#mqtt) | MQTT brokers | — | publish | topics, wildcards | — | MQTT 5, last will |
+| [`sparkplug`](#sparkplug) | Sparkplug B 3.0 | ✓ (cached) | commands | BIRTH/DATA | nodes, metrics | host and edge roles |
+| [`rest`](#rest) | HTTP/JSON APIs | ✓ polled | ✓ | webhooks | — | retries, auth |
+| [`websocket`](#websocket) | WebSocket peers | — | ✓ | messages | — | client or server |
+
+"Polled" means the kind has no subscriptions: routes and bridges read at their
+`poll_interval_ms`, else the connector's.
 
 ### `s7`
 
@@ -121,6 +140,8 @@ REST at `/connectors/{id}/udts`) read as JSON. CPU STOP makes values uncertain. 
 the data blocks. Addresses, types, settings and PLC configuration are described in
 [Siemens S7](siemens-s7.md).
 
+All settings: [connector reference](connector-reference.md#s7).
+
 ### `s7plus`
 
 ```json
@@ -130,6 +151,8 @@ the data blocks. Addresses, types, settings and PLC configuration are described 
 S7-1200/1500 over S7CommPlus with symbolic access to optimized data blocks
 (`"Oven_DB".actualTemp`, `"Motor_DB".speed[2]`), TLS 1.3 and the CPU's access-level password;
 browse walks data blocks, members and arrays. See [Siemens S7](siemens-s7.md#the-s7plus-connector).
+
+All settings: [connector reference](connector-reference.md#s7plus).
 
 ### `ads`
 
@@ -143,6 +166,42 @@ on the gateway. Symbolic addresses (`MAIN.counter`, `GVL.motor.speed`, `GVL.grid
 changes. Above `max_notifications` the connector polls with sum reads. Structures and arrays come
 as JSON. Browse uses the uploaded symbol table and pages it. The connector can add its route on
 the controller. See [Beckhoff ADS](beckhoff-ads.md).
+
+All settings: [connector reference](connector-reference.md#ads).
+
+### `fins`
+
+```json
+{"id": "press1", "kind": "fins", "config": {"host": "192.168.250.1"}}
+```
+
+Omron CS/CJ/CP and NJ/NX controllers over FINS/TCP (default) or FINS/UDP, with an own C
+implementation. Addresses are memory areas: `D100:float32`, `CIO0.05`, `W10.3`, `H5`, `E0_100`,
+timers and counters (`T0`, `C2`, `TF0`). 32-bit values default to Omron's word order, low word
+first. Reads are batched into Memory Area Reads per area; a refused batch is read address by
+address. Bits are written with the area's bit code. PROGRAM mode makes the connector degraded and
+values uncertain. See [Omron FINS](omron-fins.md).
+
+All settings: [connector reference](connector-reference.md#fins).
+
+### `cip`
+
+```json
+{"id": "line1", "kind": "cip", "config": {"host": "192.168.1.10", "path": "1,0"}}
+```
+
+Allen-Bradley ControlLogix, CompactLogix and Micro800 (and other controllers with CIP symbolic
+tags) over EtherNet/IP, with an own C implementation and no Rockwell software. `path` is the
+route from the Ethernet module to the CPU (`1,0`: backplane, slot 0; `""` for Micro800).
+Addresses are tag names: `Speed`, `Motor1.Speed`, `Program:Main.Count`, `Grid[1,2]`,
+`Status.3`, `Speeds[0]{10}`, optionally with a type (`Setpoint:DINT`). Reads are packed into
+Multiple Service Packets; large values are read in fragments. Structures (UDTs) are decoded to
+JSON with the controller's templates. Bits are written with Read-Modify-Write. Browse lists
+the controller and program tags, members and elements from the controller's tag list. PROGRAM
+mode and major faults make the connector degraded and values uncertain. See
+[Allen-Bradley / EtherNet/IP](allen-bradley-cip.md).
+
+All settings: [connector reference](connector-reference.md#cip).
 
 ### `modbus`
 
@@ -210,6 +269,8 @@ Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them
   or a `hostPath` device with node affinity on Kubernetes). An RTU-to-TCP gateway
   avoids that.
 
+All settings: [connector reference](connector-reference.md#modbus).
+
 ### `opcua`
 
 ```json
@@ -249,6 +310,8 @@ Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them
   cannot be changed or deleted. It uses a 100 ms publishing interval, so that bridge chains
   through the local server stay fast.
 
+All settings: [connector reference](connector-reference.md#opcua).
+
 ### `mqtt`
 
 ```json
@@ -258,7 +321,12 @@ Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them
   "default_qos": 1, "max_queue": 10000}}
 ```
 
-- Per route: `format` (`json` or `raw`), `qos`, and `retain`.
+An MQTT 3.1.1 or 5 client on libmosquitto, with TLS (`mqtts://`, CA, client certificates).
+
+- **Sources** are topics. `+` and `#` may stand for whole levels; a wildcard route creates one
+  tag per topic that matches, so `plant/+/temp` gives a tag for every machine that publishes.
+- **Targets** publish the value. `POST /connectors/{id}/write` publishes once.
+- Per route: `format` (`json` or `raw`), `qos` (default `default_qos`), and `retain`.
 - `json` accepts a bare value or an envelope
   `{"value": …, "quality": …, "timestamp": …}` and publishes the envelope. A
   payload that does not parse is dropped and recorded on the route.
@@ -266,7 +334,15 @@ Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them
   kept; beyond that the oldest are dropped and counted (`queued` and `dropped`
   in `/status`).
 - The default `client_id` is `opcua-hub-<connector id>`, which stays the
-  same across restarts.
+  same across restarts. With `clean_start: false` the broker keeps the session, so QoS 1/2
+  messages published while the gateway was away are delivered when it comes back.
+- `last_will` is published by the broker when the gateway drops off without disconnecting,
+  e.g. a retained `offline` on a status topic.
+- Bridges use two more formats internally: `message` delivers the whole message (payload,
+  retain flag, MQTT 5 response topic, correlation data and user properties), and `bytes`
+  publishes a payload unchanged.
+
+All settings: [connector reference](connector-reference.md#mqtt).
 
 ### `rest`
 
@@ -276,6 +352,13 @@ Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them
   "retries": 2, "inbound": true, "inbound_token": "..."}}
 ```
 
+Polls and pushes to HTTP/JSON APIs (libcurl), and receives webhooks.
+
+- **Addresses** are `[METHOD ]<path>[#<json-pointer>]`, relative to `base_url`. The method is
+  `GET` for sources and `POST` for targets unless given (`PUT`, `PATCH`, `DELETE`); the JSON
+  pointer picks the value out of the response, e.g. `GET /machines/7#/status/speed`.
+- **Authentication:** `auth.type` `basic`, `bearer` or `api_key` (a header of your choice), plus
+  any `headers`; `tls` for a private CA or client certificates.
 - **Sources:** `GET <path>#<pointer>` routes are polled every `poll_interval_ms`.
   A non-2xx response, or a pointer that matches nothing, gives a `bad` value.
 - **Targets:** each write sends the value record as JSON, or only the value
@@ -287,6 +370,8 @@ Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them
   accepted. On a connector that also has `base_url`, set `mode: "subscribe"`
   on webhook routes, otherwise they poll.
 
+All settings: [connector reference](connector-reference.md#rest).
+
 ### `sparkplug`
 
 ```json
@@ -296,10 +381,23 @@ Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them
   "group_id": "Gateway", "edge_node_id": "opcua-server"}}
 ```
 
-Sparkplug B 3.0 as a primary host (`host`: follows BIRTH/DATA/DEATH, sends
-NCMD/DCMD), as an edge node (`edge`: publishes NBIRTH/DBIRTH/DATA, receives
-commands), or both. Details, datatype and quality mapping in
-[sparkplug.md](sparkplug.md).
+Sparkplug B 3.0 over MQTT, in one of three roles:
+
+- **`host`** — a primary host application. It publishes its `STATE`, follows the edge nodes'
+  NBIRTH/DBIRTH/NDATA/DDATA/NDEATH/DDEATH, checks sequence numbers (a gap waits
+  `reorder_timeout_ms`, then asks for a rebirth, at most every `rebirth_min_interval_ms`) and
+  sends NCMD/DCMD for writes. Addresses are `<group>/<edge node>[/<device>]:<metric>`; in sources
+  `+` may stand for a group, node or device and the metric may be `#` or end in `/#`. Browse
+  lists the nodes, devices and metrics from their births; reads answer from the last values.
+- **`edge`** — the gateway is an edge node: routes to it become metrics, published with
+  NBIRTH/DBIRTH and NDATA, and NCMD/DCMD from a host are writes. With `primary_host_id` it
+  publishes only while that host is online.
+- **`both`** — two MQTT sessions, because each role needs its own last will.
+
+The quality of a value travels in the metric property `quality_property`. Datatypes, quality
+mapping and examples: [Sparkplug B](sparkplug.md).
+
+All settings: [connector reference](connector-reference.md#sparkplug).
 
 ### `websocket`
 
@@ -320,13 +418,15 @@ commands), or both. Details, datatype and quality mapping in
   connection is down, writes wait in an offline queue (`max_queue`).
 - `mode: server` accepts peers at
   `ws(s)://<hub>/api/v1/connectors/{id}/ws` with the `inbound_token` (header
-  `X-Hub-Token` or query `token`, at least 16 characters). Writes are sent to
+  `X-Hub-Token` or query `token`, at least 8 characters). Writes are sent to
   every connected peer.
 - Messages are JSON text frames. The channel is the string at `topic_pointer`
   (default `/topic`), the value at `value_pointer`, or the envelope rules
   (`{"value", "quality", "timestamp"}`). Writes are sent as
   `{"topic", "value", "quality", "timestamp"}`. With `format: raw` the frame text
   is the value of the channel `""`.
+
+All settings: [connector reference](connector-reference.md#websocket).
 
 ## Throughput
 

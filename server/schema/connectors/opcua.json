@@ -24,7 +24,8 @@
         "pattern": "^opc\\.tcp://",
         "examples": [
           "opc.tcp://plc1:4840"
-        ]
+        ],
+        "description": "The server's endpoint: opc.tcp://host:port[/path]"
       },
       "security_policy": {
         "enum": [
@@ -33,7 +34,8 @@
           "Aes128_Sha256_RsaOaep",
           "Aes256_Sha256_RsaPss"
         ],
-        "default": "None"
+        "default": "None",
+        "description": "Security policy of the secure channel. Anything but None needs client_certificate and client_private_key"
       },
       "security_mode": {
         "enum": [
@@ -41,7 +43,8 @@
           "Sign",
           "SignAndEncrypt"
         ],
-        "default": "None"
+        "default": "None",
+        "description": "Message security: None, Sign, or SignAndEncrypt"
       },
       "auth": {
         "type": "object",
@@ -53,22 +56,26 @@
               "username",
               "certificate"
             ],
-            "default": "anonymous"
+            "default": "anonymous",
+            "description": "anonymous; username (username and password); certificate (the client certificate as the user identity)"
           },
           "username": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "auth.type username: the user"
           },
           "password": {
             "type": [
               "string",
               "null"
             ],
-            "x-secret": true
+            "x-secret": true,
+            "description": "auth.type username: the password"
           }
-        }
+        },
+        "description": "User identity for the session"
       },
       "client_certificate": {
         "type": "string",
@@ -81,7 +88,8 @@
       },
       "application_uri": {
         "type": "string",
-        "default": "urn:opcua-server:hub"
+        "default": "urn:opcua-server:hub",
+        "description": "ApplicationUri the gateway presents; must match the URI in client_certificate"
       },
       "trust_server_cert": {
         "type": "boolean",
@@ -98,22 +106,26 @@
       "session_timeout_ms": {
         "type": "integer",
         "minimum": 1000,
-        "default": 60000
+        "default": 60000,
+        "description": "Session timeout requested from the server"
       },
       "publishing_interval_ms": {
         "type": "integer",
         "minimum": 10,
-        "default": 500
+        "default": 500,
+        "description": "Publishing interval of the subscription, and the sampling interval of routes that set none"
       },
       "request_timeout_ms": {
         "type": "integer",
         "minimum": 100,
-        "default": 10000
+        "default": 10000,
+        "description": "Timeout of reads, writes, browse and other service calls"
       },
       "call_timeout_ms": {
         "type": "integer",
         "minimum": 100,
-        "default": 10000
+        "default": 10000,
+        "description": "Timeout of method calls (POST /connectors/{id}/call) that set none"
       },
       "reconnect": {
         "type": "object",
@@ -122,25 +134,30 @@
           "initial_ms": {
             "type": "integer",
             "minimum": 10,
-            "default": 1000
+            "default": 1000,
+            "description": "First delay before reconnecting"
           },
           "factor": {
             "type": "number",
             "minimum": 1,
-            "default": 2
+            "default": 2,
+            "description": "Each further delay is the previous one times this factor"
           },
           "max_ms": {
             "type": "integer",
             "minimum": 10,
-            "default": 60000
+            "default": 60000,
+            "description": "Longest delay between two attempts"
           },
           "jitter": {
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "default": 0.2
+            "default": 0.2,
+            "description": "Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step"
           }
-        }
+        },
+        "description": "Back-off between connection attempts after a failure or a lost connection"
       }
     }
   }

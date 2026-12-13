@@ -1,0 +1,167 @@
+{
+  "id": "fins",
+  "title": "Omron FINS (TCP / UDP)",
+  "version": "1.0.0",
+  "capabilities": [
+    "read",
+    "write"
+  ],
+  "address_syntax": "<area><word>[.<bit>][:<type>[:<order>]]  area CIO|W|H|A|D|E<bank>_|T|C|TF|CF; type bool|int16|uint16|int32|uint32|int64|uint64|float32|float64|bcd16|bcd32|string<n>; order abcd|cdab|badc|dcba  e.g. D100:float32, CIO0.05, E0_200, T3",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "host"
+    ],
+    "properties": {
+      "host": {
+        "type": "string",
+        "description": "The PLC or its Ethernet unit",
+        "examples": [
+          "192.168.250.1"
+        ]
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "default": 9600,
+        "description": "FINS/TCP or FINS/UDP port"
+      },
+      "transport": {
+        "enum": [
+          "tcp",
+          "udp"
+        ],
+        "default": "tcp",
+        "description": "FINS/TCP (recommended) or FINS/UDP"
+      },
+      "dest_network": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127,
+        "default": 0,
+        "description": "FINS network of the PLC (0: local network)"
+      },
+      "dest_node": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 254,
+        "description": "FINS node of the PLC. Default: tcp the node the PLC reports in the handshake, udp the last octet of its IP address"
+      },
+      "dest_unit": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "default": 0,
+        "description": "Unit address (0: the CPU)"
+      },
+      "src_network": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127,
+        "default": 0,
+        "description": "FINS network of the gateway"
+      },
+      "src_node": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 254,
+        "description": "FINS node of the gateway. tcp: 0 asks the PLC to assign one; udp: default the last octet of the gateway's own IP address, which older Ethernet units answer to"
+      },
+      "src_unit": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "default": 0,
+        "description": "Unit address of the gateway"
+      },
+      "byte_order": {
+        "enum": [
+          "abcd",
+          "cdab",
+          "badc",
+          "dcba"
+        ],
+        "default": "cdab",
+        "description": "Order of 32- and 64-bit values: cdab low word first (Omron), abcd high word first, badc and dcba with the bytes of each word swapped"
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 1000,
+        "description": "How long to wait for each response; a request that times out makes its values bad"
+      },
+      "reconnect_after_timeouts": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 3,
+        "description": "Reconnect after this many timeouts in a row; 0 never"
+      },
+      "status_interval_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 5000,
+        "description": "How often the CPU's operating mode is read (0: never); PROGRAM mode makes values uncertain"
+      },
+      "poll_interval_ms": {
+        "type": "integer",
+        "minimum": 50,
+        "default": 1000,
+        "description": "Poll interval of routes and bridges from this connector that set none"
+      },
+      "max_words": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 999,
+        "default": 500,
+        "description": "Words per Memory Area Read"
+      },
+      "max_gap": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 998,
+        "default": 0,
+        "description": "Unused words a batched read may span to join two addresses"
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Writes held while reconnecting (0: they fail with 503)"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000,
+            "description": "First delay before reconnecting"
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2,
+            "description": "Each further delay is the previous one times this factor"
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000,
+            "description": "Longest delay between two attempts"
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2,
+            "description": "Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step"
+          }
+        },
+        "description": "Back-off between connection attempts after a failure or a lost connection"
+      }
+    }
+  }
+}

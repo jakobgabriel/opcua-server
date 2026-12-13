@@ -1,0 +1,114 @@
+{
+  "id": "cip",
+  "title": "EtherNet/IP (CIP): Allen-Bradley Logix, Micro800, Omron NJ/NX",
+  "version": "1.0.0",
+  "capabilities": [
+    "read",
+    "write",
+    "browse"
+  ],
+  "address_syntax": "<tag>[.<member>][[i[,j[,k]]]][.<bit>][{<count>}][:<type>]  tag: a controller tag or Program:<program>.<tag>; type BOOL|SINT|INT|DINT|LINT|USINT|UINT|UDINT|ULINT|REAL|LREAL|STRING  e.g. Line1.Speed, Program:Main.Count, Speeds[0]{10}, Status.3, Setpoint:DINT",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "host"
+    ],
+    "properties": {
+      "host": {
+        "type": "string",
+        "description": "The controller, or the EtherNet/IP module (ENBT, EN2T, ...) in its chassis",
+        "examples": [
+          "192.168.1.10"
+        ]
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "default": 44818,
+        "description": "EtherNet/IP TCP port"
+      },
+      "path": {
+        "type": "string",
+        "default": "1,0",
+        "description": "Route path from the Ethernet module to the CPU as port,link pairs: 1,0 is backplane slot 0 (ControlLogix: the CPU's slot; CompactLogix: 1,0). Empty for controllers addressed directly (Micro800, Omron NJ/NX)",
+        "examples": [
+          "1,0",
+          "1,3",
+          ""
+        ]
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 60000,
+        "default": 2000,
+        "description": "How long to wait for each reply; a request that times out makes its values bad"
+      },
+      "max_packet": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 4000,
+        "default": 500,
+        "description": "Largest request or reply in bytes a Multiple Service Packet may grow to. Unconnected messages to Logix controllers are limited to about 500 bytes"
+      },
+      "reconnect_after_timeouts": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 3,
+        "description": "Reconnect after this many timeouts in a row; 0 never"
+      },
+      "status_interval_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 5000,
+        "description": "How often the controller's status is read (0: never); a major fault or PROGRAM mode makes values uncertain"
+      },
+      "poll_interval_ms": {
+        "type": "integer",
+        "minimum": 50,
+        "default": 1000,
+        "description": "Poll interval of routes and bridges from this connector that set none"
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Writes held while reconnecting (0: they fail with 503)"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000,
+            "description": "First delay before reconnecting"
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2,
+            "description": "Each further delay is the previous one times this factor"
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000,
+            "description": "Longest delay between two attempts"
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2,
+            "description": "Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step"
+          }
+        },
+        "description": "Back-off between connection attempts after a failure or a lost connection"
+      }
+    }
+  }
+}

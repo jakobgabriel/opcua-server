@@ -8,6 +8,39 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Allen-Bradley EtherNet/IP**: the `cip` connector kind, an own C implementation of
+  EtherNet/IP and CIP explicit messaging for ControlLogix, CompactLogix, Micro800 and other
+  controllers with CIP symbolic tags. Addresses are tag names (`Motor1.Speed`,
+  `Program:Main.Count`, `Grid[1,2]`, `Status.3`, `Speeds[0]{10}`, optional `:DINT` types), routed
+  through the chassis with `path` (`1,0`). Reads are packed into Multiple Service Packets
+  (`max_packet`), large values are read with Read Tag Fragmented, and structures (UDTs) are
+  decoded to JSON with the controller's templates. Writes take the type the controller reported;
+  bits use Read-Modify-Write, strings are written as STRING structures. Browse lists controller
+  and program tags, members and elements from the controller's tag list, without system and
+  module tags. PROGRAM mode and major faults make the connector degraded and values uncertain; a
+  session the controller closed is registered again without a gap in the values. Also the
+  `cip-to-opcua` bridge, `cip` as an edge PLC kind, a stdlib Logix emulator for the tests,
+  `fuzz_cip` and an EtherNet/IP chaos run (`ci/chaos/cip_chaos.py`). See
+  `docs/allen-bradley-cip.md`.
+
+- **Connector reference**: `docs/connector-reference.md` lists every setting of every connector
+  kind with its type, limits, default and meaning, generated from the kinds' JSON Schemas by
+  `ci/connector_docs.py`; the docs build fails when it is out of date. Every setting in the
+  schemas now has a description, so `GET /api/v1/connector-kinds` explains them too.
+  `connectors.md` gained an overview of what each kind can do and fuller descriptions of the
+  MQTT, REST and Sparkplug kinds.
+
+- **Omron FINS**: the `fins` connector kind, an own C implementation of FINS/TCP (with the node
+  address handshake) and FINS/UDP for Omron CS/CJ/CP and NJ/NX controllers. Addresses are memory
+  areas (`D100:float32`, `CIO0.05`, `W10.3`, `E0_100`, `T0`, `TF0`) with 16/32/64-bit integers,
+  REAL/LREAL, BCD and strings, low word first by default. Reads are batched into Memory Area Reads
+  per area (`max_words`, `max_gap`), with a one-by-one fallback when the PLC refuses a batch; bits
+  are written with the area's bit code. The CPU model is logged at connect, and PROGRAM mode
+  makes the connector degraded and values uncertain, as does a CPU fatal error. A FINS/TCP
+  connection the PLC closed while idle is opened again and the request repeated, without a gap
+  in the values; over UDP late datagrams and answers from other nodes are dropped. Also the `fins-to-opcua` bridge, `fins` as
+  an edge PLC kind, a stdlib FINS emulator for the tests, `fuzz_fins` and a FINS chaos run
+  (`ci/chaos/fins_chaos.py`). See `docs/omron-fins.md`.
 - **Architecture diagrams**: a layered overview (field, edge, transport, this server, north)
   (`docs/architecture.svg`, also the README image), a picture of the edge fleet, and sequence
   diagrams for a value's way through the gateway, an edge's config rollout and deploy on click.
@@ -112,6 +145,8 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- Array tags (`double[]`, `int32[]`, …) now get their OPC UA variable: the node was refused
+  before because a value rank of 1 needs one array dimension.
 - **A connector could stay `running` on a dead connection** when the connection broke while the
   connector was still starting (for `ads`: a bad frame right after the last start request). The
   runtime dropped that report; it now reconnects. Found by the ADS chaos run.

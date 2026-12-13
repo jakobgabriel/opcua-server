@@ -54,7 +54,7 @@
 
 static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
-static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port;
+static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port;
 static pid_t broker_pid, server_pid;
 static bool have_broker;
 static int scenario_no;
@@ -2001,6 +2001,9 @@ static bool ads_emu_start_with(ads_emu *e, const char *max_notes, const char *ex
 }
 
 static bool ads_emu_start(ads_emu *e, const char *max_notes) { return ads_emu_start_with(e, max_notes, NULL); }
+static bool fins_emu_start(ads_emu *e, const char *max_conns); /* the Omron emulator, with test_fins */
+static bool cip_emu_start(ads_emu *e);                         /* the Logix emulator, with test_cip */
+static bool cip_tag_is(ads_emu *e, const char *name, const char *value_json);
 
 static void ads_file(ads_emu *e, const char *name, const char *text) {
     char tmp[340], path[340];
@@ -2946,7 +2949,7 @@ static void test_config_layering(void) {
 #include "gw_sign.h"
 
 static int edge_base;
-static pid_t edge_pid[2];
+static pid_t edge_pid[3];
 
 static int edge_http(int n) { return edge_base + 2 * n + 1; }
 
@@ -3076,7 +3079,7 @@ static void test_edge_fleet(void) {
         return;
     }
     edge_base = 10000 + (int)(getpid() % 1000) * 6;
-    ads_emu e = {0};
+    ads_emu e = {0}, fe = {0};
     snprintf(e.dir, sizeof e.dir, "%s/fleet-ads", workdir);
     mkdir(e.dir, 0755);
     char central_dir[300];
@@ -3286,6 +3289,54 @@ static void test_edge_fleet(void) {
     cJSON_Delete(o);
     CHECKM(WAIT_FOR(edge_state_is(1, "running", 4), 5000), "and the edge takes it");
 
+    /* an Omron PLC at an edge: kind fins, published with fins-to-opcua */
+    snprintf(fe.dir, sizeof fe.dir, "%s/fleet-fins", workdir);
+    mkdir(fe.dir, 0755);
+    CHECKM(fins_emu_start(&fe, "0"), "fins emulator listens");
+    char *fins_edge = gw_printf("{\"id\":\"cell3-fins\",\"uns_path\":\"Acme/Plant1/Line1/Cell3\",\"group_id\":\"Plant1\","
+                                "\"connector\":{\"kind\":\"fins\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"timeout_ms\":300}},"
+                                "\"source\":{\"poll_interval_ms\":100},\"points\":[{\"name\":\"Temp\",\"address\":\"D100:float32\"},"
+                                "{\"name\":\"Running\",\"address\":\"CIO0.05\"},{\"name\":\"Setpoint\",\"address\":\"D200:int16\","
+                                "\"writable\":true}]}",
+                                fins_port);
+    CHECKM(api("POST", "/edges", fins_edge, NULL) == 201, "edge cell3-fins registered");
+    free(fins_edge);
+    CHECKM(start_edge(2, "cell3-fins", pub_key), "the fins edge starts");
+    CHECKM(WAIT_FOR(edge_state_is(2, "running", 1), 8000), "and applies version 1");
+    CHECKM(WAIT_FOR(tag_num("UNS/Acme/Plant1/Line1/Cell3/Temp") == 12.5 &&
+                        tag_value_json("UNS/Acme/Plant1/Line1/Cell3/Running", "true"),
+                    8000),
+           "FINS edge -> central at its UNS path");
+    CHECKM(WAIT_FOR(prop_is("UNS/Acme/Plant1/Line1/Cell3", "Kind", "\"fins\""), 4000), "its folder says kind fins");
+    CHECKM(api("PUT", "/tags/UNS/Acme/Plant1/Line1/Cell3/Setpoint/value", "{\"value\":-7}", NULL) == 200 &&
+               WAIT_FOR(ads_mem_is(&fe, "D200", "fff9"), 4000),
+           "a write reaches the Omron PLC through the edge");
+
+    /* a Logix controller at an edge: kind cip, published with cip-to-opcua (edge slot 2 again) */
+    stop(&edge_pid[2]);
+    stop(&fe.pid);
+    snprintf(fe.dir, sizeof fe.dir, "%s/fleet-cip", workdir);
+    mkdir(fe.dir, 0755);
+    CHECKM(cip_emu_start(&fe), "cip emulator listens");
+    char *cip_edge = gw_printf("{\"id\":\"cell4-cip\",\"uns_path\":\"Acme/Plant1/Line1/Cell4\",\"group_id\":\"Plant1\","
+                               "\"connector\":{\"kind\":\"cip\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"timeout_ms\":300}},"
+                               "\"source\":{\"poll_interval_ms\":100},\"points\":[{\"name\":\"Speed\",\"address\":\"Motor1.Speed:REAL\"},"
+                               "{\"name\":\"Running\",\"address\":\"Motor1.Running:BOOL\"},{\"name\":\"Setpoint\",\"address\":\"Setpoint:DINT\","
+                               "\"writable\":true}]}",
+                               cip_port);
+    CHECKM(api("POST", "/edges", cip_edge, NULL) == 201, "edge cell4-cip registered");
+    free(cip_edge);
+    CHECKM(start_edge(2, "cell4-cip", pub_key), "the cip edge starts");
+    CHECKM(WAIT_FOR(edge_state_is(2, "running", 1), 8000), "and applies version 1");
+    CHECKM(WAIT_FOR(tag_num("UNS/Acme/Plant1/Line1/Cell4/Speed") == 1450 &&
+                        tag_value_json("UNS/Acme/Plant1/Line1/Cell4/Running", "true"),
+                    8000),
+           "EtherNet/IP edge -> central at its UNS path");
+    CHECKM(WAIT_FOR(prop_is("UNS/Acme/Plant1/Line1/Cell4", "Kind", "\"cip\""), 4000), "its folder says kind cip");
+    CHECKM(api("PUT", "/tags/UNS/Acme/Plant1/Line1/Cell4/Setpoint/value", "{\"value\":-7}", NULL) == 200 &&
+               WAIT_FOR(cip_tag_is(&fe, "Setpoint", "-7"), 4000),
+           "a write reaches the Logix controller through the edge");
+
 out_key:
     free(pub_key);
     free(ads_edge);
@@ -3293,8 +3344,9 @@ out_key:
 out:
     free(v1);
     if (p) peer_free(p);
-    for (int i = 0; i < 2; i++) stop(&edge_pid[i]);
+    for (int i = 0; i < 3; i++) stop(&edge_pid[i]);
     stop(&server_pid);
+    stop(&fe.pid);
     mb_server_stop(&srv);
     modbus_mapping_free(srv.map);
     stop(&e.pid);
@@ -3503,6 +3555,426 @@ static void test_edge_deploy(void) {
 out:
     stop(&server_pid);
     stop(&kube_pid);
+    stop(&e.pid);
+}
+
+/* ---- fins: the Omron emulator (tests/fixtures/fins_emulator.py, Python stdlib only) in a
+ * child process, FINS/TCP and FINS/UDP on one port. It is driven through files: "poke"
+ * changes words, "mode" sets the CPU mode, "mute" stops answers, "refuse" refuses reads of
+ * more than one word; it writes "mem.json" and "stats.json". The ads_emu helpers fit. */
+
+static bool fins_emu_start(ads_emu *e, const char *max_conns) {
+    char port[16], log[340];
+    snprintf(port, sizeof port, "%d", fins_port);
+    snprintf(log, sizeof log, "%s/emulator.log", e->dir);
+    char *script = gw_printf("%s/fins_emulator.py", FIXTURES_DIR);
+    char *argv[] = {"/usr/bin/python3", "-I", script, port, e->dir, "--max-conns", (char *)max_conns, NULL};
+    e->pid = spawn(argv, log);
+    free(script);
+    if (e->pid <= 0) return false;
+    bool up = WAIT_FOR(port_open(fins_port) || waitpid(e->pid, NULL, WNOHANG) != 0, 15000) && port_open(fins_port);
+    if (!up) stop(&e->pid);
+    return up;
+}
+
+static void unlink_in(const char *dir, const char *name) {
+    char path[340];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    unlink(path);
+}
+
+static bool fins_stat_has(ads_emu *e, const char *name, int n) {
+    cJSON *m = ads_json(e, "stats.json");
+    bool ok = false;
+    const cJSON *it;
+    cJSON_ArrayForEach(it, cJSON_GetObjectItem(m, name)) ok = ok || (cJSON_IsNumber(it) && it->valueint == n);
+    cJSON_Delete(m);
+    return ok;
+}
+
+static bool connector_error_has(const char *id, const char *text) {
+    char p[128];
+    snprintf(p, sizeof p, "/connectors/%s/status", id);
+    cJSON *o = NULL;
+    bool ok = api("GET", p, NULL, &o) == 200 &&
+              strstr(gw_json_str(cJSON_GetObjectItem(o, "last_error"), "message", ""), text) != NULL;
+    cJSON_Delete(o);
+    return ok;
+}
+
+static void test_fins(void) {
+    if (access("/usr/bin/python3", X_OK)) {
+        fprintf(stderr, "SKIP test_fins: no /usr/bin/python3\n");
+        return;
+    }
+    ads_emu e = {0};
+    snprintf(e.dir, sizeof e.dir, "%s/fins", workdir);
+    mkdir(e.dir, 0755);
+    bool listening = fins_emu_start(&e, "1");
+    CHECKM(listening, "fins emulator listens on %d", fins_port);
+    if (!listening) return;
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"FINS/Temp\",\"datatype\":\"double\"},{\"name\":\"FINS/Run\",\"datatype\":\"bool\"},"
+        "{\"name\":\"FINS/Bcd\",\"datatype\":\"int32\"},{\"name\":\"FINS/Out\",\"datatype\":\"int16\"},"
+        "{\"name\":\"FINS/Udp\",\"datatype\":\"int32\"}],"
+        "\"connectors\":[{\"id\":\"plc\",\"kind\":\"fins\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"status_interval_ms\":200,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}},"
+        "{\"id\":\"plcu\",\"kind\":\"fins\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"transport\":\"udp\","
+        "\"src_node\":25,\"timeout_ms\":300,\"poll_interval_ms\":100,\"status_interval_ms\":0}}],"
+        "\"routes\":[{\"id\":\"temp\",\"source\":\"plc:D100:float32\",\"target\":\"tag:FINS/Temp\"},"
+        "{\"id\":\"run\",\"source\":\"plc:CIO0.05\",\"target\":\"tag:FINS/Run\"},"
+        "{\"id\":\"bcd\",\"source\":\"plc:D300:bcd16\",\"target\":\"tag:FINS/Bcd\"},"
+        "{\"id\":\"udp\",\"source\":\"plcu:D5:int16\",\"target\":\"tag:FINS/Udp\"},"
+        "{\"id\":\"out\",\"source\":\"tag:FINS/Out\",\"target\":\"plc:D200:int16\"}],"
+        "\"bridges\":[{\"id\":\"press\",\"type\":\"fins-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,"
+        "\"points\":[{\"name\":\"Zone1/Temp\",\"address\":\"D100:float32\",\"unit\":\"degC\"},"
+        "{\"name\":\"Zone1/Setpoint\",\"address\":\"D201:int16\",\"scale\":0.1,\"writable\":true},"
+        "{\"name\":\"Door\",\"address\":\"W10.3\",\"writable\":true},"
+        "{\"name\":\"Timer\",\"address\":\"T0\"},{\"name\":\"Done\",\"address\":\"TF0\"},"
+        "{\"name\":\"Label\",\"address\":\"D302:string6\"}]}}]}}",
+        HUB_AUTH, fins_port, fins_port);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && connector_state_is("plcu", "running"), 10000),
+           "fins connectors connect over TCP and UDP");
+    CHECKM(WAIT_FOR(fins_stat_has(&e, "nodes", 239), 2000), "FINS/TCP handshake assigned node 239");
+    CHECKM(WAIT_FOR(fins_stat_has(&e, "src_nodes", 239) && fins_stat_has(&e, "src_nodes", 25), 2000),
+           "commands carry the assigned node (TCP) and src_node (UDP)");
+    CHECKM(WAIT_FOR(tag_num("FINS/Temp") == 12.5, 4000), "REAL in DM, low word first -> tag (%g)", tag_num("FINS/Temp"));
+    CHECKM(WAIT_FOR(tag_value_json("FINS/Run", "true"), 2000), "a CIO bit -> tag");
+    CHECKM(WAIT_FOR(tag_num("FINS/Bcd") == 1234, 2000), "BCD -> tag");
+    CHECKM(WAIT_FOR(tag_num("FINS/Udp") == 5, 2000), "a word over FINS/UDP");
+    CHECKM(WAIT_FOR(tag_num("FINS/plc/Zone1/Temp") == 12.5, 3000), "bridge point -> tag (%g)", tag_num("FINS/plc/Zone1/Temp"));
+    CHECKM(tag_field_is("FINS/plc/Zone1/Temp", "unit", "degC") && tag_field_is("FINS/plc/Zone1/Temp", "datatype", "float"),
+           "bridge point unit and datatype");
+    CHECKM(WAIT_FOR(tag_num("FINS/plc/Timer") == 100 && tag_value_json("FINS/plc/Done", "true") &&
+                        tag_value_json("FINS/plc/Label", "\"Line 1\""),
+                    2000),
+           "timer PV, completion flag and string points");
+    CHECKM(tag_field_is("FINS/plc/Timer", "access", "read") && tag_field_is("FINS/plc/Door", "access", "readwrite"),
+           "timers are read-only, writable bits readwrite");
+
+    ads_file(&e, "poke", "D100 00004170\nD5 0007\nD350 00AB\n"); /* 15.0, 7, not BCD */
+    CHECKM(WAIT_FOR(tag_num("FINS/Temp") == 15 && tag_num("FINS/Udp") == 7, 3000), "PLC changes are polled");
+
+    cJSON *res = NULL;
+    long st = api("POST", "/connectors/plc/read",
+                  "{\"addresses\":[\"D0\",\"D1\",\"D2:int32\",\"D9\",\"D40000\",\"CIO0\",\"E0_100\",\"H5\",\"D302:string6\","
+                  "\"D350:bcd16\",\"CF2\",\"C2\"]}",
+                  &res);
+    CHECKM(st == 200, "batched read (%ld)", st);
+    CHECKM(read_item_is(res, 0, "good", "0") && read_item_is(res, 1, "good", "1") &&
+               read_item_is(res, 2, "good", "196610") && read_item_is(res, 3, "good", "9"),
+           "words and an int32 (low word first)");
+    CHECKM(read_item_is(res, 4, "bad", NULL), "an address past the end of DM is bad");
+    CHECKM(read_item_is(res, 5, "good", "32") && read_item_is(res, 6, "good", "777") && read_item_is(res, 7, "good", "5"),
+           "CIO, EM bank 0, HR");
+    CHECKM(read_item_is(res, 8, "good", "\"Line 1\"") && read_item_is(res, 10, "good", "false") &&
+               read_item_is(res, 11, "good", "7"),
+           "string, counter flag and counter PV");
+    CHECKM(read_item_is(res, 9, "bad", NULL), "an invalid BCD digit is bad");
+    cJSON_Delete(res);
+    /* D0, D1 and D2:int32 are one Memory Area Read of 4 words; D9 is apart (max_gap 0) */
+    CHECKM(WAIT_FOR(ads_stat(&e, "max_read") == 4, 2000), "neighbouring words in one request (largest read %g)",
+           ads_stat(&e, "max_read"));
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"D0\",\"X12\"]}", NULL);
+    CHECKM(st == 422, "a malformed address is refused (%ld)", st);
+
+    ads_file(&e, "refuse", "");
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"D0\",\"D1\",\"D2\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "0") && read_item_is(res, 2, "good", "2"),
+           "a refused batch is read address by address (%ld)", st);
+    cJSON_Delete(res);
+    unlink_in(e.dir, "refuse");
+
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"W10.3\",\"value\":true}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(ads_mem_is(&e, "W10", "0009"), 2000), "a bit write leaves the other bits (%ld)", st);
+    CHECKM(WAIT_FOR(tag_value_json("FINS/plc/Door", "true"), 2000), "the bridge reads the bit back");
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"D10:float32\",\"value\":-2.5}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(ads_mem_is(&e, "D10", "0000") && ads_mem_is(&e, "D11", "c020"), 2000),
+           "API write REAL, low word first (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"TF0\",\"value\":true}", NULL);
+    CHECKM(st == 422, "a completion flag is read-only (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"D1:int16\",\"value\":40000}", NULL);
+    CHECKM(st == 422, "out-of-range value refused (%ld)", st);
+    put_value("FINS/Out", "-12");
+    CHECKM(WAIT_FOR(ads_mem_is(&e, "D200", "fff4"), 3000), "tag write -> D200");
+
+    UA_Client *ua = ua_connect();
+    CHECKM(ua != NULL, "OPC UA client connects");
+    if (ua) {
+        UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:hub");
+        CHECKM(ua_write_double(ua, ns, "FINS/plc/Zone1/Setpoint", 4) == UA_STATUSCODE_GOOD, "OPC UA write to a point");
+        CHECKM(WAIT_FOR(ads_mem_is(&e, "D201", "0028"), 3000), "write-back unscaled into D201");
+        CHECKM(ua_write_double(ua, ns, "FINS/plc/Timer", 1) != UA_STATUSCODE_GOOD, "a timer point refuses writes");
+        UA_Client_disconnect(ua);
+        UA_Client_delete(ua);
+    }
+    st = api("POST", "/bridges", "{\"id\":\"b1\",\"type\":\"fins-to-opcua\",\"source\":{\"connector\":\"plc\",\"points\":[{\"name\":\"X\",\"address\":\"T1\",\"writable\":true}]}}", NULL);
+    CHECKM(st == 422, "a writable timer point is refused (%ld)", st);
+
+    /* PROGRAM mode: degraded, values uncertain; RUN again: running, good */
+    ads_file(&e, "mode", "0");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "degraded"), 3000), "PROGRAM mode degrades the connector");
+    CHECKM(WAIT_FOR(tag_field_is("FINS/Temp", "quality", "uncertain"), 3000), "... and values are uncertain");
+    unlink_in(e.dir, "mode");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("FINS/Temp", "quality", "good"), 3000),
+           "RUN mode: running and good again");
+
+    /* a CPU fatal error: degraded, values uncertain */
+    ads_file(&e, "fatal", "0040");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "degraded") && tag_field_is("FINS/Temp", "quality", "uncertain"), 8000),
+           "a CPU fatal error degrades the connector, values are uncertain");
+    unlink_in(e.dir, "fatal");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("FINS/Temp", "quality", "good"), 8000),
+           "no fatal error: running and good again");
+
+    /* the PLC closes the idle FINS/TCP connection: reconnected at once, values stay good */
+    double handshakes = ads_stat(&e, "handshakes");
+    ads_file(&e, "drop", "");
+    CHECKM(WAIT_FOR(ads_stat(&e, "dropped") >= 1 && ads_stat(&e, "handshakes") > handshakes, 3000),
+           "a closed connection is opened again");
+    {
+        bool good = true;
+        for (int i = 0; i < 10; i++) {
+            good = good && tag_field_is("FINS/Temp", "quality", "good");
+            usleep(50000);
+        }
+        CHECKM(good && connector_state_is("plc", "running"), "the reconnect is transparent: running and good");
+    }
+
+    /* a PLC that hangs: timeouts degrade, then the connector reconnects */
+    handshakes = ads_stat(&e, "handshakes");
+    ads_file(&e, "mute", "");
+    CHECKM(WAIT_FOR(!connector_state_is("plc", "running"), 3000), "timeouts degrade the connector");
+    CHECKM(WAIT_FOR(ads_stat(&e, "handshakes") > handshakes, 6000), "after 3 timeouts it reconnects");
+    unlink_in(e.dir, "mute");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("FINS/Temp", "quality", "good"), 6000),
+           "the PLC answers again: running and good");
+
+    /* the emulator takes one FINS/TCP connection: a second connector is turned away */
+    char *second = gw_printf("{\"id\":\"plc2\",\"kind\":\"fins\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+                             "\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}}",
+                             fins_port);
+    st = api("POST", "/connectors", second, NULL);
+    free(second);
+    CHECKM(st == 201 || st == 200, "a second connector is added (%ld)", st);
+    CHECKM(WAIT_FOR(connector_error_has("plc2", "all FINS/TCP connections of the PLC are in use"), 4000),
+           "a full PLC is reported as such");
+    CHECKM(connector_state_is("plc", "running"), "the first connector stays up");
+    stop(&server_pid);
+out:
+    stop(&e.pid);
+}
+
+/* ---- cip: the Logix emulator (tests/fixtures/cip_emulator.py, Python stdlib only) in a child
+ * process: EtherNet/IP behind a route path "1,0". Driven through files ("poke", "mode",
+ * "fault", "mute", "nomsp", "drop"); it writes "tags.json" and "stats.json". */
+
+static bool cip_emu_start(ads_emu *e) {
+    char port[16], log[340];
+    snprintf(port, sizeof port, "%d", cip_port);
+    snprintf(log, sizeof log, "%s/emulator.log", e->dir);
+    char *script = gw_printf("%s/cip_emulator.py", FIXTURES_DIR);
+    char *argv[] = {"/usr/bin/python3", "-I", script, port, e->dir, NULL};
+    e->pid = spawn(argv, log);
+    free(script);
+    if (e->pid <= 0) return false;
+    bool up = WAIT_FOR(port_open(cip_port) || waitpid(e->pid, NULL, WNOHANG) != 0, 15000) && port_open(cip_port);
+    if (!up) stop(&e->pid);
+    return up;
+}
+
+/* Whether tag name in the emulator's tags.json equals the JSON value */
+static bool cip_tag_is(ads_emu *e, const char *name, const char *value_json) {
+    cJSON *m = ads_json(e, "tags.json");
+    cJSON *w = cJSON_Parse(value_json);
+    bool ok = cJSON_Compare(cJSON_GetObjectItem(m, name), w, true);
+    cJSON_Delete(w);
+    cJSON_Delete(m);
+    return ok;
+}
+
+static void test_cip(void) {
+    if (access("/usr/bin/python3", X_OK)) {
+        fprintf(stderr, "SKIP test_cip: no /usr/bin/python3\n");
+        return;
+    }
+    ads_emu e = {0};
+    snprintf(e.dir, sizeof e.dir, "%s/cip", workdir);
+    mkdir(e.dir, 0755);
+    bool listening = cip_emu_start(&e);
+    CHECKM(listening, "cip emulator listens on %d", cip_port);
+    if (!listening) return;
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"CIP/Speed\",\"datatype\":\"double\"},{\"name\":\"CIP/Flag\",\"datatype\":\"bool\"},"
+        "{\"name\":\"CIP/Motor\",\"datatype\":\"double\"},{\"name\":\"CIP/Out\",\"datatype\":\"int32\"},"
+        "{\"name\":\"CIP/Main\",\"datatype\":\"int32\"}],"
+        "\"connectors\":[{\"id\":\"plc\",\"kind\":\"cip\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"status_interval_ms\":200,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}},"
+        "{\"id\":\"wrong\",\"kind\":\"cip\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"path\":\"1,3\","
+        "\"timeout_ms\":300,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}}],"
+        "\"routes\":[{\"id\":\"speed\",\"source\":\"plc:Speed\",\"target\":\"tag:CIP/Speed\"},"
+        "{\"id\":\"flag\",\"source\":\"plc:Flag\",\"target\":\"tag:CIP/Flag\"},"
+        "{\"id\":\"motor\",\"source\":\"plc:Motor1.Speed\",\"target\":\"tag:CIP/Motor\"},"
+        "{\"id\":\"main\",\"source\":\"plc:Program:Main.Count\",\"target\":\"tag:CIP/Main\"},"
+        "{\"id\":\"out\",\"source\":\"tag:CIP/Out\",\"target\":\"plc:Setpoint\"}],"
+        "\"bridges\":[{\"id\":\"line\",\"type\":\"cip-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,"
+        "\"points\":[{\"name\":\"Motor/Speed\",\"address\":\"Motor1.Speed\",\"unit\":\"rpm\"},"
+        "{\"name\":\"Motor/Running\",\"address\":\"Motor1.Running:BOOL\",\"writable\":true},"
+        "{\"name\":\"Count\",\"address\":\"Count\",\"scale\":0.5,\"writable\":true},"
+        "{\"name\":\"Bit3\",\"address\":\"Status.0\"},"
+        "{\"name\":\"Label\",\"address\":\"Name:STRING\",\"writable\":true},"
+        "{\"name\":\"Speeds\",\"address\":\"Speeds[0]{10}\"}]}}]}}",
+        HUB_AUTH, cip_port, cip_port);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running"), 10000), "the cip connector registers a session");
+    CHECKM(WAIT_FOR(connector_error_has("wrong", "path"), 4000), "a wrong route path is reported");
+    CHECKM(WAIT_FOR(tag_num("CIP/Speed") == 12.5, 4000), "REAL -> tag (%g)", tag_num("CIP/Speed"));
+    CHECKM(WAIT_FOR(tag_value_json("CIP/Flag", "true"), 2000), "BOOL -> tag");
+    CHECKM(WAIT_FOR(tag_num("CIP/Motor") == 1450, 2000), "a structure member -> tag (%g)", tag_num("CIP/Motor"));
+    CHECKM(WAIT_FOR(tag_num("CIP/Main") == 7, 2000), "a program tag -> tag");
+    CHECKM(WAIT_FOR(tag_num("CIP/plc/Motor/Speed") == 1450 && tag_value_json("CIP/plc/Motor/Running", "true") &&
+                        tag_num("CIP/plc/Count") == 21 && tag_value_json("CIP/plc/Bit3", "true") &&
+                        tag_value_json("CIP/plc/Label", "\"Line 1\"") &&
+                        tag_value_json("CIP/plc/Speeds", "[0,10,20,30,40,50,60,70,80,90]"),
+                    4000),
+           "bridge points: member, BOOL member, scaled DINT, bit, STRING, array");
+    CHECKM(tag_field_is("CIP/plc/Motor/Speed", "unit", "rpm") && tag_field_is("CIP/plc/Motor/Speed", "datatype", "double"),
+           "bridge point unit and datatype");
+    CHECKM(WAIT_FOR(ads_stat(&e, "msp") >= 1, 2000), "reads are batched in Multiple Service Packets");
+
+    ads_file(&e, "poke", "Speed 15.0\nCount 99\n");
+    CHECKM(WAIT_FOR(tag_num("CIP/Speed") == 15 && tag_num("CIP/plc/Count") == 49.5, 3000), "PLC changes are polled");
+
+    cJSON *res = NULL;
+    long st = api("POST", "/connectors/plc/read",
+                  "{\"addresses\":[\"Small\",\"Word\",\"UWord\",\"UD\",\"Big\",\"Ratio\",\"Grid[1,2]\",\"Motor1.Temps[2]\","
+                  "\"Motors[1].Name\",\"Motors[1].Drive.Fault\",\"Nope\",\"Trend[0]{200}\",\"Motor1.Drive\",\"Speeds[11]\"]}",
+                  &res);
+    CHECKM(st == 200, "batched read (%ld)", st);
+    CHECKM(read_item_is(res, 0, "good", "-5") && read_item_is(res, 1, "good", "1234") &&
+               read_item_is(res, 2, "good", "65000") && read_item_is(res, 3, "good", "4000000000") &&
+               read_item_is(res, 4, "good", "1234567890123") && read_item_is(res, 5, "good", "3.25"),
+           "SINT, INT, UINT, UDINT, LINT, LREAL");
+    CHECKM(read_item_is(res, 6, "good", "12") && read_item_is(res, 7, "good", "22.5"), "a 2-D element and a member element");
+    CHECKM(read_item_is(res, 8, "good", "\"B\"") && read_item_is(res, 9, "good", "true"),
+           "nested members in an array of structures");
+    CHECKM(read_item_is(res, 10, "bad", NULL) && read_item_is(res, 13, "bad", NULL), "an unknown tag and an index past the end are bad");
+    {
+        cJSON *it = cJSON_GetArrayItem(cJSON_GetObjectItem(res, "items"), 11);
+        cJSON *v = cJSON_GetObjectItem(it, "value");
+        CHECKM(gw_str_eq(gw_json_str(it, "quality", NULL), "good") && cJSON_GetArraySize(v) == 200 &&
+                   cJSON_GetArrayItem(v, 199)->valuedouble == 99.5,
+               "an array larger than a packet is read in fragments");
+    }
+    CHECKM(read_item_is(res, 12, "good", "{\"Amps\":3.5,\"Fault\":false}"), "a structure is decoded to JSON");
+    cJSON_Delete(res);
+    CHECKM(WAIT_FOR(ads_stat(&e, "fragments") >= 1, 2000), "Read Tag Fragmented was used");
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"Speed\",\"Bad Name\"]}", NULL);
+    CHECKM(st == 422, "a malformed address is refused (%ld)", st);
+
+    ads_file(&e, "nomsp", "");
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"Count\",\"Word\",\"Ratio\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "99") && read_item_is(res, 2, "good", "3.25"),
+           "without Multiple Service Packet tags are read one by one (%ld)", st);
+    cJSON_Delete(res);
+    unlink_in(e.dir, "nomsp");
+
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Status.4\",\"value\":true}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(cip_tag_is(&e, "Status", "17"), 2000), "a bit write leaves the other bits (%ld)", st);
+    CHECKM(WAIT_FOR(ads_stat(&e, "rmw") >= 1, 2000), "... with Read-Modify-Write");
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Ratio\",\"value\":-2.5}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(cip_tag_is(&e, "Ratio", "-2.5"), 2000), "API write LREAL (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Speeds[2]{3}\",\"value\":[7,8,9]}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(cip_tag_is(&e, "Speeds", "[0,10,7,8,9,50,60,70,80,90]"), 2000), "API write of array elements (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Name\",\"value\":\"Line 22\"}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(cip_tag_is(&e, "Name", "\"Line 22\""), 2000), "API write STRING (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Name\",\"value\":\"Line \\u00f8\"}", NULL);
+    CHECKM(st == 422, "a STRING takes printable ASCII only (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Small\",\"value\":300}", NULL);
+    CHECKM(st == 422, "out-of-range value refused (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Word:DINT\",\"value\":5}", NULL);
+    CHECKM(st != 200, "a write with the wrong type is refused by the controller (%ld)", st);
+    put_value("CIP/Out", "-12");
+    CHECKM(WAIT_FOR(cip_tag_is(&e, "Setpoint", "-12"), 3000), "tag write -> Setpoint");
+
+    UA_Client *ua = ua_connect();
+    CHECKM(ua != NULL, "OPC UA client connects");
+    if (ua) {
+        UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:hub");
+        CHECKM(ua_write_double(ua, ns, "CIP/plc/Count", 4) == UA_STATUSCODE_GOOD, "OPC UA write to a point");
+        CHECKM(WAIT_FOR(cip_tag_is(&e, "Count", "8"), 3000), "write-back unscaled into Count");
+        CHECKM(ua_write_double(ua, ns, "CIP/plc/Motor/Speed", 1) != UA_STATUSCODE_GOOD, "a read-only point refuses writes");
+        UA_Client_disconnect(ua);
+        UA_Client_delete(ua);
+    }
+    st = api("POST", "/bridges", "{\"id\":\"b1\",\"type\":\"cip-to-opcua\",\"source\":{\"connector\":\"plc\",\"points\":[{\"name\":\"X\",\"address\":\"Name:STRING\",\"scale\":2}]}}", NULL);
+    CHECKM(st == 422, "a scaled STRING point is refused (%ld)", st);
+
+    /* browse */
+    CHECKM(browse_has("/connectors/plc/browse", "\"Motor1\"") && browse_has("/connectors/plc/browse", "\"Program:Main\"") &&
+               !browse_has("/connectors/plc/browse", "__SystemTag") && !browse_has("/connectors/plc/browse", "Local:1:I"),
+           "browse lists controller tags and programs, not system or module tags");
+    CHECKM(browse_has("/connectors/plc/browse?node=Motor1", "\"Motor1.Drive\"") &&
+               browse_has("/connectors/plc/browse?node=Motor1", "\"Motor1.Running\"") &&
+               !browse_has("/connectors/plc/browse?node=Motor1", "ZZZZ"),
+           "browse lists the members of a structure, not hidden ones");
+    CHECKM(browse_has("/connectors/plc/browse?node=Program:Main", "\"Program:Main.Count\""), "browse lists program tags");
+    CHECKM(browse_has("/connectors/plc/browse?node=Speeds", "\"Speeds[9]\""), "browse lists array elements");
+    CHECKM(browse_has("/connectors/plc/browse?filter=SPEED", "\"Speeds\"") &&
+               !browse_has("/connectors/plc/browse?filter=SPEED", "\"Count\""),
+           "browse filter");
+    CHECKM(browse_has("/connectors/plc/browse?limit=2", "\"next_offset\":2"), "browse pages");
+
+    /* PROGRAM mode and a major fault: degraded, values uncertain */
+    ads_file(&e, "mode", "program");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "degraded"), 3000), "PROGRAM mode degrades the connector");
+    CHECKM(WAIT_FOR(tag_field_is("CIP/Speed", "quality", "uncertain"), 3000), "... and values are uncertain");
+    unlink_in(e.dir, "mode");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("CIP/Speed", "quality", "good"), 3000),
+           "RUN mode: running and good again");
+    ads_file(&e, "fault", "");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "degraded") && connector_error_has("plc", "fault"), 3000),
+           "a major fault degrades the connector");
+    unlink_in(e.dir, "fault");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running"), 3000), "no fault: running again");
+
+    /* the controller closes the connection: a new session at once, values stay good */
+    double sessions = ads_stat(&e, "sessions");
+    ads_file(&e, "drop", "");
+    CHECKM(WAIT_FOR(ads_stat(&e, "dropped") >= 1 && ads_stat(&e, "sessions") > sessions, 3000),
+           "a closed connection is opened again");
+    {
+        bool good = true;
+        for (int i = 0; i < 10; i++) {
+            good = good && tag_field_is("CIP/Speed", "quality", "good");
+            usleep(50000);
+        }
+        CHECKM(good && connector_state_is("plc", "running"), "the reconnect is transparent: running and good");
+    }
+
+    /* a controller that hangs: timeouts degrade, then the connector reconnects */
+    sessions = ads_stat(&e, "sessions");
+    ads_file(&e, "mute", "");
+    CHECKM(WAIT_FOR(!connector_state_is("plc", "running"), 3000), "timeouts degrade the connector");
+    CHECKM(WAIT_FOR(ads_stat(&e, "sessions") > sessions, 6000), "after 3 timeouts it registers a new session");
+    unlink_in(e.dir, "mute");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("CIP/Speed", "quality", "good"), 6000),
+           "the controller answers again: running and good");
+    stop(&server_pid);
+out:
     stop(&e.pid);
 }
 
@@ -4098,6 +4570,8 @@ int main(int argc, char **argv) {
     s7plus_port = base_port + 6;
     ads_port = base_port + 7;
     ads_udp_port = base_port + 8;
+    fins_port = base_port + 9;
+    cip_port = base_port + 4;
     curl_global_init(CURL_GLOBAL_DEFAULT);
     mosquitto_lib_init();
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
@@ -4117,6 +4591,8 @@ int main(int argc, char **argv) {
     SCENARIO(test_s7);
     SCENARIO(test_s7plus);
     SCENARIO(test_ads);
+    SCENARIO(test_fins);
+    SCENARIO(test_cip);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);
         SCENARIO(test_opcua_to_mqtt);
