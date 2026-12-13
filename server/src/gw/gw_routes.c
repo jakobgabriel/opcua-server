@@ -75,15 +75,19 @@ static gw_routes *mgr(gw_gateway *gw) {
     return gw->routes;
 }
 
+/* Lookups never create the manager: a poll or event that ends after gw_routes_shutdown
+ * would otherwise leave a new, never-freed one behind. */
 static route *find(gw_gateway *gw, const char *id) {
-    gw_routes *m = mgr(gw);
+    gw_routes *m = gw->routes;
+    if (!m) return NULL;
     for (size_t i = 0; i < m->n; i++)
         if (!strcmp(m->v[i]->id, id)) return m->v[i];
     return NULL;
 }
 
 static route *by_uid(gw_gateway *gw, uint64_t uid) {
-    gw_routes *m = mgr(gw);
+    gw_routes *m = gw->routes;
+    if (!m) return NULL;
     for (size_t i = 0; i < m->n; i++)
         if (m->v[i]->uid == uid) return m->v[i];
     return NULL;
@@ -669,7 +673,8 @@ static void conn_event(void *ctx, const char *type, const cJSON *data) {
     if (!id) return;
     bool lost = !strcmp(state, "reconnecting") || !strcmp(state, "failed") || !strcmp(state, "stopped");
     if (!lost) return;
-    gw_routes *m = mgr(gw);
+    gw_routes *m = gw->routes;
+    if (!m) return;
     uint64_t *uids = malloc((m->n ? m->n : 1) * sizeof *uids);
     size_t n = 0;
     for (size_t i = 0; i < m->n; i++)
@@ -697,7 +702,8 @@ static void conn_sink(gw_gateway *gw, void *ctx, const char *address, gw_value *
 
 static void on_tag_value(void *ctx, gw_tag *tag, const gw_value *rec) {
     gw_gateway *gw = ctx;
-    gw_routes *m = mgr(gw);
+    gw_routes *m = gw->routes;
+    if (!m) return;
     for (size_t i = 0; i < m->n; i++) {
         route *r = m->v[i];
         if (!r->running || !r->src.tag || strcmp(r->src.tag, tag->name)) continue;
@@ -892,7 +898,8 @@ void gw_routes_init(gw_gateway *gw) {
 }
 
 void gw_routes_shutdown(gw_gateway *gw) {
-    gw_routes *m = mgr(gw);
+    gw_routes *m = gw->routes;
+    if (!m) return;
     if (m->conn_events) gw_bus_unsubscribe(gw->bus, m->conn_events);
     for (size_t i = 0; i < m->n; i++) route_free(gw, m->v[i]);
     free(m->v);
