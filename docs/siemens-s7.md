@@ -234,7 +234,8 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: text/plain" \
   - A larger value, such as a long `wstring`, is read in several PDUs.
   - A range the CPU refuses is read again address by address, in one pipelined batch. One bad
     address does not fail its neighbours.
-- **Writes** go to one address at a time.
+- **Writes** go to one address at a time. A value larger than one PDU goes out in parts, and
+  the parts are pipelined like reads.
   - A `bool` is written as a single bit, so the other bits of the byte are kept.
   - Inputs (`I`/`E`) cannot be written.
 - **Browse** lists the data blocks with their size, plus the I, Q and M areas. S7comm carries no
@@ -605,9 +606,22 @@ block list, block info, the session password). Earlier versions used snap7
 - **Safe with any peer.** No length from the network is used before it is checked against the
   request and the bytes received. The parsers have a libFuzzer target (`fuzz_s7comm`) that also
   drives the whole client over a socket pair, and unit tests on exact bytes.
-- **Faster.** Requests are pipelined up to the parallel jobs the CPU grants, where snap7 sent one
-  request at a time. Reading 200 ranges from a snap7 server with 1 ms of network delay each way
-  took 5.5 ms instead of 33 ms; how much a real CPU gains depends on the jobs it grants.
+- **Faster.** Reads and the parts of large writes are pipelined up to the parallel jobs the CPU
+  grants, where snap7 sent one request at a time and waited between them. Measured against a
+  snap7 server, CPU grants 8 jobs, median of each operation (both clients on one machine):
+
+  | Operation | Local: snap7 | Local: own | 1 ms each way: snap7 | 1 ms each way: own |
+  |---|---|---|---|---|
+  | Read 8 bytes | 1.11 ms | 0.037 ms | 3.30 ms | 2.39 ms |
+  | Read 200 ranges | 11.1 ms | 0.16 ms | 33.4 ms | 4.9 ms |
+  | Read 60 KB | 71 ms | 0.81 ms | 210 ms | 18.6 ms |
+  | Write 8 KB | 9.9 ms | 0.13 ms | 29.5 ms | 4.7 ms |
+
+  CPU time per operation was 2 to 10 times lower. How much a real CPU gains depends on the jobs
+  it grants; an S7-300 with 1 job gains only the lower overhead.
+- **Safer than snap7.** snap7 copies as many bytes as a reply claims into the caller's buffer
+  (read, multi-read, SZL, block list), so a faulty or hostile peer can write past it; earlier
+  versions of this project had to patch snap7 for that.
 - **Leaner.** About 15 KB of machine code, no run-time loading, nothing extra in the image.
 
 ### Source files

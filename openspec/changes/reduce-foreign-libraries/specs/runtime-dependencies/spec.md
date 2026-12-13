@@ -20,6 +20,13 @@ The `s7` kind SHALL work without any library loaded at run time. `OPCUA_SNAP7_LI
 - **WHEN** an `s7` connector with `host`, `rack` and `slot` starts and the PLC accepts the connection
 - **THEN** the connector reaches `connected` and reads DB values with no `libsnap7` on the system
 
+### Requirement: S7 requests pipelined
+The `s7` kind SHALL keep up to the parallel jobs the CPU granted in setup communication (at most 8) read requests, and parts of a write larger than one PDU, in flight, and SHALL match each reply to its request by PDU reference. A reply whose reference belongs to no request in flight SHALL be dropped. After a part of a write fails, no further part SHALL be sent and the first failure SHALL be returned.
+
+#### Scenario: A large write to a CPU that grants several jobs
+- **WHEN** a value of 8 KB is written to a CPU that granted 8 parallel jobs and the replies come back in any order
+- **THEN** up to 8 parts are in flight at once, every part is matched to its reply, and the write succeeds once all parts are acknowledged
+
 ### Requirement: Own parsers are hardened
 Every parser added by this change SHALL check every length from the network against the bytes received, SHALL have a libFuzzer target with a seed corpus, and SHALL run under ASan/UBSan and in the chaos run.
 

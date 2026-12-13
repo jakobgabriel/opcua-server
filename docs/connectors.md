@@ -454,6 +454,24 @@ any value is missing at the OPC UA client.
 |---|---|---|---|
 | C gateway, native, 2026-12-12 (server and Mosquitto on one Linux VM) | 30 000 | 1 000/s | 30 000 |
 
+### Own clients against the libraries they replaced
+
+The `s7` and `modbus` kinds once used snap7 and libmodbus. Their own clients were measured
+against them with the same server (a snap7 server for S7, a libmodbus server for Modbus), once
+on one machine and once through a proxy that delays each direction by 1 ms:
+
+| Workload | Before | Own client |
+|---|---|---|
+| S7: read 200 ranges, 1 ms each way | 33.4 ms (snap7) | 4.9 ms |
+| S7: write 8 KB, 1 ms each way | 29.5 ms (snap7) | 4.7 ms |
+| Modbus: one read, 1 ms each way | 2.3 ms (libmodbus) | 2.3 ms (`max_in_flight` 1) |
+| Modbus: 100 reads, 1 ms each way | 233 ms (libmodbus) | 16 ms (`max_in_flight` 16) |
+
+A Modbus read takes 3 system calls instead of libmodbus' 7. Against a device that misbehaves,
+libmodbus (with the flush the connector used to do) mistook a late reply for the next one and
+returned wrong values for a frame whose MBAP length was 65 535; the own client drops the late
+reply, and reconnects on the bad frame.
+
 ## Writing a connector kind
 
 A kind is a `gw_conn_kind` (see `server/src/gw/gw_conn.h`): a name, pure

@@ -1256,7 +1256,7 @@ static void test_s7comm(void) {
     s7c_parse_cpu_info(s1c, 20, NULL, 0, &ci); /* records cut short: nothing past the end */
     CHECK(!ci.module_type[0] && ci.fw[0] == -1);
 
-    /* the client: a read larger than one reply, split and pipelined; a write */
+    /* the client: a read larger than one reply, split and pipelined; a write, pipelined too */
     int sv[2];
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
     s7t_peer *peer = calloc(1, sizeof *peer);
@@ -1278,7 +1278,9 @@ static void test_s7comm(void) {
     uint8_t w[600];
     for (int i = 0; i < 600; i++) w[i] = (uint8_t)(255 - i);
     s7c_item wi = {.area = S7C_AREA_DB, .wordlen = S7C_WL_BYTE, .db = 1, .start = 1000, .amount = 600, .data = w};
+    peer->max_batch = 0;
     CHECK(s7c_write(c, &wi) == 0 && !memcmp(peer->db1 + 1000, w, 600)); /* in parts of PDU size */
+    CHECK(peer->max_batch > 1); /* the parts pipelined, answered in reverse order */
     wi.start = 4000;
     CHECK(s7c_write(c, &wi) == S7C_R_RANGE);
     s7c_close(c);

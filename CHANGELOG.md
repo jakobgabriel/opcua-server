@@ -166,9 +166,10 @@ Notable changes to opcua-server. The format follows
 - **Siemens S7 without snap7**: the `s7` connector speaks S7comm with its own client instead of
   snap7 (LGPL-3.0). Nothing changes in configs, addresses or the REST API; `OPCUA_SNAP7_LIB` is no
   longer read, and the image no longer contains snap7. Reads are pipelined up to the parallel
-  jobs the CPU grants (the log names them when connecting), every reply is checked against its
-  request before use, and late replies are dropped by PDU reference. The S7comm client has its
-  own fuzz target (`fuzz_s7comm`). snap7 is still built for the tests, as an independent S7 PLC.
+  jobs the CPU grants (the log names them when connecting), and so are the parts of a write
+  larger than one PDU (8 KB with 1 ms latency each way: 29.5 ms with snap7, 4.7 ms now); every
+  reply is checked against its request before use, and late replies are dropped by PDU
+  reference. The S7comm client has its own fuzz target (`fuzz_s7comm`). snap7 is still built for the tests, as an independent S7 PLC.
 - **Repository**: two files written by the test emulators at the repository root are removed and
   ignored.
 

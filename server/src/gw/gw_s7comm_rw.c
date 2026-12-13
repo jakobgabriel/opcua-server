@@ -210,32 +210,57 @@ int s7c_parse_write(const uint8_t *s7, size_t len, uint16_t ref, size_t n) {
     return 0;
 }
 
+/* One write request: k units from off. */
+static int send_write(s7cli *c, const s7c_item *it, int off, int k, uint16_t *ref) {
+    int ub = unit_bytes(it->wordlen), bytes = k * ub;
+    uint8_t req[HDR_JOB + 14 + 4 + 1024];
+    if (bytes > 1024) return S7C_E_PROTO;
+    *ref = s7ci_next_ref(c);
+    req[0] = 0x32, req[1] = 1, req[2] = 0, req[3] = 0;
+    s7ci_put16(req + 4, *ref);
+    s7ci_put16(req + 6, 14);
+    s7ci_put16(req + 8, (unsigned)(4 + bytes));
+    req[10] = 0x05, req[11] = 1;
+    int addr = it->wordlen == S7C_WL_BYTE ? (it->start + off) * 8 : it->start + off;
+    put_item(req + 12, it->wordlen, k, it->db, it->area, addr);
+    uint8_t *d = req + HDR_JOB + 14;
+    d[0] = 0;
+    if (it->wordlen == S7C_WL_BIT) d[1] = 0x03, s7ci_put16(d + 2, 1);
+    else if (it->wordlen == S7C_WL_BYTE) d[1] = 0x04, s7ci_put16(d + 2, (unsigned)bytes * 8);
+    else d[1] = 0x09, s7ci_put16(d + 2, (unsigned)bytes);
+    memcpy(d + 4, it->data + (size_t)off * (size_t)ub, (size_t)bytes);
+    return s7ci_send_pdu(c, req, HDR_JOB + 14 + 4 + (size_t)bytes);
+}
+
+/* A write larger than a PDU goes out in parts, pipelined like reads: up to c->jobs in flight,
+ * replies matched by PDU reference. After a part fails no further part is sent; the parts in
+ * flight are still answered, and the first failure is returned. */
 int s7c_write(s7cli *c, const s7c_item *it) {
-    int ub = unit_bytes(it->wordlen);
     int per = it->wordlen == S7C_WL_BYTE ? c->pdu - HDR_JOB - 14 - 4 : 1;
     int total = it->wordlen == S7C_WL_BIT ? 1 : it->amount;
-    for (int off = 0; off < total; off += per) {
-        int k = total - off < per ? total - off : per, bytes = k * ub;
-        uint8_t req[HDR_JOB + 14 + 4 + 1024];
-        if (bytes > 1024) return S7C_E_PROTO;
-        uint16_t ref = s7ci_next_ref(c);
-        req[0] = 0x32, req[1] = 1, req[2] = 0, req[3] = 0;
-        s7ci_put16(req + 4, ref);
-        s7ci_put16(req + 6, 14);
-        s7ci_put16(req + 8, (unsigned)(4 + bytes));
-        req[10] = 0x05, req[11] = 1;
-        int addr = it->wordlen == S7C_WL_BYTE ? (it->start + off) * 8 : it->start + off;
-        put_item(req + 12, it->wordlen, k, it->db, it->area, addr);
-        uint8_t *d = req + HDR_JOB + 14;
-        d[0] = 0;
-        if (it->wordlen == S7C_WL_BIT) d[1] = 0x03, s7ci_put16(d + 2, 1);
-        else if (it->wordlen == S7C_WL_BYTE) d[1] = 0x04, s7ci_put16(d + 2, (unsigned)bytes * 8);
-        else d[1] = 0x09, s7ci_put16(d + 2, (unsigned)bytes);
-        memcpy(d + 4, it->data + (size_t)off * (size_t)ub, (size_t)bytes);
-        size_t rlen;
-        int rc = s7ci_transact(c, req, HDR_JOB + 14 + 4 + (size_t)bytes, &rlen);
-        if (!rc) rc = s7c_parse_write(c->rx, rlen, ref, 1);
-        if (rc) return rc;
+    uint16_t refs[MAX_JOBS];
+    size_t inflight = 0;
+    int off = 0, first = 0, rc = 0;
+    while (off < total || inflight) {
+        while (!first && inflight < (size_t)c->jobs && inflight < MAX_JOBS && off < total) {
+            int k = total - off < per ? total - off : per;
+            if ((rc = send_write(c, it, off, k, &refs[inflight]))) return rc;
+            inflight++;
+            off += k;
+        }
+        if (!inflight) break;
+        size_t len;
+        if ((rc = s7ci_recv_pdu(c, &len))) return rc;
+        int ref = s7ci_reply_ref(c->rx, len);
+        if (ref < 0) return S7C_E_PROTO;
+        for (size_t i = 0; i < inflight; i++) {
+            if (refs[i] != ref) continue;
+            rc = s7c_parse_write(c->rx, len, refs[i], 1);
+            if (rc < 0) return rc;
+            if (rc && !first) first = rc;
+            refs[i] = refs[--inflight];
+            break;
+        } /* no part with this reference: a late reply, dropped */
     }
-    return 0;
+    return first;
 }
