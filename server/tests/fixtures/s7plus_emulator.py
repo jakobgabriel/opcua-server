@@ -13,6 +13,8 @@ type information a TIA project would give these blocks:
       levels       Array[1..3] of Int @272
       motor        Struct { rpm UDInt @280, on Bool @284.0 }
       ghost        Int  (in the type information, but the PLC refuses it)
+      grid         Array[0..1, 1..3] of Int @320
+      pumps        Array[1..2] of Struct { rpm UDInt, on Bool } @340
 
 usage: s7plus_emulator.py <port> <state dir> [<cert> <key>]
 
@@ -49,6 +51,22 @@ def array(lid, sdt, offset, lower, count):
     return vartype(lid, sdt, 10, struct.pack("<HHIIiI", 0, 0, offset, offset, lower, count))
 
 
+def md_array(lid, sdt, offset, dims):
+    """dims as declared [(lower, count), ...]; stored the other way round ([0] varies fastest)."""
+    stored = list(reversed(dims)) + [(0, 0)] * (6 - len(dims))
+    total = 1
+    for _, c in dims:
+        total *= c
+    info = struct.pack("<HHIIiI", 0, 0, offset, offset, 0, total)
+    info += struct.pack("<6i", *[lo for lo, _ in stored]) + struct.pack("<6I", *[c for _, c in stored])
+    return vartype(lid, sdt, 11, info)
+
+
+def struct_array(lid, offset, relation, lower, count):
+    info = struct.pack("<HHIIiI", 0, 0, offset, offset, lower, count) + struct.pack("<III", 0, 0, relation) + bytes(16)
+    return vartype(lid, "Struct", 13, info)
+
+
 def struct_member(lid, offset, relation):
     return vartype(lid, "Struct", 12, struct.pack("<HHIII4I", 0, 0, offset, offset, relation, 0, 0, 0, 0))
 
@@ -76,6 +94,8 @@ def type_info_reply():
         ("levels", array(16, "Int", 272, 1, 3)),
         ("motor", struct_member(17, 280, TI_MOTOR_STRUCT)),
         ("ghost", scalar(18, "Int", 300)),
+        ("grid", md_array(19, "Int", 320, [(0, 2), (1, 3)])),
+        ("pumps", struct_array(20, 340, TI_MOTOR_STRUCT, 1, 2)),
     ]
     motor_struct = [("rpm", scalar(1, "UDInt", 0)), ("on", scalar(2, "Bool", 4, 0))]
     motor_db = [("speed", scalar(10, "Real", 0)), ("enabled", scalar(11, "Bool", 4, 0))]
@@ -99,11 +119,20 @@ def main():
     db1[8:15] = bytes([254, 5]) + b"Pump1"
     db1[272:278] = struct.pack(">hhh", 7, 8, 9)
     db1[280:284] = struct.pack(">I", 1500)
+    db1[320:332] = struct.pack(">6h", 1, 2, 3, 4, 5, 6)
+    db1[340:344] = struct.pack(">I", 100)
+    db1[348:352] = struct.pack(">I", 200)
+    db1[352] = 0x01
+    grid = {(19, e): ("Int", 320 + 2 * e, 0) for e in range(6)}
+    pumps = {}
+    for e in range(2):
+        pumps[(20, e, 1, 1)] = ("UDInt", 340 + 8 * e, 0)
+        pumps[(20, e, 1, 2)] = ("Bool", 344 + 8 * e, 0)
     data = srv.register_symbolic_db(1, db1, TI_DATA, reply, {
         (10,): ("Real", 0, 0), (11,): ("Int", 4, 0), (12,): ("Bool", 6, 1), (13,): ("String", 8, 0),
         (14,): ("Real", 264, 0), (15,): ("DInt", 268, 0),
         (16, 0): ("Int", 272, 0), (16, 1): ("Int", 274, 0), (16, 2): ("Int", 276, 0),
-        (17, 1): ("UDInt", 280, 0), (17, 2): ("Bool", 284, 0),
+        (17, 1): ("UDInt", 280, 0), (17, 2): ("Bool", 284, 0), **grid, **pumps,
     })
     data.name = "Data"
     db2 = bytearray(16)

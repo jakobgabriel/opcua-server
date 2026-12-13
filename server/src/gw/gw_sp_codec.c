@@ -711,7 +711,7 @@ bool gw_sp_decode(const void *data, size_t len, gw_sp_type_lookup lookup, void *
     out->seq = -1;
     SpPayload *p = org__eclipse__tahu__protobuf__payload__unpack(NULL, len, data);
     if (!p) return false;
-    out->ts = p->has_timestamp ? (int64_t)p->timestamp : 0;
+    out->ts = p->has_timestamp && p->timestamp <= (uint64_t)GW_TS_MAX ? (int64_t)p->timestamp : 0;
     out->seq = p->has_seq ? (int)(p->seq % 256) : -1;
     out->uuid = p->uuid ? strdup(p->uuid) : NULL;
     out->n = p->n_metrics;
@@ -728,7 +728,7 @@ bool gw_sp_decode(const void *data, size_t len, gw_sp_type_lookup lookup, void *
         mv->is_historical = m->has_is_historical && m->is_historical;
         mv->is_transient = m->has_is_transient && m->is_transient;
         mv->value = mv->datatype < 0 || gw_sp_unsupported(mv->datatype) ? cJSON_CreateNull() : decode_value(m, mv->datatype);
-        mv->ts = m->has_timestamp ? (int64_t)m->timestamp : out->ts;
+        mv->ts = m->has_timestamp && m->timestamp <= (uint64_t)GW_TS_MAX ? (int64_t)m->timestamp : out->ts;
     }
     org__eclipse__tahu__protobuf__payload__free_unpacked(p, NULL);
     return true;

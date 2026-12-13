@@ -12,7 +12,11 @@
 #include "gw_util.h"
 
 int64_t gw_ua_ms(UA_DateTime t) { return t ? (t - UA_DATETIME_UNIX_EPOCH) / UA_DATETIME_MSEC : 0; }
-UA_DateTime gw_ua_datetime(int64_t ms) { return ms * UA_DATETIME_MSEC + UA_DATETIME_UNIX_EPOCH; }
+UA_DateTime gw_ua_datetime(int64_t ms) { /* saturates instead of overflowing */
+    if (ms < GW_TS_MIN) ms = GW_TS_MIN;
+    if (ms > GW_TS_MAX) ms = GW_TS_MAX;
+    return ms * UA_DATETIME_MSEC + UA_DATETIME_UNIX_EPOCH;
+}
 
 gw_quality gw_ua_quality(UA_StatusCode code) {
     if (UA_StatusCode_isGood(code)) return GW_Q_GOOD;

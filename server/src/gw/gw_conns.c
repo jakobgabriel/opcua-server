@@ -225,6 +225,7 @@ struct gw_conn {
     int64_t last_error_ts;
     uint64_t values_in, values_out, errors, dropped;
     char *degraded;
+    char *lost_early; /* the instance starting now reported a loss before its start completed */
     sub *subs;
     queued_write *outbox; /* ring */
     size_t ob_head, ob_len, ob_cap;
@@ -525,6 +526,8 @@ static double next_delay(gw_conn *c) {
 static void attempt(gw_conn *c) {
     c->gen++;
     c->connected = false;
+    free(c->lost_early);
+    c->lost_early = NULL;
     set_state(c, c->first ? GW_CS_STARTING : GW_CS_RECONNECTING);
     start_task *t = calloc(1, sizeof *t);
     t->c = c;
@@ -564,6 +567,20 @@ static void on_started(void *arg) {
     start_result *r = arg;
     gw_conn *c = by_uid(r->gw, r->uid);
     if (!c || r->gen != c->gen) goto out;
+    if (r->ok && c->lost_early) {
+        /* The connection broke while the start was still running (a kind's reader
+         * thread saw it go): the start's success is stale, so reconnect. */
+        record_error(c, c->lost_early);
+        free(c->lost_early);
+        c->lost_early = NULL;
+        c->first = false;
+        free(c->degraded);
+        c->degraded = NULL;
+        gw_loop_post(c->io, io_stop, c);
+        set_state(c, GW_CS_RECONNECTING);
+        schedule_retry(c);
+        goto out;
+    }
     if (!r->ok) {
         record_error(c, r->err.message);
         c->connected = false;
@@ -636,6 +653,9 @@ static void on_report(void *arg) {
     } else if (c && !r->lost && r->gen == c->gen) {
         free(c->degraded); /* remembered for when the start completes */
         c->degraded = r->msg ? strdup(r->msg) : NULL;
+    } else if (c && r->lost && r->gen == c->gen && !c->lost_early) {
+        c->lost_early = r->msg; /* the start is still running: settled when it completes */
+        r->msg = NULL;
     }
     free(r->msg);
     free(r);
@@ -861,6 +881,7 @@ void gw_op_free(gw_op *op) {
     gw_strv_free(&op->addresses);
     free(op->address);
     free(op->object);
+    free(op->filter);
     gw_value_clear(&op->value);
     cJSON_Delete(op->options);
     cJSON_Delete(op->args);
@@ -930,6 +951,39 @@ typedef struct {
     gw_op *op;
 } io_job;
 
+/* Keep one page of a browse result, filtered, here on the I/O thread: a node with
+ * tens of thousands of children must not reach the gateway thread or the client whole. */
+static bool browse_match(const cJSON *it, const char *filter) {
+    if (!filter || !*filter) return true;
+    const char *keys[] = {"name", "display_name"};
+    for (size_t i = 0; i < 2; i++) {
+        const cJSON *v = cJSON_GetObjectItemCaseSensitive(it, keys[i]);
+        if (cJSON_IsString(v) && strcasestr(v->valuestring, filter)) return true;
+    }
+    return false;
+}
+
+static void browse_page(gw_op *op) {
+    cJSON *page = cJSON_CreateArray();
+    size_t seen = 0, kept = 0, limit = op->limit > 0 ? (size_t)op->limit : SIZE_MAX;
+    size_t offset = op->start > 0 ? (size_t)op->start : 0;
+    cJSON *it = op->result->child;
+    while (it) {
+        cJSON *next = it->next;
+        if (browse_match(it, op->filter)) {
+            if (seen >= offset && kept < limit) {
+                cJSON_AddItemToArray(page, cJSON_DetachItemViaPointer(op->result, it));
+                kept++;
+            }
+            seen++;
+        }
+        it = next;
+    }
+    cJSON_Delete(op->result);
+    op->result = page;
+    op->total = seen;
+}
+
 static void io_run(void *arg) {
     io_job *j = arg;
     gw_conn *c = j->c;
@@ -961,9 +1015,15 @@ static void io_run(void *arg) {
                 gw_fail(err, GW_E_IO, 502, "write failed");
             break;
         case GW_OP_BROWSE:
-            if (!k->browse) gw_fail(err, "capability_not_supported", 409, "browse is not implemented");
+            if (k->browse_page) {
+                size_t lim = op->limit > 0 ? (size_t)op->limit : SIZE_MAX, off = op->start > 0 ? (size_t)op->start : 0;
+                if (!(op->result = k->browse_page(d, op->address, op->filter, off, lim, &op->total, err)) && !err->code)
+                    gw_fail(err, GW_E_IO, 502, "browse failed");
+            } else if (!k->browse) gw_fail(err, "capability_not_supported", 409, "browse is not implemented");
             else if (!(op->result = k->browse(d, op->address, err)) && !err->code)
                 gw_fail(err, GW_E_IO, 502, "browse failed");
+            else if (op->result)
+                browse_page(op);
             break;
         case GW_OP_CALL:
             if (!k->call) gw_fail(err, "capability_not_supported", 409, "call is not implemented");
@@ -1203,6 +1263,32 @@ static bool editable(gw_conn *c, gw_err *err) {
     return true;
 }
 
+/* True when the two configs differ only in the kind's live keys. */
+static bool only_live_change(const gw_conn_kind *k, const cJSON *a, const cJSON *b) {
+    if (!k->live_keys || !k->reconfigure) return false;
+    cJSON *x = cJSON_Duplicate(a, true), *y = cJSON_Duplicate(b, true);
+    for (size_t i = 0; k->live_keys[i]; i++) {
+        cJSON_DeleteItemFromObject(x, k->live_keys[i]);
+        cJSON_DeleteItemFromObject(y, k->live_keys[i]);
+    }
+    bool same = cJSON_Compare(x, y, true);
+    cJSON_Delete(x);
+    cJSON_Delete(y);
+    return same && !cJSON_Compare(a, b, true);
+}
+
+typedef struct {
+    gw_conn *c;
+    cJSON *config;
+} reconf_task;
+
+static void io_reconfigure(void *arg) {
+    reconf_task *t = arg;
+    if (t->c->d) t->c->kind->reconfigure(t->c->d, t->config); /* not running: the next start takes the config */
+    cJSON_Delete(t->config);
+    free(t);
+}
+
 static gw_conn *replace(gw_gateway *gw, gw_conn *c, const cJSON *spec_in, gw_err *err) {
     const char *kind = gw_json_str(spec_in, "kind", NULL);
     if (kind && !gw_str_eq(kind, c->kind->kind)) {
@@ -1217,7 +1303,21 @@ static gw_conn *replace(gw_gateway *gw, gw_conn *c, const cJSON *spec_in, gw_err
     const gw_conn_kind *k;
     cJSON *config, *schema;
     bool ok = validate_spec(gw, spec, c, &k, &config, &schema, err);
-    if (ok) {
+    bool enabled = gw_json_bool(spec, "enabled", true);
+    if (ok && enabled && c->enabled && only_live_change(k, c->config, config)) {
+        /* applied to the running instance: no reconnect */
+        cJSON_Delete(c->config);
+        cJSON_Delete(c->schema);
+        c->config = config;
+        c->schema = schema;
+        free(c->description);
+        const char *desc = gw_json_str(spec, "description", NULL);
+        c->description = desc ? strdup(desc) : NULL;
+        reconf_task *t = calloc(1, sizeof *t);
+        t->c = c;
+        t->config = cJSON_Duplicate(config, true);
+        gw_loop_post(c->io, io_reconfigure, t);
+    } else if (ok) {
         conn_stop(c);
         cJSON_Delete(c->config);
         cJSON_Delete(c->schema);
@@ -1264,6 +1364,58 @@ gw_conn *gw_conns_patch(gw_gateway *gw, const char *id, const cJSON *patch, gw_e
     return r;
 }
 
+int gw_conns_resource(gw_gateway *gw, const char *id, const char *name, const char *method, const char *item,
+                      const cJSON *json, const char *text, cJSON **out, gw_err *err) {
+    *out = NULL;
+    gw_conn *c = gw_conn_get(gw, id, err);
+    if (!c) return 0;
+    const gw_conn_kind *k = c->kind;
+    bool known = false;
+    for (size_t i = 0; k->resource && k->resources && k->resources[i]; i++) known |= !strcmp(k->resources[i], name);
+    if (!known) {
+        gw_fail(err, "not_found", 404, "connector '%s' (kind %s) has no '%s'", c->id, k->kind, name);
+        return 0;
+    }
+    bool edit = strcmp(method, "GET") != 0;
+    if (edit && !editable(c, err)) return 0;
+    cJSON *nc = NULL;
+    int status = k->resource(c->config, name, method, item, json, text, edit ? &nc : NULL, out, err);
+    if (!status || !nc) {
+        cJSON_Delete(nc);
+        if (!status) {
+            cJSON_Delete(*out);
+            *out = NULL;
+        }
+        return status;
+    }
+    cJSON *spec = cJSON_CreateObject();
+    cJSON_AddStringToObject(spec, "id", c->id);
+    cJSON_AddStringToObject(spec, "kind", k->kind);
+    cJSON_AddBoolToObject(spec, "enabled", c->enabled);
+    if (c->description) cJSON_AddStringToObject(spec, "description", c->description);
+    cJSON_AddItemToObject(spec, "config", nc);
+    /* the routes and bridges using the connector must still validate with the new config */
+    const gw_conn_kind *kk;
+    cJSON *config, *schema;
+    bool ok = validate_spec(gw, spec, c, &kk, &config, &schema, err);
+    if (ok) {
+        cJSON *old = c->config;
+        c->config = config;
+        ok = gw_routes_check_connector(gw, c->id, err) && gw_bridges_check_connector(gw, c->id, err);
+        c->config = old;
+        cJSON_Delete(config);
+        cJSON_Delete(schema);
+    }
+    if (ok) ok = gw_conns_replace(gw, c->id, spec, err) != NULL;
+    cJSON_Delete(spec);
+    if (!ok) {
+        cJSON_Delete(*out);
+        *out = NULL;
+        return 0;
+    }
+    return status;
+}
+
 gw_conn *gw_conns_set_enabled(gw_gateway *gw, const char *id, bool enabled, gw_err *err) {
     gw_conn *c = gw_conn_get(gw, id, err);
     if (!c) return NULL;
@@ -1305,6 +1457,7 @@ static void destroy(gw_conn *c) {
     free(c->origin);
     free(c->last_error);
     free(c->degraded);
+    free(c->lost_early);
     free(c);
 }
 

@@ -115,7 +115,9 @@ The hub refuses operations and routes a kind cannot serve
 Siemens S7-300/400, ET 200, LOGO! and S7-1200/1500 (PUT/GET, non-optimized data blocks) over
 S7comm, on [snap7](https://snap7.sourceforge.net/). Addresses are absolute
 (`DB10.DBD4:real`, `DB1.DBX0.3`, `M10.7`, `QW2:int`, `DB1.DBB20:string[16]`). Reads are
-batched into ranges and multi-variable requests. CPU STOP makes values uncertain. Browse lists
+batched into ranges and multi-variable requests. Arrays (`DB1.DBD0:real[10]`) and UDTs
+(`DB10.DBB0:UDT_Motor`, layouts from TIA Portal sources or explicit members, also managed over
+REST at `/connectors/{id}/udts`) read as JSON. CPU STOP makes values uncertain. Browse lists
 the data blocks. Addresses, types, settings and PLC configuration are described in
 [Siemens S7](siemens-s7.md).
 
@@ -128,6 +130,19 @@ the data blocks. Addresses, types, settings and PLC configuration are described 
 S7-1200/1500 over S7CommPlus with symbolic access to optimized data blocks
 (`"Oven_DB".actualTemp`, `"Motor_DB".speed[2]`), TLS 1.3 and the CPU's access-level password;
 browse walks data blocks, members and arrays. See [Siemens S7](siemens-s7.md#the-s7plus-connector).
+
+### `ads`
+
+```json
+{"id": "line2", "kind": "ads", "config": {"host": "192.168.0.30", "ams_net_id": "5.12.34.56.1.1"}}
+```
+
+Beckhoff TwinCAT 2/3 over ADS (AMS/TCP), with an own C implementation and no TwinCAT installation
+on the gateway. Symbolic addresses (`MAIN.counter`, `GVL.motor.speed`, `GVL.grid[1,2]`) or raw
+`ig=…,io=…:TYPE`. Subscriptions are device notifications: the controller sends a value when it
+changes. Above `max_notifications` the connector polls with sum reads. Structures and arrays come
+as JSON. Browse uses the uploaded symbol table and pages it. The connector can add its route on
+the controller. See [Beckhoff ADS](beckhoff-ads.md).
 
 ### `modbus`
 
@@ -391,3 +406,13 @@ from any thread; a lost connection is reported with `gw_conn_lost(x, ...)`,
 after which the runtime calls `stop` and `start` again with backoff. A kind
 must never block the gateway thread: everything slow happens on its I/O
 thread (`gw_conn_ctx_loop(x)` gives its timer loop).
+
+Two optional hooks let a kind change its config while it runs:
+
+- **Live keys** (`live_keys`, `reconfigure`). A config change that touches only these keys is
+  handed to `reconfigure(d, config)` on the I/O thread, instead of a stop and start. `s7` uses
+  this for `udts`.
+- **Config resources** (`resources`, `resource`). The kind serves part of its config at
+  `/connectors/{id}/{resource}[/{item}]` (see [REST API](rest-api.md#connector-config-resources)).
+  `resource()` answers `GET` itself; for `PUT` and `DELETE` it returns the new config. The runtime
+  validates that config, checks every route and bridge against it, and stores it.

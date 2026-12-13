@@ -15,7 +15,7 @@ const sidebars = {
       type: 'category',
       label: 'Gateway',
       collapsed: false,
-      items: ['bridges', 'connectors', 'siemens-s7', 'sparkplug', 'pubsub'],
+      items: ['bridges', 'connectors', 'siemens-s7', 'beckhoff-ads', 'sparkplug', 'pubsub'],
     },
     {
       type: 'category',

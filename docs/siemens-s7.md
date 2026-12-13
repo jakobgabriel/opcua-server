@@ -45,6 +45,7 @@ The gateway talks to Siemens SIMATIC controllers directly. It has two connector 
 | `cpu_state_check_ms` | 5000 | How often to check RUN/STOP while polling (0: never). |
 | `poll_interval_ms` | 1000 | Poll interval of the routes and bridges from this connector that set none. |
 | `max_queue` | 0 | Writes held while reconnecting; with 0 they fail with 503. |
+| `udts` | — | UDT layouts for addresses typed with a UDT: `files` (TIA Portal sources), `sources` (source text by UDT name, as stored by the REST endpoints) and/or `types` (explicit members). Changes apply without a reconnect. See [Arrays and UDTs](#arrays-and-udts). |
 
 ### Addresses
 
@@ -85,6 +86,141 @@ How values are represented:
 - **`string`** is Latin-1 in the PLC and **`wstring`** is UTF-16; both are UTF-8 here.
 - **Writing a string** sets the maximum length and the current length. A character that
   `string` cannot hold is refused.
+
+### Arrays and UDTs
+
+An address can name a whole array or UDT. It is read in one range and returned as one JSON
+value: a JSON array, or a JSON object with the UDT's member names.
+
+| Address | Value |
+|---|---|
+| `DB1.DBB0:real[10]` | 10 `real` back to back: `[21.5, 22.0, …]` |
+| `DB1.DBX4.0:bool[16]` | 16 bits from DBX4.0: `[true, false, …]` |
+| `DB1.DBB20:string[16][4]` | 4 strings of 18 bytes: `["M1", "M2", "", ""]` |
+| `DB10.DBB0:UDT_Motor` | `{"speed": 21.5, "running": true, "fault": false, "count": 7, "name": "M1"}` |
+| `DB10.DBB0:UDT_Motor[4]` | 4 motors back to back: `[{…}, {…}, {…}, {…}]` |
+
+- `[n]` after a type is a count of elements. For `string[n]`, the first `[n]` is still the length.
+- Arrays and UDTs start at a byte address (`DBB`, `MB`); a `bool` array at a bit address.
+- A UDT name may be quoted, as in TIA Portal: `DB10.DBB0:"UDT_Motor"`.
+- Single members stay addressable as before: `DB10.DBD0:real`, `DB10.DBX4.0`.
+- A whole array or UDT is read only. Write its members one by one; a whole write is refused with 422.
+- A member the PLC holds in a form the type cannot represent (an unset `dt`) is `null`. The rest
+  of the value stays good.
+
+S7comm carries no symbols, so the connector needs the UDT's layout. Declare it under `udts`, in
+either of two ways, or both; types may refer to each other.
+
+**1. TIA Portal sources.** In the project tree, right-click the PLC data type and choose
+**Generate source from blocks**. Copy the `.udt` file to the gateway and list it:
+
+```json
+{"id": "press1", "kind": "s7", "config": {
+  "host": "192.168.0.10",
+  "udts": {"files": ["/etc/opcua-server/udt/UDT_Motor.udt"]}}}
+```
+
+```text
+TYPE "UDT_Motor"
+VERSION : 0.1
+   STRUCT
+      speed : Real;                // 0.0
+      running : Bool;              // 4.0
+      fault : Bool;                // 4.1
+      count : Int := 5;            // 6.0
+      name : String[16];           // 8.0
+      axis : "UDT_Axis";           // 26.0 (declared in this or another file)
+      vals : Array[1..3] of Int;
+      st : Struct
+         a : Bool;
+         b : Int;
+      END_STRUCT;
+   END_STRUCT;
+END_TYPE
+```
+
+- One file may hold several `TYPE … END_TYPE` blocks. STEP 7 classic sources (`TYPE UDT 17`) work too.
+- The parser skips comments (`//`, `(* *)`), attributes (`{ … }`), `TITLE`/`VERSION` lines and
+  initial values (`:= …`).
+- Supported:
+  - every type in the table above, also spelt `Date_And_Time` and `Time_Of_Day`;
+  - nested `Struct`;
+  - `Array[a..b, c..d] of …` with up to 6 dimensions;
+  - other UDTs.
+- Not supported: `LTime`, `LTOD`, `LDT`, `WChar`, and array bounds given by constants. These
+  give an error naming the file and line.
+
+**2. Explicit layouts**, with the offsets from the block's **Offset** column in TIA Portal:
+
+```json
+"udts": {"types": {"UDT_Valve": {
+  "members": [
+    {"name": "open", "type": "bool", "offset": 0.1},
+    {"name": "pos", "type": "int", "offset": 2},
+    {"name": "hist", "type": "real[3]", "offset": 4}],
+  "size": 20}}}
+```
+
+- `offset` is `<byte>` or `<byte>.<bit>`, as a number or a string (`"4.1"`).
+- Leave out every offset and the members are laid out by the same rules as a source.
+- `size` is optional. Give it when the UDT is larger than its members, so arrays of it step correctly.
+
+**The layout rules** are those of blocks without optimized access, as TIA Portal shows them in
+the **Offset** column:
+
+- `bool`s pack into consecutive bits.
+- `byte`, `char`, `sint` and `usint` take the next byte.
+- Everything larger starts at an even byte.
+- Arrays, structs and UDTs start at an even byte and take an even number of bytes.
+  - In an array, `bool`s pack into bits. Elements larger than a byte start at even bytes.
+- `string[n]` takes n + 2 bytes; `wstring[n]` takes 2n + 4.
+
+The layouts load when the connector starts. The config check fails, naming the file and line, on:
+
+- a source that does not parse;
+- an unknown type;
+- a UDT that contains itself.
+
+**Describe** of a UDT address lists its members, each with its own absolute address. Use these to
+create single-member tags:
+
+```text
+GET /connectors/press1/node?address=DB10.DBB0:UDT_Motor
+→ {"type": "UDT_Motor", "size": 26, "datatype": "json",
+   "members": [{"name": "speed", "address": "DB10.DBB0:real", "offset": 0}, …,
+               {"name": "fault", "address": "DB10.DBX4.1", "offset": 4, "bit": 1}, …]}
+```
+
+Before relying on a layout, compare it with TIA Portal's **Offset** column. Also compare the size
+that describe shows with the data block's size (`db_size` in describe of `DB10.DBB0`).
+
+#### Managing UDTs over REST
+
+UDTs can also be declared, changed and removed through the API, without files on the gateway and
+without restarting the connector:
+
+| Request | What it does |
+|---|---|
+| `GET /connectors/{id}/udts` | Lists the UDTs: `name`, `size`, `origin` (`file`, `source` or `layout`) and `declared_at`. |
+| `GET /connectors/{id}/udts/{name}` | One UDT: its members with `offset` (and `bit`), plus its source or layout. |
+| `PUT /connectors/{id}/udts/{name}` | Creates (201) or replaces (200) a UDT. The body is either a TIA Portal source as `text/plain` (or `{"source": "..."}`), which must declare `TYPE "{name}"`, or a layout `{"members": [...]}`. |
+| `DELETE /connectors/{id}/udts/{name}` | Removes it (204). |
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: text/plain" \
+     --data-binary @UDT_Motor.udt http://gateway:8080/api/v1/connectors/press1/udts/UDT_Motor
+```
+
+- **Storage.** The connector config stores what you send, under `udts.sources` or `udts.types`.
+  It is kept like any other change made through the API.
+- **No reconnect.** The new layouts apply to the running connection at once.
+- **Checks.** Each change is checked before it is stored:
+  - A source with a mistake gives 422, naming the line: `sources/UDT_Motor:4: expected ; …`.
+  - A UDT declared in a file listed under `udts.files` cannot be replaced or deleted through the
+    API (422 and 409). Change the file instead.
+  - A change that would break a route or bridge using the connector is refused with 409, naming
+    it. This covers deleting a UDT still in use, and changing one another UDT needs.
+- **Access.** `GET` needs the viewer role; `PUT` and `DELETE` need admin.
 
 ### Reading and writing
 
@@ -165,24 +301,42 @@ Types:
 - Char, WChar, String, WString;
 - Time, LTime, Date, TOD, LTOD, DT, LDT, DTL.
 
-A DTL reads and writes as one timestamp. A whole struct or array gives a bad value: read its
-members or elements instead.
+A DTL reads and writes as one timestamp.
+
+**Whole structs and arrays** read as one JSON value. This works for reads, routes (to a `json`
+tag) and bridge points with `datatype: json`:
+
+| Address | Value |
+|---|---|
+| `"Data".motor` (a struct) | `{"rpm": 1500, "on": false}` |
+| `"Data".levels` (`Array[1..3] of Int`) | `[7, 8, 9]` |
+| `"Data".grid` (`Array[0..1, 1..3] of Int`) | `[[1, 2, 3], [4, 5, 6]]`: one level per dimension, in declared order |
+| `"Data".pumps` (`Array[1..2] of` a struct) | `[{"rpm": 100, "on": false}, {"rpm": 200, "on": true}]` |
+
+- The connector takes the layout from the catalog in memory and reads all members and elements in
+  the same batched requests as single symbols.
+- If one part is `bad`, the whole value is `bad`. Its detail names the part and the reason.
+- At most 2000 values fit in one struct or array. Read a larger one in parts, by member or
+  element.
+- Writes take single members and elements. A whole struct or array is refused with 422.
 
 ### How it works
 
 - **Connecting.** When it connects, the connector loads the PLC's type information: the data
   blocks, their types and the ids of their members. Symbols are resolved against it and cached.
   - An unknown name reloads the catalog, at most every 30 s. A download from TIA Portal is then
-    picked up without a reconnect.
+    picked up without a reconnect. While reloads find nothing new, the wait doubles up to
+    10 minutes, so a misspelt symbol does not hold up the polling of a big PLC.
 - **Reads are batched:** at most 50 symbols or 900 bytes per request. A symbol the PLC does not
   have, or refuses, makes only that value `bad`. A request the PLC refuses as a whole is retried
   symbol by symbol.
 - **Browse** lists:
   - at the root: the data blocks;
   - below a data block: its members;
-  - below an array: its elements.
+  - below an array: its elements (the first 10,000).
 
-  Each item carries its datatype.
+  Each item carries its datatype. Browse is answered from the loaded catalog, without a request
+  to the PLC.
 - **Describe** returns the symbol's type and datatype, the data block, and whether TLS is in use.
 - **Errors.** A timeout, a broken connection or a malformed reply closes the connection, and it is
   reconnected with backoff. These fail at once, with no retries:
@@ -280,6 +434,70 @@ is up to the PLC.
 }
 ```
 
+### Structs, arrays and UDTs in OPC UA
+
+A whole struct, array or UDT becomes **one OPC UA variable of DataType `String`**. Its value is
+the JSON text, such as `{"speed":21.5,"running":true,…}`.
+
+- In `s7-to-opcua`, a point with an array or UDT address gets `datatype: json` by itself. In
+  `s7plus-to-opcua`, and on route target tags, set `datatype: json`.
+- Clients see one consistent snapshot: all members come from the same read. Every change of any
+  member publishes the whole value again.
+- The JSON passes unchanged to MQTT (`opcua-to-mqtt`) and the REST and WebSocket APIs. There it
+  is a real JSON object, not a string.
+
+A generic OPC UA client (UaExpert, a SCADA, a historian) cannot browse into a JSON string or
+trend one member of it. For those clients, set **`expand: true`** on the point. The point then
+becomes a folder with one typed variable per member:
+
+```json
+"points": [
+  {"name": "Motor1", "address": "DB10.DBB0:UDT_Motor", "expand": true, "writable": true},
+  {"name": "Speeds", "address": "DB10.DBB100:real[4]", "expand": true}
+]
+```
+
+```text
+S7/press1/Motor1/speed     Float
+S7/press1/Motor1/running   Boolean
+S7/press1/Motor1/fault     Boolean
+S7/press1/Motor1/count     Int16
+S7/press1/Motor1/name      String
+S7/press1/Motor1/axis/pos  Double      (nested UDT: one folder per level)
+S7/press1/Speeds/0 … /3    Float       (array elements; grid[0,1] -> grid/0/1)
+```
+
+- Each member is read at its own absolute address. Neighbouring members join the same batched
+  ranges, so the read costs the same as the JSON form.
+- With `writable: true`, each member can be written from OPC UA on its own. Inputs cannot be
+  writable.
+- `description` applies to every member. `unit`, `eu_range` and `datatype` do not: the types come
+  from the layout.
+- `scale` and `offset` cannot be combined with `expand`.
+- In `s7-to-opcua`, the members come from the connector's UDT layouts, so no PLC connection is
+  needed. They follow changes made through `PUT /connectors/{id}/udts/…`. A member that a new
+  layout drops turns bad, then goes away.
+- In `s7plus-to-opcua`, the members and their types come from the PLC, by browsing the connector
+  once it is connected. They are browsed again after every reconnect, so a download from TIA
+  Portal is picked up. Until the first connection, the point has no variables.
+- At most 10,000 members per point; the bridge warns about the rest.
+
+You can also pick single members by hand. **Describe** of a UDT address lists every member with
+its absolute address and type. Copy them into the points:
+
+```json
+"points": [
+  {"name": "Motor1/Speed",   "address": "DB10.DBB0:real", "unit": "rpm"},
+  {"name": "Motor1/Running", "address": "DB10.DBX4.0"},
+  {"name": "Motor1/Fault",   "address": "DB10.DBX4.1"},
+  {"name": "Motor1/Count",   "address": "DB10.DBB6:int"}
+]
+```
+
+The points sit next to each other, so the batched read still fetches them in one range. The JSON
+value and the member variables can run side by side: the JSON for MQTT and applications, the
+member variables for OPC UA clients.
+
 ## From the PLC to MQTT
 
 The S7 points are ordinary OPC UA variables. An OPC UA client can browse, read and subscribe to them
@@ -316,6 +534,43 @@ How the values flow:
 The end-to-end test covers this chain: it changes a value in the emulated PLC and checks that the
 new value is published on MQTT.
 
+## Large PLCs
+
+A big S7-1500 program can have 100,000 symbols and more. The connectors keep listing them fast and
+keep the polling going:
+
+- **One request for the `s7` root.** Browse lists all data blocks with a single request. A
+  block's size costs a request of its own, so it is only in `describe` (`db_size`).
+- **The `s7plus` catalog is loaded once per connection.** Browse and symbol lookups use it in
+  memory. Reloads are rare (see [How it works](#how-it-works)).
+- **Browse pages.** `GET /connectors/{id}/browse` returns at most `limit` items (default 1000,
+  at most 10,000), starting at `offset`, plus `total` and `next_offset`. The `s7plus` connector
+  builds only the items of the page, so a data block with 50,000 members answers as fast as a
+  small one.
+- **Browse filters.** `filter` keeps the items whose name contains the text, ignoring case, so
+  a client can search instead of listing everything.
+- **Other connectors and the OPC UA server are not affected.** Each connector has its own
+  thread. A browse holds up the polling of its own PLC only for as long as it takes.
+
+```bash
+# the first 1000 members of a data block, then the next page
+curl -s "$HUB/api/v1/connectors/line1/browse?node=%22Oven_DB%22" -H "$AUTH"
+curl -s "$HUB/api/v1/connectors/line1/browse?node=%22Oven_DB%22&offset=1000" -H "$AUTH"
+# search the data blocks
+curl -s "$HUB/api/v1/connectors/line1/browse?filter=oven" -H "$AUTH"
+```
+
+Measured against an emulated S7-1500 on the same machine, with the gateway build from this
+repository:
+
+| Program | Catalog loaded | Browse root | Browse one data block |
+|---|---|---|---|
+| 500 data blocks with 200 members each (100,000 symbols, 2.3 MB of type information) | 58 ms | 8 ms | 8 ms |
+| 2 data blocks with 50,000 members each | under 130 ms | 7 ms | a page of 1000 in 10 ms, a search over all 50,000 in 11 ms (before paging: 7.6 MB in 131 ms) |
+
+A real PLC sends the type information more slowly than the emulator: expect a few seconds when
+connecting to a big program.
+
 ## Testing without a PLC
 
 The end-to-end suite (`server/tests/test_e2e.c`) has two Siemens scenarios:
@@ -331,3 +586,24 @@ Both scenarios also run the bridges. Without snap7 or the emulator, the scenario
 
 To build snap7 for a local build: `ci/build-snap7.sh /opt/snap7`. The server finds it in
 `/opt/snap7/lib` or on the library path, or from `OPCUA_SNAP7_LIB`.
+
+**The snap7 this project builds is patched.** Unpatched snap7 copies as many bytes as a reply
+claims, without checking them against the request or against what arrived. This happens in reads,
+multi-variable reads, SZL reads (CPU state, identification) and block lists. A broken or hostile
+device that answers on port 102 could write past a buffer. `ci/snap7-bounds.patch` makes snap7
+refuse such replies as an invalid PLC answer. The script and the container image apply it.
+
+If you use another snap7 build:
+
+- **Reads stay safe.** The connector reads into a buffer with 64 KiB to spare after each item. A
+  marker after each item's requested bytes catches longer replies, and the connector then
+  reconnects.
+- **One hole remains.** Only the patch protects snap7's own buffer in SZL reads. The connector
+  makes them for the RUN/STOP check and for describe, which returns the CPU's identification.
+  Without the patch, on networks you do not trust, set `cpu_state_check_ms` to `0` and do not
+  use describe.
+- **PDU size.** The connector refuses a PDU smaller than the protocol's 240 bytes. Unpatched
+  snap7 would loop forever on reads with one.
+
+The robustness run (`ci/chaos.sh`) runs both connectors against misbehaving peers: an S7comm
+device that answers wrong, short, oversized, late or not at all, and corrupted S7CommPlus replies.

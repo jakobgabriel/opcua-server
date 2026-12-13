@@ -62,6 +62,96 @@
     "config": {
      "endpoint_url": "opc.tcp://127.0.0.1:48599"
     }
+   },
+   {
+    "id": "s7bad",
+    "kind": "s7",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11102,
+     "rack": 0,
+     "slot": 1,
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "cpu_state_check_ms": 500,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "udts": {
+      "sources": {
+       "UDT_Motor": "TYPE \"UDT_Axis\"\nSTRUCT\n  pos : LReal;\n  ok : Bool;\nEND_STRUCT;\nEND_TYPE\nTYPE \"UDT_Motor\"\nSTRUCT\n  speed : Real;\n  running : Bool;\n  fault : Bool;\n  count : Int;\n  name : String[16];\n  axis : \"UDT_Axis\";\n  hist : Array[0..3] of Int;\n  stamp : DTL;\nEND_STRUCT;\nEND_TYPE\n"
+      },
+      "types": {
+       "UDT_Valve": {
+        "members": [
+         {
+          "name": "open",
+          "type": "bool",
+          "offset": 0.0
+         },
+         {
+          "name": "pos",
+          "type": "int",
+          "offset": 2
+         },
+         {
+          "name": "m",
+          "type": "UDT_Motor[2]",
+          "offset": 4
+         }
+        ]
+       }
+      }
+     }
+    }
+   },
+   {
+    "id": "s7pbad",
+    "kind": "s7plus",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11104,
+     "tls": false,
+     "timeout_ms": 500,
+     "poll_interval_ms": 100,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "adsbad",
+    "kind": "ads",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11106,
+     "ams_net_id": "127.0.0.1.1.1",
+     "timeout_ms": 500,
+     "poll_interval_ms": 100,
+     "state_check_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "adsjunk",
+    "kind": "ads",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11107,
+     "ams_net_id": "127.0.0.1.1.1",
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "state_check_ms": 200,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
    }
   ],
   "tags": [
@@ -77,6 +167,74 @@
    {
     "name": "MB/Speed",
     "datatype": "float"
+   },
+   {
+    "name": "S7/Temp",
+    "datatype": "double"
+   },
+   {
+    "name": "S7/Name",
+    "datatype": "string"
+   },
+   {
+    "name": "S7/Stamp",
+    "datatype": "datetime"
+   },
+   {
+    "name": "S7/Arr",
+    "datatype": "json"
+   },
+   {
+    "name": "S7/Valves",
+    "datatype": "json"
+   },
+   {
+    "name": "S7P/Temp",
+    "datatype": "double"
+   },
+   {
+    "name": "S7P/Motor",
+    "datatype": "json"
+   },
+   {
+    "name": "S7P/Grid",
+    "datatype": "json"
+   },
+   {
+    "name": "S7P/Name",
+    "datatype": "string"
+   },
+   {
+    "name": "ADS/Counter",
+    "datatype": "int32"
+   },
+   {
+    "name": "ADS/Temp",
+    "datatype": "double"
+   },
+   {
+    "name": "ADS/Name",
+    "datatype": "string"
+   },
+   {
+    "name": "ADS/Motor",
+    "datatype": "json"
+   },
+   {
+    "name": "ADS/Level",
+    "datatype": "int16"
+   },
+   {
+    "name": "ADS/Out",
+    "datatype": "double"
+   },
+   {
+    "name": "ADS/Junk",
+    "datatype": "double"
+   },
+   {
+    "name": "ADS/JunkMotor",
+    "datatype": "json"
    }
   ],
   "routes": [
@@ -90,6 +248,93 @@
     "id": "temp-out",
     "source": "tag:Line1/Temp",
     "target": "broker1:factory/line1/temp"
+   },
+   {
+    "id": "s7-temp",
+    "source": "s7bad:DB1.DBD0:real",
+    "target": "tag:S7/Temp",
+    "source_loss": "bad"
+   },
+   {
+    "id": "s7-name",
+    "source": "s7bad:DB1.DBB8:string[32]",
+    "target": "tag:S7/Name"
+   },
+   {
+    "id": "s7-stamp",
+    "source": "s7bad:DB1.DBB60:dtl",
+    "target": "tag:S7/Stamp"
+   },
+   {
+    "id": "s7-arr",
+    "source": "s7bad:DB2.DBD0:real[64]",
+    "target": "tag:S7/Arr"
+   },
+   {
+    "id": "s7-valves",
+    "source": "s7bad:DB3.DBB0:UDT_Valve[3]",
+    "target": "tag:S7/Valves"
+   },
+   {
+    "id": "s7p-temp",
+    "source": "s7pbad:Data.temperature",
+    "target": "tag:S7P/Temp",
+    "source_loss": "bad"
+   },
+   {
+    "id": "s7p-motor",
+    "source": "s7pbad:Data.motor",
+    "target": "tag:S7P/Motor"
+   },
+   {
+    "id": "s7p-grid",
+    "source": "s7pbad:Data.grid",
+    "target": "tag:S7P/Grid"
+   },
+   {
+    "id": "s7p-name",
+    "source": "s7pbad:Data.name",
+    "target": "tag:S7P/Name"
+   },
+   {
+    "id": "ads-counter",
+    "source": "adsbad:MAIN.counter",
+    "target": "tag:ADS/Counter"
+   },
+   {
+    "id": "ads-temp",
+    "source": "adsbad:MAIN.temp",
+    "target": "tag:ADS/Temp"
+   },
+   {
+    "id": "ads-name",
+    "source": "adsbad:MAIN.name",
+    "target": "tag:ADS/Name"
+   },
+   {
+    "id": "ads-motor",
+    "source": "adsbad:GVL.motor",
+    "target": "tag:ADS/Motor"
+   },
+   {
+    "id": "ads-level",
+    "source": "adsbad:GVL.levels[2]",
+    "target": "tag:ADS/Level"
+   },
+   {
+    "id": "ads-out",
+    "source": "tag:ADS/Out",
+    "target": "adsbad:GVL.setpoint"
+   },
+   {
+    "id": "ads-junk",
+    "source": "adsjunk:MAIN.temp",
+    "target": "tag:ADS/Junk"
+   },
+   {
+    "id": "ads-junkmotor",
+    "source": "adsjunk:GVL.motor",
+    "target": "tag:ADS/JunkMotor"
    }
   ],
   "bridges": [
@@ -180,6 +425,143 @@
     },
     "options": {
      "include_control": true
+    }
+   },
+   {
+    "id": "s7-points",
+    "type": "s7-to-opcua",
+    "source": {
+     "connector": "s7bad",
+     "poll_interval_ms": 100,
+     "points": [
+      {
+       "name": "M",
+       "address": "DB4.DBB0:UDT_Motor",
+       "expand": true,
+       "writable": true
+      },
+      {
+       "name": "V",
+       "address": "DB4.DBB200:UDT_Valve[2]",
+       "expand": true
+      },
+      {
+       "name": "Bits",
+       "address": "DB4.DBX600.3:bool[12]",
+       "expand": true
+      },
+      {
+       "name": "Level",
+       "address": "DB4.DBW700:int",
+       "scale": 0.1,
+       "writable": true
+      },
+      {
+       "name": "In",
+       "address": "I0.0:byte[4]"
+      }
+     ]
+    }
+   },
+   {
+    "id": "s7p-points",
+    "type": "s7plus-to-opcua",
+    "source": {
+     "connector": "s7pbad",
+     "poll_interval_ms": 100,
+     "points": [
+      {
+       "name": "Motor",
+       "address": "Data.motor",
+       "expand": true,
+       "writable": true
+      },
+      {
+       "name": "Pumps",
+       "address": "Data.pumps",
+       "expand": true
+      },
+      {
+       "name": "Levels",
+       "address": "Data.levels"
+      },
+      {
+       "name": "Speed",
+       "address": "Motor_DB.speed",
+       "writable": true
+      }
+     ]
+    }
+   },
+   {
+    "id": "ads-points",
+    "type": "ads-to-opcua",
+    "source": {
+     "connector": "adsbad",
+     "cycle_time_ms": 50,
+     "points": [
+      {
+       "name": "M",
+       "address": "GVL.motor",
+       "expand": true,
+       "writable": true
+      },
+      {
+       "name": "Motors",
+       "address": "GVL.motors",
+       "expand": true
+      },
+      {
+       "name": "Grid",
+       "address": "GVL.grid",
+       "expand": true
+      },
+      {
+       "name": "Set",
+       "address": "GVL.setpoint",
+       "writable": true
+      },
+      {
+       "name": "Count",
+       "address": "MAIN.counter",
+       "scale": 0.5
+      }
+     ]
+    }
+   },
+   {
+    "id": "ads-junk-points",
+    "type": "ads-to-opcua",
+    "source": {
+     "connector": "adsjunk",
+     "points": [
+      {
+       "name": "M",
+       "address": "GVL.motor",
+       "expand": true,
+       "writable": true
+      },
+      {
+       "name": "Motors",
+       "address": "GVL.motors",
+       "expand": true
+      },
+      {
+       "name": "Grid",
+       "address": "GVL.grid",
+       "expand": true
+      },
+      {
+       "name": "Set",
+       "address": "GVL.setpoint",
+       "writable": true
+      },
+      {
+       "name": "Count",
+       "address": "MAIN.counter",
+       "scale": 0.5
+      }
+     ]
     }
    }
   ]

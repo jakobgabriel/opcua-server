@@ -124,7 +124,7 @@ curl -s -X POST $HUB/api/v1/connectors/broker1/write -H "$AUTH" -H 'Content-Type
   -d '{"address": "plant/line1/cmd", "value": "start"}'
 curl -s "$HUB/api/v1/connectors/local/browse?address=i=85" -H "$AUTH"
 
-# change part of the config (the connector restarts); "***" keeps a stored secret
+# change part of the config (the connector restarts, unless only live keys change); "***" keeps a stored secret
 curl -s -X PATCH $HUB/api/v1/connectors/broker1 -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"config": {"port": 8883}}'
 curl -s -X POST $HUB/api/v1/connectors/broker1/stop -H "$AUTH"
@@ -133,6 +133,31 @@ curl -s -X DELETE "$HUB/api/v1/connectors/broker1?cascade=true" -H "$AUTH"
 
 See [connectors.md](connectors.md) for the address syntax of each kind.
 
+### Connector config resources
+
+Some connector kinds expose parts of their config as resources of their own, so a client can
+change one item without sending the whole config:
+
+| Request | Role | Result |
+|---|---|---|
+| `GET /connectors/{id}/{resource}` | viewer | `{"items": [...]}` |
+| `GET /connectors/{id}/{resource}/{item}` | viewer | the item, or 404 |
+| `PUT /connectors/{id}/{resource}/{item}` | admin | 201 (created) or 200 (replaced) |
+| `DELETE /connectors/{id}/{resource}/{item}` | admin | 204, or 409 when something still needs it |
+
+Each change is checked like a config change. Then every route and bridge that uses the
+connector is checked against the new config: a change that would break one is refused with
+409, naming it. The change is stored in the connector's config and kept like any API change.
+
+A kind can also mark config keys as **live**. A `PATCH` that changes only live keys is applied to
+the running connector, with no restart or reconnect. Any other change restarts the connector.
+
+| Kind | Resource | Live keys | Read |
+|---|---|---|---|
+| `s7` | `udts`: UDT layouts from TIA Portal source text (`text/plain`) or explicit members | `udts` | [Managing UDTs over REST](siemens-s7.md#managing-udts-over-rest) |
+
+A resource name a kind does not offer answers 404.
+
 ## OPC UA features through a connector
 
 The `opcua` kind, including the built-in `local` connector for the hub's own
@@ -140,7 +165,7 @@ server, makes every data-plane feature of an OPC UA server available over HTTP:
 
 | OPC UA feature | REST |
 |---|---|
-| Browse | `GET /connectors/{id}/browse?node=` |
+| Browse | `GET /connectors/{id}/browse?node=&limit=&offset=&filter=` |
 | Node attributes and method signatures | `GET /connectors/{id}/node?address=` |
 | Read / write | `POST /connectors/{id}/read`, `POST /connectors/{id}/write` |
 | Subscriptions (monitored items) | routes with source `<id>:<NodeId>` |
@@ -182,6 +207,23 @@ Error codes for calls:
 - `method_failed` (502): the server returned a Bad status, which the response names.
 - `forbidden` (403): the server refused access.
 - `method_timeout` (504): no answer within `timeout_ms`.
+
+### Browse pages
+
+`GET /connectors/{id}/browse` works for every kind that can browse. It answers one page:
+
+```json
+{"node": "\"Oven_DB\"", "items": [...], "total": 50000, "offset": 0, "limit": 1000, "next_offset": 1000}
+```
+
+| Query | Meaning |
+|---|---|
+| `node` | the node to list; the root without it |
+| `limit` | items per page, default 1000, at most 10,000 |
+| `offset` | items to skip: the `next_offset` of the previous page |
+| `filter` | only items whose name or display name contains this text, ignoring case; `total` counts the matches |
+
+`next_offset` is `null` on the last page. A bad `limit` or `offset` is a 400.
 
 ## Routes
 

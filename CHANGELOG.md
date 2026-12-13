@@ -8,6 +8,26 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **S7 arrays and UDTs** (`s7` kind): `DB1.DBB0:real[10]` reads an array, `DB10.DBB0:UDT_Motor[4]`
+  UDTs, each in one range, as JSON. UDT layouts come from TIA Portal `.udt` sources
+  (`udts.files`, offsets computed by the rules for non-optimized blocks) or explicit members
+  (`udts.types`). Describe lists a UDT's members with their absolute addresses. Bridge points with
+  such addresses become `json` tags (OPC UA String variables holding JSON).
+- **S7 UDTs over REST**: `GET/PUT/DELETE /api/v1/connectors/{id}/udts[/{name}]` declares UDTs from
+  TIA Portal source text or explicit members. Changes apply to the running connection without a
+  reconnect. A change that would break a route or bridge is refused with 409.
+- **Connector config resources**: connector kinds can expose parts of their config as REST
+  resources (`/connectors/{id}/{resource}[/{item}]`) and mark config keys as live, so changing
+  them reconfigures the connector in place instead of restarting it.
+- **`expand: true`** on `s7-to-opcua` and `s7plus-to-opcua` points: a struct, UDT or array point
+  becomes a folder of typed OPC UA variables, one per member (`Motor1/speed`, `Grid/0/1`),
+  each writable on its own. s7 takes the members from the UDT layouts; s7plus browses them
+  from the PLC after each connect.
+- **`expand: true`** on `ads-to-opcua` points: a TwinCAT structure or array symbol becomes one
+  typed variable per member, each its own device notification. The members are browsed from the
+  PLC's symbol and datatype tables after each connect, so they follow online changes.
+- **ADS chaos run**: `ci/chaos/ads_chaos.py` corrupts an ADS PLC's answers through a proxy and
+  plays a PLC that answers with random frames, in `ci/chaos.sh`.
 - **Runtime nodesets**: upload, replace and delete NodeSet2 documents through `/api/v1/nodesets`
   without a restart; uploads are kept across restarts.
 - **Method bindings** (`/api/v1/method-bindings`): implement nodeset methods with a connector
@@ -21,6 +41,26 @@ Notable changes to opcua-server. The format follows
 - **Siemens S7CommPlus**: the `s7plus` connector kind, an own C implementation for S7-1200/1500
   with symbolic access to optimized data blocks, TLS 1.3 and access-level passwords, symbol
   browsing and batched reads; the `s7plus-to-opcua` bridge.
+- **S7CommPlus structs and arrays**: a whole struct reads as a JSON object and a whole array as a
+  JSON array (nested per dimension; arrays of structs as arrays of objects), batched, for reads,
+  routes and bridge points. Before, they gave a bad value.
+- **Beckhoff ADS**: the `ads` connector kind, an own C implementation of ADS over AMS/TCP for
+  TwinCAT 2 and 3, with no TwinCAT installation on the gateway. It covers:
+  - symbolic addresses with members and array indexes, and raw `ig=…,io=…:TYPE` addresses;
+  - every IEC elementary type, with enums, aliases, and structures and arrays as JSON;
+  - sum reads, writes and symbol resolution in batches;
+  - device notifications on change, with sum-read polling above `max_notifications`;
+  - RUN/STOP as quality, and a reconnect when the symbol version changes (online change);
+  - route registration over UDP;
+  - paged browse from the uploaded symbol table (100,000 symbols: loaded in 124 ms, a page in
+    6 ms).
+
+  Also the `ads-to-opcua` bridge on notifications, and a stdlib TwinCAT emulator for the tests.
+- **Browse pages**: `GET /connectors/{id}/browse` takes `limit` (default 1000, at most 10,000),
+  `offset` and `filter`, and returns `total` and `next_offset` (before, it returned all items). The page is cut on the
+  connector's thread, so PLCs with 100,000 symbols list quickly. The `s7` root lists all data
+  blocks in one request (a block's size moved to `describe`), and the `s7plus` catalog reloads
+  back off to 10 minutes while they find nothing new.
 - **OPC UA Studio** documentation: a guide to the web and desktop client, with a demo video.
 - **Quality on source loss**: tags fed by a route go to `uncertain`
   (`UncertainLastUsableValue`) when the source connector disconnects or a poll fails, keeping
@@ -35,6 +75,23 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- **A connector could stay `running` on a dead connection** when the connection broke while the
+  connector was still starting (for `ads`: a bad frame right after the last start request). The
+  runtime dropped that report; it now reconnects. Found by the ADS chaos run.
+- **ADS datatype tables with zero-size or huge arrays**: a PLC's datatype table could make the
+  decoder build millions of JSON nodes from a few bytes (an array dimension of 0, an overflowing
+  product, zero-size nested structures), running out of memory. Dimensions are checked against
+  the value's size and a decode creates at most a number of nodes proportional to it. Found by
+  `fuzz_ads`.
+- **Docker builds** failed because the build context left out `ci/build-snap7.sh` and
+  `ci/snap7-bounds.patch`.
+- **S7 replies that claim more data than asked for**: snap7 copies as many bytes as a PLC's reply
+  claims. The snap7 built by `ci/build-snap7.sh` and the image is now patched
+  (`ci/snap7-bounds.patch`), and the `s7` connector guards its read buffers against any snap7
+  build. Such replies count as invalid answers and make the connector reconnect. A negotiated PDU
+  below 240 bytes is refused. Found by the new S7 chaos run (`ci/chaos/s7_chaos.py`).
+- **Out-of-range timestamps** (`"ts": 1e300`, Sparkplug timestamps above year 9999) no longer
+  overflow on their way to OPC UA. Timestamps outside years 1 to 9999 are ignored.
 - A crash (use after free) when an HTTP connection closed while its response was queued.
 - A crash (undefined behaviour) when an OPC UA, MQTT, Sparkplug or WebSocket peer sent an empty
   string or payload: empty values are now handled everywhere.

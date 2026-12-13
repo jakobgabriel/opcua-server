@@ -60,7 +60,12 @@ helm upgrade --install opcua deploy/helm/opcua-server -n opcua-helm \
     --set image.repository="$REPO" --set image.tag="$TAG" --set image.pullPolicy=Never \
     --wait --timeout 3m || { dump opcua-helm; exit 1; }
 wait_ready opcua-helm opcua-opcua-server
-helm test opcua -n opcua-helm --logs || { dump opcua-helm; exit 1; }
+# The test pod is deleted when it succeeds (hook-succeeded), so its logs are read only on failure.
+helm test opcua -n opcua-helm || {
+    kubectl -n opcua-helm logs pod/opcua-opcua-server-test || true
+    dump opcua-helm
+    exit 1
+}
 
 port_forward opcua-helm opcua-opcua-server 14840:4840 18080:8080
 TOKEN=$(grep '^  HUB_ADMIN_TOKEN:' deploy/helm/opcua-server/ci/gateway-values.yaml | awk '{print $2}')

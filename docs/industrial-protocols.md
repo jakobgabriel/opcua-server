@@ -22,7 +22,7 @@ Facts about libraries and licences were checked in December 2026; links are list
 | 3 | **EtherNet/IP (CIP)**: Rockwell, Omron NX/NJ | Build a `cip` connector kind | libplctag (MPL-2.0 or LGPL-2+) | M |
 | 4 | **Siemens S7** | **Done:** the [`s7` and `s7plus` connector kinds](siemens-s7.md) and their bridges; the CPU's own OPC UA server stays the first choice | snap7 (LGPL-3.0), own S7CommPlus | L |
 | 5 | **MTConnect** | No new kind; document a recipe for the `rest` and `mqtt` connectors | — | XS |
-| 6 | **Beckhoff ADS** | Later; prefer TwinCAT's OPC UA server | Beckhoff/ADS (C++, MIT) | M |
+| 6 | **Beckhoff ADS** | **Done:** the [`ads` connector kind](beckhoff-ads.md) and the `ads-to-opcua` bridge, an own C implementation | own (C) | M |
 | 7 | **BACnet/IP** | Only for facility and energy data | bacnet-stack (GPL-2.0+ with linking exception) | M |
 | 8 | Mitsubishi SLMP, Omron FINS | Only if a plant needs them | no C library for SLMP; libfins (MIT) | M |
 | 9 | Kafka, AMQP | Not in the server; bridge at the broker | librdkafka | — |
@@ -212,6 +212,11 @@ A docs page with an agent configuration and example routes covers it. A dedicate
 worth building if XML-only agents are common.
 
 ## 6. Beckhoff ADS
+
+> **Status:** implemented as the [`ads` connector kind](beckhoff-ads.md), a client written in C
+> (option 2 below), and the `ads-to-opcua` bridge (change `add-beckhoff-ads-connector`). It uses
+> the symbol and datatype upload, sum commands and device notifications, and adds its route over
+> UDP.
 
 TwinCAT PLCs speak ADS/AMS over TCP (port 48898). Beckhoff publishes an open-source
 [ADS library](https://github.com/Beckhoff/ADS) for platforms without TwinCAT. It is C++, and is

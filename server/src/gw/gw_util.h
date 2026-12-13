@@ -15,6 +15,10 @@ const char *gw_ts_format(int64_t ms, char buf[32]); /* "2026-12-11T10:00:00.000Z
 /* RFC 3339 string, or epoch seconds / milliseconds (numbers > 1e11 are ms). */
 bool gw_ts_parse_str(const char *s, int64_t *ms);
 bool gw_ts_parse(const cJSON *v, int64_t *ms);
+/* Unix milliseconds of years 1 to 9999: what a timestamp from outside may be (others are refused) */
+#define GW_TS_MIN (-62135596800000LL)
+#define GW_TS_MAX 253402300799999LL
+static inline bool gw_ts_ok(double ms) { return ms >= (double)GW_TS_MIN && ms <= (double)GW_TS_MAX; }
 
 /* ---- strings ---- */
 char *gw_strdup(const char *s);                 /* NULL-safe */

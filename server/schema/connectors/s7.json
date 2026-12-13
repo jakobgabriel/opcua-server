@@ -7,7 +7,7 @@
     "write",
     "browse"
   ],
-  "address_syntax": "DB<n>.DBX<byte>.<bit> | DB<n>.DB{B|W|D}<byte> | {I|Q|M}{X|B|W|D}<byte>[.<bit>] | T<n> | C<n>, then optionally :<type> (bool byte sint usint char word int uint dword dint udint real lword lint ulint lreal date time tod s5time dt dtl string[n] wstring[n])  e.g. DB1.DBD4:real, DB10.DBB20:string[16], M10.3, QW2:int",
+  "address_syntax": "DB<n>.DBX<byte>.<bit> | DB<n>.DB{B|W|D}<byte> | {I|Q|M}{X|B|W|D}<byte>[.<bit>] | T<n> | C<n>, then optionally :<type> (bool byte sint usint char word int uint dword dint udint real lword lint ulint lreal date time tod s5time dt dtl string[n] wstring[n]), :<type>[<count>] for an array, or :<UDT>[<count>] for a UDT declared in udts (read as JSON)  e.g. DB1.DBD4:real, DB10.DBB20:string[16], M10.3, QW2:int, DB1.DBB0:real[10], DB10.DBB0:UDT_Motor, DB10.DBB0:\"UDT_Motor\"[4]",
   "config_schema": {
     "type": "object",
     "additionalProperties": false,
@@ -135,6 +135,96 @@
             "minimum": 0,
             "maximum": 1,
             "default": 0.2
+          }
+        }
+      },
+      "udts": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "UDT layouts for addresses typed :<UDT>. The PLC has no symbols over S7comm, so the layouts come from TIA Portal / STEP 7 sources (Generate source from blocks, .udt) and/or explicit members. Offsets follow the rules for blocks without optimized access.",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Paths of .udt (SCL) source files; each may declare several TYPE ... END_TYPE",
+            "examples": [
+              [
+                "/etc/opcua-server/udt/UDT_Motor.udt"
+              ]
+            ]
+          },
+          "sources": {
+            "type": "object",
+            "description": "TIA Portal / STEP 7 sources as text, by the UDT each declares (what PUT /connectors/{id}/udts/{name} stores)",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4194304
+            }
+          },
+          "types": {
+            "type": "object",
+            "description": "Explicit layouts by UDT name",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "members"
+              ],
+              "properties": {
+                "members": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "type"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "type": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "An S7 type (real, string[16], ...), a UDT name, either with [<count>] for an array",
+                        "examples": [
+                          "real",
+                          "string[16]",
+                          "int[4]",
+                          "UDT_Axis"
+                        ]
+                      },
+                      "offset": {
+                        "type": [
+                          "number",
+                          "string"
+                        ],
+                        "description": "Byte offset in the UDT; <byte>.<bit> for a bool (4.1). Give it for every member or for none (then laid out by the S7 rules)",
+                        "examples": [
+                          0,
+                          4.1,
+                          "4.1"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65536,
+                  "description": "The UDT's size in bytes when larger than its members (array strides)"
+                }
+              }
+            }
           }
         }
       }

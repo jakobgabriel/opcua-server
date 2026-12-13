@@ -120,7 +120,9 @@ bool gw_ts_parse(const cJSON *v, int64_t *ms) {
     if (cJSON_IsNumber(v)) {
         double x = v->valuedouble;
         if (!isfinite(x)) return false;
-        *ms = x > 1e11 ? (int64_t)llround(x) : (int64_t)llround(x * 1000.0);
+        if (!(x > 1e11)) x *= 1000.0; /* seconds */
+        if (!gw_ts_ok(x)) return false;
+        *ms = (int64_t)llround(x);
         return true;
     }
     return false;

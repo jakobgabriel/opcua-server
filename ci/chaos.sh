@@ -5,18 +5,26 @@
 #     route and WebSocket garbage,
 #   - ci/chaos/mqtt_garbage.py publishes malformed Sparkplug/JSON payloads to every subscribed topic,
 #   - ci/chaos/modbus_garbage.py plays a Modbus device that answers wrong, short, late or not at all,
+#   - ci/chaos/s7_chaos.py plays an S7comm PLC that answers wrong, short, late or not at all, and corrupts the
+#     replies of the S7CommPlus emulator (tests/fixtures/s7plus_emulator.py, when $S7PLUS_PYTHON can run it;
+#     restarted now and then), for the s7 (snap7, $OPCUA_SNAP7_LIB) and s7plus connectors and their bridges,
 #   - the broker is killed and restarted, and one OPC UA endpoint never exists.
 # Fails when the server exits, stops answering /healthz or the sanitizers report anything.
 #
 #   ci/chaos.sh [path/to/opcua-server] [seconds]      (default: server/build-asan/opcua-server, 120 s)
-# Fixed ports: 18830 (MQTT), 15020 (Modbus), 48510 (OPC UA), 18180 (hub API).
+# Fixed ports: 18830 (MQTT), 15020 (Modbus), 11102 (S7), 11103/11104 (S7CommPlus emulator/proxy),
+# 11105/11106/11107 (ADS emulator/proxy/garbage), 48510 (OPC UA),
+# 18180 (hub API).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="${1:-$ROOT/server/build-asan/opcua-server}"
 DURATION="${2:-120}"
 WORK="$(mktemp -d)"
 PIDS=()
-cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done; [ -f "$WORK/mosq.pid" ] && kill "$(cat "$WORK/mosq.pid")" 2>/dev/null || true; }
+cleanup() {
+    for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
+    for f in mosq emu ads; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
+}
 trap cleanup EXIT
 
 start_broker() { mosquitto -p 18830 >>"$WORK/mosquitto.log" 2>&1 & echo $! >"$WORK/mosq.pid"; sleep 0.5; }
@@ -26,12 +34,55 @@ ASAN_OPTIONS="detect_leaks=1:log_path=$WORK/asan" LSAN_OPTIONS="suppressions=$RO
 UBSAN_OPTIONS="print_stacktrace=1:log_path=$WORK/ubsan" HUB_ADMIN_TOKEN=chaos-token \
     "$BIN" -c "$ROOT/config/hub.json" -c "$ROOT/ci/chaos/chaos.json" --set endpoint.port=48510 \
     --set hub.listen=127.0.0.1:18180 --set hub.persist=false --set discovery.mdns_enabled=false \
+    --set security.auto_cert.dir="$WORK/pki" \
     >"$WORK/server.log" 2>&1 &
 SERVER=$!
 PIDS+=("$SERVER")
 for _ in $(seq 1 60); do curl -sf 127.0.0.1:18180/healthz >/dev/null && break; sleep 1; done
+if ! curl -sf 127.0.0.1:18180/healthz >/dev/null; then
+    echo "chaos: the server did not come up"; tail -60 "$WORK/server.log"
+    for f in "$WORK"/asan* "$WORK"/ubsan*; do [ -f "$f" ] && { echo "--- $f"; head -60 "$f"; }; done
+    exit 1
+fi
 
 python3 "$ROOT/ci/chaos/modbus_garbage.py" 15020 "$DURATION" & PIDS+=($!)
+python3 "$ROOT/ci/chaos/s7_chaos.py" s7 11102 "$DURATION" >>"$WORK/s7_chaos.log" 2>&1 & PIDS+=($!)
+python3 "$ROOT/ci/chaos/s7_chaos.py" proxy 11104 11103 "$DURATION" >>"$WORK/s7_chaos.log" 2>&1 & PIDS+=($!)
+if [ -n "${S7PLUS_PYTHON:-}" ] && "$S7PLUS_PYTHON" -c "import s7commplus.server" 2>/dev/null; then
+    start_emu() {
+        "$S7PLUS_PYTHON" "$ROOT/server/tests/fixtures/s7plus_emulator.py" 11103 "$WORK/emu" >>"$WORK/emulator.log" 2>&1 &
+        echo $! >"$WORK/emu.pid"
+    }
+    mkdir -p "$WORK/emu"; start_emu
+    (   # the PLC goes away now and then (a download, a power cycle)
+        end=$((SECONDS + DURATION))
+        while [ $SECONDS -lt "$end" ]; do
+            sleep $((15 + RANDOM % 15)); kill "$(cat "$WORK/emu.pid")" 2>/dev/null || true; sleep $((RANDOM % 4)); start_emu
+        done
+    ) & PIDS+=($!)
+else
+    echo "chaos: no S7CommPlus emulator (\$S7PLUS_PYTHON cannot import s7commplus); s7plus only sees a dead PLC"
+fi
+# ADS: a mutating proxy in front of the ADS emulator (11106 -> 11105) and a garbage PLC (11107)
+start_ads() {
+    python3 "$ROOT/server/tests/fixtures/ads_emulator.py" 11105 "$WORK/ads" >>"$WORK/ads_emulator.log" 2>&1 &
+    echo $! >"$WORK/ads.pid"
+}
+mkdir -p "$WORK/ads"; start_ads
+python3 "$ROOT/ci/chaos/ads_chaos.py" proxy 11106 11105 "$DURATION" >>"$WORK/ads_chaos.log" 2>&1 & PIDS+=($!)
+python3 "$ROOT/ci/chaos/ads_chaos.py" garbage 11107 "$DURATION" >>"$WORK/ads_chaos.log" 2>&1 & PIDS+=($!)
+(   # online changes, STOP/RUN, and now and then the PLC goes away
+    end=$((SECONDS + DURATION))
+    while [ $SECONDS -lt "$end" ]; do
+        sleep $((3 + RANDOM % 6))
+        case $((RANDOM % 4)) in
+        0) touch "$WORK/ads/symver" ;;
+        1) echo 6 >"$WORK/ads/state"; sleep 1; echo 5 >"$WORK/ads/state" ;;
+        2) kill "$(cat "$WORK/ads.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_ads ;;
+        *) echo "GVL.motor $(head -c 36 /dev/urandom | od -An -tx1 | tr -d ' \n')" >"$WORK/ads/poke" ;;
+        esac
+    done
+) & PIDS+=($!)
 (   # broker: garbage for a few seconds, every fifth round a kill and restart
     end=$((SECONDS + DURATION)); n=0
     while [ $SECONDS -lt "$end" ]; do
@@ -46,7 +97,8 @@ rc=0
 python3 "$ROOT/ci/chaos/http_ws_chaos.py" 127.0.0.1:18180 chaos-token "$SERVER" "$DURATION" || rc=1
 wait "${PIDS[@]:1}" 2>/dev/null || true
 kill -0 "$SERVER" 2>/dev/null || { echo "server exited"; rc=1; }
-kill -TERM "$SERVER" 2>/dev/null; wait "$SERVER" 2>/dev/null || true   # leak check runs at exit
+kill -TERM "$SERVER" 2>/dev/null || true   # (set -e: the server may be gone already)
+wait "$SERVER" 2>/dev/null || true         # the leak check runs at exit
 reports=$(grep -lE "ERROR: |runtime error" "$WORK"/asan* "$WORK"/ubsan* 2>/dev/null || true)
 if [ -n "$reports" ]; then
     for f in $reports; do echo "--- $f"; head -60 "$f"; done

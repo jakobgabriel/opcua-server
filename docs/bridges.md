@@ -15,7 +15,8 @@ discovers its items by itself and follows when items appear or go away.
 | `opcua-to-websocket` | `opcua` connector (also `local`) | `websocket` connector | Browsing below `roots` |
 | `websocket-to-opcua` | `websocket` connector | the hub's server (tags), or a remote `opcua` connector with `map` | Messages on `topics` |
 | `modbus-to-opcua` | `modbus` connector | the hub's server (tags) | The declared `points` (Modbus cannot be browsed) |
-| `s7-to-opcua`, `s7plus-to-opcua` | `s7` / `s7plus` connector | the hub's server (tags) | The declared `points`, as for Modbus; see [Siemens S7](siemens-s7.md#the-s7-to-opcua-and-s7plus-to-opcua-bridges) |
+| `s7-to-opcua`, `s7plus-to-opcua` | `s7` / `s7plus` connector | the hub's server (tags) | The declared `points`, as for Modbus; `expand: true` makes a struct, UDT or array point one variable per member; see [Siemens S7](siemens-s7.md#structs-arrays-and-udts-in-opc-ua) |
+| `ads-to-opcua` | `ads` connector | the hub's server (tags) | The declared `points`, on change by ADS device notifications; structures and arrays as one variable per member with `expand`; see [Beckhoff ADS](beckhoff-ads.md#the-ads-to-opcua-bridge) |
 
 [protocols.md](protocols.md) shows which protocol pairs these cover; [methods.md](methods.md)
 describes method calls over every bridge in detail.

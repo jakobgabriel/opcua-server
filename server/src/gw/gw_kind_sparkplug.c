@@ -1002,7 +1002,8 @@ static void edge_on_primary_state(sp *s, const uint8_t *payload, size_t len) {
         cJSON_Delete(doc);
         return;
     }
-    int64_t ts = (int64_t)gw_json_num(doc, "timestamp", 0);
+    double tsd = gw_json_num(doc, "timestamp", 0);
+    int64_t ts = gw_ts_ok(tsd) ? (int64_t)tsd : 0;
     bool online = cJSON_IsTrue(cJSON_GetObjectItem(doc, "online"));
     cJSON_Delete(doc);
     if (ts < s->primary_ts) return; /* older than what we have seen */

@@ -45,7 +45,7 @@ RUN cmake .. -G Ninja \
  && ninja install
 
 # snap7 for the s7 connector (LGPL-3.0, a shared library the server loads at run time)
-COPY ci/build-snap7.sh /src/ci/build-snap7.sh
+COPY ci/build-snap7.sh ci/snap7-bounds.patch /src/ci/
 RUN bash /src/ci/build-snap7.sh /opt/snap7
 
 COPY server /src/server

@@ -113,7 +113,7 @@ server/build-fuzz/fuzz_sp_decode crash-<hash>   # reproduce a finding
 Every input a fuzzer found becomes a case in `test_fuzz_regressions` (`test_gw_core`).
 
 **Chaos** (`ci/chaos.sh`) starts the sanitizer build with MQTT, Sparkplug host and edge, Modbus,
-WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
+S7, S7CommPlus, ADS, WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
 same time:
 
 - sends malformed HTTP, oversized headers and bodies, hundreds of idle and half-sent connections,
@@ -122,6 +122,17 @@ same time:
   the broker (`ci/chaos/mqtt_garbage.py`);
 - plays a Modbus device that answers with exceptions, short, oversized or late frames, or hangs up
   (`ci/chaos/modbus_garbage.py`);
+- plays an S7comm PLC that answers reads and writes with error classes, wrong item counts, short
+  or oversized data, broken TPKT frames, late or not at all. It also sits between the `s7plus`
+  connector and the S7CommPlus emulator, corrupting, truncating, splitting and stalling the
+  PLC's replies, while the emulator is restarted now and then (`ci/chaos/s7_chaos.py`). Both
+  connectors run routes and bridges with arrays, UDTs and `expand`;
+- sits between the `ads` connector and the ADS emulator, corrupting the PLC's answers (lengths,
+  error codes, invoke ids, notification counts, symbol tables, truncated, split and duplicated
+  frames, stalls), each connection with its own share of corrupted frames, while the emulator
+  goes through online changes, STOP/RUN and restarts; a second `ads` connector talks to a PLC
+  that answers with random frames (`ci/chaos/ads_chaos.py`). Both run routes and an
+  `ads-to-opcua` bridge with `expand`;
 - points one OPC UA client connector at an endpoint that never exists.
 
 The run fails when the server exits, `/healthz` stops answering, or the sanitizers report anything,

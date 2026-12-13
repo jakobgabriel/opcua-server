@@ -1,0 +1,105 @@
+diff --git a/src/core/s7_micro_client.cpp b/src/core/s7_micro_client.cpp
+index b5c727c..9db4221 100644
+--- a/src/core/s7_micro_client.cpp
++++ b/src/core/s7_micro_client.cpp
+@@ -86,6 +86,8 @@ int TSnap7MicroClient::opReadArea()
+      // Each packet cannot exceed the PDU length (in bytes) negotiated, and moreover
+      // we must ensure to transfer a "finite" number of item per PDU
+      MaxElements=(PDULength-sizeof(TS7ResHeader23)-sizeof(TResFunReadParams)-4) / WordSize;
++     if (MaxElements<1)
++        return errCliInvalidPlcAnswer;
+      TotElements=Job.Amount;
+      Start      =Job.Start;
+      Offset     =0;
+@@ -143,7 +145,14 @@ int TSnap7MicroClient::opReadArea()
+                    // Adjust Size in accord of TransportSize
+                    if ((ResData->TransportSize != TS_ResOctet) && (ResData->TransportSize != TS_ResReal) && (ResData->TransportSize != TS_ResBit))
+                        Size = Size >> 3;
+-                   memcpy(Target, &ResData->Data[0], Size);
++                   // The PLC's length must be what was asked for and within what arrived
++                   if ((Size != NumElements*WordSize) || (pbyte(&ResData->Data[0])+Size > pbyte(Answer)+IsoSize))
++                   {
++                       Size = 0;
++                       Result = errCliInvalidPlcAnswer;
++                   }
++                   else
++                       memcpy(Target, &ResData->Data[0], Size);
+                 }
+                 else
+                      Result = CpuError(ResData->ReturnCode);
+@@ -406,6 +415,13 @@ int TSnap7MicroClient::opReadMultiVars()
+     {
+         ResData[c] =PResFunReadItem(pbyte(P)+Offset);
+         Slice=0;
++        // The item's header must be within what arrived
++        if (pbyte(ResData[c])+4 > pbyte(Answer)+IsoSize)
++        {
++            for (; c < ItemsCount; c++, Item++)
++                Item->Result=errCliInvalidPlcAnswer;
++            break;
++        }
+         // Item level error
+         if (ResData[c]->ReturnCode==0xFF) // <-- 0xFF means Result OK
+         {
+@@ -414,7 +430,13 @@ int TSnap7MicroClient::opReadMultiVars()
+           // Adjust Size in accord of TransportSize
+           if ((ResData[c]->TransportSize != TS_ResOctet) && (ResData[c]->TransportSize != TS_ResReal) && (ResData[c]->TransportSize != TS_ResBit))
+             Slice=Slice >> 3;
+-
++          // The PLC's length must be what was asked for and within what arrived
++          if ((int(Slice) != Item->Amount*DataSizeByte(Item->WordLen)) || (pbyte(ResData[c]->Data)+Slice > pbyte(Answer)+IsoSize))
++          {
++            for (; c < ItemsCount; c++, Item++)
++                Item->Result=errCliInvalidPlcAnswer;
++            break;
++          }
+ 		  memcpy(Item->pdata, ResData[c]->Data, Slice);
+           Item->Result=0;
+         }
+@@ -772,6 +794,12 @@ int TSnap7MicroClient::opListBlocksOfType()
+                      Done=((ResParams->Rsvd & 0xFF00) == 0); // Low order byte = 0x00 => the sequence is done
+                      In_Seq=ResParams->Seq;  // every next telegram must have this number
+ 					 CThis=((SwapWord(ResData->DataLen) - 4 ) / 4) + 1; // Partial counter
++                     // No more items than the reply buffer holds
++                     if ((CThis<0) || (CThis+1 > int(sizeof(ResData->Items)/sizeof(ResData->Items[0]))))
++                     {
++                         Result=errCliInvalidPlcAnswer;
++                         break;
++                     }
+                      for (c=0; c < CThis+1; c++)
+                      {
+                          *List=SwapWord(ResData->Items[c].BlockNum);
+@@ -1712,8 +1740,14 @@ int TSnap7MicroClient::opReadSZL()
+                         // Gets Unit's function sequence
+                         Seq_in=ResParams->Seq;
+                         Target=PS7SZLList(pbyte(&opData)+Offset);
+-                        memcpy(Target, PDataFirst, DataSZL);
+-                        Offset+=DataSZL;
++                        // The slice must be within what arrived and fit the buffer
++                        if ((DataSZL<0) || (Offset+DataSZL > sizeof(opData)) || (PDataFirst+DataSZL > pbyte(Answer)+IsoSize))
++                            Result=errCliInvalidPlcAnswer;
++                        else
++                        {
++                            memcpy(Target, PDataFirst, DataSZL);
++                            Offset+=DataSZL;
++                        }
+                     }
+                     else
+                         Result=CpuError(ResDataFirst->Ret);
+@@ -1736,8 +1770,14 @@ int TSnap7MicroClient::opReadSZL()
+                         // Gets Unit's function sequence
+                         Seq_in=ResParams->Seq;
+                         Target=PS7SZLList(pbyte(&opData)+Offset);
+-                        memcpy(Target, PDataNext, DataSZL);
+-                        Offset+=DataSZL;
++                        // The slice must be within what arrived and fit the buffer
++                        if ((DataSZL<0) || (Offset+DataSZL > sizeof(opData)) || (PDataNext+DataSZL > pbyte(Answer)+IsoSize))
++                            Result=errCliInvalidPlcAnswer;
++                        else
++                        {
++                            memcpy(Target, PDataNext, DataSZL);
++                            Offset+=DataSZL;
++                        }
+                     }
+                     else
+                         Result=CpuError(ResDataNext->Ret);

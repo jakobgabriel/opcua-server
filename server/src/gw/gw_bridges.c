@@ -21,7 +21,7 @@
 
 static const gw_bridge_type *const TYPES[] = {&gw_bridge_ua_mqtt, &gw_bridge_mqtt_in, &gw_bridge_sp_in,
                                               &gw_bridge_ua_sp, &gw_bridge_ua_ws, &gw_bridge_ws_in, &gw_bridge_mb_in,
-                                              &gw_bridge_s7_in, &gw_bridge_s7plus_in, NULL};
+                                              &gw_bridge_s7_in, &gw_bridge_s7plus_in, &gw_bridge_ads_in, NULL};
 
 struct gw_bridges {
     gw_bridge **v; /* sorted by id */
@@ -1262,6 +1262,21 @@ void gw_bridges_readiness(gw_gateway *gw, cJSON *failing) {
             cJSON_AddItemToArray(failing, cJSON_CreateString(s));
             free(s);
         }
+}
+
+bool gw_bridges_check_connector(gw_gateway *gw, const char *id, gw_err *err) {
+    gw_bridges *m = mgr(gw);
+    for (size_t i = 0; i < m->n; i++) {
+        gw_bridge *b = m->v[i];
+        if (!gw_str_eq(gw_bridge_src_conn(b), id) && !gw_str_eq(gw_bridge_dst_conn(b), id)) continue;
+        gw_err e = {0};
+        if (!validate(gw, b->spec, &e)) {
+            gw_fail(err, "in_use", 409, "bridge '%s' would no longer work: %s", b->id, e.message ? e.message : "invalid");
+            gw_err_clear(&e);
+            return false;
+        }
+    }
+    return true;
 }
 
 cJSON *gw_bridges_using_connector(gw_gateway *gw, const char *id) {

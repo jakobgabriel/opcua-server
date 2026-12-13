@@ -913,6 +913,26 @@ void gw_routes_snapshot(gw_gateway *gw, cJSON *doc) {
     }
 }
 
+bool gw_routes_check_connector(gw_gateway *gw, const char *id, gw_err *err) {
+    gw_routes *m = mgr(gw);
+    for (size_t i = 0; i < m->n; i++) {
+        route *r = m->v[i];
+        if (!gw_str_eq(r->src.conn, id) && !gw_str_eq(r->dst.conn, id)) continue;
+        endpoint s, d;
+        char *mode = NULL;
+        gw_err e = {0};
+        if (!validate(gw, r->spec, &s, &d, &mode, &e)) {
+            gw_fail(err, "in_use", 409, "route '%s' would no longer work: %s", r->id, e.message ? e.message : "invalid");
+            gw_err_clear(&e);
+            return false;
+        }
+        endpoint_clear(&s);
+        endpoint_clear(&d);
+        free(mode);
+    }
+    return true;
+}
+
 cJSON *gw_routes_using_connector(gw_gateway *gw, const char *id) {
     cJSON *a = cJSON_CreateArray();
     gw_routes *m = mgr(gw);
