@@ -80,7 +80,7 @@ typedef struct {
     int (*Cli_GetPlcStatus)(s7obj c, int *status);
     int (*Cli_GetCpuInfo)(s7obj c, s7_cpu_info *info);
     int (*Cli_GetOrderCode)(s7obj c, s7_order_code *info);
-    int (*Cli_ListBlocksOfType)(s7obj c, int type, uint16_t *list /* 0x2000 */, int *count);
+    int (*Cli_ListBlocksOfType)(s7obj c, int type, uint16_t *list /* capacity in *count */, int *count);
     int (*Cli_GetAgBlockInfo)(s7obj c, int type, int number, s7_block_info *info);
     int (*Cli_SetSessionPassword)(s7obj c, char *password);
     int (*Cli_ErrorText)(int error, char *text, int len);

@@ -140,7 +140,7 @@ server, makes every data-plane feature of an OPC UA server available over HTTP:
 
 | OPC UA feature | REST |
 |---|---|
-| Browse | `GET /connectors/{id}/browse?node=` |
+| Browse | `GET /connectors/{id}/browse?node=&limit=&offset=&filter=` |
 | Node attributes and method signatures | `GET /connectors/{id}/node?address=` |
 | Read / write | `POST /connectors/{id}/read`, `POST /connectors/{id}/write` |
 | Subscriptions (monitored items) | routes with source `<id>:<NodeId>` |
@@ -182,6 +182,23 @@ Error codes for calls:
 - `method_failed` (502): the server returned a Bad status, which the response names.
 - `forbidden` (403): the server refused access.
 - `method_timeout` (504): no answer within `timeout_ms`.
+
+### Browse pages
+
+`GET /connectors/{id}/browse` works for every kind that can browse. It answers one page:
+
+```json
+{"node": "\"Oven_DB\"", "items": [...], "total": 50000, "offset": 0, "limit": 1000, "next_offset": 1000}
+```
+
+| Query | Meaning |
+|---|---|
+| `node` | the node to list; the root without it |
+| `limit` | items per page, default 1000, at most 10,000 |
+| `offset` | items to skip: the `next_offset` of the previous page |
+| `filter` | only items whose name or display name contains this text, ignoring case; `total` counts the matches |
+
+`next_offset` is `null` on the last page. A bad `limit` or `offset` is a 400.
 
 ## Routes
 

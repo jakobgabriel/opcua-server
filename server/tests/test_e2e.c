@@ -1326,6 +1326,27 @@ static void test_s7(void) {
     CHECKM(st == 200 && br && strstr(br, "\"DB1.DBB0\"") && strstr(br, "\"MB0\""), "browse lists data blocks and areas (%ld)", st);
     free(br);
     cJSON_Delete(res);
+    st = api("GET", "/connectors/plc/browse?limit=2", NULL, &res);
+    CHECKM(st == 200 && cJSON_GetArraySize(cJSON_GetObjectItem(res, "items")) == 2 && gw_json_num(res, "total", 0) == 5 &&
+               gw_json_num(res, "next_offset", -1) == 2,
+           "browse pages: limit, total, next_offset (%ld)", st);
+    cJSON_Delete(res);
+    st = api("GET", "/connectors/plc/browse?offset=4&limit=2", NULL, &res);
+    CHECKM(st == 200 && cJSON_GetArraySize(cJSON_GetObjectItem(res, "items")) == 1 &&
+               cJSON_IsNull(cJSON_GetObjectItem(res, "next_offset")),
+           "browse: the last page (%ld)", st);
+    cJSON_Delete(res);
+    st = api("GET", "/connectors/plc/browse?filter=db2", NULL, &res);
+    br = res ? cJSON_PrintUnformatted(cJSON_GetObjectItem(res, "items")) : NULL;
+    CHECKM(st == 200 && gw_json_num(res, "total", 0) == 1 && br && strstr(br, "\"DB2.DBB0\""), "browse filter (%ld)", st);
+    free(br);
+    cJSON_Delete(res);
+    st = api("GET", "/connectors/plc/browse?limit=x", NULL, NULL);
+    CHECKM(st == 400, "browse: bad limit -> 400 (%ld)", st);
+    st = api("GET", "/connectors/plc/node?address=DB1.DBB0", NULL, &res);
+    CHECKM(st == 200 && gw_json_num(res, "db_size", 0) > 0, "describe: the size of a data block (%ld, %g)", st,
+           gw_json_num(res, "db_size", 0));
+    cJSON_Delete(res);
 
     put_value("S7/Setpoint", "12.5");
     CHECKM(WAIT_FOR(srv.m->db2[0] == 0x41 && srv.m->db2[1] == 0x48, 3000), "tag write -> DB2.DBD0 real (%02x %02x)", srv.m->db2[0],
@@ -1620,6 +1641,12 @@ static void s7plus_run(const char *python, bool tls) {
                browse_has("/connectors/plc/browse?node=%22Data%22", "\\\"Data\\\".levels"),
            "browse lists a data block's members");
     CHECKM(browse_has("/connectors/plc/browse?node=%22Data%22.levels", "\\\"Data\\\".levels[3]"), "browse lists array elements");
+    CHECKM(browse_has("/connectors/plc/browse?node=%22Data%22&filter=TEMP", "\\\"Data\\\".temperature") &&
+               !browse_has("/connectors/plc/browse?node=%22Data%22&filter=TEMP", "levels"),
+           "browse filters a data block's members");
+    CHECKM(browse_has("/connectors/plc/browse?node=%22Data%22&offset=1&limit=1", "\\\"Data\\\".count") &&
+               !browse_has("/connectors/plc/browse?node=%22Data%22&offset=1&limit=1", "temperature"),
+           "browse pages a data block's members");
     st = api("GET", "/connectors/plc/node?address=Data.temperature", NULL, &res);
     CHECKM(st == 200 && !strcmp(gw_json_str(res, "datatype", ""), "float") && !strcmp(gw_json_str(res, "type", ""), "Real"),
            "describe a symbol (%ld)", st);

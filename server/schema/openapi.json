@@ -590,6 +590,38 @@
        ],
        "title": "Node"
       }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 10000,
+       "default": 1000
+      },
+      "description": "Items per page (0 means the default)."
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0
+      },
+      "description": "Items to skip; use `next_offset` of the previous page."
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Only items whose name or display name contains this text (case-insensitive). `total` counts the matches."
      }
     ],
     "responses": {
@@ -599,8 +631,47 @@
        "application/json": {
         "schema": {
          "type": "object",
-         "additionalProperties": true,
-         "title": "Response Browse Api V1 Connectors  Cid  Browse Get"
+         "title": "BrowsePage",
+         "required": [
+          "node",
+          "items",
+          "total",
+          "offset",
+          "limit",
+          "next_offset"
+         ],
+         "properties": {
+          "node": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": true
+           }
+          },
+          "total": {
+           "type": "integer",
+           "description": "Items that match, over all pages."
+          },
+          "offset": {
+           "type": "integer"
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "next_offset": {
+           "type": [
+            "integer",
+            "null"
+           ],
+           "description": "The offset of the next page, null on the last page."
+          }
+         }
         }
        }
       }
@@ -614,8 +685,12 @@
         }
        }
       }
+     },
+     "400": {
+      "description": "Invalid limit or offset"
      }
-    }
+    },
+    "description": "Lists the children of a node (the root without `node`), one page at a time. The connector builds the list; the page is cut on the connector's own thread, so a node with tens of thousands of children answers quickly."
    }
   },
   "/api/v1/connectors/{cid}/read": {

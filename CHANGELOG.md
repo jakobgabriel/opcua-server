@@ -21,6 +21,11 @@ Notable changes to opcua-server. The format follows
 - **Siemens S7CommPlus**: the `s7plus` connector kind, an own C implementation for S7-1200/1500
   with symbolic access to optimized data blocks, TLS 1.3 and access-level passwords, symbol
   browsing and batched reads; the `s7plus-to-opcua` bridge.
+- **Browse pages**: `GET /connectors/{id}/browse` takes `limit` (default 1000, at most 10,000),
+  `offset` and `filter`, and returns `total` and `next_offset` (before, it returned all items). The page is cut on the
+  connector's thread, so PLCs with 100,000 symbols list quickly. The `s7` root lists all data
+  blocks in one request (a block's size moved to `describe`), and the `s7plus` catalog reloads
+  back off to 10 minutes while they find nothing new.
 - **OPC UA Studio** documentation: a guide to the web and desktop client, with a demo video.
 - **Quality on source loss**: tags fed by a route go to `uncertain`
   (`UncertainLastUsableValue`) when the source connector disconnects or a poll fails, keeping

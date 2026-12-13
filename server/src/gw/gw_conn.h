@@ -98,6 +98,11 @@ typedef struct gw_conn_kind {
     bool (*subscribe)(void *d, uint64_t key, const char *address, const cJSON *options, gw_err *err);
     void (*unsubscribe)(void *d, uint64_t key);
     cJSON *(*browse)(void *d, const char *node, gw_err *err); /* array of BrowseItem JSON */
+    /* Optional, for kinds whose nodes can have very many children: only the items of one
+     * page (those whose name contains `filter`, ignoring case; offset, at most limit) and
+     * in *total how many match. Without it the runtime pages what browse returns. */
+    cJSON *(*browse_page)(void *d, const char *node, const char *filter, size_t offset, size_t limit,
+                          size_t *total, gw_err *err);
     /* {outputs: {name: v}, output_list: [...], status} */
     cJSON *(*call)(void *d, const char *method, const char *object, const cJSON *args, const cJSON *options,
                    gw_err *err);
@@ -182,13 +187,15 @@ struct gw_op {
     cJSON *options;             /* write, call */
     cJSON *args;                /* call; select: the request; control */
     cJSON *body, *headers;      /* inbound */
-    int64_t start, end;         /* history (0 = open) */
-    int limit;
+    int64_t start, end;         /* history (0 = open); browse: start is the offset of the page */
+    int limit;                  /* history; browse: the page size */
+    char *filter;               /* browse: case-insensitive substring of name or display name */
     /* outputs */
     gw_err err;
     gw_value *values;           /* read, history */
     size_t nvalues;
-    cJSON *result;              /* browse, call, describe */
+    cJSON *result;              /* browse (one page), call, describe */
+    size_t total;               /* browse: items that match, before paging */
     bool queued;                /* write: held in the offline queue */
     /* completion */
     gw_op_done done;

@@ -396,43 +396,42 @@ static bool write_value(void *p, const char *address, const gw_value *v, const c
 
 /* ------------------------------------------------------- browse, describe */
 
-/* Root: the data blocks (with their sizes where the CPU tells) and the
- * memory areas. A data block lists nothing: S7comm carries no symbols. */
+/* Root: the data blocks and the memory areas, in one request however many blocks the
+ * CPU has (a block's size costs a request of its own, so it is in describe). A data
+ * block lists nothing: S7comm carries no symbols. */
+#define S7_MAX_BLOCKS 0x10000
+
 static cJSON *browse(void *p, const char *node, gw_err *err) {
     s7c *c = p;
     cJSON *items = cJSON_CreateArray();
     if (node && *node) return items;
-    static uint16_t list[0x2000];
-    int count = 0x2000;
+    uint16_t *list = malloc(S7_MAX_BLOCKS * sizeof *list);
+    if (!list) {
+        cJSON_Delete(items);
+        return gw_fail(err, "internal", 500, "out of memory"), NULL;
+    }
+    int count = S7_MAX_BLOCKS;
     int rc = c->s7->Cli_ListBlocksOfType(c->cli, S7_BLOCK_DB, list, &count);
     char eb[256];
     if (rc && conn_error(rc)) {
+        free(list);
         cJSON_Delete(items);
         lost(c, rc, err);
         return NULL;
     }
     if (!rc) {
         for (int i = 0; i < count; i++) {
-            char addr[32], name[16], dn[64];
+            char addr[32], name[16];
             snprintf(addr, sizeof addr, "DB%u.DBB0", list[i]);
             snprintf(name, sizeof name, "DB%u", list[i]);
-            s7_block_info bi;
-            memset(&bi, 0, sizeof bi);
-            int brc = c->s7->Cli_GetAgBlockInfo(c->cli, S7_BLOCK_DB, list[i], &bi);
-            if (brc && conn_error(brc)) {
-                cJSON_Delete(items);
-                lost(c, brc, err);
-                return NULL;
-            }
-            if (!brc) snprintf(dn, sizeof dn, "DB%u (%d bytes)", list[i], bi.MC7Size);
-            else snprintf(dn, sizeof dn, "DB%u", list[i]);
-            cJSON *it = gw_browse_item(addr, name, dn, "DataBlock", NULL, false);
-            if (!brc) cJSON_AddNumberToObject(it, "size", bi.MC7Size);
+            cJSON *it = gw_browse_item(addr, name, NULL, "DataBlock", NULL, false);
+            cJSON_AddNumberToObject(it, "db_number", list[i]);
             cJSON_AddItemToArray(items, it);
         }
     } else {
         gw_conn_log(c->x, GW_LOG_DEBUG, "listing data blocks: %s", item_why(rc, eb, sizeof eb));
     }
+    free(list);
     static const struct {
         const char *addr, *name, *dn;
     } AREAS[] = {{"IB0", "I", "Inputs"}, {"QB0", "Q", "Outputs"}, {"MB0", "M", "Bit memory"}};
@@ -500,7 +499,19 @@ static cJSON *describe(void *p, const char *address, gw_err *err) {
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "address", address);
     cJSON_AddStringToObject(o, "area", s7_area_name(a.area));
-    if (a.area == S7_DB) cJSON_AddNumberToObject(o, "db", a.db);
+    if (a.area == S7_DB) {
+        cJSON_AddNumberToObject(o, "db", a.db);
+        s7_block_info bi;
+        memset(&bi, 0, sizeof bi);
+        int brc = c->s7->Cli_GetAgBlockInfo(c->cli, S7_BLOCK_DB, (int)a.db, &bi);
+        if (brc && conn_error(brc)) {
+            cJSON_Delete(o);
+            cJSON_Delete(cpu);
+            lost(c, brc, err);
+            return NULL;
+        }
+        if (!brc) cJSON_AddNumberToObject(o, "db_size", bi.MC7Size);
+    }
     cJSON_AddNumberToObject(o, tc(a.area) ? "number" : "byte", a.start);
     if (a.type == S7_BOOL) cJSON_AddNumberToObject(o, "bit", a.bit);
     cJSON_AddStringToObject(o, "type", s7_type_name(a.type));

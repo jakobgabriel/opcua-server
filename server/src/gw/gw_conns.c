@@ -861,6 +861,7 @@ void gw_op_free(gw_op *op) {
     gw_strv_free(&op->addresses);
     free(op->address);
     free(op->object);
+    free(op->filter);
     gw_value_clear(&op->value);
     cJSON_Delete(op->options);
     cJSON_Delete(op->args);
@@ -930,6 +931,39 @@ typedef struct {
     gw_op *op;
 } io_job;
 
+/* Keep one page of a browse result, filtered, here on the I/O thread: a node with
+ * tens of thousands of children must not reach the gateway thread or the client whole. */
+static bool browse_match(const cJSON *it, const char *filter) {
+    if (!filter || !*filter) return true;
+    const char *keys[] = {"name", "display_name"};
+    for (size_t i = 0; i < 2; i++) {
+        const cJSON *v = cJSON_GetObjectItemCaseSensitive(it, keys[i]);
+        if (cJSON_IsString(v) && strcasestr(v->valuestring, filter)) return true;
+    }
+    return false;
+}
+
+static void browse_page(gw_op *op) {
+    cJSON *page = cJSON_CreateArray();
+    size_t seen = 0, kept = 0, limit = op->limit > 0 ? (size_t)op->limit : SIZE_MAX;
+    size_t offset = op->start > 0 ? (size_t)op->start : 0;
+    cJSON *it = op->result->child;
+    while (it) {
+        cJSON *next = it->next;
+        if (browse_match(it, op->filter)) {
+            if (seen >= offset && kept < limit) {
+                cJSON_AddItemToArray(page, cJSON_DetachItemViaPointer(op->result, it));
+                kept++;
+            }
+            seen++;
+        }
+        it = next;
+    }
+    cJSON_Delete(op->result);
+    op->result = page;
+    op->total = seen;
+}
+
 static void io_run(void *arg) {
     io_job *j = arg;
     gw_conn *c = j->c;
@@ -961,9 +995,15 @@ static void io_run(void *arg) {
                 gw_fail(err, GW_E_IO, 502, "write failed");
             break;
         case GW_OP_BROWSE:
-            if (!k->browse) gw_fail(err, "capability_not_supported", 409, "browse is not implemented");
+            if (k->browse_page) {
+                size_t lim = op->limit > 0 ? (size_t)op->limit : SIZE_MAX, off = op->start > 0 ? (size_t)op->start : 0;
+                if (!(op->result = k->browse_page(d, op->address, op->filter, off, lim, &op->total, err)) && !err->code)
+                    gw_fail(err, GW_E_IO, 502, "browse failed");
+            } else if (!k->browse) gw_fail(err, "capability_not_supported", 409, "browse is not implemented");
             else if (!(op->result = k->browse(d, op->address, err)) && !err->code)
                 gw_fail(err, GW_E_IO, 502, "browse failed");
+            else if (op->result)
+                browse_page(op);
             break;
         case GW_OP_CALL:
             if (!k->call) gw_fail(err, "capability_not_supported", 409, "call is not implemented");

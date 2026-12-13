@@ -173,16 +173,18 @@ members or elements instead.
 - **Connecting.** When it connects, the connector loads the PLC's type information: the data
   blocks, their types and the ids of their members. Symbols are resolved against it and cached.
   - An unknown name reloads the catalog, at most every 30 s. A download from TIA Portal is then
-    picked up without a reconnect.
+    picked up without a reconnect. While reloads find nothing new, the wait doubles up to
+    10 minutes, so a misspelt symbol does not hold up the polling of a big PLC.
 - **Reads are batched:** at most 50 symbols or 900 bytes per request. A symbol the PLC does not
   have, or refuses, makes only that value `bad`. A request the PLC refuses as a whole is retried
   symbol by symbol.
 - **Browse** lists:
   - at the root: the data blocks;
   - below a data block: its members;
-  - below an array: its elements.
+  - below an array: its elements (the first 10,000).
 
-  Each item carries its datatype.
+  Each item carries its datatype. Browse is answered from the loaded catalog, without a request
+  to the PLC.
 - **Describe** returns the symbol's type and datatype, the data block, and whether TLS is in use.
 - **Errors.** A timeout, a broken connection or a malformed reply closes the connection, and it is
   reconnected with backoff. These fail at once, with no retries:
@@ -315,6 +317,43 @@ How the values flow:
 
 The end-to-end test covers this chain: it changes a value in the emulated PLC and checks that the
 new value is published on MQTT.
+
+## Large PLCs
+
+A big S7-1500 program can have 100,000 symbols and more. The connectors keep listing them fast and
+keep the polling going:
+
+- **One request for the `s7` root.** Browse lists all data blocks with a single request. A
+  block's size costs a request of its own, so it is only in `describe` (`db_size`).
+- **The `s7plus` catalog is loaded once per connection.** Browse and symbol lookups use it in
+  memory. Reloads are rare (see [How it works](#how-it-works)).
+- **Browse pages.** `GET /connectors/{id}/browse` returns at most `limit` items (default 1000,
+  at most 10,000), starting at `offset`, plus `total` and `next_offset`. The `s7plus` connector
+  builds only the items of the page, so a data block with 50,000 members answers as fast as a
+  small one.
+- **Browse filters.** `filter` keeps the items whose name contains the text, ignoring case, so
+  a client can search instead of listing everything.
+- **Other connectors and the OPC UA server are not affected.** Each connector has its own
+  thread. A browse holds up the polling of its own PLC only for as long as it takes.
+
+```bash
+# the first 1000 members of a data block, then the next page
+curl -s "$HUB/api/v1/connectors/line1/browse?node=%22Oven_DB%22" -H "$AUTH"
+curl -s "$HUB/api/v1/connectors/line1/browse?node=%22Oven_DB%22&offset=1000" -H "$AUTH"
+# search the data blocks
+curl -s "$HUB/api/v1/connectors/line1/browse?filter=oven" -H "$AUTH"
+```
+
+Measured against an emulated S7-1500 on the same machine, with the gateway build from this
+repository:
+
+| Program | Catalog loaded | Browse root | Browse one data block |
+|---|---|---|---|
+| 500 data blocks with 200 members each (100,000 symbols, 2.3 MB of type information) | 58 ms | 8 ms | 8 ms |
+| 2 data blocks with 50,000 members each | under 130 ms | 7 ms | a page of 1000 in 10 ms, a search over all 50,000 in 11 ms (before paging: 7.6 MB in 131 ms) |
+
+A real PLC sends the type information more slowly than the emulator: expect a few seconds when
+connecting to a big program.
 
 ## Testing without a PLC
 

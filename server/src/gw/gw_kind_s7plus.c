@@ -42,9 +42,13 @@
 #include "gw_s7plus.h"
 #include "gw_s7plus_conn.h"
 
+/* An unknown symbol reloads the catalog (the program may have been downloaded), at
+ * most every CATALOG_REFRESH_MS. On a big PLC a reload takes a while and holds up the
+ * polling, so while reloads find nothing new the wait doubles up to CATALOG_REFRESH_MAX_MS. */
 #define CATALOG_REFRESH_MS 30000
+#define CATALOG_REFRESH_MAX_MS 600000
 #define CACHE_MAX 20000
-#define BROWSE_MAX 1000
+#define BROWSE_MAX 10000 /* elements listed of an array; the API pages them */
 
 /* ------------------------------------------------------------------ config */
 
@@ -115,6 +119,8 @@ typedef struct {
     uint32_t *ti; /* type-info id per data block, 0 when it has none */
     s7p_types types;
     int64_t catalog_at;
+    int64_t refresh_ms;    /* the wait before the next reload */
+    uint64_t fingerprint; /* of the catalog, to tell whether a reload changed it */
     gw_map *cache;
 } s7pc;
 
@@ -261,9 +267,33 @@ static bool load_catalog(s7pc *c, gw_err *err) {
         gw_conn_log(c->x, GW_LOG_WARN, "the PLC did not describe its types: %s", why ? why : "error reply");
     s7p_buf_free(&r);
     if (!ok) return false;
-    size_t typed = 0;
-    for (size_t i = 0; i < c->ndbs; i++) typed += c->ti[i] && s7p_type_find(&c->types, c->ti[i]);
-    gw_conn_log(c->x, GW_LOG_INFO, "%zu data blocks, %zu with symbols, %zu types", c->ndbs, typed, c->types.n);
+    size_t typed = 0, members = 0;
+    uint64_t f = 1469598103934665603ULL; /* FNV-1a over the blocks, their types and the members */
+#define FP(v) (f = (f ^ (uint64_t)(v)) * 1099511628211ULL)
+    for (size_t i = 0; i < c->ndbs; i++) {
+        typed += c->ti[i] && s7p_type_find(&c->types, c->ti[i]);
+        FP(c->dbs[i].rid);
+        FP(c->ti[i]);
+        for (const char *q = c->dbs[i].name; q && *q; q++) FP((unsigned char)*q);
+    }
+    for (size_t i = 0; i < c->types.n; i++) {
+        FP(c->types.t[i].rid);
+        members += c->types.t[i].n;
+        for (size_t k = 0; k < c->types.t[i].n; k++) {
+            FP(c->types.t[i].m[k].lid);
+            FP(c->types.t[i].m[k].sdt);
+            for (const char *q = c->types.t[i].m[k].name; q && *q; q++) FP((unsigned char)*q);
+        }
+    }
+#undef FP
+    bool changed = f != c->fingerprint;
+    c->refresh_ms = !c->fingerprint || changed ? CATALOG_REFRESH_MS
+                    : c->refresh_ms * 2 > CATALOG_REFRESH_MAX_MS ? CATALOG_REFRESH_MAX_MS
+                                                                 : c->refresh_ms * 2;
+    c->fingerprint = f;
+    gw_conn_log(c->x, GW_LOG_INFO, "%zu data blocks, %zu with symbols, %zu types, %zu members, loaded in %lld ms%s",
+                c->ndbs, typed, c->types.n, members, (long long)(gw_mono_ms() - c->catalog_at),
+                changed ? "" : " (unchanged)");
     return true;
 }
 
@@ -351,7 +381,7 @@ static sym *resolve(s7pc *c, const char *address, char **why, bool *lost_conn, g
         return *why = strdup("name a member of the data block"), NULL;
     }
     y = resolve_now(c, &path, why);
-    if (!y && gw_mono_ms() - c->catalog_at >= CATALOG_REFRESH_MS) {
+    if (!y && gw_mono_ms() - c->catalog_at >= c->refresh_ms) {
         /* maybe a download changed the program since the catalog was loaded */
         gw_conn_log(c->x, GW_LOG_INFO, "reloading the symbols: %s", *why);
         free(*why);
@@ -563,7 +593,25 @@ static char *child_address(const char *parent, const char *name) {
     return out;
 }
 
-static void add_member(cJSON *items, const char *parent, const s7p_member *m) {
+/* One page of a browse: an item is built only when it matches and falls in the page, so
+ * a data block with 50,000 members costs little more than a small one. */
+typedef struct {
+    const char *filter;
+    size_t offset, limit, seen, kept;
+} pager;
+
+static bool want(pager *pg, const char *name, const char *display) {
+    if (pg->filter && *pg->filter && !(name && strcasestr(name, pg->filter)) &&
+        !(display && strcasestr(display, pg->filter)))
+        return false;
+    bool in = pg->seen >= pg->offset && pg->kept < pg->limit;
+    pg->seen++;
+    if (in) pg->kept++;
+    return in;
+}
+
+static void add_member(cJSON *items, const char *parent, const s7p_member *m, pager *pg) {
+    if (!want(pg, m->name, NULL)) return;
     char *addr = child_address(parent, m->name);
     bool dtl = m->sdt == S7P_SDT_DTL && !m->ndims;
     bool children = (m->ndims || m->has_rel) && !dtl;
@@ -576,7 +624,7 @@ static void add_member(cJSON *items, const char *parent, const s7p_member *m) {
 }
 
 /* The elements of an array (at most BROWSE_MAX), labelled as TIA Portal does. */
-static void add_elements(cJSON *items, const char *parent, const s7p_member *m) {
+static void add_elements(cJSON *items, const char *parent, const s7p_member *m, pager *pg) {
     uint32_t idx[6] = {0};
     uint64_t total = 1;
     for (int k = 0; k < m->ndims; k++) total *= m->count[k];
@@ -590,6 +638,11 @@ static void add_elements(cJSON *items, const char *parent, const s7p_member *m) 
             at += (size_t)snprintf(label + at, sizeof label - at, k == m->ndims - 1 ? "%lld" : ",%lld",
                                    (long long)m->lower[k] + idx[k]);
         snprintf(label + at, sizeof label - at, "]");
+        for (int k = 0; k < m->ndims; k++) { /* odometer, [0] fastest */
+            if (++idx[k] < m->count[k]) break;
+            idx[k] = 0;
+        }
+        if (!want(pg, label, NULL)) continue;
         char *addr = gw_printf("%s%s", parent, label);
         bool children = m->has_rel && !dtl;
         cJSON *it = gw_browse_item(addr, label, NULL, children ? "Struct" : "Variable",
@@ -598,30 +651,30 @@ static void add_elements(cJSON *items, const char *parent, const s7p_member *m) 
         if (tn) cJSON_AddStringToObject(it, "type", tn);
         cJSON_AddItemToArray(items, it);
         free(addr);
-        for (int k = 0; k < m->ndims; k++) { /* odometer, [0] fastest */
-            if (++idx[k] < m->count[k]) break;
-            idx[k] = 0;
-        }
     }
 }
 
 /* Root: the data blocks with symbols. A struct (or block) lists its members, an
- * array its elements. */
-static cJSON *browse(void *p, const char *node, gw_err *err) {
+ * array its elements. All from the catalog in memory: no request to the PLC. */
+static cJSON *browse_page(void *p, const char *node, const char *filter, size_t offset, size_t limit, size_t *total,
+                          gw_err *err) {
     s7pc *c = p;
+    pager pg = {.filter = filter, .offset = offset, .limit = limit};
     cJSON *items = cJSON_CreateArray();
     if (!node || !*node) {
         for (size_t i = 0; i < c->ndbs; i++) {
             if (!c->ti[i] || !s7p_type_find(&c->types, c->ti[i])) continue;
-            s7p_path q = {.p = &(s7p_part){.name = c->dbs[i].name}, .n = 1};
-            char *addr = s7p_path_format(&q, 1);
             char dn[160];
             snprintf(dn, sizeof dn, "%s (DB%u)", c->dbs[i].name, c->dbs[i].rid & 0xFFFF);
+            if (!want(&pg, c->dbs[i].name, dn)) continue;
+            s7p_path q = {.p = &(s7p_part){.name = c->dbs[i].name}, .n = 1};
+            char *addr = s7p_path_format(&q, 1);
             cJSON *it = gw_browse_item(addr, c->dbs[i].name, dn, "DataBlock", NULL, true);
             cJSON_AddNumberToObject(it, "db_number", c->dbs[i].rid & 0xFFFF);
             cJSON_AddItemToArray(items, it);
             free(addr);
         }
+        *total = pg.seen;
         return items;
     }
     s7p_path path;
@@ -644,12 +697,18 @@ static cJSON *browse(void *p, const char *node, gw_err *err) {
     }
     char *base = s7p_path_format(&path, path.n);
     if (s.kind == S7P_SYM_STRUCT && s.type && !(s.m && s.m->sdt == S7P_SDT_DTL && !s.element))
-        for (size_t k = 0; k < s.type->n; k++) add_member(items, base, &s.type->m[k]);
+        for (size_t k = 0; k < s.type->n; k++) add_member(items, base, &s.type->m[k], &pg);
     else if (s.kind == S7P_SYM_ARRAY && s.m)
-        add_elements(items, base, s.m);
+        add_elements(items, base, s.m, &pg);
     free(base);
     s7p_path_free(&path);
+    *total = pg.seen;
     return items;
+}
+
+static cJSON *browse(void *p, const char *node, gw_err *err) {
+    size_t total = 0;
+    return browse_page(p, node, NULL, 0, SIZE_MAX, &total, err);
 }
 
 static cJSON *describe(void *p, const char *address, gw_err *err) {
@@ -703,5 +762,6 @@ const gw_conn_kind gw_kind_s7plus = {
     .read = read_values,
     .write = write_value,
     .browse = browse,
+    .browse_page = browse_page,
     .describe = describe,
 };

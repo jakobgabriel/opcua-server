@@ -123,6 +123,9 @@ static void h_status(gw_gateway *gw, gw_req *req, char **p) {
 
 /* ---- operations: the response is sent when the connector answers */
 
+#define BROWSE_LIMIT_DEFAULT 1000
+#define BROWSE_LIMIT_MAX 10000
+
 static void done_browse(gw_gateway *gw, gw_op *op) {
     if (op->err.code) {
         gw_http_respond_err(op->ctx, &op->err);
@@ -131,21 +134,49 @@ static void done_browse(gw_gateway *gw, gw_op *op) {
     cJSON *o = cJSON_CreateObject();
     if (op->address) cJSON_AddStringToObject(o, "node", op->address);
     else cJSON_AddNullToObject(o, "node");
-    cJSON_AddItemToObject(o, "items", op->result ? op->result : cJSON_CreateArray());
+    cJSON *items = op->result ? op->result : cJSON_CreateArray();
+    size_t n = (size_t)cJSON_GetArraySize(items);
+    cJSON_AddItemToObject(o, "items", items);
     op->result = NULL;
+    cJSON_AddNumberToObject(o, "total", (double)op->total);
+    cJSON_AddNumberToObject(o, "offset", (double)op->start);
+    cJSON_AddNumberToObject(o, "limit", op->limit);
+    size_t next = (size_t)op->start + n;
+    if (next < op->total) cJSON_AddNumberToObject(o, "next_offset", (double)next);
+    else cJSON_AddNullToObject(o, "next_offset");
     gw_http_respond_json(op->ctx, 200, o);
+}
+
+/* A non-negative integer query parameter, or false. */
+static bool query_count(gw_req *req, const char *key, long dflt, long max, long *out, gw_err *err) {
+    const char *s = gw_req_query(req, key);
+    *out = dflt;
+    if (!s) return true;
+    char *end = NULL;
+    long v = strtol(s, &end, 10);
+    if (!*s || *end || v < 0 || v > max)
+        return gw_fail(err, "invalid_request", 400, "%s must be an integer from 0 to %ld", key, max);
+    *out = v;
+    return true;
 }
 
 static void h_browse(gw_gateway *gw, gw_req *req, char **p) {
     gw_err err = {0};
     gw_conn *c = gw_conn_get(gw, p[0], &err);
-    if (!c) {
+    long limit = 0, offset = 0;
+    if (!c || !query_count(req, "limit", BROWSE_LIMIT_DEFAULT, BROWSE_LIMIT_MAX, &limit, &err) ||
+        !query_count(req, "offset", 0, 1L << 30, &offset, &err)) {
         gw_http_respond_err(req, &err);
         return;
     }
+    if (!limit) limit = BROWSE_LIMIT_DEFAULT;
     gw_op *op = gw_op_new(GW_OP_BROWSE, done_browse, req);
     const char *node = gw_req_query(req, "node");
+    const char *filter = gw_req_query(req, "filter");
     op->address = node ? strdup(node) : NULL;
+    op->filter = filter && *filter ? strdup(filter) : NULL;
+    op->limit = (int)limit;
+    op->start = offset;
     gw_conn_run(c, op);
 }
 
