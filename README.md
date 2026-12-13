@@ -161,7 +161,7 @@ the [Features](https://jakobgabriel.github.io/opcua-server/docs/features) page.
 
 ### Architecture
 
-![opcua-server architecture: OPC UA server and gateway in one process, clients, connectors, PLCs and the edge fleet](docs/architecture.png)
+![opcua-server in layers: PLCs, edge containers, MQTT broker or OPC UA server, this server, consumers to the north](docs/architecture.png)
 
 The server and the gateway run in one process. Each connector has its own I/O thread; gateway
 values are written into the address space in batches on the server thread. Details in

@@ -8,7 +8,7 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
-- **Architecture diagrams**: a new overview of the server, gateway, connectors and edge fleet
+- **Architecture diagrams**: a layered overview (field, edge, transport, this server, north)
   (`docs/architecture.svg`, also the README image), a picture of the edge fleet, and sequence
   diagrams for a value's way through the gateway, an edge's config rollout and deploy on click.
   The two large images are drawn by scripts in `docs/diagrams`.

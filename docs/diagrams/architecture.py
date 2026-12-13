@@ -1,6 +1,6 @@
 """Draws docs/architecture.svg. Run: python3 docs/diagrams/architecture.py docs/architecture.svg"""
 import sys
-W,H=1320,860
+W,H=1320,900
 C={'cli':('#e8f1fb','#4a7fb5','#1d3d5c'),'srv':('#eaf6ea','#4f9150','#1f4720'),
    'gw':('#fff3e0','#c98a2b','#5c3d0c'),'ext':('#f1eefa','#7b67b0','#352a57'),'fleet':('#fde8e4','#c0563f','#5a1e12')}
 o=[]
@@ -21,45 +21,57 @@ def path(d,color='#555',both=False,dash=False):
 def label(x,y,t,anchor='middle',color='#444'):
     o.append(f'<text x="{x}" y="{y}" text-anchor="{anchor}" font-size="12.5" fill="{color}" style="paint-order:stroke" stroke="#fff" stroke-width="4">{t}</text>')
 
-# process
-o.append('<rect x="260" y="20" width="1040" height="660" rx="14" fill="#fbfbfb" stroke="#333" stroke-width="2"/>')
-o.append('<text x="282" y="50" font-size="17" font-weight="700" fill="#222">opcua-server — one C process, one JSON config</text>')
-band(280,70,1000,200,'OPC UA server · open62541','#4f9150')
-box(300,110,300,140,'srv',['Hub namespace','urn:opcua-server:hub','tags · bridge nodes','UNS/ · machine folders'])
-box(620,110,230,140,'srv',['Demo and models','simulators · NodeSet2','methods · events','history'])
-box(870,110,180,140,'srv',['PubSub','UDP · MQTT','Ethernet'])
-box(1070,110,190,140,'srv',['Security','policies · users','x509 · trust list'])
-band(280,300,1000,360,'Gateway · in the same process, no client session','#c98a2b')
-box(300,440,200,80,'gw',['HTTP API :8080','REST · SSE · WebSocket'])
-box(540,345,320,100,'gw',['Gateway loop','one thread owns all state','tags · routes · bridges · state file'])
-o.append('<text x="890" y="372" font-size="12.5" fill="#5c3d0c">Every connector runs its I/O on its own</text>')
-o.append('<text x="890" y="390" font-size="12.5" fill="#5c3d0c">thread: reconnect backoff, offline queue,</text>')
-o.append('<text x="890" y="408" font-size="12.5" fill="#5c3d0c">counters. Routes and bridges have their</text>')
-o.append('<text x="890" y="426" font-size="12.5" fill="#5c3d0c">own bounded queues.</text>')
-box(540,540,220,100,'gw',['IT connectors','opcua · mqtt · sparkplug','websocket · rest'])
-box(780,540,220,100,'fleet',['Edge fleet','registry · signed configs','deploy on click'])
-box(1020,540,240,100,'gw',['PLC connectors','modbus · s7 · s7plus · ads'])
-# clients
-box(20,150,200,80,'cli',['OPC UA clients','UaExpert · SCADA · MES'])
-box(20,440,200,80,'cli',['API clients','apps · dashboards · Studio'])
-# externals
-box(300,740,160,90,'ext',['OPC UA servers','other servers'])
-box(480,740,160,90,'ext',['WebSocket','HTTP APIs · MES'])
-box(660,740,220,90,'ext',['MQTT broker','UNS · Sparkplug B','edges of the fleet'])
-box(900,740,160,90,'ext',['Kubernetes API','edge containers'])
-box(1080,740,180,90,'ext',['PLCs','Modbus · S7 · TwinCAT'])
-# arrows
-path('M220,190 H296',both=False); label(258,178,'opc.tcp')
-path('M220,480 H296'); label(258,468,'HTTP')
-path('M500,470 H520 V420 H536')
-path('M570,349 V290 H450 V254',both=True); label(588,292,'values in · client writes and method calls out','start')
-path('M650,445 V536',both=True)
-path('M800,445 V536',both=True)
-path('M845,445 V480 H1140 V536',both=True)
-path('M560,640 V690 H380 V736'); path('M600,640 V736'); path('M700,640 V736')
-path('M840,640 V736',color='#c0563f'); label(846,700,'signed configs','start','#c0563f')
-path('M960,640 V736',color='#c0563f'); label(966,700,'Deployments','start','#c0563f')
-path('M1150,640 V736')
+
+CX=[175,405,635,865,1095]; CW=200
+def cx(i): return CX[i]+CW/2
+def layer(y,h,title,sub,fill):
+    o.append(f'<rect x="10" y="{y}" width="1300" height="{h}" rx="10" fill="{fill}"/>')
+    o.append(f'<text x="24" y="{y+h/2-4}" font-size="15" font-weight="700" fill="#333">{title}</text>')
+    for j,line in enumerate(sub if isinstance(sub,list) else [sub]):
+        o.append(f'<text x="24" y="{y+h/2+15+j*16}" font-size="12" fill="#666">{line}</text>')
+layer(10,130,'North','who uses the data','#f4f8fd')
+layer(155,310,'This server','opcua-server','#fbf7f0')
+layer(480,115,'Transport','broker or OPC UA','#f6f4fb')
+layer(610,155,'Edge',['one container per PLC','Kubernetes · Compose'],'#fdf5f2')
+layer(780,110,'Field','PLCs, machines','#f3f6f3')
+
+# north consumers
+for i,l in enumerate([['OPC UA clients','SCADA · MES · historians'],['MQTT / UNS','consumers'],['Sparkplug B','host applications'],['Apps · dashboards','Studio · scripts'],['HTTP APIs · MES','WebSocket peers']]):
+    box(CX[i],30,CW,90,'cli',l)
+# central
+o.append('<rect x="165" y="165" width="1140" height="290" rx="12" fill="none" stroke="#333" stroke-width="2"/>')
+for i,(k,l) in enumerate([('srv',['OPC UA endpoint','opc.tcp :4840']),('gw',['opcua-to-mqtt','bridge']),('gw',['opcua-to-sparkplug','bridge']),('gw',['HTTP API :8080','REST · SSE · WebSocket']),('gw',['opcua-to-websocket','rest push'])]):
+    box(CX[i],180,CW,66,k,l)
+box(175,270,1120,80,'srv',['OPC UA address space and gateway','UNS/Acme/Plant1/Line1/Cell1/… · machine folders: EdgeId · Kind · Online · Deployment','tags · routes · bridges · methods · events · history'])
+box(175,374,200,66,'gw',['sparkplug-to-opcua','places edges by {uns}'])
+box(405,374,430,66,'gw',['mqtt-to-opcua · routes','any topic into tags'])
+box(865,374,200,66,'fleet',['Edge fleet','registry · signed configs'])
+box(1095,374,200,66,'gw',['opcua connector','routes · bridges'])
+# transport
+box(175,500,660,80,'ext',['MQTT broker','Sparkplug B spBv1.0/… · UNS topics','edge configs and status: uns/$edge/&lt;id&gt;/…'])
+box(1095,500,200,80,'ext',['OPC UA server','of a machine or line'])
+# edge layer
+o.append('<rect x="165" y="620" width="680" height="135" rx="10" fill="none" stroke="#c0563f" stroke-width="1.5" stroke-dasharray="6 4"/>')
+for i,(eid,k) in enumerate([('cell1-ads','ads connector'),('cell2-mb','modbus connector'),('cell3-s7','s7 · s7plus connector')]):
+    box(CX[i],652,CW,90,'gw',[f'edge {eid}',k,'Sparkplug B edge node'])
+# field
+for i,l in enumerate([['TwinCAT','Beckhoff · ADS'],['Modbus TCP / RTU','devices · PLCs'],['Siemens S7','300/400 · 1200/1500']]):
+    box(CX[i],795,CW,80,'ext',l)
+box(1095,795,200,80,'ext',['Machine','with its own OPC UA'])
+# arrows north
+for i in range(5): path(f'M{cx(i)},176 V124',both=(i in (0,3)))
+for i in range(5): path(f'M{cx(i)},266 V250',both=True)
+for x in (275,620,1195): path(f'M{x},354 V370',both=True)
+path('M965,354 V370',both=True)
+path('M275,496 V444',both=True); label(281,474,'births · data · DCMD','start')
+path('M620,496 V444',both=True)
+path('M1195,496 V444',both=True); label(1189,474,'subscribe · write · call','end')
+path('M900,440 V466 H800 V496',color='#c0563f'); label(850,458,'configs','middle','#c0563f')
+path('M1030,440 V476 H855 V690 H849',color='#c0563f',dash=True); label(862,600,'deploy on click','start','#c0563f')
+for i in range(3): path(f'M{cx(i)},648 V584',both=True)
+label(281,606,'Sparkplug B up · configs down','start')
+for i,p in enumerate(['ADS','Modbus','S7']): path(f'M{cx(i)},791 V746',both=True); label(cx(i)+6,772,p,'start')
+path('M1195,791 V584',both=True); label(1201,700,'OPC UA','start')
 svg=f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
 <defs><marker id="e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
 <marker id="s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" fill="context-stroke"/></marker></defs>

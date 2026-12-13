@@ -1,11 +1,22 @@
 # Architecture
 
-![opcua-server architecture: OPC UA server and gateway in one process, with clients on the left and connected systems below](architecture.svg)
+![opcua-server in layers: PLCs in the field, one edge container per PLC, the MQTT broker or an OPC UA server, this server, and the consumers to the north](architecture.svg)
 
-One C process holds the OPC UA server (open62541) and the **gateway**: an HTTP API, a tag registry,
-routes, bridges, connectors and the edge fleet. The gateway works on the server through open62541's
-server API in memory, so there is no client session between them and no second process. Clients
-connect on two ports: OPC UA on 4840 and the HTTP API on 8080.
+Read the picture from the bottom up:
+
+| Layer | What is there |
+|---|---|
+| **Field** | PLCs and machines: TwinCAT (ADS), Modbus TCP/RTU devices, Siemens S7 (300/400 with `s7`, 1200/1500 with `s7plus`), machines with their own OPC UA server |
+| **Edge** | One small `opcua-server` container per PLC, run by Kubernetes or Compose. It reads its PLC with a connector of the PLC's kind and publishes the values as a Sparkplug B edge node. See [Edge fleet](edge-fleet.md) |
+| **Transport** | The MQTT broker carries Sparkplug B data, UNS topics and the edges' signed configs. A machine with its own OPC UA server is read directly with the `opcua` connector |
+| **This server** | The central `opcua-server`: from the south, the `sparkplug-to-opcua` bridge places every edge's values at its UNS path, `mqtt-to-opcua` and routes bring in any topic, the `opcua` connector reads other servers. In the middle, one address space with tags, machine folders, methods, events and history. The edge fleet registry sends configs and deploys edges |
+| **North** | Who uses the data: OPC UA clients on 4840; MQTT and Sparkplug B consumers through the `opcua-to-mqtt` and `opcua-to-sparkplug` bridges; apps on the HTTP API (REST, SSE, WebSocket) on 8080; other WebSocket peers and HTTP APIs through `opcua-to-websocket` and the `rest` connector |
+
+The layers are a choice, not a rule: the PLC connectors (`ads`, `modbus`, `s7`, `s7plus`) also run
+directly in the central server, with their `<kind>-to-opcua` bridges, when no edge is wanted.
+
+The OPC UA server (open62541) and the gateway are one C process. The gateway works on the server
+through open62541's server API in memory, so there is no client session between them.
 
 The images are drawn by scripts in [`docs/diagrams`](https://github.com/jakobgabriel/opcua-server/tree/main/docs/diagrams);
 see [Development](development.md#diagrams).
