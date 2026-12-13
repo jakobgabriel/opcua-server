@@ -80,6 +80,10 @@ typedef struct {
     bool starting; /* in start(): failures are returned, not reported as a lost connection */
     bool lost;     /* the connection was given up; nothing more is sent */
     int mode;           /* the CPU's mode: 0 PROGRAM, 2 MONITOR, 4 RUN, -1 unknown */
+    int fatal;          /* the CPU's fatal error flags (0: none) */
+    char *host;
+    int port;
+    int64_t reopened_at; /* monotonic ms of the last transparent reconnect */
     char *degraded_for; /* the reason reported, or NULL */
     uint8_t rx[FINS_TCP_HDR + FINS_MAX_FRAME];
 } finsc;
@@ -89,6 +93,7 @@ static void stop(void *p) {
     if (f->fd >= 0) close(f->fd);
     cJSON_Delete(f->config);
     free(f->where);
+    free(f->host);
     free(f->degraded_for);
     free(f);
 }
@@ -96,6 +101,7 @@ static void stop(void *p) {
 /* Report degraded for the first reason that holds (timeouts, then PROGRAM mode), or running. */
 static void update_state(finsc *f) {
     const char *why = f->timeouts ? "requests to the PLC time out"
+                      : f->fatal    ? "the PLC reports a fatal error"
                       : f->mode == 0 ? "the PLC is in PROGRAM mode"
                                      : NULL;
     if (!why == !f->degraded_for && (!why || !strcmp(why, f->degraded_for))) return;
@@ -232,6 +238,8 @@ static int exchange(finsc *f, uint16_t cmd, const uint8_t *params, size_t plen, 
         return EMSGSIZE;
     }
     const uint8_t *out = frame;
+    if (f->udp) /* drop datagrams that arrived late, after their request timed out */
+        while (recv(f->fd, f->rx, sizeof f->rx, MSG_DONTWAIT) >= 0) {}
     if (!f->udp) {
         n = fins_tcp_frame(tx, sizeof tx, FINS_TCP_FRAME, 0, frame, n);
         out = tx;
@@ -279,6 +287,7 @@ static int exchange(finsc *f, uint16_t cmd, const uint8_t *params, size_t plen, 
             return EPROTO;
         }
         if (rsp->sid != sid) continue; /* late, for a request that timed out */
+        if (f->udp && f->r.da1 && rsp->sa1 != f->r.da1) continue; /* from another node */
         if (rsp->cmd != cmd) {
             *why = gw_printf("the PLC answered command %04X with %04X", cmd, rsp->cmd);
             return EPROTO;
@@ -320,12 +329,35 @@ static bool account(finsc *f, int e) {
     return true;
 }
 
+static bool open_session(finsc *f, gw_err *err);
+
+/* A TCP connection the PLC closed (Ethernet units close idle FINS/TCP connections) is opened
+ * again once, at most every 5 s, and the request repeated: reads and memory writes can be
+ * repeated without harm. */
+static bool reopen(finsc *f, int e, const char *why) {
+    if (f->udp || f->starting || e == EPROTO || gw_mono_ms() - f->reopened_at < 5000) return false;
+    f->reopened_at = gw_mono_ms();
+    close(f->fd);
+    f->fd = -1;
+    gw_err err = {0};
+    bool ok = open_session(f, &err);
+    gw_conn_log(f->x, ok ? GW_LOG_INFO : GW_LOG_WARN, "the FINS/TCP connection broke (%s); %s%s", why ? why : strerror(e),
+                ok ? "reconnected" : "reconnecting failed: ", ok ? "" : err.message ? err.message : "");
+    gw_err_clear(&err);
+    return ok;
+}
+
 /* A request: 0 with *rsp, ETIMEDOUT (accounted), or a failure that ended the connection
  * (ECONNABORTED; gw_conn_lost was called). */
 static int request(finsc *f, uint16_t cmd, const uint8_t *params, size_t plen, fins_response *rsp) {
     if (f->lost) return ECONNABORTED;
     char *why = NULL;
     int e = exchange(f, cmd, params, plen, rsp, &why);
+    if (e && e != ETIMEDOUT && reopen(f, e, why)) {
+        free(why);
+        why = NULL;
+        e = exchange(f, cmd, params, plen, rsp, &why);
+    }
     if (!e || e == ETIMEDOUT) {
         free(why);
         return account(f, e) ? e : ECONNABORTED;
@@ -347,9 +379,12 @@ static void read_status(finsc *f) {
         f->status_unsupported = true;
         f->mode = -1;
     } else {
-        int mode = fins_cpu_mode(&rsp);
+        int mode = fins_cpu_mode(&rsp), fatal = fins_cpu_fatal(&rsp);
         if (mode != f->mode && mode >= 0) gw_conn_log(f->x, GW_LOG_INFO, "the PLC is in %s mode", fins_mode_name(mode));
+        if (fatal > 0 && fatal != f->fatal)
+            gw_conn_log(f->x, GW_LOG_WARN, "the PLC reports a fatal error (flags %04X)", (unsigned)fatal);
         f->mode = mode;
+        f->fatal = fatal > 0 ? fatal : 0;
     }
     update_state(f);
 }
@@ -395,6 +430,26 @@ static int last_octet(int fd, bool local) {
     return (int)(ntohl(sa.sin_addr.s_addr) & 0xFF);
 }
 
+/* The socket and, for TCP, the node handshake; for UDP the node addresses. */
+static bool open_session(finsc *f, gw_err *err) {
+    char *why = NULL;
+    f->fd = open_socket(f, f->host, f->port, &why);
+    if (f->fd < 0) {
+        gw_fail(err, GW_E_IO, 0, "%s", why);
+        free(why);
+        return false;
+    }
+    if (f->udp) {
+        const cJSON *sn = cJSON_GetObjectItem(f->config, "src_node");
+        int local = last_octet(f->fd, true), peer = last_octet(f->fd, false);
+        f->r.sa1 = (uint8_t)(cJSON_IsNumber(sn) ? sn->valueint : local > 0 && local < 255 ? local : 1);
+        if (!cJSON_IsNumber(cJSON_GetObjectItem(f->config, "dest_node")))
+            f->r.da1 = (uint8_t)(peer > 0 && peer < 255 ? peer : 0);
+        return true;
+    }
+    return tcp_handshake(f, (int)gw_json_num(f->config, "src_node", 0), err);
+}
+
 static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     finsc *f = calloc(1, sizeof *f);
     f->x = x;
@@ -413,29 +468,16 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     f->reconnect_after = (int)gw_json_num(config, "reconnect_after_timeouts", 3);
     f->status_interval_ms = (int)gw_json_num(config, "status_interval_ms", 5000);
     f->sid = (uint8_t)(gw_mono_ms() & 0xFF);
-    const char *host = gw_json_str(config, "host", "");
-    int port = (int)gw_json_num(config, "port", 9600);
-    f->where = gw_printf("%s:%d", host, port);
+    f->host = strdup(gw_json_str(config, "host", ""));
+    f->port = (int)gw_json_num(config, "port", 9600);
+    f->where = gw_printf("%s:%d", f->host, f->port);
     f->r.dna = (uint8_t)gw_json_num(config, "dest_network", 0);
     f->r.da1 = (uint8_t)gw_json_num(config, "dest_node", 0);
     f->r.da2 = (uint8_t)gw_json_num(config, "dest_unit", 0);
     f->r.sna = (uint8_t)gw_json_num(config, "src_network", 0);
     f->r.sa2 = (uint8_t)gw_json_num(config, "src_unit", 0);
     char *why = NULL;
-    f->fd = open_socket(f, host, port, &why);
-    if (f->fd < 0) {
-        gw_fail(err, GW_E_IO, 0, "%s", why);
-        free(why);
-        stop(f);
-        return NULL;
-    }
-    if (f->udp) {
-        const cJSON *sn = cJSON_GetObjectItem(config, "src_node");
-        int local = last_octet(f->fd, true), peer = last_octet(f->fd, false);
-        f->r.sa1 = (uint8_t)(cJSON_IsNumber(sn) ? sn->valueint : local > 0 && local < 255 ? local : 1);
-        if (!cJSON_IsNumber(cJSON_GetObjectItem(config, "dest_node")))
-            f->r.da1 = (uint8_t)(peer > 0 && peer < 255 ? peer : 0);
-    } else if (!tcp_handshake(f, (int)gw_json_num(config, "src_node", 0), err)) {
+    if (!open_session(f, err)) {
         stop(f);
         return NULL;
     }
@@ -490,8 +532,9 @@ static void set_value(finsc *f, gw_value *v, const fins_addr *a, const uint8_t *
         return;
     }
     gw_value_clear(v);
-    gw_value_init(v, j, f->mode == 0 ? GW_Q_UNCERTAIN : GW_Q_GOOD);
-    if (f->mode == 0) v->status_detail = strdup("the PLC is in PROGRAM mode");
+    bool doubt = f->mode == 0 || f->fatal;
+    gw_value_init(v, j, doubt ? GW_Q_UNCERTAIN : GW_Q_GOOD);
+    if (doubt) v->status_detail = strdup(f->fatal ? "the PLC reports a fatal error" : "the PLC is in PROGRAM mode");
 }
 
 typedef struct {

@@ -571,6 +571,8 @@ bool fins_cpu_data(const fins_response *r, char model[21], char version[21]) {
 
 int fins_cpu_mode(const fins_response *r) { return r->len < 2 ? -1 : r->data[1]; }
 
+int fins_cpu_fatal(const fins_response *r) { return r->len < 4 ? -1 : (int)(r->data[2] << 8 | r->data[3]); }
+
 const char *fins_mode_name(int mode) {
     switch (mode) {
     case 0: return "PROGRAM";

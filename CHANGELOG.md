@@ -14,7 +14,9 @@ Notable changes to opcua-server. The format follows
   REAL/LREAL, BCD and strings, low word first by default. Reads are batched into Memory Area Reads
   per area (`max_words`, `max_gap`), with a one-by-one fallback when the PLC refuses a batch; bits
   are written with the area's bit code. The CPU model is logged at connect, and PROGRAM mode
-  makes the connector degraded and values uncertain. Also the `fins-to-opcua` bridge, `fins` as
+  makes the connector degraded and values uncertain, as does a CPU fatal error. A FINS/TCP
+  connection the PLC closed while idle is opened again and the request repeated, without a gap
+  in the values; over UDP late datagrams and answers from other nodes are dropped. Also the `fins-to-opcua` bridge, `fins` as
   an edge PLC kind, a stdlib FINS emulator for the tests, `fuzz_fins` and a FINS chaos run
   (`ci/chaos/fins_chaos.py`). See `docs/omron-fins.md`.
 - **Architecture diagrams**: a layered overview (field, edge, transport, this server, north)

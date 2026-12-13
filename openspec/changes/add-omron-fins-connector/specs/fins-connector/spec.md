@@ -53,12 +53,23 @@ The connector SHALL read the CPU model at connect and the operating mode every `
 - **WHEN** the PLC is switched to PROGRAM mode
 - **THEN** within `status_interval_ms` the connector is `degraded` and values read are `uncertain`
 
+#### Scenario: CPU fatal error
+- **WHEN** Controller Status Read reports a fatal error flag
+- **THEN** the connector is `degraded`, values read are `uncertain` and the flags are logged
+
 ### Requirement: Timeouts
 A request that times out SHALL make its values `bad` and the connector degraded. After `reconnect_after_timeouts` timeouts in a row the connector SHALL reconnect.
 
 #### Scenario: A PLC that stops answering
 - **WHEN** the PLC stops answering with `reconnect_after_timeouts` 3
 - **THEN** after the third timeout the connector reconnects
+
+### Requirement: Closed connections
+When a request finds the FINS/TCP connection closed by the PLC, the connector SHALL open it again, repeat the node handshake and send the request once more, at most once every 5 seconds, so that values stay `good`. Over UDP, the connector SHALL drop late datagrams before a request and take a response only from the destination node.
+
+#### Scenario: The PLC closes an idle connection
+- **WHEN** the PLC closes the FINS/TCP connection between two polls
+- **THEN** the next poll reconnects, its values are `good` and the connector stays `running`
 
 ### Requirement: FINS point bridge
 `fins-to-opcua` SHALL publish declared points as bridge-owned tags, polled every `poll_interval_ms` in one batched read, with optional `scale`/`offset` and write-back for points marked `writable`. It SHALL share no code with the other point bridges.

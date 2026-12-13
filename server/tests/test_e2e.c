@@ -3699,8 +3699,30 @@ static void test_fins(void) {
     CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("FINS/Temp", "quality", "good"), 3000),
            "RUN mode: running and good again");
 
-    /* a PLC that hangs: timeouts degrade, then the connector reconnects */
+    /* a CPU fatal error: degraded, values uncertain */
+    ads_file(&e, "fatal", "0040");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "degraded") && tag_field_is("FINS/Temp", "quality", "uncertain"), 8000),
+           "a CPU fatal error degrades the connector, values are uncertain");
+    unlink_in(e.dir, "fatal");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("FINS/Temp", "quality", "good"), 8000),
+           "no fatal error: running and good again");
+
+    /* the PLC closes the idle FINS/TCP connection: reconnected at once, values stay good */
     double handshakes = ads_stat(&e, "handshakes");
+    ads_file(&e, "drop", "");
+    CHECKM(WAIT_FOR(ads_stat(&e, "dropped") >= 1 && ads_stat(&e, "handshakes") > handshakes, 3000),
+           "a closed connection is opened again");
+    {
+        bool good = true;
+        for (int i = 0; i < 10; i++) {
+            good = good && tag_field_is("FINS/Temp", "quality", "good");
+            usleep(50000);
+        }
+        CHECKM(good && connector_state_is("plc", "running"), "the reconnect is transparent: running and good");
+    }
+
+    /* a PLC that hangs: timeouts degrade, then the connector reconnects */
+    handshakes = ads_stat(&e, "handshakes");
     ads_file(&e, "mute", "");
     CHECKM(WAIT_FOR(!connector_state_is("plc", "running"), 3000), "timeouts degrade the connector");
     CHECKM(WAIT_FOR(ads_stat(&e, "handshakes") > handshakes, 6000), "after 3 timeouts it reconnects");

@@ -110,11 +110,25 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   05 01) and logs it, e.g. "CPU CJ2M-CPU31 version 02.00". Every `status_interval_ms` it reads
   the operating mode (Controller Status Read, 06 01). In PROGRAM mode the connector is
   `degraded` and values are `uncertain` ("the PLC is in PROGRAM mode"). In MONITOR and RUN it is
-  `running`. A CPU that does not answer 06 01 is taken as running.
+  `running`. A CPU that does not answer 06 01 is taken as running. The same answer carries the
+  CPU's fatal error flags (memory error, I/O bus error, cycle time over, …): while one is set
+  the connector is `degraded` and values are `uncertain` ("the PLC reports a fatal error"), and
+  the flags are logged once, e.g. "the PLC reports a fatal error (flags 0040)".
 - **Timeouts.** Each request waits up to `timeout_ms`. Requests and responses are matched by the
   service id (SID), and a late response to a request that timed out is dropped. While requests
   time out the connector is `degraded`. After `reconnect_after_timeouts` timeouts in a row it
   reconnects.
+- **Closed connections.** Ethernet units close FINS/TCP connections that were idle for a while,
+  and a PLC may close them when it restarts its Ethernet unit. When a request finds the
+  connection closed (reset, end of stream, or a FINS/TCP error frame), the connector opens it
+  again, repeats the node handshake and sends the request once more, without going through
+  the connector's reconnect back-off: values stay `good`. The log says "the FINS/TCP connection
+  broke (…); reconnected". This happens at most once every 5 seconds; a connection that breaks
+  more often is lost and the connector reconnects with its `reconnect` back-off.
+- **UDP.** Before a request, datagrams that arrived late for an earlier request are dropped.
+  A response is taken only if it carries the request's service id and comes from the
+  destination node (`dest_node`), so a FINS answer from another node on the same port is
+  ignored.
 - FINS has no subscriptions. Routes from a `fins` source poll it at their `poll_interval_ms`.
 
 ## The `fins-to-opcua` bridge
@@ -172,7 +186,8 @@ front of the TCP and UDP connectors and the bridge, under the sanitizers:
 - a proxy in front of the FINS emulator that corrupts the PLC's answers: lengths that lie, other
   FINS/TCP commands and error codes, foreign service ids, end codes, data of the wrong length,
   truncated, split and duplicated frames, stalls and resets. At the same time the PLC switches
-  to PROGRAM mode, hangs, refuses reads and restarts;
+  to PROGRAM mode, reports fatal errors, hangs, refuses reads, closes its connections and
+  restarts;
 - a PLC that answers garbage over TCP and UDP.
 
 ## Testing without a controller
@@ -184,7 +199,8 @@ only:
   same port;
 - Memory Area Read and Write (words and bits) for CIO, W, H, A, DM, EM banks 0 to 2, timers,
   counters and completion flags;
-- Controller Data Read and Controller Status Read, and PROGRAM/RUN.
+- Controller Data Read and Controller Status Read, PROGRAM/RUN and fatal error flags;
+- closing every FINS/TCP connection on request, as an Ethernet unit closes idle connections.
 
 Its framing and area codes were checked against the source code of two independent FINS
 clients, libfins (C) and the Python `fins` package.
@@ -193,7 +209,8 @@ The end-to-end scenario `test_fins` in `server/tests/test_e2e.c` covers:
 
 - TCP and UDP, routes in both directions and the bridge with OPC UA writes;
 - batching, the one-by-one fallback, bits, BCD, strings, timers and flags;
-- PROGRAM mode, a PLC that hangs, and a PLC with all connections in use.
+- PROGRAM mode, a CPU fatal error, a connection the PLC closes (reconnected without a gap), a
+  PLC that hangs, and a PLC with all connections in use.
 
 `test_edge_fleet` runs an edge for an Omron PLC.
 

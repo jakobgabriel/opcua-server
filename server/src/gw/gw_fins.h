@@ -113,6 +113,8 @@ const char *fins_end_text(uint16_t end); /* never NULL */
 bool fins_cpu_data(const fins_response *r, char model[21], char version[21]);
 /* Controller Status Read: the mode (0 PROGRAM, 2 MONITOR, 4 RUN). -1 when too short. */
 int fins_cpu_mode(const fins_response *r);
+/* Controller Status Read: the fatal error flags (0: none). -1 when too short. */
+int fins_cpu_fatal(const fins_response *r);
 const char *fins_mode_name(int mode);
 
 /* ------------------------------------------------------------------ FINS/TCP */

@@ -125,12 +125,14 @@ start_fins() {
 mkdir -p "$WORK/fins"; start_fins
 python3 "$ROOT/ci/chaos/fins_chaos.py" proxy 11110 11109 "$DURATION" >>"$WORK/fins_chaos.log" 2>&1 & PIDS+=($!)
 python3 "$ROOT/ci/chaos/fins_chaos.py" garbage 11111 "$DURATION" >>"$WORK/fins_chaos.log" 2>&1 & PIDS+=($!)
-(   # PROGRAM/RUN, a hanging PLC, random words, and now and then the PLC goes away
+(   # PROGRAM/RUN, fatal errors, dropped connections, a hanging PLC, random words, and now and then the PLC goes away
     end=$((SECONDS + DURATION))
     while [ $SECONDS -lt "$end" ]; do
         sleep $((2 + RANDOM % 5))
-        case $((RANDOM % 5)) in
+        case $((RANDOM % 7)) in
         0) echo 0 >"$WORK/fins/mode"; sleep 1; rm -f "$WORK/fins/mode" ;;
+        4) touch "$WORK/fins/drop" ;;
+        5) echo 0040 >"$WORK/fins/fatal"; sleep 1; rm -f "$WORK/fins/fatal" ;;
         1) touch "$WORK/fins/mute"; sleep $((1 + RANDOM % 3)); rm -f "$WORK/fins/mute" ;;
         2) kill "$(cat "$WORK/fins.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_fins ;;
         3) touch "$WORK/fins/refuse"; sleep 1; rm -f "$WORK/fins/refuse" ;;

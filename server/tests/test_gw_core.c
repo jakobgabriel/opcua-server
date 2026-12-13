@@ -2530,7 +2530,9 @@ static void test_fins(void) {
     CHECK_STR(fins_end_text(rs.end), "address range error");
     CHECK_STR(fins_end_text(0x7777), "unknown end code");
     uint8_t status[] = {0xC0, 0, 2, 0, 239, 0, 0, 1, 0, 7, 0x06, 0x01, 0, 0, 0x01, 0x04};
-    CHECK(fins_parse_response(status, sizeof status, &rs) && fins_cpu_mode(&rs) == 4);
+    CHECK(fins_parse_response(status, sizeof status, &rs) && fins_cpu_mode(&rs) == 4 && fins_cpu_fatal(&rs) == -1);
+    uint8_t fatal[] = {0xC0, 0, 2, 0, 239, 0, 0, 1, 0, 7, 0x06, 0x01, 0, 0, 0x01, 0x04, 0x00, 0x40};
+    CHECK(fins_parse_response(fatal, sizeof fatal, &rs) && fins_cpu_fatal(&rs) == 0x40);
     CHECK_STR(fins_mode_name(0), "PROGRAM");
     char model[21], version[21];
     CHECK(!fins_cpu_data(&rs, model, version));

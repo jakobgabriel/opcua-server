@@ -26,6 +26,9 @@ The test drives it through files in <state dir>:
     mode     the CPU mode to report: 0 PROGRAM, 2 MONITOR, 4 RUN (default)
     mute     present: requests get no answer (the PLC hangs)
     refuse   present: Memory Area Read of more than one word answers 11 04
+    drop     present: every FINS/TCP connection is closed (as an Ethernet unit closes idle
+             connections), then the file is removed
+    fatal    "<hex flags>": the fatal error flags Controller Status Read reports
 and reads:
     mem.json   {"D0": "0000", ...} words D0..D399, CIO0..9, W0..19, H0..9, E0_100..109, every 50 ms
     stats.json request counters, the largest read, handshakes, nodes, connections
@@ -59,8 +62,10 @@ class Plc:
         self.mode = 4
         self.mute = False
         self.refuse = False
+        self.fatal = 0
+        self.conns = set()
         self.stats = {"read": 0, "write": 0, "cpu_data": 0, "cpu_status": 0, "max_read": 0, "handshakes": 0,
-                      "nodes": [], "connections": 0, "open": 0, "udp": 0, "wrong_node": 0, "refused_conns": 0,
+                      "nodes": [], "connections": 0, "open": 0, "udp": 0, "wrong_node": 0, "refused_conns": 0, "dropped": 0,
                       "src_nodes": []}
         d = self.mem[0x82]
         for i in range(100):
@@ -152,7 +157,7 @@ class Plc:
             return 0, b"CJ2M-CPU31".ljust(20) + b"02.00".ljust(20) + bytes(118)
         if cmd == b"\x06\x01":
             self.stats["cpu_status"] += 1
-            return 0, bytes([1 if self.mode else 0, self.mode]) + bytes(24)
+            return 0, bytes([1 if self.mode else 0, self.mode]) + struct.pack(">H", self.fatal) + bytes(22)
         return 0x0401, b""  # undefined command
 
     # ---- state files
@@ -225,6 +230,8 @@ def serve_tcp(plc, conn, args):
             plc.stats["handshakes"] += 1
             plc.stats["nodes"].append(client)
         conn.sendall(tcp_frame(1, 0, struct.pack(">II", client, plc.node)))
+        with plc.lock:
+            plc.conns.add(conn)
         while True:
             head = recv_exact(conn, 16)
             if head[:4] != b"FINS":
@@ -246,6 +253,7 @@ def serve_tcp(plc, conn, args):
     finally:
         with plc.lock:
             plc.stats["open"] -= 1
+            plc.conns.discard(conn)
         conn.close()
 
 
@@ -281,6 +289,26 @@ def watch(plc, sdir):
             plc.mode = 4
         plc.mute = os.path.exists(os.path.join(sdir, "mute"))
         plc.refuse = os.path.exists(os.path.join(sdir, "refuse"))
+        p = os.path.join(sdir, "fatal")
+        if os.path.exists(p):
+            with open(p) as f:
+                txt = f.read().strip()
+            try:
+                plc.fatal = int(txt, 16) & 0xFFFF
+            except ValueError:
+                pass
+        else:
+            plc.fatal = 0
+        p = os.path.join(sdir, "drop")
+        if os.path.exists(p):
+            with plc.lock:
+                for c in list(plc.conns):
+                    try:
+                        c.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                plc.stats["dropped"] += 1
+            os.remove(p)
         write_json(os.path.join(sdir, "mem.json"), plc.snapshot())
         with plc.lock:
             stats = json.loads(json.dumps(plc.stats))
