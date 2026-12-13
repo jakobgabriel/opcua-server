@@ -226,6 +226,7 @@ Settings that every kind shares:
 | `mode` | `tcp` \| `rtu` | `tcp` | tcp: Modbus TCP to host; rtu: Modbus RTU on the serial port device |
 | `host` | string |  | mode tcp: the device or gateway |
 | `port` | integer (1–65535) | `502` | mode tcp: TCP port of the device or gateway |
+| `max_in_flight` | integer (1–16) | `1` | mode tcp: requests sent before the first reply comes back; replies are matched by transaction id. Raise it for devices and gateways that accept several (most Modbus TCP gateways do): a poll of many ranges then costs about one round trip per this many requests |
 | `device` | string |  | mode rtu: the serial port |
 | `baud` | integer (≥ 300) | `19200` | mode rtu: baud rate |
 | `parity` | `none` \| `even` \| `odd` | `none` | mode rtu: parity |
@@ -237,7 +238,7 @@ Settings that every kind shares:
 | `address_base` | `0` \| `1` | `0` | 1 when the device documents register numbers starting at 1 |
 | `byte_order` | `abcd` \| `cdab` \| `badc` \| `dcba` | `abcd` | Order of multi-register values: abcd big endian, cdab word swap, badc byte swap, dcba little endian |
 | `timeout_ms` | integer (≥ 10) | `1000` | How long to wait for each reply; a timeout makes the values of the request bad |
-| `byte_timeout_ms` | integer (≥ 1) |  | Largest gap between two bytes of a reply (libmodbus default 500) |
+| `byte_timeout_ms` | integer (≥ 1) | `500` | Largest gap between two bytes of a reply; a reply cut off longer than this is malformed |
 | `request_delay_ms` | integer (0–10000) | `0` | Pause before each request, for slow devices |
 | `reconnect_after_timeouts` | integer (≥ 0) |  | Reconnect after this many timeouts in a row; 0 never. Default 3 for tcp, 0 for rtu |
 | `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |

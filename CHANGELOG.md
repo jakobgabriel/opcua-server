@@ -145,6 +145,18 @@ Notable changes to opcua-server. The format follows
 
 ### Changed
 
+- **Modbus without libmodbus**: the `modbus` connector speaks Modbus TCP and RTU with its own
+  client instead of libmodbus (LGPL-2.1); the image no longer contains libmodbus. Configs,
+  addresses and the REST API are unchanged. New `max_in_flight` (TCP, default 1): that many
+  requests go out before the first reply, matched by transaction id, so polling many ranges
+  costs one round trip per `max_in_flight` requests (100 reads with 1 ms latency each way:
+  228 ms before, 16 ms with 16 in flight). Every reply is checked against its request
+  (function, counts, echoed address and value, transaction id; unit and CRC on RTU); a late
+  reply to a timed-out request is dropped instead of being taken for the next one; RTU keeps
+  the 3.5-character silence between frames and a broadcast no longer waits for a reply that
+  never comes. Unit tests on exact bytes, a `fuzz_modbus` target and a chaos run with
+  pipelined requests cover it.
+
 - **Smaller modules**: no source file of the S7 connectors has more than 500 lines. The S7comm
   client, the S7CommPlus codec and transport, both kinds and the `s7plus-to-opcua` bridge are
   split into files by concern, each group with an internal header (see the source files in

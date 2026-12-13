@@ -33,3 +33,10 @@ No C source or header under `server/src`, other than generated code, SHALL have 
 #### Scenario: A module grows past the limit
 - **WHEN** a change makes a source file under `server/src` longer than 500 lines, or a listed file longer than its entry
 - **THEN** `ci/module_size.py` fails and names the file
+
+### Requirement: Modbus TCP requests in flight
+The `modbus` kind SHALL send up to `max_in_flight` (1 to 16, default 1) Modbus TCP requests before the first reply and SHALL match each reply to its request by transaction id. A reply whose transaction id belongs to no request in flight SHALL be dropped. A reply SHALL be used only when its function, byte count, register or bit count, and for writes the echoed address and value, answer the request.
+
+#### Scenario: A late reply after a timeout
+- **WHEN** a device answers a request only after the request has timed out, just before the reply to the next request
+- **THEN** the late reply is dropped, the timed-out request's values are bad, and the next request gets its own reply

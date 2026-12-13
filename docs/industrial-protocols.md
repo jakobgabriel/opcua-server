@@ -17,7 +17,7 @@ Facts about libraries and licences were checked in December 2026; links are list
 
 | Rank | Protocol | Verdict | Library (licence) | Effort |
 |---|---|---|---|---|
-| 1 | **Modbus TCP / RTU** | **Done:** the [`modbus` connector kind](connectors.md#modbus) | libmodbus (LGPL-2.1+) | S |
+| 1 | **Modbus TCP / RTU** | **Done:** the [`modbus` connector kind](connectors.md#modbus) | own client (earlier libmodbus, LGPL-2.1+) | S |
 | 2 | **EUROMAP 77 / 83 / 84** (OPC 400xx) | No new protocol; support and test the companion nodesets | — (OPC UA) | S |
 | 3 | **EtherNet/IP (CIP)**: Rockwell, Omron NX/NJ | **Done:** the [`cip` connector kind](allen-bradley-cip.md) and the `cip-to-opcua` bridge, an own C implementation; PCCC (PLC-5, SLC, MicroLogix) not yet | own (C) | M |
 | 4 | **Siemens S7** | **Done:** the [`s7` and `s7plus` connector kinds](siemens-s7.md) and their bridges; the CPU's own OPC UA server stays the first choice | snap7 (LGPL-3.0), own S7CommPlus | L |
@@ -82,9 +82,11 @@ HMS's 2026 market study. Our judgement is that the installed base is what matter
 retrofits. The study also shows Ethernet at 79 % of new nodes, with PROFINET 30 %,
 EtherNet/IP 25 % and EtherCAT 20 %.
 
-**Library.** [libmodbus](https://github.com/stephane/libmodbus) is plain C, LGPL-2.1-or-later
-and actively released (3.2.0). It handles TCP, RTU over serial, timeouts and exceptions.
-Dynamic linking keeps the Apache-2.0 licence of our code intact.
+**Library.** None: the connector has its own Modbus client (`gw_mbclient*.c`), written from the
+Modbus Application Protocol and Serial Line specifications. It replaced
+[libmodbus](https://github.com/stephane/libmodbus) (LGPL-2.1-or-later), which the tests keep
+using as an independent Modbus device. The own client pipelines TCP requests (`max_in_flight`),
+matches replies by transaction id, and is fuzzed (`fuzz_modbus`).
 
 **Mapping.**
 

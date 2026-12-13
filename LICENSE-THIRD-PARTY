@@ -30,10 +30,6 @@ Third-party components bundled or linked at runtime:
   License: curl (MIT-style)
   Used as: shared library linked by opcua-server (rest connector).
 
-- libmodbus (https://libmodbus.org/)
-  License: LGPL-2.1-or-later
-  Used as: shared library linked dynamically by opcua-server (modbus connector); not modified.
-
 - OpenSSL (https://www.openssl.org/)
   License: Apache-2.0
   Used as: shared library linked by opcua-server (TLS of the s7plus connector).

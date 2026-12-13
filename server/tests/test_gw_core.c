@@ -17,6 +17,7 @@
 #include "gw_err.h"
 #include "gw_conn.h"
 #include "gw_loop.h"
+#include "gw_mbclient.h"
 #include "gw_modbus.h"
 #include "gw_s7.h"
 #include "gw_s7comm.h"
@@ -937,6 +938,231 @@ static void *s7t_run(void *arg) {
         s7t_send(p->fd, out, s7t_ack(out, 0xEEEE, 0, 0, (uint8_t[]){0x04, 0}, 2, NULL, 0)); /* nobody waits for it */
         for (int i = n - 1; i >= 0; i--) s7t_send(p->fd, out, s7t_answer(p, reqs[i] + 3, out));
     }
+}
+
+/* ---- the own Modbus client (gw_mbclient.h) */
+
+#define CHECKM(cond, ...)                                              \
+    do {                                                               \
+        gw_t_checks++;                                                 \
+        if (!(cond)) {                                                 \
+            gw_t_failed++;                                             \
+            fprintf(stderr, "%s:%d: CHECK failed: ", __FILE__, __LINE__); \
+            fprintf(stderr, __VA_ARGS__);                              \
+            fputc('\n', stderr);                                       \
+        }                                                              \
+    } while (0)
+
+static void mbt_put16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)v;
+}
+
+/* A Modbus TCP server on a socket pair: holding register i holds 1000 + i. It reads what
+ * requests come within 30 ms and answers them in reverse order. A request for address 500 is
+ * not answered in time: its reply goes out just before the answer to a request for address 40
+ * (a late reply). Address 999 draws exception 2. */
+typedef struct {
+    int fd;
+    int served;
+} mbt_tcp_peer;
+
+static void *mbt_tcp_run(void *arg) {
+    mbt_tcp_peer *p = arg;
+    uint8_t late[16];
+    size_t nlate = 0;
+    for (;;) {
+        uint8_t q[MBCL_MAX_IN_FLIGHT][12];
+        size_t nq = 0;
+        while (nq < MBCL_MAX_IN_FLIGHT) {
+            struct pollfd pf = {p->fd, POLLIN, 0};
+            if (poll(&pf, 1, nq ? 30 : 2000) <= 0) break;
+            if (recv(p->fd, q[nq], 12, MSG_WAITALL) != 12) return NULL;
+            nq++;
+        }
+        if (!nq) return NULL;
+        if (nlate && q[0][9] == 40) { /* the next run: long after the client gave up on it */
+            send(p->fd, late, nlate, 0);
+            nlate = 0;
+        }
+        for (size_t k = nq; k-- > 0;) {
+            const uint8_t *r = q[k];
+            uint16_t addr = (uint16_t)(r[8] << 8 | r[9]), cnt = (uint16_t)(r[10] << 8 | r[11]);
+            uint8_t a[7 + 2 + 250];
+            memcpy(a, r, 4);
+            a[6] = r[6];
+            size_t n;
+            if (addr == 999) {
+                a[7] = 0x83;
+                a[8] = 2;
+                n = 2;
+            } else {
+                a[7] = 3;
+                a[8] = (uint8_t)(2 * cnt);
+                for (int i = 0; i < cnt; i++) mbt_put16(a + 9 + 2 * i, (uint16_t)(1000 + addr + i));
+                n = 2 + 2 * (size_t)cnt;
+            }
+            mbt_put16(a + 4, (uint16_t)(n + 1));
+            if (addr == 500) {
+                memcpy(late, a, 7 + n);
+                nlate = 7 + n;
+                continue;
+            }
+            send(p->fd, a, 7 + n, 0);
+            p->served++;
+        }
+    }
+}
+
+/* An RTU device on a socket pair, unit 1: register i holds 2000 + i. Address 1 answers with a
+ * bad CRC, 2 from unit 9, 3 with exception 2, 4 not at all. Unit 0 (broadcast) is not answered. */
+static void *mbt_rtu_run(void *arg) {
+    int fd = *(int *)arg;
+    uint8_t q[8];
+    while (recv(fd, q, 8, MSG_WAITALL) == 8) {
+        if (mbcl_crc16(q, 6) != (uint16_t)(q[6] | q[7] << 8) || q[0] == 0) continue;
+        uint16_t addr = (uint16_t)(q[2] << 8 | q[3]);
+        uint8_t a[8] = {1, 3, 2, 0, 0};
+        size_t n = 5;
+        mbt_put16(a + 3, (uint16_t)(2000 + addr));
+        if (addr == 3) {
+            a[1] = 0x83;
+            a[2] = 2;
+            n = 3;
+        }
+        if (addr == 2) a[0] = 9;
+        uint16_t crc = mbcl_crc16(a, n);
+        if (addr == 1) crc ^= 1;
+        a[n] = (uint8_t)crc;
+        a[n + 1] = (uint8_t)(crc >> 8);
+        if (addr != 4) send(fd, a, n + 2, 0);
+    }
+    return NULL;
+}
+
+static void test_mbclient(void) {
+    /* CRC: the specification's example frame 01 03 00 00 00 0A C5 CD */
+    CHECK(mbcl_crc16((uint8_t[]){1, 3, 0, 0, 0, 10}, 6) == 0xCDC5);
+
+    /* requests */
+    uint8_t pdu[MBCL_MAX_PDU];
+    uint16_t regs[200] = {0x1234, 0xABCD};
+    mbcl_req r = {.unit = 1, .fc = MBCL_FC_READ_HR, .addr = 0x10, .count = 2, .regs = regs};
+    CHECK(mbcl_pdu_build(&r, pdu) == 5 && !memcmp(pdu, (uint8_t[]){3, 0, 0x10, 0, 2}, 5));
+    r.fc = MBCL_FC_WRITE_REGS;
+    CHECK(mbcl_pdu_build(&r, pdu) == 10 && !memcmp(pdu, (uint8_t[]){16, 0, 0x10, 0, 2, 4, 0x12, 0x34, 0xAB, 0xCD}, 10));
+    uint16_t coils[10] = {1, 0, 1, 1, 0, 0, 0, 0, 1, 1};
+    mbcl_req w = {.unit = 1, .fc = MBCL_FC_WRITE_COILS, .addr = 19, .count = 10, .regs = coils};
+    CHECK(mbcl_pdu_build(&w, pdu) == 8 && !memcmp(pdu, (uint8_t[]){15, 0, 19, 0, 10, 2, 0x0D, 0x03}, 8));
+    w = (mbcl_req){.unit = 1, .fc = MBCL_FC_WRITE_COIL, .addr = 172, .count = 1, .regs = coils};
+    CHECK(mbcl_pdu_build(&w, pdu) == 5 && !memcmp(pdu, (uint8_t[]){5, 0, 172, 0xFF, 0}, 5));
+    r = (mbcl_req){.fc = MBCL_FC_READ_HR, .count = 126, .regs = regs};
+    CHECK(mbcl_pdu_build(&r, pdu) == 0); /* more than 125 registers */
+    r = (mbcl_req){.fc = MBCL_FC_READ_HR, .addr = 65535, .count = 2, .regs = regs};
+    CHECK(mbcl_pdu_build(&r, pdu) == 0); /* past the last address */
+    r = (mbcl_req){.fc = 7, .count = 1, .regs = regs};
+    CHECK(mbcl_pdu_build(&r, pdu) == 0);
+    r = (mbcl_req){.fc = MBCL_FC_WRITE_REGS, .count = 124, .regs = regs};
+    CHECK(mbcl_pdu_build(&r, pdu) == 0);
+
+    /* responses */
+    r = (mbcl_req){.fc = MBCL_FC_READ_HR, .addr = 0, .count = 2, .regs = regs};
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){3, 4, 0, 1, 0xFF, 0xFE}, 6) == 0 && regs[0] == 1 && regs[1] == 0xFFFE);
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){3, 6, 0, 1, 0xFF, 0xFE}, 6) == MBCL_E_BADDATA); /* byte count lies */
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){3, 4, 0, 1, 0xFF}, 5) == MBCL_E_BADDATA);       /* short */
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){3, 2, 0, 1}, 4) == MBCL_E_BADDATA);             /* fewer registers */
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){4, 4, 0, 1, 0, 2}, 6) == MBCL_E_BADDATA);       /* another function */
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){0x83, 2}, 2) == MBCL_E_EXCEPTION(2));
+    CHECK(MBCL_IS_EXCEPTION(MBCL_E_EXCEPTION(2)) && !MBCL_IS_EXCEPTION(MBCL_E_TIMEOUT));
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){0x83, 0}, 2) == MBCL_E_BADDATA);
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){0x83, 2, 0}, 3) == MBCL_E_BADDATA);
+    CHECK(mbcl_pdu_parse(&r, NULL, 0) == MBCL_E_BADDATA);
+    r = (mbcl_req){.fc = MBCL_FC_READ_COILS, .count = 10, .regs = regs};
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){1, 2, 0x0D, 0x03}, 4) == 0 && regs[0] == 1 && regs[1] == 0 && regs[2] == 1 &&
+          regs[3] == 1 && regs[4] == 0 && regs[8] == 1 && regs[9] == 1);
+    w = (mbcl_req){.fc = MBCL_FC_WRITE_COIL, .addr = 172, .count = 1, .regs = coils};
+    CHECK(mbcl_pdu_parse(&w, (uint8_t[]){5, 0, 172, 0xFF, 0}, 5) == 0);
+    CHECK(mbcl_pdu_parse(&w, (uint8_t[]){5, 0, 172, 0, 0}, 5) == MBCL_E_BADDATA); /* not the value written */
+    w = (mbcl_req){.fc = MBCL_FC_WRITE_COILS, .addr = 19, .count = 10, .regs = coils};
+    CHECK(mbcl_pdu_parse(&w, (uint8_t[]){15, 0, 19, 0, 10}, 5) == 0);
+    CHECK(mbcl_pdu_parse(&w, (uint8_t[]){15, 0, 19, 0, 9}, 5) == MBCL_E_BADDATA);
+    CHECK(mbcl_pdu_parse(&w, (uint8_t[]){15, 0, 20, 0, 10}, 5) == MBCL_E_BADDATA);
+
+    /* framing */
+    CHECK(mbcl_rtu_frame_len(3, (uint8_t[]){1}, 1) == 0);
+    CHECK(mbcl_rtu_frame_len(3, (uint8_t[]){1, 3}, 2) == 0);
+    CHECK(mbcl_rtu_frame_len(3, (uint8_t[]){1, 3, 4}, 3) == 9);
+    CHECK(mbcl_rtu_frame_len(3, (uint8_t[]){1, 0x83}, 2) == 5);
+    CHECK(mbcl_rtu_frame_len(3, (uint8_t[]){1, 4}, 2) == -1);
+    CHECK(mbcl_rtu_frame_len(3, (uint8_t[]){1, 3, 252}, 3) == -1);
+    CHECK(mbcl_rtu_frame_len(16, (uint8_t[]){1, 16}, 2) == 8);
+    uint16_t tid;
+    uint8_t unit;
+    CHECK(mbcl_mbap_parse((uint8_t[]){0, 7, 0, 0, 0, 6, 1}, &tid, &unit) == 5 && tid == 7 && unit == 1);
+    CHECK(mbcl_mbap_parse((uint8_t[]){0, 7, 0, 1, 0, 6, 1}, &tid, &unit) == -1); /* protocol id */
+    CHECK(mbcl_mbap_parse((uint8_t[]){0, 7, 0, 0, 0, 1, 1}, &tid, &unit) == -1); /* no function code */
+    CHECK(mbcl_mbap_parse((uint8_t[]){0, 7, 0, 0, 0, 255, 1}, &tid, &unit) == -1);
+    CHECK(mbcl_mbap_parse((uint8_t[]){0, 7, 0, 0, 0xFF, 0xFF, 1}, &tid, &unit) == -1);
+    char eb[128];
+    CHECK(strstr(mbcl_strerror(MBCL_E_EXCEPTION(2), eb, sizeof eb), "illegal data address") != NULL);
+    CHECK(mbcl_baud_supported(19200) && mbcl_baud_supported(115200) && !mbcl_baud_supported(12345));
+
+    /* TCP: pipelined, replies out of order, an exception, a timeout and its late reply */
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    mbt_tcp_peer peer = {.fd = sv[1]};
+    pthread_t th;
+    pthread_create(&th, NULL, mbt_tcp_run, &peer);
+    mbcli *c = mbcl_on_fd(sv[0], &(mbcl_opts){.max_in_flight = 4, .timeout_ms = 200});
+    uint16_t out[6][4];
+    int addrs[6] = {0, 10, 20, 500, 999, 30};
+    mbcl_req rq[6];
+    for (int i = 0; i < 6; i++)
+        rq[i] = (mbcl_req){.unit = 1, .fc = MBCL_FC_READ_HR, .addr = (uint16_t)addrs[i], .count = 3, .regs = out[i]};
+    CHECK(mbcl_run(c, rq, 6) == 0);
+    CHECK(!rq[0].result && out[0][0] == 1000 && out[0][2] == 1002);
+    CHECK(!rq[1].result && out[1][0] == 1010 && !rq[2].result && out[2][1] == 1021);
+    CHECKM(rq[3].result == MBCL_E_TIMEOUT, "unanswered request times out (%d)", rq[3].result);
+    CHECK(rq[4].result == MBCL_E_EXCEPTION(2));
+    CHECK(!rq[5].result && out[5][0] == 1030);
+    mbcl_req one = {.unit = 1, .fc = MBCL_FC_READ_HR, .addr = 40, .count = 1, .regs = out[0]};
+    CHECKM(mbcl_run(c, &one, 1) == 0 && !one.result && out[0][0] == 1040, "the late reply is dropped (%d, %u)",
+           one.result, out[0][0]);
+    mbcl_close(c);
+    pthread_join(th, NULL);
+    close(sv[1]);
+
+    /* RTU: CRC, unit, exception, timeout, broadcast */
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    pthread_create(&th, NULL, mbt_rtu_run, &sv[1]);
+    c = mbcl_on_fd(sv[0], &(mbcl_opts){.rtu = true, .baud = 115200, .timeout_ms = 150, .byte_timeout_ms = 20,
+                                       .broadcast_delay_ms = 5});
+    int want[6] = {0, MBCL_E_CRC, MBCL_E_BADDATA, MBCL_E_EXCEPTION(2), MBCL_E_TIMEOUT, 0};
+    uint16_t at[6] = {0, 1, 2, 3, 4, 5};
+    for (int i = 0; i < 6; i++) {
+        uint16_t v = 0;
+        mbcl_req q = {.unit = 1, .fc = MBCL_FC_READ_HR, .addr = at[i], .count = 1, .regs = &v};
+        int rc = mbcl_run(c, &q, 1);
+        CHECKM(rc == 0 && q.result == want[i] && (want[i] || v == 2000 + at[i]), "RTU address %u: %d (%u)", at[i],
+               q.result, v);
+    }
+    uint16_t val = 42;
+    mbcl_req bc = {.unit = 0, .fc = MBCL_FC_WRITE_REG, .addr = 5, .count = 1, .regs = &val};
+    CHECK(mbcl_run(c, &bc, 1) == 0 && bc.result == 0);
+    mbcl_req bcr = {.unit = 0, .fc = MBCL_FC_READ_HR, .addr = 5, .count = 1, .regs = &val};
+    CHECK(mbcl_run(c, &bcr, 1) == 0 && bcr.result == MBCL_E_REQUEST); /* nobody answers a broadcast read */
+    mbcl_close(c);
+    pthread_join(th, NULL);
+    close(sv[1]);
+
+    /* a lost connection fails the requests not answered */
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    close(sv[1]);
+    c = mbcl_on_fd(sv[0], &(mbcl_opts){.timeout_ms = 100});
+    mbcl_req lost = {.unit = 1, .fc = MBCL_FC_READ_HR, .count = 1, .regs = &val};
+    int rc = mbcl_run(c, &lost, 1);
+    CHECKM(rc < 0 && lost.result == rc, "lost connection: %d", rc);
+    mbcl_close(c);
 }
 
 static void test_s7comm(void) {
@@ -3058,6 +3284,7 @@ int main(void) {
     RUN(test_modbus);
     RUN(test_s7);
     RUN(test_s7comm);
+    RUN(test_mbclient);
     RUN(test_s7_udt);
     RUN(test_s7plus);
     RUN(test_ads);

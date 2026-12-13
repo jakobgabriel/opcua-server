@@ -9,7 +9,7 @@ RUN apk add --no-cache \
     build-base cmake ninja git python3 \
     mbedtls-dev mbedtls-static openssl-dev \
     avahi-dev mosquitto-dev libxml2-dev \
-    libwebsockets-dev protobuf-c-dev curl-dev libmodbus-dev \
+    libwebsockets-dev protobuf-c-dev curl-dev \
     linux-headers bash
 
 WORKDIR /src
@@ -62,7 +62,8 @@ FROM builder AS test
 # snap7 (LGPL-3.0): the e2e suite runs a snap7 server as an independent S7 PLC; only this stage has it
 COPY ci/build-snap7.sh /src/ci/
 RUN bash /src/ci/build-snap7.sh /opt/snap7
-RUN apk add --no-cache mosquitto openssl py3-pip \
+# libmodbus (LGPL-2.1): the e2e suite runs its server as an independent Modbus device
+RUN apk add --no-cache mosquitto openssl py3-pip libmodbus-dev \
  && python3 -m venv /opt/s7plus-venv \
  && /opt/s7plus-venv/bin/pip install --no-cache-dir s7commplus==0.9.0
 COPY examples/client /src/examples/client
@@ -91,7 +92,7 @@ FROM alpine:${ALPINE_VERSION} AS runtime
 
 RUN apk add --no-cache \
     mbedtls openssl avahi-libs mosquitto-libs libxml2 \
-    libwebsockets protobuf-c libcurl libmodbus libstdc++ \
+    libwebsockets protobuf-c libcurl libstdc++ \
     netcat-openbsd ca-certificates tini bash
 
 # Fixed numeric ids so Kubernetes can enforce runAsNonRoot (USER must be numeric).

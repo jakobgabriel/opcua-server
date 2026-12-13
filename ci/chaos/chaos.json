@@ -42,6 +42,17 @@
     }
    },
    {
+    "id": "mbpipe",
+    "kind": "modbus",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 15020,
+     "max_in_flight": 4,
+     "timeout_ms": 300,
+     "max_gap": 4
+    }
+   },
+   {
     "id": "wsin",
     "kind": "websocket",
     "config": {
@@ -349,6 +360,18 @@
    {
     "name": "CIP/Junk",
     "datatype": "json"
+   },
+   {
+    "name": "MB/Pipe",
+    "datatype": "double"
+   },
+   {
+    "name": "MB/PipeIr",
+    "datatype": "double"
+   },
+   {
+    "name": "MB/PipeCoil",
+    "datatype": "boolean"
    }
   ],
   "routes": [
@@ -356,6 +379,24 @@
     "id": "speed",
     "source": "mb:1/hr/10:float32",
     "target": "tag:MB/Speed",
+    "poll_interval_ms": 100
+   },
+   {
+    "id": "pipe",
+    "source": "mbpipe:1/hr/20:float32",
+    "target": "tag:MB/Pipe",
+    "poll_interval_ms": 100
+   },
+   {
+    "id": "pipeir",
+    "source": "mbpipe:2/ir/5:uint32",
+    "target": "tag:MB/PipeIr",
+    "poll_interval_ms": 100
+   },
+   {
+    "id": "pipecoil",
+    "source": "mbpipe:1/coil/3",
+    "target": "tag:MB/PipeCoil",
     "poll_interval_ms": 100
    },
    {

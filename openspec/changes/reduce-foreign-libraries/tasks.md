@@ -10,8 +10,9 @@
 - [x] 1.4 S7 code split into modules of at most 500 lines with internal headers; `ci/module_size.py` enforces the limit in CI
 
 ## 2. Modbus (libmodbus, LGPL-2.1)
-- [ ] 2.1 Own Modbus TCP and RTU client in the `modbus` kind; libmodbus not linked by the server
-- [ ] 2.2 Unit tests, fuzz target for replies; e2e and chaos passing
+- [x] 2.1 Own Modbus TCP and RTU client in the `modbus` kind; libmodbus not linked by the server
+- [x] 2.2 Unit tests, fuzz target for replies; e2e and chaos passing
+- [x] 2.3 TCP requests in flight (`max_in_flight`), replies matched by transaction id; benchmark against libmodbus
 
 ## 3. MQTT and Sparkplug (libmosquitto, Tahu proto, protobuf-c)
 - [ ] 3.1 Own MQTT 3.1.1/5 client behind `gw_mqtt.h`; libmosquitto removed

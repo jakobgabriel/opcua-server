@@ -916,7 +916,7 @@ static void test_modbus(void) {
         "{\"name\":\"MB/Run\",\"datatype\":\"bool\"},{\"name\":\"MB/Label\",\"datatype\":\"string\"},"
         "{\"name\":\"MB/Raw\",\"datatype\":\"int32\"},{\"name\":\"MB/Setpoint\",\"datatype\":\"double\"}],"
         "\"connectors\":[{\"id\":\"mb\",\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
-        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"reconnect_after_timeouts\":4,"
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"reconnect_after_timeouts\":4,\"max_in_flight\":8,"
         "\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}}],"
         "\"routes\":[{\"id\":\"speed\",\"source\":\"mb:1/hr/10:float32\",\"target\":\"tag:MB/Speed\",\"poll_interval_ms\":100},"
         "{\"id\":\"count\",\"source\":\"mb:hr/20:int32:cdab\",\"target\":\"tag:MB/Count\",\"poll_interval_ms\":100,\"source_loss\":\"bad\"},"
@@ -949,6 +949,23 @@ static void test_modbus(void) {
     CHECKM(read_item_is(res, 3, "good", "0") && read_item_is(res, 4, "good", "0") && read_item_is(res, 5, "bad", NULL),
            "an exception in a batch fails only the bad address");
     CHECKM(read_item_is(res, 6, "bad", NULL), "illegal address -> bad quality");
+    cJSON_Delete(res);
+    /* 20 addresses 2 apart: 20 requests, 8 in flight, each reply matched to its request */
+    for (int i = 60; i < 100; i += 2) mb_set_hr(&srv, i, (uint16_t)(i * 3));
+    gw_sb sb = {0};
+    gw_sb_add(&sb, "{\"addresses\":[");
+    for (int i = 60; i < 100; i += 2) gw_sb_addf(&sb, "%s\"1/hr/%d\"", i > 60 ? "," : "", i);
+    gw_sb_add(&sb, "]}");
+    char *many = gw_sb_take(&sb);
+    st = api("POST", "/connectors/mb/read", many, &res);
+    free(many);
+    bool all = st == 200;
+    for (int i = 60, k = 0; i < 100 && all; i += 2, k++) {
+        char want[16];
+        snprintf(want, sizeof want, "%d", i * 3);
+        all = read_item_is(res, k, "good", want);
+    }
+    CHECKM(all, "20 requests, 8 in flight: every value from its own reply (%ld)", st);
     cJSON_Delete(res);
     st = api("POST", "/connectors/mb/read", "{\"addresses\":[\"1/hr/1:bool\"]}", NULL);
     CHECKM(st == 422, "invalid address refused (%ld)", st);

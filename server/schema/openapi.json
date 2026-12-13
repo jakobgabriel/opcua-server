@@ -7098,6 +7098,13 @@
        "maximum": 65535,
        "default": 502
       },
+      "max_in_flight": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 16,
+       "default": 1,
+       "description": "mode tcp: requests sent before the first reply comes back; replies are matched by transaction id. Raise it for devices and gateways that accept several (most Modbus TCP gateways do): a poll of many ranges then costs about one round trip per this many requests"
+      },
       "device": {
        "type": "string",
        "description": "mode rtu: the serial port",
@@ -7179,7 +7186,8 @@
       "byte_timeout_ms": {
        "type": "integer",
        "minimum": 1,
-       "description": "Largest gap between two bytes of a reply (libmodbus default 500)"
+       "description": "Largest gap between two bytes of a reply; a reply cut off longer than this is malformed",
+       "default": 500
       },
       "request_delay_ms": {
        "type": "integer",

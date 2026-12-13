@@ -58,7 +58,6 @@ pkg_check_modules(LWS REQUIRED IMPORTED_TARGET libwebsockets)
 pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)
 pkg_check_modules(PROTOBUFC REQUIRED IMPORTED_TARGET libprotobuf-c)
 pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
-pkg_check_modules(MODBUS REQUIRED IMPORTED_TARGET libmodbus)
 
 # The gateway (tags, connectors, routes, bridges, REST/WebSocket API) runs in the
 # same process as the OPC UA server; its core is a static library so the unit
@@ -91,6 +90,9 @@ set(GW_SRC
     src/gw/gw_kind_mqtt.c
     src/gw/gw_kind_rest.c
     src/gw/gw_modbus.c
+    src/gw/gw_mbclient.c
+    src/gw/gw_mbclient_pdu.c
+    src/gw/gw_mbclient_serial.c
     src/gw/gw_kind_modbus.c
     src/gw/gw_s7.c
     src/gw/gw_s7_value.c
@@ -177,7 +179,7 @@ endforeach()
 add_library(gw_core STATIC ${GW_SRC})
 target_include_directories(gw_core PUBLIC src/gw ${CJSON_DIR})
 target_link_libraries(gw_core PUBLIC open62541::open62541 cjson_local
-    PkgConfig::LWS PkgConfig::MOSQ PkgConfig::PROTOBUFC PkgConfig::CURL PkgConfig::MODBUS OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS} m)
+    PkgConfig::LWS PkgConfig::MOSQ PkgConfig::PROTOBUFC PkgConfig::CURL OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS} m)
 
 # Certificate generation (srv_cert.c) uses mbedTLS directly; open62541 is built on it.
 find_path(MBEDTLS_INCLUDE_DIR mbedtls/x509_crt.h)
@@ -210,6 +212,8 @@ install(TARGETS opcua-server opcua-healthprobe
 option(OPCUA_SERVER_TESTS "Build the gateway tests" ON)
 if(OPCUA_SERVER_TESTS)
     enable_testing()
+    # libmodbus is a test peer only (an independent Modbus server); the server has its own client.
+    pkg_check_modules(MODBUS REQUIRED IMPORTED_TARGET libmodbus)
     add_executable(test_gw_core tests/test_gw_core.c)
     target_include_directories(test_gw_core PRIVATE tests)
     target_link_libraries(test_gw_core PRIVATE gw_core)
@@ -219,7 +223,7 @@ if(OPCUA_SERVER_TESTS)
     # End-to-end: the binary against Mosquitto and scripted peers (needs mosquitto).
     add_executable(test_e2e tests/test_e2e.c tests/snap7_peer.c)
     target_include_directories(test_e2e PRIVATE tests)
-    target_link_libraries(test_e2e PRIVATE gw_core)
+    target_link_libraries(test_e2e PRIVATE gw_core PkgConfig::MODBUS)
     target_compile_definitions(test_e2e PRIVATE OPCUA_SERVER_BIN="$<TARGET_FILE:opcua-server>"
         FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     add_dependencies(test_e2e opcua-server)
@@ -228,7 +232,7 @@ if(OPCUA_SERVER_TESTS)
 
     # Load generator for the central part of an edge fleet (ci/load-fleet.sh).
     add_executable(fleet_load tests/fleet_load.c)
-    target_link_libraries(fleet_load PRIVATE gw_core)
+    target_link_libraries(fleet_load PRIVATE gw_core PkgConfig::MODBUS)
 endif()
 
 # libFuzzer targets for everything that parses outside input (clang only):
@@ -241,7 +245,7 @@ if(OPCUA_SERVER_FUZZ)
     target_compile_options(cjson_local PRIVATE ${FUZZ_FLAGS})
     # gw_core is instrumented for the fuzzer here: the server binaries are not built in this tree
     set_target_properties(opcua-server PROPERTIES EXCLUDE_FROM_ALL ON)
-    foreach(t sp_decode sp_topic nodeset_scan value parsers config s7 s7comm s7plus ads fins cip edge kube)
+    foreach(t sp_decode sp_topic nodeset_scan value parsers config s7 s7comm s7plus modbus ads fins cip edge kube)
         add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.c)
         target_compile_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
         target_link_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined)
