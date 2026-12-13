@@ -21,7 +21,7 @@
 
 static const gw_bridge_type *const TYPES[] = {&gw_bridge_ua_mqtt, &gw_bridge_mqtt_in, &gw_bridge_sp_in,
                                               &gw_bridge_ua_sp, &gw_bridge_ua_ws, &gw_bridge_ws_in, &gw_bridge_mb_in,
-                                              &gw_bridge_s7_in, &gw_bridge_s7plus_in, NULL};
+                                              &gw_bridge_s7_in, &gw_bridge_s7plus_in, &gw_bridge_ads_in, NULL};
 
 struct gw_bridges {
     gw_bridge **v; /* sorted by id */

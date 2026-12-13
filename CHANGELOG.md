@@ -21,6 +21,18 @@ Notable changes to opcua-server. The format follows
 - **Siemens S7CommPlus**: the `s7plus` connector kind, an own C implementation for S7-1200/1500
   with symbolic access to optimized data blocks, TLS 1.3 and access-level passwords, symbol
   browsing and batched reads; the `s7plus-to-opcua` bridge.
+- **Beckhoff ADS**: the `ads` connector kind, an own C implementation of ADS over AMS/TCP for
+  TwinCAT 2 and 3, with no TwinCAT installation on the gateway. It covers:
+  - symbolic addresses with members and array indexes, and raw `ig=…,io=…:TYPE` addresses;
+  - every IEC elementary type, with enums, aliases, and structures and arrays as JSON;
+  - sum reads, writes and symbol resolution in batches;
+  - device notifications on change, with sum-read polling above `max_notifications`;
+  - RUN/STOP as quality, and a reconnect when the symbol version changes (online change);
+  - route registration over UDP;
+  - paged browse from the uploaded symbol table (100,000 symbols: loaded in 124 ms, a page in
+    6 ms).
+
+  Also the `ads-to-opcua` bridge on notifications, and a stdlib TwinCAT emulator for the tests.
 - **Browse pages**: `GET /connectors/{id}/browse` takes `limit` (default 1000, at most 10,000),
   `offset` and `filter`, and returns `total` and `next_offset` (before, it returned all items). The page is cut on the
   connector's thread, so PLCs with 100,000 symbols list quickly. The `s7` root lists all data

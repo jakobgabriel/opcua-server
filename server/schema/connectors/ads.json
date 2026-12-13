@@ -1,0 +1,181 @@
+{
+  "id": "ads",
+  "title": "Beckhoff TwinCAT (ADS)",
+  "version": "1.0.0",
+  "capabilities": [
+    "read",
+    "write",
+    "subscribe",
+    "browse"
+  ],
+  "address_syntax": "<TwinCAT symbol>[.<member> | [<i>[,<j>...]]]...  or  ig=<index group>,io=<index offset>:<IEC type>  e.g. MAIN.counter, GVL.motor.speed, GVL.levels[3], GVL.grid[1,2].x, .bGlobal (TwinCAT 2), ig=0x4020,io=4:DINT",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "host"
+    ],
+    "properties": {
+      "host": {
+        "type": "string",
+        "description": "The controller's address",
+        "examples": [
+          "192.168.0.10"
+        ]
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "default": 48898,
+        "description": "AMS/TCP port of the controller's AMS router"
+      },
+      "ams_net_id": {
+        "type": "string",
+        "pattern": "^\\d{1,3}(\\.\\d{1,3}){5}$",
+        "description": "The controller's AMS NetId. Default: <host>.1.1 (set it when the NetId differs or host is a name)",
+        "examples": [
+          "192.168.0.10.1.1",
+          "5.80.201.232.1.1"
+        ]
+      },
+      "ams_port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "default": 851,
+        "description": "The runtime's AMS port: 851 for the first TwinCAT 3 PLC (852, ... for more), 801 for TwinCAT 2"
+      },
+      "local_ams_net_id": {
+        "type": "string",
+        "pattern": "^\\d{1,3}(\\.\\d{1,3}){5}$",
+        "description": "This gateway's AMS NetId, which the controller's route must name. Default: <the gateway's IP towards host>.1.1. Give each connector to the same controller a NetId of its own"
+      },
+      "local_ams_port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "default": 32905,
+        "description": "This gateway's AMS port"
+      },
+      "route": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "username",
+          "password"
+        ],
+        "description": "Add a route for this gateway on the controller before connecting (UDP 48899), as TwinCAT's Add Route dialog does. Without it, add the route on the controller yourself",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "An administrator of the controller's operating system",
+            "examples": [
+              "Administrator"
+            ]
+          },
+          "password": {
+            "type": "string",
+            "x-secret": true
+          },
+          "name": {
+            "type": "string",
+            "description": "The route's name on the controller. Default: this machine's host name"
+          },
+          "address": {
+            "type": "string",
+            "description": "The address the controller reaches this gateway at. Default: the gateway's IP towards host"
+          },
+          "temporary": {
+            "type": "boolean",
+            "default": false,
+            "description": "A route that the controller forgets when it restarts"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "default": 48899
+          }
+        }
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 60000,
+        "default": 2000,
+        "description": "Connect and reply timeout. A reply that does not come in time ends the connection"
+      },
+      "poll_interval_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 1000,
+        "description": "Poll interval of routes and bridges from this connector that set none, and of subscriptions above max_notifications"
+      },
+      "cycle_time_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 100,
+        "description": "How often the controller checks a subscribed variable for changes (route option cycle_time_ms overrides it)"
+      },
+      "max_delay_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "How long the controller may collect changes before it sends them"
+      },
+      "max_notifications": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 500,
+        "description": "Device notifications per connection; further subscriptions are polled with sum reads"
+      },
+      "max_sum": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 500,
+        "default": 500,
+        "description": "Variables per sum read request"
+      },
+      "state_check_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 2000,
+        "description": "How often the runtime state (RUN, STOP, CONFIG) is checked; 0 never"
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Writes held while reconnecting (0: they fail with 503)"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2
+          }
+        }
+      }
+    }
+  }
+}

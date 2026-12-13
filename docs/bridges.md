@@ -16,6 +16,7 @@ discovers its items by itself and follows when items appear or go away.
 | `websocket-to-opcua` | `websocket` connector | the hub's server (tags), or a remote `opcua` connector with `map` | Messages on `topics` |
 | `modbus-to-opcua` | `modbus` connector | the hub's server (tags) | The declared `points` (Modbus cannot be browsed) |
 | `s7-to-opcua`, `s7plus-to-opcua` | `s7` / `s7plus` connector | the hub's server (tags) | The declared `points`, as for Modbus; see [Siemens S7](siemens-s7.md#the-s7-to-opcua-and-s7plus-to-opcua-bridges) |
+| `ads-to-opcua` | `ads` connector | the hub's server (tags) | The declared `points`, on change by ADS device notifications; see [Beckhoff ADS](beckhoff-ads.md#the-ads-to-opcua-bridge) |
 
 [protocols.md](protocols.md) shows which protocol pairs these cover; [methods.md](methods.md)
 describes method calls over every bridge in detail.

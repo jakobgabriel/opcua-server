@@ -129,6 +129,19 @@ S7-1200/1500 over S7CommPlus with symbolic access to optimized data blocks
 (`"Oven_DB".actualTemp`, `"Motor_DB".speed[2]`), TLS 1.3 and the CPU's access-level password;
 browse walks data blocks, members and arrays. See [Siemens S7](siemens-s7.md#the-s7plus-connector).
 
+### `ads`
+
+```json
+{"id": "line2", "kind": "ads", "config": {"host": "192.168.0.30", "ams_net_id": "5.12.34.56.1.1"}}
+```
+
+Beckhoff TwinCAT 2/3 over ADS (AMS/TCP), with an own C implementation and no TwinCAT installation
+on the gateway. Symbolic addresses (`MAIN.counter`, `GVL.motor.speed`, `GVL.grid[1,2]`) or raw
+`ig=…,io=…:TYPE`. Subscriptions are device notifications: the controller sends a value when it
+changes. Above `max_notifications` the connector polls with sum reads. Structures and arrays come
+as JSON. Browse uses the uploaded symbol table and pages it. The connector can add its route on
+the controller. See [Beckhoff ADS](beckhoff-ads.md).
+
 ### `modbus`
 
 ```json
