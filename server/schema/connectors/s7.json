@@ -156,6 +156,15 @@
               ]
             ]
           },
+          "sources": {
+            "type": "object",
+            "description": "TIA Portal / STEP 7 sources as text, by the UDT each declares (what PUT /connectors/{id}/udts/{name} stores)",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4194304
+            }
+          },
           "types": {
             "type": "object",
             "description": "Explicit layouts by UDT name",

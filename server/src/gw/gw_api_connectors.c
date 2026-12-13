@@ -421,6 +421,39 @@ static void h_inbound(gw_gateway *gw, gw_req *req, char **p) {
     gw_conn_run(c, op);
 }
 
+/* Config resources of a kind (s7: udts): /connectors/{cid}/{res}[/{item}] */
+static void resource(gw_gateway *gw, gw_req *req, const char *cid, const char *res, const char *item) {
+    gw_err err = {0};
+    const char *method = gw_req_method(req);
+    if (!strcmp(method, "HEAD")) method = "GET";
+    size_t len = 0;
+    const char *raw = gw_req_body(req, &len);
+    char *text = raw ? gw_bytes_str(raw, len) : strdup("");
+    const char *ct = gw_req_header(req, "content-type");
+    cJSON *json = NULL;
+    if (len && ct && strstr(ct, "json")) {
+        json = gw_req_json(req, &err);
+        if (!json) {
+            free(text);
+            gw_http_respond_err(req, &err);
+            return;
+        }
+    }
+    cJSON *out = NULL;
+    int st = gw_conns_resource(gw, cid, res, method, item, json, text, &out, &err);
+    free(text);
+    if (!st) gw_http_respond_err(req, &err);
+    else if (!out) gw_http_respond(req, st, NULL, NULL, 0);
+    else {
+        char *b = cJSON_PrintUnformatted(out);
+        gw_http_respond(req, st, "application/json", b, strlen(b));
+    }
+    cJSON_Delete(out);
+}
+
+static void h_res_list(gw_gateway *gw, gw_req *req, char **p) { resource(gw, req, p[0], p[1], NULL); }
+static void h_res_item(gw_gateway *gw, gw_req *req, char **p) { resource(gw, req, p[0], p[1], p[2]); }
+
 const gw_api_route gw_api_connector_routes[] = {
     {"GET", PREFIX "/connector-kinds", GW_ROLE_VIEWER, h_kinds},
     {"GET", PREFIX "/connector-kinds/{kind}", GW_ROLE_VIEWER, h_kind},
@@ -441,5 +474,10 @@ const gw_api_route gw_api_connector_routes[] = {
     {"GET", PREFIX "/connectors/{cid}/history", GW_ROLE_VIEWER, h_history},
     {"GET", PREFIX "/connectors/{cid}/events", GW_ROLE_VIEWER, h_events},
     {"POST", PREFIX "/connectors/{cid}/inbound/{path*}", 0, h_inbound},
+    /* last: config resources of a kind, after every fixed path */
+    {"GET", PREFIX "/connectors/{cid}/{res}", GW_ROLE_VIEWER, h_res_list},
+    {"GET", PREFIX "/connectors/{cid}/{res}/{item}", GW_ROLE_VIEWER, h_res_item},
+    {"PUT", PREFIX "/connectors/{cid}/{res}/{item}", GW_ROLE_ADMIN, h_res_item},
+    {"DELETE", PREFIX "/connectors/{cid}/{res}/{item}", GW_ROLE_ADMIN, h_res_item},
     {NULL, NULL, 0, NULL},
 };

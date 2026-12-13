@@ -701,6 +701,26 @@ const s7_struct *s7_udts_find(const s7_udts *u, const char *name) {
 }
 
 const char *s7_struct_name(const s7_struct *s) { return s && s->name ? s->name : "struct"; }
+const char *s7_struct_where(const s7_struct *s) { return s && s->where ? s->where : ""; }
+
+bool s7_udts_declares(const s7_udts *u, const char *name) {
+    if (!u || u == S7_UDTS_ANY || !name) return false;
+    char k[S7_NAME_MAX + 1];
+    lower(k, name, sizeof k);
+    return gw_map_has(u->by_name, k);
+}
+
+gw_strv s7_udts_names(const s7_udts *u) {
+    gw_strv out = {0};
+    if (!u || u == S7_UDTS_ANY) return out;
+    gw_strv keys = gw_map_keys_sorted(u->by_name);
+    for (size_t i = 0; i < keys.n; i++) {
+        const s7_struct *s = gw_map_get(u->by_name, keys.v[i]);
+        gw_strv_push(&out, s->name);
+    }
+    gw_strv_free(&keys);
+    return out;
+}
 int s7_struct_size(const s7_struct *s) { return s ? s->size : 0; }
 
 static s7_struct *new_struct(s7_udts *u, const char *name, char *where) {
@@ -928,7 +948,20 @@ static void walk(cJSON *arr, const s7_addr *a, const s7_struct *s, const char *p
 
 cJSON *s7_struct_members(const s7_addr *a, int max) {
     cJSON *arr = cJSON_CreateArray();
-    if (a->type == S7_UDT && a->udt) walk(arr, a, a->udt, "", 0, 0, max);
+    if (a->type == S7_UDT && !a->udt) return arr;
+    if (!a->count) {
+        if (a->type == S7_UDT) walk(arr, a, a->udt, "", 0, 0, max);
+        return arr;
+    }
+    /* an array: each element, "[i]" ("[i].member" for UDTs) */
+    long stride = stride_bits(a->type, a->len, a->udt);
+    for (long i = 0; i < a->count && cJSON_GetArraySize(arr) < max; i++) {
+        char path[32];
+        snprintf(path, sizeof path, "[%ld]", i);
+        long bit = a->type == S7_BOOL ? a->bit + i : i * stride;
+        if (a->type == S7_UDT) walk(arr, a, a->udt, path, bit, 0, max);
+        else leaf(arr, a, path, a->type, a->len, bit);
+    }
     return arr;
 }
 
@@ -1364,6 +1397,19 @@ s7_udts *s7_udts_load(const cJSON *config, char **why, char **where) {
         }
         free(text);
         i++;
+    }
+    cJSON_ArrayForEach(it, cJSON_GetObjectItem(config, "sources")) {
+        char *file = gw_printf("sources/%s", it->string);
+        bool ok = cJSON_IsString(it) ? s7_udts_add_source(u, it->valuestring, file, why)
+                                     : fail(why, strdup("expected the source text"));
+        if (ok && !s7_udts_declares(u, it->string))
+            ok = fail(why, gw_printf("%s: the source does not declare TYPE \"%s\"", file, it->string));
+        free(file);
+        if (!ok) {
+            *where = gw_printf("/udts/sources/%s", it->string);
+            s7_udts_free(u);
+            return NULL;
+        }
     }
     cJSON_ArrayForEach(it, types) {
         if (!s7_udts_add_json(u, it->string, it, why)) {

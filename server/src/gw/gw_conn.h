@@ -114,6 +114,23 @@ typedef struct gw_conn_kind {
     /* bridges: kind-specific control of a session (sparkplug: the edge node), never exposed over the API */
     cJSON *(*control)(void *d, const char *action, const cJSON *args, gw_err *err);
     bool (*inbound)(void *d, const char *path, const cJSON *body, const cJSON *headers, gw_err *err);
+
+    /* ---- live configuration (optional) */
+    /* Config keys (NULL-terminated) the running instance takes over without a restart: a
+     * change of the config that touches only these calls reconfigure on the I/O thread
+     * instead of reconnecting. */
+    const char *const *live_keys;
+    void (*reconfigure)(void *d, const cJSON *config);
+    /* Parts of the config served as REST resources under /connectors/{id}/<name>[/<item>]
+     * (names NULL-terminated). Gateway thread, a pure function of the config:
+     *   GET (item NULL: the collection) sets *out;
+     *   PUT and DELETE of an item set *new_config (the edited config) and *out (the body).
+     * json is the request body when it is JSON, text the raw body. Returns the HTTP status,
+     * or 0 with err. The runtime validates the new config, checks it against the routes and
+     * bridges using the connector, stores it and applies it (live, see live_keys). */
+    const char *const *resources;
+    int (*resource)(const cJSON *config, const char *name, const char *method, const char *item, const cJSON *json,
+                    const char *text, cJSON **new_config, cJSON **out, gw_err *err);
 } gw_conn_kind;
 
 /* The kinds compiled in (modbus, opcua, mqtt, rest, sparkplug, websocket) plus any
@@ -218,6 +235,13 @@ bool gw_conns_delete(gw_gateway *gw, const char *id, bool cascade, gw_err *err);
 
 /* Routes and bridges using a connector (implemented by those modules). */
 cJSON *gw_routes_using_connector(gw_gateway *gw, const char *id);  /* array of ids */
+/* Validate again the routes and bridges using the connector (after a config change);
+ * false with err naming the first that no longer validates. */
+bool gw_routes_check_connector(gw_gateway *gw, const char *id, gw_err *err);
+bool gw_bridges_check_connector(gw_gateway *gw, const char *id, gw_err *err);
+/* A config resource of a connector (gw_conn_kind.resource); 0 with err on failure. */
+int gw_conns_resource(gw_gateway *gw, const char *id, const char *name, const char *method, const char *item,
+                      const cJSON *json, const char *text, cJSON **out, gw_err *err);
 cJSON *gw_bridges_using_connector(gw_gateway *gw, const char *id); /* array of ids */
 bool gw_routes_delete(gw_gateway *gw, const char *id, bool force, gw_err *err);
 bool gw_bridges_delete(gw_gateway *gw, const char *id, bool force, gw_err *err);

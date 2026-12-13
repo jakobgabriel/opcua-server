@@ -11,7 +11,13 @@
  * Points may carry a linear transform (value = raw * scale + offset) and are
  * writable from OPC UA when they set writable: true (not inputs); a write is
  * transformed back and rounded for integer types. This bridge is self-contained
- * on purpose: each protocol's bridge evolves on its own. */
+ * on purpose: each protocol's bridge evolves on its own.
+ *
+ * expand: true turns a point with an array or UDT address into one typed variable per
+ * member, <name>/<member>/<...> (axis.pos -> axis/pos, vals[1] -> vals/1), from the
+ * connector's UDT layouts. The members are separate points with absolute addresses,
+ * which the s7 kind batches into the same ranges; they follow layout changes of the
+ * connector (PUT /connectors/{id}/udts/...). */
 #define _GNU_SOURCE
 #include <math.h>
 #include <stdio.h>
@@ -30,7 +36,10 @@ typedef struct {
     uint64_t timer;
     bool inflight;
     uint64_t polls, poll_errors;
+    const cJSON *seen_config; /* the connector config the points were expanded with */
 } pbi;
+
+#define MAX_EXPAND 10000
 
 typedef struct {
     char *address;
@@ -98,10 +107,23 @@ static bool validate(gw_gateway *gw, const cJSON *spec, gw_err *err) {
         }
         gw_map_set(seen, name, (void *)p);
         const char *address = gw_json_str(p, "address", "");
-        bool writable = gw_json_bool(p, "writable", false);
+        bool writable = gw_json_bool(p, "writable", false), expand = gw_json_bool(p, "expand", false);
         gw_err e = {0};
+        if (expand) {
+            s7_addr a;
+            bool composite = parse_point(p, &a, &e) && s7_is_composite(&a);
+            gw_err_clear(&e);
+            const char *why = !composite ? "expand needs an array or UDT address"
+                              : transformed(p) ? "scale and offset do not apply to an expanded point"
+                              : writable && a.area == S7_I ? "inputs are written by the process image, not by clients"
+                                                           : NULL;
+            if (why) {
+                ok = gw_fail_ptr(err, "invalid_bridge", 422, ptr, why, "point '%s': %s", name, why);
+                break;
+            }
+        }
         if (!gw_conn_validate_address(c, address, GW_ADDR_SOURCE, &e) ||
-            (writable && !gw_conn_validate_address(c, address, GW_ADDR_TARGET, &e))) {
+            (writable && !expand && !gw_conn_validate_address(c, address, GW_ADDR_TARGET, &e))) {
             ok = gw_fail_ptr(err, "invalid_bridge", 422, ptr, e.message ? e.message : "invalid address",
                              "point '%s': %s", name, e.message ? e.message : "invalid address");
             gw_err_clear(&e);
@@ -122,6 +144,81 @@ static bool validate(gw_gateway *gw, const cJSON *spec, gw_err *err) {
     }
     gw_map_free(seen);
     return ok;
+}
+
+/* ------------------------------------------------------------ expansion */
+
+/* "axis.pos" -> "axis/pos", "vals[1]" -> "vals/1", "grid[0,1]" -> "grid/0/1", "[2].speed" -> "2/speed" */
+static char *member_path(const char *m) {
+    gw_sb sb = {0};
+    for (const char *p = m; *p; p++) {
+        if (*p == ']') continue;
+        char c = *p == '.' || *p == '[' || *p == ',' ? '/' : *p;
+        if (c == '/' && (sb.len == 0 || sb.buf[sb.len - 1] == '/')) continue;
+        gw_sb_addc(&sb, c);
+    }
+    return gw_sb_take(&sb);
+}
+
+/* The bridge's items: the points, expanded ones replaced by their members. */
+static cJSON *items_of(gw_bridge *b) {
+    pbi *t = b->st;
+    gw_conn *c = gw_conn_find(b->gw, gw_bridge_src_conn(b));
+    const cJSON *config = c ? gw_conn_config(c) : NULL;
+    t->seen_config = config;
+    s7_udts *udts = NULL;
+    bool loaded = false;
+    cJSON *found = cJSON_CreateObject();
+    const cJSON *p;
+    cJSON_ArrayForEach(p, points(b->spec)) {
+        const char *name = gw_json_str(p, "name", "");
+        if (!gw_json_bool(p, "expand", false)) {
+            cJSON_AddItemToObject(found, name, cJSON_Duplicate(p, true));
+            continue;
+        }
+        if (!loaded) {
+            loaded = true;
+            const cJSON *u = cJSON_GetObjectItem(config, "udts");
+            char *why = NULL, *where = NULL;
+            if (u && !(udts = s7_udts_load(u, &why, &where)))
+                gw_bridge_warn(b, "udts", NULL, "the connector's UDTs do not load: %s", why);
+            free(why);
+            free(where);
+        }
+        s7_addr a;
+        char *why = NULL;
+        if (!s7_parse_address_udt(gw_json_str(p, "address", ""), udts, &a, &why)) {
+            gw_bridge_warn(b, "expand", name, "%s", why);
+            free(why);
+            continue;
+        }
+        cJSON *members = s7_struct_members(&a, MAX_EXPAND), *m;
+        if (cJSON_GetArraySize(members) >= MAX_EXPAND)
+            gw_bridge_warn(b, "expand", name, "more than %d members: the first %d are expanded", MAX_EXPAND, MAX_EXPAND);
+        cJSON_ArrayForEach(m, members) {
+            const char *member = gw_json_str(m, "name", "");
+            char *path = member_path(member), *key = gw_printf("%s/%s", name, path);
+            cJSON *q = cJSON_Duplicate(p, true);
+            static const char *const DROP[] = {"name", "address", "expand", "datatype", "unit", "eu_range", NULL};
+            for (size_t i = 0; DROP[i]; i++) cJSON_DeleteItemFromObject(q, DROP[i]);
+            cJSON_AddStringToObject(q, "name", key);
+            cJSON_AddStringToObject(q, "address", gw_json_str(m, "address", ""));
+            cJSON_AddStringToObject(q, "member", member);
+            if (!cJSON_GetObjectItem(found, key)) cJSON_AddItemToObject(found, key, q);
+            else cJSON_Delete(q);
+            free(path);
+            free(key);
+        }
+        cJSON_Delete(members);
+    }
+    s7_udts_free(udts);
+    return found;
+}
+
+static void reconcile_items(gw_bridge *b) {
+    cJSON *found = items_of(b);
+    gw_bridge_reconcile(b, found, NULL, NULL);
+    cJSON_Delete(found);
 }
 
 /* ------------------------------------------------------------ items */
@@ -181,6 +278,8 @@ static bool add_item(gw_bridge *b, gw_bitem *it, const cJSON *p, gw_err *err) {
     it->target = strdup(m->name);
     it->meta = cJSON_Duplicate(spec, true);
     cJSON_AddStringToObject(it->meta, "address", mp->address);
+    if (cJSON_IsString(cJSON_GetObjectItem(p, "member")))
+        cJSON_AddStringToObject(it->meta, "member", cJSON_GetObjectItem(p, "member")->valuestring);
     if (mp->transform) {
         cJSON_AddNumberToObject(it->meta, "scale", mp->scale);
         cJSON_AddNumberToObject(it->meta, "offset", mp->offset);
@@ -194,6 +293,21 @@ static void item_free(void *data) {
     if (!mp) return;
     free(mp->address);
     free(mp);
+}
+
+/* A member whose spec changed (an expanded UDT's layout changed): address, datatype
+ * and tag follow. */
+static void update_item(gw_bridge *b, gw_bitem *it, const cJSON *spec) {
+    if (cJSON_Compare(it->spec, spec, true)) return;
+    item_free(it->data);
+    it->data = NULL;
+    free(it->target);
+    it->target = NULL;
+    cJSON_Delete(it->meta);
+    it->meta = NULL;
+    gw_err e = {0};
+    if (!add_item(b, it, spec, &e)) gw_bridge_warn(b, "update", it->key, "%s", e.message ? e.message : "cannot update");
+    gw_err_clear(&e);
 }
 
 /* A changed point (same name) after a bridge update is re-created by the runtime;
@@ -237,6 +351,8 @@ static void poll_done(gw_bridge *b, void *ctx, gw_op *op) {
 static void poll_now(gw_bridge *b) {
     pbi *t = b->st;
     if (t->inflight || !b->running || !gw_bridge_connector_active(b, gw_bridge_src_conn(b))) return;
+    gw_conn *c = gw_conn_find(b->gw, gw_bridge_src_conn(b));
+    if (c && gw_conn_config(c) != t->seen_config) reconcile_items(b); /* the connector's config (UDTs) changed */
     gw_op *op = gw_op_new(GW_OP_READ, NULL, NULL);
     poll_ctx *pc = calloc(1, sizeof *pc);
     gw_strv keys = gw_map_keys_sorted(b->items);
@@ -317,12 +433,7 @@ static void init(gw_bridge *b) {
 
 static void setup(gw_bridge *b) {
     pbi *t = b->st;
-    cJSON *found = cJSON_CreateObject();
-    const cJSON *p;
-    cJSON_ArrayForEach(p, points(b->spec))
-        cJSON_AddItemToObject(found, gw_json_str(p, "name", ""), cJSON_Duplicate(p, true));
-    gw_bridge_reconcile(b, found, NULL, NULL);
-    cJSON_Delete(found);
+    reconcile_items(b);
     const cJSON *src = cJSON_GetObjectItem(b->spec, "source");
     gw_conn *c = gw_conn_find(b->gw, gw_bridge_src_conn(b));
     double iv = gw_json_num(src, "poll_interval_ms", gw_json_num(c ? gw_conn_config(c) : NULL, "poll_interval_ms", 1000));
@@ -369,6 +480,7 @@ const gw_bridge_type gw_bridge_s7_in = {
     .teardown = teardown,
     .add_item = add_item,
     .remove_item = remove_item,
+    .update_item = update_item,
     .mark_missing = mark_missing,
     .item_free = item_free,
     .connectors_changed = connectors_changed,

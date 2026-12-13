@@ -45,7 +45,7 @@ The gateway talks to Siemens SIMATIC controllers directly. It has two connector 
 | `cpu_state_check_ms` | 5000 | How often to check RUN/STOP while polling (0: never). |
 | `poll_interval_ms` | 1000 | Poll interval of the routes and bridges from this connector that set none. |
 | `max_queue` | 0 | Writes held while reconnecting; with 0 they fail with 503. |
-| `udts` | — | UDT layouts for addresses typed with a UDT: `files` (TIA Portal sources) and/or `types` (explicit members). See [Arrays and UDTs](#arrays-and-udts). |
+| `udts` | — | UDT layouts for addresses typed with a UDT: `files` (TIA Portal sources), `sources` (source text by UDT name, as stored by the REST endpoints) and/or `types` (explicit members). Changes apply without a reconnect. See [Arrays and UDTs](#arrays-and-udts). |
 
 ### Addresses
 
@@ -193,6 +193,34 @@ GET /connectors/press1/node?address=DB10.DBB0:UDT_Motor
 
 Before relying on a layout, compare it with TIA Portal's **Offset** column. Also compare the size
 that describe shows with the data block's size (`db_size` in describe of `DB10.DBB0`).
+
+#### Managing UDTs over REST
+
+UDTs can also be declared, changed and removed through the API, without files on the gateway and
+without restarting the connector:
+
+| Request | What it does |
+|---|---|
+| `GET /connectors/{id}/udts` | Lists the UDTs: `name`, `size`, `origin` (`file`, `source` or `layout`) and `declared_at`. |
+| `GET /connectors/{id}/udts/{name}` | One UDT: its members with `offset` (and `bit`), plus its source or layout. |
+| `PUT /connectors/{id}/udts/{name}` | Creates (201) or replaces (200) a UDT. The body is either a TIA Portal source as `text/plain` (or `{"source": "..."}`), which must declare `TYPE "{name}"`, or a layout `{"members": [...]}`. |
+| `DELETE /connectors/{id}/udts/{name}` | Removes it (204). |
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: text/plain" \
+     --data-binary @UDT_Motor.udt http://gateway:8080/api/v1/connectors/press1/udts/UDT_Motor
+```
+
+- **Storage.** The connector config stores what you send, under `udts.sources` or `udts.types`.
+  It is kept like any other change made through the API.
+- **No reconnect.** The new layouts apply to the running connection at once.
+- **Checks.** Each change is checked before it is stored:
+  - A source with a mistake gives 422, naming the line: `sources/UDT_Motor:4: expected ; …`.
+  - A UDT declared in a file listed under `udts.files` cannot be replaced or deleted through the
+    API (422 and 409). Change the file instead.
+  - A change that would break a route or bridge using the connector is refused with 409, naming
+    it. This covers deleting a UDT still in use, and changing one another UDT needs.
+- **Access.** `GET` needs the viewer role; `PUT` and `DELETE` need admin.
 
 ### Reading and writing
 
@@ -419,9 +447,43 @@ the JSON text, such as `{"speed":21.5,"running":true,…}`.
   is a real JSON object, not a string.
 
 A generic OPC UA client (UaExpert, a SCADA, a historian) cannot browse into a JSON string or
-trend one member of it. For those clients, make each member its own typed variable: one point
-per member. **Describe** of a UDT address lists every member with its absolute address and type.
-Copy them into the points:
+trend one member of it. For those clients, set **`expand: true`** on the point. The point then
+becomes a folder with one typed variable per member:
+
+```json
+"points": [
+  {"name": "Motor1", "address": "DB10.DBB0:UDT_Motor", "expand": true, "writable": true},
+  {"name": "Speeds", "address": "DB10.DBB100:real[4]", "expand": true}
+]
+```
+
+```text
+S7/press1/Motor1/speed     Float
+S7/press1/Motor1/running   Boolean
+S7/press1/Motor1/fault     Boolean
+S7/press1/Motor1/count     Int16
+S7/press1/Motor1/name      String
+S7/press1/Motor1/axis/pos  Double      (nested UDT: one folder per level)
+S7/press1/Speeds/0 … /3    Float       (array elements; grid[0,1] -> grid/0/1)
+```
+
+- Each member is read at its own absolute address. Neighbouring members join the same batched
+  ranges, so the read costs the same as the JSON form.
+- With `writable: true`, each member can be written from OPC UA on its own. Inputs cannot be
+  writable.
+- `description` applies to every member. `unit`, `eu_range` and `datatype` do not: the types come
+  from the layout.
+- `scale` and `offset` cannot be combined with `expand`.
+- In `s7-to-opcua`, the members come from the connector's UDT layouts, so no PLC connection is
+  needed. They follow changes made through `PUT /connectors/{id}/udts/…`. A member that a new
+  layout drops turns bad, then goes away.
+- In `s7plus-to-opcua`, the members and their types come from the PLC, by browsing the connector
+  once it is connected. They are browsed again after every reconnect, so a download from TIA
+  Portal is picked up. Until the first connection, the point has no variables.
+- At most 10,000 members per point; the bridge warns about the rest.
+
+You can also pick single members by hand. **Describe** of a UDT address lists every member with
+its absolute address and type. Copy them into the points:
 
 ```json
 "points": [
@@ -432,9 +494,9 @@ Copy them into the points:
 ]
 ```
 
-The points sit next to each other, so the batched read still fetches them in one range. Both
-forms can run side by side: the JSON value for MQTT and applications, the member variables for
-OPC UA clients.
+The points sit next to each other, so the batched read still fetches them in one range. The JSON
+value and the member variables can run side by side: the JSON for MQTT and applications, the
+member variables for OPC UA clients.
 
 ## From the PLC to MQTT
 

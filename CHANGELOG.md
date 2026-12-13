@@ -13,6 +13,16 @@ Notable changes to opcua-server. The format follows
   (`udts.files`, offsets computed by the rules for non-optimized blocks) or explicit members
   (`udts.types`). Describe lists a UDT's members with their absolute addresses. Bridge points with
   such addresses become `json` tags (OPC UA String variables holding JSON).
+- **S7 UDTs over REST**: `GET/PUT/DELETE /api/v1/connectors/{id}/udts[/{name}]` declares UDTs from
+  TIA Portal source text or explicit members. Changes apply to the running connection without a
+  reconnect. A change that would break a route or bridge is refused with 409.
+- **Connector config resources**: connector kinds can expose parts of their config as REST
+  resources (`/connectors/{id}/{resource}[/{item}]`) and mark config keys as live, so changing
+  them reconfigures the connector in place instead of restarting it.
+- **`expand: true`** on `s7-to-opcua` and `s7plus-to-opcua` points: a struct, UDT or array point
+  becomes a folder of typed OPC UA variables, one per member (`Motor1/speed`, `Grid/0/1`),
+  each writable on its own. s7 takes the members from the UDT layouts; s7plus browses them
+  from the PLC after each connect.
 - **Runtime nodesets**: upload, replace and delete NodeSet2 documents through `/api/v1/nodesets`
   without a restart; uploads are kept across restarts.
 - **Method bindings** (`/api/v1/method-bindings`): implement nodeset methods with a connector

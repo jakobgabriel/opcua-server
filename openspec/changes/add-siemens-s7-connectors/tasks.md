@@ -29,4 +29,6 @@
 - [x] 5.1 `s7plus`: a whole struct or array reads as JSON (objects, arrays nested per dimension, arrays of structs), batched, at most 2000 values; e2e with a 2D array and an array of structs
 - [x] 5.2 `s7` arrays by count (`DB1.DBD0:real[10]` -> a JSON array in one request)
 - [x] 5.3 `s7` UDTs from TIA Portal sources (`udts.files`) or explicit layouts (`udts.types`), decoded to JSON: S7 non-optimized offsets, nested UDTs and structs, multi-dimensional arrays, describe lists members with absolute addresses; unit tests against TIA offsets, fuzzing, e2e (route, API, bridge, OPC UA)
+- [x] 5.5 `s7` UDTs over REST (`/connectors/{id}/udts[/{name}]`: list, get, put source or layout, delete), applied without a reconnect, refused with 409 when a route or bridge would break; generic connector config resources and live keys in the core; e2e
+- [x] 5.6 `expand: true` on `s7-to-opcua` and `s7plus-to-opcua` points: one typed, writable OPC UA variable per struct, UDT or array member (s7 from the layouts, following REST changes; s7plus browsed after each connect); e2e
 - [ ] 5.4 Idea: `s7plus` writes of a whole struct or array (or a partial object)

@@ -11,7 +11,13 @@
  * Points may carry a linear transform (value = raw * scale + offset) on numeric
  * datatypes and are writable from OPC UA when they set writable: true; the PLC
  * decides what it accepts. This bridge is self-contained on purpose: each
- * protocol's bridge evolves on its own. */
+ * protocol's bridge evolves on its own.
+ *
+ * expand: true turns a struct or array symbol into one variable per member,
+ * <name>/<member>/<...>, typed by the PLC. The members come from browsing the
+ * connector (its catalog in memory) once it is connected, again after every
+ * reconnect, so they follow downloads from TIA Portal. Until then the point has no
+ * variables. */
 #define _GNU_SOURCE
 #include <math.h>
 #include <stdio.h>
@@ -29,7 +35,15 @@ typedef struct {
     uint64_t timer;
     bool inflight;
     uint64_t polls, poll_errors;
+    /* expansion */
+    cJSON *leaves;     /* {point name: [{member, address, datatype}]}, in use */
+    cJSON *work;       /* the same, being browsed */
+    uint64_t exp_gen;  /* the browse run; older completions are dropped */
+    int exp_pending;
+    bool exp_failed;
 } pbi;
+
+#define MAX_EXPAND 10000
 
 typedef struct {
     char *address;
@@ -86,10 +100,15 @@ static bool validate(gw_gateway *gw, const cJSON *spec, gw_err *err) {
         }
         gw_map_set(seen, name, (void *)p);
         const char *address = gw_json_str(p, "address", "");
-        bool writable = gw_json_bool(p, "writable", false);
+        bool writable = gw_json_bool(p, "writable", false), expand = gw_json_bool(p, "expand", false);
         gw_err e = {0};
+        if (expand && transformed(p)) {
+            ok = gw_fail_ptr(err, "invalid_bridge", 422, ptr, "scale and offset do not apply to an expanded point",
+                             "point '%s': scale and offset do not apply to an expanded point", name);
+            break;
+        }
         if (!gw_conn_validate_address(c, address, GW_ADDR_SOURCE, &e) ||
-            (writable && !gw_conn_validate_address(c, address, GW_ADDR_TARGET, &e))) {
+            (writable && !expand && !gw_conn_validate_address(c, address, GW_ADDR_TARGET, &e))) {
             ok = gw_fail_ptr(err, "invalid_bridge", 422, ptr, e.message ? e.message : "invalid address",
                              "point '%s': %s", name, e.message ? e.message : "invalid address");
             gw_err_clear(&e);
@@ -107,6 +126,152 @@ static bool validate(gw_gateway *gw, const cJSON *spec, gw_err *err) {
     }
     gw_map_free(seen);
     return ok;
+}
+
+/* ------------------------------------------------------------ expansion */
+
+/* "motor.rpm" -> "motor/rpm", "levels[1]" -> "levels/1", "grid[0,1]" -> "grid/0/1" */
+static char *member_path(const char *m) {
+    gw_sb sb = {0};
+    for (const char *p = m; *p; p++) {
+        if (*p == ']') continue;
+        char c = *p == '.' || *p == '[' || *p == ',' ? '/' : *p;
+        if (c == '/' && (sb.len == 0 || sb.buf[sb.len - 1] == '/')) continue;
+        gw_sb_addc(&sb, c);
+    }
+    return gw_sb_take(&sb);
+}
+
+/* The bridge's items: the points, expanded ones replaced by the members found so far. */
+static cJSON *items_of(gw_bridge *b) {
+    pbi *t = b->st;
+    cJSON *found = cJSON_CreateObject();
+    const cJSON *p;
+    cJSON_ArrayForEach(p, points(b->spec)) {
+        const char *name = gw_json_str(p, "name", "");
+        if (!gw_json_bool(p, "expand", false)) {
+            cJSON_AddItemToObject(found, name, cJSON_Duplicate(p, true));
+            continue;
+        }
+        const cJSON *leaf;
+        cJSON_ArrayForEach(leaf, cJSON_GetObjectItem(t->leaves, name)) {
+            const char *member = gw_json_str(leaf, "member", "");
+            char *path = member_path(member), *key = gw_printf("%s/%s", name, path);
+            cJSON *q = cJSON_Duplicate(p, true);
+            static const char *const DROP[] = {"name", "address", "expand", "datatype", "unit", "eu_range", NULL};
+            for (size_t i = 0; DROP[i]; i++) cJSON_DeleteItemFromObject(q, DROP[i]);
+            cJSON_AddStringToObject(q, "name", key);
+            cJSON_AddStringToObject(q, "address", gw_json_str(leaf, "address", ""));
+            cJSON_AddStringToObject(q, "datatype", gw_json_str(leaf, "datatype", "double"));
+            cJSON_AddStringToObject(q, "member", member);
+            if (!cJSON_GetObjectItem(found, key)) cJSON_AddItemToObject(found, key, q);
+            else cJSON_Delete(q);
+            free(path);
+            free(key);
+        }
+    }
+    return found;
+}
+
+static void reconcile_items(gw_bridge *b) {
+    cJSON *found = items_of(b);
+    gw_bridge_reconcile(b, found, NULL, NULL);
+    cJSON_Delete(found);
+}
+
+typedef struct {
+    uint64_t gen;
+    char *point, *member;
+} exp_ctx;
+
+static void exp_ctx_free(void *arg) {
+    exp_ctx *x = arg;
+    free(x->point);
+    free(x->member);
+    free(x);
+}
+
+static size_t leaf_count(const pbi *t) {
+    size_t n = 0;
+    const cJSON *a;
+    cJSON_ArrayForEach(a, t->work) n += (size_t)cJSON_GetArraySize(a);
+    return n;
+}
+
+static void browse_node(gw_bridge *b, const char *point, const char *member, const char *address);
+
+static void exp_done(gw_bridge *b, void *ctx, gw_op *op) {
+    exp_ctx *x = ctx;
+    if (!b || !b->st) return;
+    pbi *t = b->st;
+    if (x->gen != t->exp_gen) return;
+    t->exp_pending--;
+    if (op->err.code) {
+        t->exp_failed = true;
+        gw_bridge_warn(b, "expand", x->point, "%s", op->err.message ? op->err.message : "browse failed");
+    } else {
+        cJSON *leaves = cJSON_GetObjectItem(t->work, x->point);
+        const cJSON *it;
+        cJSON_ArrayForEach(it, op->result) {
+            const char *label = gw_json_str(it, "name", ""), *addr = gw_json_str(it, "address", "");
+            char *member = !*x->member ? strdup(label) : label[0] == '[' ? gw_printf("%s%s", x->member, label)
+                                                                          : gw_printf("%s.%s", x->member, label);
+            if (leaf_count(t) + (size_t)t->exp_pending >= MAX_EXPAND) {
+                gw_bridge_warn(b, "expand", x->point, "more than %d members: the rest is left out", MAX_EXPAND);
+            } else if (gw_json_bool(it, "has_children", false)) {
+                browse_node(b, x->point, member, addr);
+            } else {
+                cJSON *l = cJSON_CreateObject();
+                cJSON_AddStringToObject(l, "member", member);
+                cJSON_AddStringToObject(l, "address", addr);
+                const char *dt = gw_json_str(it, "datatype", NULL);
+                cJSON_AddStringToObject(l, "datatype", dt ? dt : "double");
+                cJSON_AddItemToArray(leaves, l);
+            }
+            free(member);
+        }
+    }
+    if (t->exp_pending) return;
+    if (!t->exp_failed) {
+        cJSON *a;
+        cJSON_ArrayForEach(a, t->work) if (!cJSON_GetArraySize(a))
+            gw_bridge_warn(b, "expand", a->string, "has no members: expand needs a struct or array");
+        cJSON_Delete(t->leaves);
+        t->leaves = t->work;
+        t->work = NULL;
+        reconcile_items(b);
+        gw_bridge_health(b);
+    }
+}
+
+static void browse_node(gw_bridge *b, const char *point, const char *member, const char *address) {
+    pbi *t = b->st;
+    gw_op *op = gw_op_new(GW_OP_BROWSE, NULL, NULL);
+    op->address = strdup(address);
+    exp_ctx *x = calloc(1, sizeof *x);
+    x->gen = t->exp_gen;
+    x->point = strdup(point);
+    x->member = strdup(member);
+    t->exp_pending++;
+    gw_bridge_run(b, gw_bridge_src_conn(b), op, exp_done, x, exp_ctx_free);
+}
+
+/* Browse the expanded points' members (connected only). */
+static void expand_points(gw_bridge *b) {
+    pbi *t = b->st;
+    if (!gw_bridge_connector_active(b, gw_bridge_src_conn(b))) return;
+    t->exp_gen++;
+    t->exp_pending = 0;
+    t->exp_failed = false;
+    cJSON_Delete(t->work);
+    t->work = cJSON_CreateObject();
+    const cJSON *p;
+    cJSON_ArrayForEach(p, points(b->spec)) {
+        if (!gw_json_bool(p, "expand", false)) continue;
+        const char *name = gw_json_str(p, "name", "");
+        cJSON_AddArrayToObject(t->work, name);
+        browse_node(b, name, "", gw_json_str(p, "address", ""));
+    }
 }
 
 /* ------------------------------------------------------------ items */
@@ -164,6 +329,8 @@ static bool add_item(gw_bridge *b, gw_bitem *it, const cJSON *p, gw_err *err) {
     it->target = strdup(m->name);
     it->meta = cJSON_Duplicate(spec, true);
     cJSON_AddStringToObject(it->meta, "address", mp->address);
+    if (cJSON_IsString(cJSON_GetObjectItem(p, "member")))
+        cJSON_AddStringToObject(it->meta, "member", cJSON_GetObjectItem(p, "member")->valuestring);
     if (mp->transform) {
         cJSON_AddNumberToObject(it->meta, "scale", mp->scale);
         cJSON_AddNumberToObject(it->meta, "offset", mp->offset);
@@ -177,6 +344,21 @@ static void item_free(void *data) {
     if (!mp) return;
     free(mp->address);
     free(mp);
+}
+
+/* A member whose spec changed (an expanded UDT's layout changed): address, datatype
+ * and tag follow. */
+static void update_item(gw_bridge *b, gw_bitem *it, const cJSON *spec) {
+    if (cJSON_Compare(it->spec, spec, true)) return;
+    item_free(it->data);
+    it->data = NULL;
+    free(it->target);
+    it->target = NULL;
+    cJSON_Delete(it->meta);
+    it->meta = NULL;
+    gw_err e = {0};
+    if (!add_item(b, it, spec, &e)) gw_bridge_warn(b, "update", it->key, "%s", e.message ? e.message : "cannot update");
+    gw_err_clear(&e);
 }
 
 /* A changed point (same name) after a bridge update is re-created by the runtime;
@@ -300,12 +482,8 @@ static void init(gw_bridge *b) {
 
 static void setup(gw_bridge *b) {
     pbi *t = b->st;
-    cJSON *found = cJSON_CreateObject();
-    const cJSON *p;
-    cJSON_ArrayForEach(p, points(b->spec))
-        cJSON_AddItemToObject(found, gw_json_str(p, "name", ""), cJSON_Duplicate(p, true));
-    gw_bridge_reconcile(b, found, NULL, NULL);
-    cJSON_Delete(found);
+    reconcile_items(b);
+    expand_points(b);
     const cJSON *src = cJSON_GetObjectItem(b->spec, "source");
     gw_conn *c = gw_conn_find(b->gw, gw_bridge_src_conn(b));
     double iv = gw_json_num(src, "poll_interval_ms", gw_json_num(c ? gw_conn_config(c) : NULL, "poll_interval_ms", 1000));
@@ -323,12 +501,16 @@ static void teardown(gw_bridge *b) {
 }
 
 static void fini(gw_bridge *b) {
+    pbi *t = b->st;
+    cJSON_Delete(t->leaves);
+    cJSON_Delete(t->work);
     free(b->st);
     b->st = NULL;
 }
 
 static void connectors_changed(gw_bridge *b, bool ok) {
     if (ok) {
+        expand_points(b); /* again: a download may have changed the types */
         poll_now(b);
         return;
     }
@@ -352,6 +534,7 @@ const gw_bridge_type gw_bridge_s7plus_in = {
     .teardown = teardown,
     .add_item = add_item,
     .remove_item = remove_item,
+    .update_item = update_item,
     .mark_missing = mark_missing,
     .item_free = item_free,
     .connectors_changed = connectors_changed,

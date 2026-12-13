@@ -2850,6 +2850,289 @@
      }
     }
    }
+  },
+  "/api/v1/connectors/{cid}/{res}": {
+   "get": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "List a config resource",
+    "description": "Kind-specific parts of the connector config, served as resources. s7: GET /connectors/{cid}/udts lists the declared UDTs (name, size, origin file/source/layout, declared_at).",
+    "operationId": "connector_resource_list",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Connector id"
+     },
+     {
+      "name": "res",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "A config resource of the connector's kind: udts (s7)"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The items",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such connector or resource",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/connectors/{cid}/{res}/{item}": {
+   "get": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Get a config resource item",
+    "description": "s7 udts: one UDT with its members (name, type, offset, bit), and its source or layout.",
+    "operationId": "connector_resource_get",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Connector id"
+     },
+     {
+      "name": "res",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "A config resource of the connector's kind: udts (s7)"
+     },
+     {
+      "name": "item",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "The item, e.g. a UDT name"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The item",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Not found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Create or replace a config resource item",
+    "description": "s7 udts: the body is a TIA Portal / STEP 7 source as text/plain (or {\"source\": \"...\"}) that declares TYPE \"<item>\", or an explicit layout {\"members\": [...], \"size\"?}. The connector config is validated, checked against the routes and bridges that use it, stored, and applied without a reconnect.",
+    "operationId": "connector_resource_put",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Connector id"
+     },
+     {
+      "name": "res",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "A config resource of the connector's kind: udts (s7)"
+     },
+     {
+      "name": "item",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "The item, e.g. a UDT name"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "text/plain": {
+       "schema": {
+        "type": "string"
+       }
+      },
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": true
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Replaced",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad body",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "A route or bridge would no longer work",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Does not parse or resolve",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "connectors"
+    ],
+    "summary": "Delete a config resource item",
+    "operationId": "connector_resource_delete",
+    "parameters": [
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Connector id"
+     },
+     {
+      "name": "res",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "A config resource of the connector's kind: udts (s7)"
+     },
+     {
+      "name": "item",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "The item, e.g. a UDT name"
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Deleted"
+     },
+     "404": {
+      "description": "Not found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "In use, or declared in a file",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -5359,6 +5642,11 @@
               "type": "boolean",
               "default": false,
               "description": "OPC UA clients may write it (not inputs I/E)"
+             },
+             "expand": {
+              "type": "boolean",
+              "default": false,
+              "description": "An array, UDT (s7) or struct (s7plus) address becomes one typed variable per member, <name>/<member>/..., instead of one json variable"
              }
             }
            }
@@ -5490,6 +5778,11 @@
               "type": "boolean",
               "default": false,
               "description": "OPC UA clients may write it (the PLC decides what it accepts)"
+             },
+             "expand": {
+              "type": "boolean",
+              "default": false,
+              "description": "An array, UDT (s7) or struct (s7plus) address becomes one typed variable per member, <name>/<member>/..., instead of one json variable"
              }
             }
            }

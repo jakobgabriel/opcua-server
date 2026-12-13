@@ -1264,6 +1264,21 @@ void gw_bridges_readiness(gw_gateway *gw, cJSON *failing) {
         }
 }
 
+bool gw_bridges_check_connector(gw_gateway *gw, const char *id, gw_err *err) {
+    gw_bridges *m = mgr(gw);
+    for (size_t i = 0; i < m->n; i++) {
+        gw_bridge *b = m->v[i];
+        if (!gw_str_eq(gw_bridge_src_conn(b), id) && !gw_str_eq(gw_bridge_dst_conn(b), id)) continue;
+        gw_err e = {0};
+        if (!validate(gw, b->spec, &e)) {
+            gw_fail(err, "in_use", 409, "bridge '%s' would no longer work: %s", b->id, e.message ? e.message : "invalid");
+            gw_err_clear(&e);
+            return false;
+        }
+    }
+    return true;
+}
+
 cJSON *gw_bridges_using_connector(gw_gateway *gw, const char *id) {
     cJSON *a = cJSON_CreateArray();
     gw_bridges *m = mgr(gw);

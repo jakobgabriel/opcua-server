@@ -1243,6 +1243,32 @@ static bool editable(gw_conn *c, gw_err *err) {
     return true;
 }
 
+/* True when the two configs differ only in the kind's live keys. */
+static bool only_live_change(const gw_conn_kind *k, const cJSON *a, const cJSON *b) {
+    if (!k->live_keys || !k->reconfigure) return false;
+    cJSON *x = cJSON_Duplicate(a, true), *y = cJSON_Duplicate(b, true);
+    for (size_t i = 0; k->live_keys[i]; i++) {
+        cJSON_DeleteItemFromObject(x, k->live_keys[i]);
+        cJSON_DeleteItemFromObject(y, k->live_keys[i]);
+    }
+    bool same = cJSON_Compare(x, y, true);
+    cJSON_Delete(x);
+    cJSON_Delete(y);
+    return same && !cJSON_Compare(a, b, true);
+}
+
+typedef struct {
+    gw_conn *c;
+    cJSON *config;
+} reconf_task;
+
+static void io_reconfigure(void *arg) {
+    reconf_task *t = arg;
+    if (t->c->d) t->c->kind->reconfigure(t->c->d, t->config); /* not running: the next start takes the config */
+    cJSON_Delete(t->config);
+    free(t);
+}
+
 static gw_conn *replace(gw_gateway *gw, gw_conn *c, const cJSON *spec_in, gw_err *err) {
     const char *kind = gw_json_str(spec_in, "kind", NULL);
     if (kind && !gw_str_eq(kind, c->kind->kind)) {
@@ -1257,7 +1283,21 @@ static gw_conn *replace(gw_gateway *gw, gw_conn *c, const cJSON *spec_in, gw_err
     const gw_conn_kind *k;
     cJSON *config, *schema;
     bool ok = validate_spec(gw, spec, c, &k, &config, &schema, err);
-    if (ok) {
+    bool enabled = gw_json_bool(spec, "enabled", true);
+    if (ok && enabled && c->enabled && only_live_change(k, c->config, config)) {
+        /* applied to the running instance: no reconnect */
+        cJSON_Delete(c->config);
+        cJSON_Delete(c->schema);
+        c->config = config;
+        c->schema = schema;
+        free(c->description);
+        const char *desc = gw_json_str(spec, "description", NULL);
+        c->description = desc ? strdup(desc) : NULL;
+        reconf_task *t = calloc(1, sizeof *t);
+        t->c = c;
+        t->config = cJSON_Duplicate(config, true);
+        gw_loop_post(c->io, io_reconfigure, t);
+    } else if (ok) {
         conn_stop(c);
         cJSON_Delete(c->config);
         cJSON_Delete(c->schema);
@@ -1302,6 +1342,58 @@ gw_conn *gw_conns_patch(gw_gateway *gw, const char *id, const cJSON *patch, gw_e
     gw_conn *r = gw_conns_replace(gw, id, spec, err);
     cJSON_Delete(spec);
     return r;
+}
+
+int gw_conns_resource(gw_gateway *gw, const char *id, const char *name, const char *method, const char *item,
+                      const cJSON *json, const char *text, cJSON **out, gw_err *err) {
+    *out = NULL;
+    gw_conn *c = gw_conn_get(gw, id, err);
+    if (!c) return 0;
+    const gw_conn_kind *k = c->kind;
+    bool known = false;
+    for (size_t i = 0; k->resource && k->resources && k->resources[i]; i++) known |= !strcmp(k->resources[i], name);
+    if (!known) {
+        gw_fail(err, "not_found", 404, "connector '%s' (kind %s) has no '%s'", c->id, k->kind, name);
+        return 0;
+    }
+    bool edit = strcmp(method, "GET") != 0;
+    if (edit && !editable(c, err)) return 0;
+    cJSON *nc = NULL;
+    int status = k->resource(c->config, name, method, item, json, text, edit ? &nc : NULL, out, err);
+    if (!status || !nc) {
+        cJSON_Delete(nc);
+        if (!status) {
+            cJSON_Delete(*out);
+            *out = NULL;
+        }
+        return status;
+    }
+    cJSON *spec = cJSON_CreateObject();
+    cJSON_AddStringToObject(spec, "id", c->id);
+    cJSON_AddStringToObject(spec, "kind", k->kind);
+    cJSON_AddBoolToObject(spec, "enabled", c->enabled);
+    if (c->description) cJSON_AddStringToObject(spec, "description", c->description);
+    cJSON_AddItemToObject(spec, "config", nc);
+    /* the routes and bridges using the connector must still validate with the new config */
+    const gw_conn_kind *kk;
+    cJSON *config, *schema;
+    bool ok = validate_spec(gw, spec, c, &kk, &config, &schema, err);
+    if (ok) {
+        cJSON *old = c->config;
+        c->config = config;
+        ok = gw_routes_check_connector(gw, c->id, err) && gw_bridges_check_connector(gw, c->id, err);
+        c->config = old;
+        cJSON_Delete(config);
+        cJSON_Delete(schema);
+    }
+    if (ok) ok = gw_conns_replace(gw, c->id, spec, err) != NULL;
+    cJSON_Delete(spec);
+    if (!ok) {
+        cJSON_Delete(*out);
+        *out = NULL;
+        return 0;
+    }
+    return status;
 }
 
 gw_conn *gw_conns_set_enabled(gw_gateway *gw, const char *id, bool enabled, gw_err *err) {

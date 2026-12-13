@@ -33,6 +33,7 @@
 #include <stdint.h>
 
 #include "gw_err.h"
+#include "gw_util.h"
 
 typedef enum { S7_DB, S7_I, S7_Q, S7_M, S7_T, S7_C } s7_area;
 
@@ -75,6 +76,7 @@ bool s7_is_composite(const s7_addr *a);
 /* ---- UDT sets ----
  * From a connector's "udts" config:
  *   {"files": ["/path/UDT_Motor.udt", ...],             TIA Portal / STEP 7 SCL sources
+ *    "sources": {"UDT_Motor": "TYPE \"UDT_Motor\" ..."},  the same, as text (each declares its name)
  *    "types": {"UDT_Motor": {"members": [                 explicit layouts
  *        {"name": "speed", "type": "real", "offset": 0},
  *        {"name": "running", "type": "bool", "offset": 4.0}, ... ], "size": 26}}}
@@ -93,11 +95,14 @@ bool s7_udts_finish(s7_udts *u, char **why);
 void s7_udts_free(s7_udts *u);
 size_t s7_udts_count(const s7_udts *u);
 const s7_struct *s7_udts_find(const s7_udts *u, const char *name);
+bool s7_udts_declares(const s7_udts *u, const char *name); /* declared, before s7_udts_finish too */
+gw_strv s7_udts_names(const s7_udts *u);                  /* as declared, sorted ignoring case */
+const char *s7_struct_where(const s7_struct *s);           /* "file:line" or "types/<name>" */
 const char *s7_struct_name(const s7_struct *s);
 int s7_struct_size(const s7_struct *s); /* bytes, even */
-/* The members of a UDT address (its first element) as
- * [{name, address, type, offset[, bit]}], nested members flattened as a.b and a[1];
- * at most max entries. */
+/* The members of a UDT or array address as [{name, address, type, offset[, bit]}]:
+ * nested members flattened as a.b and a[1], array elements as [0], [0].a; at most max
+ * entries. For a UDT array, describe passes the first element. */
 cJSON *s7_struct_members(const s7_addr *a, int max);
 /* Bytes the value occupies in the PLC (1 for a bool; 2 per timer/counter). */
 int s7_size(const s7_addr *a);

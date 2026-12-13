@@ -173,13 +173,14 @@ static size_t on_body(char *p, size_t s, size_t n, void *ud) {
     return s * n;
 }
 
-/* status code; *out (if given) the parsed body or NULL */
-static long api(const char *method, const char *path, const char *body, cJSON **out) {
+/* status code; *out (if given) the parsed body or NULL; the body sent as content_type */
+static long api_ct(const char *method, const char *path, const char *body, const char *content_type, cJSON **out) {
     CURL *c = curl_easy_init();
-    char url[512];
+    char url[512], ct[128];
     snprintf(url, sizeof url, "http://127.0.0.1:%d/api/v1%s", http_port, path);
+    snprintf(ct, sizeof ct, "Content-Type: %s", content_type);
     struct curl_slist *h = curl_slist_append(NULL, "Authorization: Bearer " TOKEN);
-    h = curl_slist_append(h, "Content-Type: application/json");
+    h = curl_slist_append(h, ct);
     buf b = {0};
     curl_easy_setopt(c, CURLOPT_URL, url);
     curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, method);
@@ -196,6 +197,10 @@ static long api(const char *method, const char *path, const char *body, cJSON **
     if (out) *out = b.data ? cJSON_Parse(b.data) : NULL;
     free(b.data);
     return status;
+}
+
+static long api(const char *method, const char *path, const char *body, cJSON **out) {
+    return api_ct(method, path, body, "application/json", out);
 }
 
 static char *url_escape(const char *s) {
@@ -1503,6 +1508,124 @@ static void test_s7(void) {
     }
     api("DELETE", "/bridges/udt", NULL, NULL);
 
+    /* UDTs over REST: declared, changed and removed while the connector keeps its connection */
+    cJSON *stat0 = NULL;
+    api("GET", "/connectors/plc/status", NULL, &stat0);
+    char *since0 = strdup(gw_json_str(stat0, "since", ""));
+    cJSON_Delete(stat0);
+    st = api("GET", "/connectors/plc/udts", NULL, &res);
+    br = res ? cJSON_PrintUnformatted(res) : NULL;
+    CHECKM(st == 200 && cJSON_GetArraySize(cJSON_GetObjectItem(res, "items")) == 2 && br &&
+               strstr(br, "{\"name\":\"UDT_Motor\",\"size\":26,\"origin\":\"file\"") && strstr(br, "\"origin\":\"layout\""),
+           "GET udts lists the file and layout UDTs (%ld %s)", st, br ? br : "");
+    free(br);
+    cJSON_Delete(res);
+    st = api_ct("PUT", "/connectors/plc/udts/UDT_Pair",
+                "TYPE \"UDT_Pair\"\nVERSION : 0.1\n   STRUCT\n      a : Int;\n      b : Int;\n   END_STRUCT;\nEND_TYPE\n",
+                "text/plain", &res);
+    CHECKM(st == 201 && gw_json_num(res, "size", 0) == 4 && !strcmp(gw_json_str(res, "origin", ""), "source"),
+           "PUT a TIA source as text (%ld)", st);
+    cJSON_Delete(res);
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"DB3.DBB0:UDT_Pair\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "{\"a\":16812,\"b\":0}"), "the new UDT reads at once (%ld)", st);
+    cJSON_Delete(res);
+    st = api("GET", "/connectors/plc/udts/UDT_Pair", NULL, &res);
+    br = res ? cJSON_PrintUnformatted(res) : NULL;
+    CHECKM(st == 200 && br && strstr(br, "{\"name\":\"b\",\"type\":\"int\",\"offset\":2}") && strstr(br, "\"source\":\"TYPE"),
+           "GET one UDT: members with offsets, and its source (%ld)", st);
+    free(br);
+    cJSON_Delete(res);
+    st = api("PUT", "/connectors/plc/udts/UDT_Pair",
+             "{\"members\":[{\"name\":\"a\",\"type\":\"int\",\"offset\":2},{\"name\":\"hi\",\"type\":\"byte\",\"offset\":0}]}", &res);
+    CHECKM(st == 200 && !strcmp(gw_json_str(res, "origin", ""), "layout"), "PUT replaces it with a layout (%ld)", st);
+    cJSON_Delete(res);
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"DB3.DBB0:UDT_Pair\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "{\"a\":0,\"hi\":65}"), "the changed layout reads at once");
+    cJSON_Delete(res);
+    st = api_ct("PUT", "/connectors/plc/udts/UDT_Bad", "TYPE \"UDT_Bad\"\nSTRUCT\n  x : Int\n  y : Int;\nEND_STRUCT;\nEND_TYPE\n",
+                "text/plain", &res);
+    br = res ? cJSON_PrintUnformatted(res) : NULL;
+    CHECKM(st == 422 && br && strstr(br, "sources/UDT_Bad:4"), "a source with a mistake: 422 with the line (%ld %s)", st, br ? br : "");
+    free(br);
+    cJSON_Delete(res);
+    st = api_ct("PUT", "/connectors/plc/udts/UDT_Other", "TYPE \"UDT_X\"\nSTRUCT\n  x : Int;\nEND_STRUCT;\nEND_TYPE\n",
+                "text/plain", NULL);
+    CHECKM(st == 422, "a source must declare the UDT it is put as (%ld)", st);
+    st = api("PUT", "/connectors/plc/udts/UDT_Motor", "{\"members\":[{\"name\":\"x\",\"type\":\"int\"}]}", NULL);
+    CHECKM(st == 422, "a UDT declared in a file cannot be declared again (%ld)", st);
+    st = api("DELETE", "/connectors/plc/udts/UDT_Motor", NULL, &res);
+    CHECKM(st == 409, "DELETE of a UDT from a file -> 409 (%ld)", st);
+    cJSON_Delete(res);
+    st = api("POST", "/routes", "{\"id\":\"pair\",\"source\":\"plc:DB3.DBB0:UDT_Pair\",\"target\":\"tag:S7/Motor\"}", NULL);
+    CHECKM(st == 201 || st == 200, "a route uses the new UDT (%ld)", st);
+    st = api("DELETE", "/connectors/plc/udts/UDT_Pair", NULL, &res);
+    br = res ? cJSON_PrintUnformatted(res) : NULL;
+    CHECKM(st == 409 && br && strstr(br, "route 'pair'"), "DELETE of a UDT a route uses -> 409 naming it (%ld %s)", st, br ? br : "");
+    free(br);
+    cJSON_Delete(res);
+    api("DELETE", "/routes/pair", NULL, NULL);
+    st = api("DELETE", "/connectors/plc/udts/UDT_Pair", NULL, NULL);
+    CHECKM(st == 204, "DELETE once unused (%ld)", st);
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"DB3.DBB0:UDT_Pair\"]}", NULL);
+    CHECKM(st == 422, "a deleted UDT is unknown again (%ld)", st);
+    st = api("DELETE", "/connectors/plc/udts/UDT_Pair", NULL, NULL);
+    CHECKM(st == 404, "DELETE again -> 404 (%ld)", st);
+    st = api("GET", "/connectors/plc/nothing", NULL, NULL);
+    CHECKM(st == 404, "an unknown connector resource -> 404 (%ld)", st);
+    api("GET", "/connectors/plc/status", NULL, &stat0);
+    CHECKM(!strcmp(gw_json_str(stat0, "since", ""), since0) && !strcmp(gw_json_str(stat0, "state", ""), "running"),
+           "UDT changes did not reconnect the PLC (since %s -> %s)", since0, gw_json_str(stat0, "since", ""));
+    free(since0);
+    cJSON_Delete(stat0);
+    st = api("GET", "/connectors/plc", NULL, &res);
+    CHECKM(st == 200 && !cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(res, "config"), "udts"), "sources"),
+           "the connector config holds what is declared (%ld)", st);
+    cJSON_Delete(res);
+
+    /* expand: a UDT or array point as one typed variable per member */
+    st = api_ct("PUT", "/connectors/plc/udts/UDT_Pair",
+                "TYPE \"UDT_Pair\"\nSTRUCT\n  a : Int;\n  b : Int;\nEND_STRUCT;\nEND_TYPE\n", "text/plain", NULL);
+    CHECKM(st == 201, "UDT_Pair again (%ld)", st);
+    st = api("POST", "/bridges",
+             "{\"id\":\"exp\",\"type\":\"s7-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,"
+             "\"points\":[{\"name\":\"M\",\"address\":\"DB3.DBB52:UDT_Motor\",\"expand\":true,\"writable\":true},"
+             "{\"name\":\"Sp\",\"address\":\"DB3.DBB0:real[2]\",\"expand\":true},"
+             "{\"name\":\"P\",\"address\":\"DB3.DBB0:UDT_Pair\",\"expand\":true}]}}",
+             NULL);
+    CHECKM(st == 201 || st == 200, "bridge with expanded points (%ld)", st);
+    CHECKM(WAIT_FOR(tag_num("S7/plc/M/speed") == 21.5, 3000) && tag_field_is("S7/plc/M/speed", "datatype", "float"),
+           "expand: UDT member real -> float variable");
+    CHECKM(WAIT_FOR(tag_value_json("S7/plc/M/running", "true"), 2000) && tag_field_is("S7/plc/M/running", "datatype", "bool") &&
+               tag_value_json("S7/plc/M/fault", "false"),
+           "expand: bools of the UDT");
+    CHECKM(tag_num("S7/plc/M/count") == 2 && tag_field_is("S7/plc/M/count", "datatype", "int16"), "expand: int -> int16");
+    CHECKM(tag_value_json("S7/plc/M/name", "\"M2\"") && tag_field_is("S7/plc/M/name", "datatype", "string"),
+           "expand: string member");
+    CHECKM(WAIT_FOR(tag_num("S7/plc/Sp/0") == 21.5, 2000) && tag_exists("S7/plc/Sp/1"), "expand: array elements");
+    CHECKM(WAIT_FOR(tag_num("S7/plc/P/a") == 16812, 2000) && tag_num("S7/plc/P/b") == 0, "expand: a UDT declared over REST");
+    st = api("PUT", "/tags/S7%2Fplc%2FM%2Fcount/value", "{\"value\":77}", NULL);
+    CHECKM((st == 200 || st == 202 || st == 204) && WAIT_FOR(srv.m->db3[52 + 6] == 0 && srv.m->db3[52 + 7] == 77, 3000),
+           "expand: a member written back to its own address (%ld)", st);
+    st = api("PUT", "/connectors/plc/udts/UDT_Pair",
+             "{\"members\":[{\"name\":\"a\",\"type\":\"int\",\"offset\":2},{\"name\":\"hi\",\"type\":\"byte\",\"offset\":0}]}", NULL);
+    CHECKM(st == 200, "the UDT changes over REST (%ld)", st);
+    CHECKM(WAIT_FOR(tag_num("S7/plc/P/hi") == 65, 3000) && WAIT_FOR(tag_num("S7/plc/P/a") == 0, 2000),
+           "expand follows the new layout (%g)", tag_num("S7/plc/P/hi"));
+    CHECKM(WAIT_FOR(!tag_exists("S7/plc/P/b") || tag_field_is("S7/plc/P/b", "quality", "bad"), 3000),
+           "a member the layout dropped goes bad, then away");
+    st = api("POST", "/bridges",
+             "{\"id\":\"exp2\",\"type\":\"s7-to-opcua\",\"source\":{\"connector\":\"plc\","
+             "\"points\":[{\"name\":\"X\",\"address\":\"DB3.DBW0:int\",\"expand\":true}]}}",
+             NULL);
+    CHECKM(st == 422, "expand of a single value is refused (%ld)", st);
+    st = api("POST", "/bridges",
+             "{\"id\":\"exp3\",\"type\":\"s7-to-opcua\",\"source\":{\"connector\":\"plc\","
+             "\"points\":[{\"name\":\"X\",\"address\":\"DB3.DBB0:real[2]\",\"expand\":true,\"scale\":2}]}}",
+             NULL);
+    CHECKM(st == 422, "expand with scale is refused (%ld)", st);
+    api("DELETE", "/bridges/exp", NULL, NULL);
+    api("DELETE", "/connectors/plc/udts/UDT_Pair", NULL, NULL);
+
     /* The whole chain: PLC -> OPC UA node (read by a client) -> opcua-to-mqtt -> MQTT message with the value */
     UA_Client *ua = ua_connect();
     CHECKM(ua != NULL, "OPC UA client connects");
@@ -1795,6 +1918,26 @@ static void s7plus_run(const char *python, bool tls) {
              NULL);
     CHECKM(st == 422, "bridge: scaled string refused (%ld)", st);
     api("DELETE", "/bridges/sym", NULL, NULL);
+
+    /* expand: structs and arrays as one typed variable per member, found by browsing */
+    st = api("POST", "/bridges",
+             "{\"id\":\"symx\",\"type\":\"s7plus-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,"
+             "\"points\":[{\"name\":\"Motor\",\"address\":\"Data.motor\",\"expand\":true,\"writable\":true},"
+             "{\"name\":\"Grid\",\"address\":\"Data.grid\",\"expand\":true},"
+             "{\"name\":\"Pumps\",\"address\":\"Data.pumps\",\"expand\":true}]}}",
+             NULL);
+    CHECKM(st == 201 || st == 200, "s7plus bridge with expanded points (%ld)", st);
+    CHECKM(WAIT_FOR(tag_num("S7/plc/Motor/rpm") == 1500, 5000) && !tag_field_is("S7/plc/Motor/rpm", "datatype", "json") &&
+               WAIT_FOR(tag_value_json("S7/plc/Motor/on", "false"), 2000) && tag_field_is("S7/plc/Motor/on", "datatype", "bool"),
+           "expand: struct members typed by the PLC");
+    CHECKM(WAIT_FOR(tag_num("S7/plc/Grid/1/2") == 5, 2000) && tag_num("S7/plc/Grid/0/1") == 1, "expand: a 2-D array (%g)",
+           tag_num("S7/plc/Grid/1/2"));
+    CHECKM(WAIT_FOR(tag_num("S7/plc/Pumps/2/rpm") == 200, 2000) && tag_value_json("S7/plc/Pumps/2/on", "true"),
+           "expand: an array of structs");
+    st = api("PUT", "/tags/S7%2Fplc%2FMotor%2Frpm/value", "{\"value\":1234}", NULL);
+    CHECKM((st == 200 || st == 202 || st == 204) && WAIT_FOR(tag_num("S7/plc/Motor/rpm") == 1234, 3000),
+           "expand: a member written back (%ld)", st);
+    api("DELETE", "/bridges/symx", NULL, NULL);
 
     stop(&e.pid);
     CHECKM(WAIT_FOR(!connector_state_is("plc", "running"), 4000), "PLC gone -> connector reconnects");

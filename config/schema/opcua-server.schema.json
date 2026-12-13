@@ -2149,6 +2149,11 @@
                           "type": "boolean",
                           "default": false,
                           "description": "OPC UA clients may write it (not inputs I/E)"
+                        },
+                        "expand": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "An array, UDT (s7) or struct (s7plus) address becomes one typed variable per member, <name>/<member>/..., instead of one json variable"
                         }
                       }
                     }
@@ -2280,6 +2285,11 @@
                           "type": "boolean",
                           "default": false,
                           "description": "OPC UA clients may write it (the PLC decides what it accepts)"
+                        },
+                        "expand": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "An array, UDT (s7) or struct (s7plus) address becomes one typed variable per member, <name>/<member>/..., instead of one json variable"
                         }
                       }
                     }

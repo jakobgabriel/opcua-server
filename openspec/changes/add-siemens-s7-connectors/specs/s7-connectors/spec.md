@@ -69,3 +69,17 @@ The `s7` kind SHALL read an address typed `<type>[n]` as a JSON array, and one t
 #### Scenario: A whole UDT write
 - **WHEN** a client writes `DB3.DBB0:UDT_Motor`
 - **THEN** the write is refused with 422
+
+### Requirement: UDTs over REST
+The `s7` kind SHALL offer `GET`, `PUT` and `DELETE` on `/connectors/{id}/udts[/{name}]`. A `PUT` SHALL take a TIA Portal source (declaring that name) or explicit members and SHALL apply to the running connection without a reconnect. A change that fails to load SHALL be refused with 422; one that would break a route or bridge, or that touches a UDT from `udts.files`, SHALL be refused with 409 or 422.
+
+#### Scenario: Deleting a UDT in use
+- **WHEN** a route reads an address typed `UDT_Pair` and a client deletes `UDT_Pair`
+- **THEN** the request fails with 409 naming the route, and the UDT stays
+
+### Requirement: Expanded struct points
+A `s7-to-opcua` or `s7plus-to-opcua` point with `expand: true` SHALL become one OPC UA variable per member, named `<point>/<member path>` with array indices as path segments, typed from the layout, and writable per member when the point is writable. `expand` SHALL be refused on a scalar address and together with `scale` or `offset`.
+
+#### Scenario: An expanded UDT
+- **WHEN** a point `M` with address `DB3.DBB52:UDT_Motor` has `expand: true`
+- **THEN** OPC UA shows `M/speed` (Float), `M/running` (Boolean) and `M/count` (Int16), and a write of 77 to `M/count` reaches DB3.DBW58
