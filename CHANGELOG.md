@@ -21,6 +21,9 @@ Notable changes to opcua-server. The format follows
 - **Siemens S7CommPlus**: the `s7plus` connector kind, an own C implementation for S7-1200/1500
   with symbolic access to optimized data blocks, TLS 1.3 and access-level passwords, symbol
   browsing and batched reads; the `s7plus-to-opcua` bridge.
+- **S7CommPlus structs and arrays**: a whole struct reads as a JSON object and a whole array as a
+  JSON array (nested per dimension; arrays of structs as arrays of objects), batched, for reads,
+  routes and bridge points. Before, they gave a bad value.
 - **Beckhoff ADS**: the `ads` connector kind, an own C implementation of ADS over AMS/TCP for
   TwinCAT 2 and 3, with no TwinCAT installation on the gateway. It covers:
   - symbolic addresses with members and array indexes, and raw `ig=…,io=…:TYPE` addresses;

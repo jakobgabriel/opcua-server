@@ -24,3 +24,9 @@
 - [x] 4.1 `docs/siemens-s7.md`, connectors/protocols/bridges pages, CHANGELOG
 - [x] 4.2 CI: snap7 and the emulator in the e2e and robustness workflows
 - [ ] 4.3 Chaos run with a misbehaving S7 peer (not done yet)
+
+## 5. Structs and arrays
+- [x] 5.1 `s7plus`: a whole struct or array reads as JSON (objects, arrays nested per dimension, arrays of structs), batched, at most 2000 values; e2e with a 2D array and an array of structs
+- [ ] 5.2 Idea: `s7` arrays by count (`DB1.DBD0:real[10]` -> a JSON array in one request)
+- [ ] 5.3 Idea: `s7` structs from a UDT layout declared in the config, decoded to JSON
+- [ ] 5.4 Idea: `s7plus` writes of a whole struct or array (or a partial object)

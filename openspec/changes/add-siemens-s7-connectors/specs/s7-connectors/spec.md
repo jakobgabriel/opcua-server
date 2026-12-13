@@ -47,3 +47,10 @@ Browse SHALL stay fast on PLCs with 100,000 symbols. `GET /connectors/{id}/brows
 #### Scenario: A data block with 50,000 members
 - **WHEN** a client browses a data block with 50,000 members with the default page size
 - **THEN** it receives 1000 items, `total` 50000 and `next_offset` 1000, without a request to the PLC
+
+### Requirement: Structs and arrays as JSON
+The `s7plus` kind SHALL read a whole struct as a JSON object and a whole array as a JSON array (nested per dimension in declared order, elements of struct arrays as objects), from the catalog layout and with the batched reads of single symbols, up to 2000 values. One bad part SHALL make the whole value bad, naming the part. A write of a whole struct or array SHALL be refused.
+
+#### Scenario: A struct to a JSON tag
+- **WHEN** a route reads `plc:Data.motor`, a struct with `rpm` 1500 and `on` false, into a `json` tag
+- **THEN** the tag value is `{"rpm":1500,"on":false}` with quality `good`

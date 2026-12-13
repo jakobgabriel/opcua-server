@@ -1567,7 +1567,8 @@ static void s7plus_run(const char *python, bool tls) {
         "\"tags\":[{\"name\":\"S7P/Temp\",\"datatype\":\"double\"},{\"name\":\"S7P/Count\",\"datatype\":\"int16\"},"
         "{\"name\":\"S7P/Run\",\"datatype\":\"bool\"},{\"name\":\"S7P/Name\",\"datatype\":\"string\"},"
         "{\"name\":\"S7P/Speed\",\"datatype\":\"double\"},{\"name\":\"S7P/Level\",\"datatype\":\"int16\"},"
-        "{\"name\":\"S7P/Rpm\",\"datatype\":\"uint32\"},{\"name\":\"S7P/Big\",\"datatype\":\"int32\"}],"
+        "{\"name\":\"S7P/Rpm\",\"datatype\":\"uint32\"},{\"name\":\"S7P/Big\",\"datatype\":\"int32\"},"
+        "{\"name\":\"S7P/Motor\",\"datatype\":\"json\"}],"
         "\"connectors\":[{\"id\":\"plc\",\"kind\":\"s7plus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,%s"
         "\"timeout_ms\":1000,\"poll_interval_ms\":100,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}}],"
         "\"routes\":[{\"id\":\"temp\",\"source\":\"plc:Data.temperature\",\"target\":\"tag:S7P/Temp\"},"
@@ -1577,6 +1578,7 @@ static void s7plus_run(const char *python, bool tls) {
         "{\"id\":\"speed\",\"source\":\"plc:Motor_DB.speed\",\"target\":\"tag:S7P/Speed\"},"
         "{\"id\":\"level\",\"source\":\"plc:Data.levels[2]\",\"target\":\"tag:S7P/Level\"},"
         "{\"id\":\"rpm\",\"source\":\"plc:Data.motor.rpm\",\"target\":\"tag:S7P/Rpm\"},"
+        "{\"id\":\"motor\",\"source\":\"plc:Data.motor\",\"target\":\"tag:S7P/Motor\"},"
         "{\"id\":\"big\",\"source\":\"tag:S7P/Big\",\"target\":\"plc:Data.big\"}]}}",
         HUB_AUTH, s7plus_port, tls ? "\"tls\":true," : "");
     char *c = cfg(body);
@@ -1593,6 +1595,7 @@ static void s7plus_run(const char *python, bool tls) {
     CHECKM(WAIT_FOR(tag_num("S7P/Speed") == 3.25, 2000), "a second data block");
     CHECKM(WAIT_FOR(tag_num("S7P/Level") == 8, 2000), "an array element (lower bound 1)");
     CHECKM(WAIT_FOR(tag_num("S7P/Rpm") == 1500, 2000), "a struct member");
+    CHECKM(WAIT_FOR(tag_value_json("S7P/Motor", "{\"rpm\":1500,\"on\":false}"), 2000), "a whole struct -> JSON tag");
     s7plus_poke(&e, 1, 0, "41f00000"); /* 30.0 */
     CHECKM(WAIT_FOR(tag_num("S7P/Temp") == 30, 3000), "a changed value is polled into the tag");
 
@@ -1607,9 +1610,22 @@ static void s7plus_run(const char *python, bool tls) {
            "the known symbols are good");
     CHECKM(read_item_is(res, 2, "bad", NULL), "an unknown member -> bad");
     CHECKM(read_item_is(res, 4, "bad", NULL), "a symbol the PLC refuses -> bad");
-    CHECKM(read_item_is(res, 7, "bad", NULL) && read_item_is(res, 8, "bad", NULL) && read_item_is(res, 9, "bad", NULL),
-           "out of bounds, an unknown data block, a struct -> bad");
+    CHECKM(read_item_is(res, 7, "bad", NULL) && read_item_is(res, 8, "bad", NULL), "out of bounds, an unknown data block -> bad");
+    CHECKM(read_item_is(res, 9, "good", "{\"rpm\":1500,\"on\":false}"), "a whole struct as a JSON object");
     cJSON_Delete(res);
+    st = api("POST", "/connectors/plc/read",
+             "{\"addresses\":[\"Data.levels\",\"Data.grid\",\"Data.grid[1,2]\",\"Data.pumps\",\"Data.pumps[2].rpm\","
+             "\"Data.pumps[2]\"]}",
+             &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "[7,8,9]"), "a whole array as a JSON array (%ld)", st);
+    CHECKM(read_item_is(res, 1, "good", "[[1,2,3],[4,5,6]]") && read_item_is(res, 2, "good", "5"),
+           "a two-dimensional array nested per dimension, and its element");
+    CHECKM(read_item_is(res, 3, "good", "[{\"rpm\":100,\"on\":false},{\"rpm\":200,\"on\":true}]") &&
+               read_item_is(res, 4, "good", "200") && read_item_is(res, 5, "good", "{\"rpm\":200,\"on\":true}"),
+           "an array of structs, an element and its member");
+    cJSON_Delete(res);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Data.motor\",\"value\":{\"rpm\":1}}", NULL);
+    CHECKM(st == 422, "a whole struct is written member by member (%ld)", st);
     st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"Data..x\"]}", NULL);
     CHECKM(st == 422, "a malformed symbol is refused (%ld)", st);
     CHECKM(connector_state_is("plc", "running"), "bad items do not drop the connection");

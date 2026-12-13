@@ -165,8 +165,24 @@ Types:
 - Char, WChar, String, WString;
 - Time, LTime, Date, TOD, LTOD, DT, LDT, DTL.
 
-A DTL reads and writes as one timestamp. A whole struct or array gives a bad value: read its
-members or elements instead.
+A DTL reads and writes as one timestamp.
+
+**Whole structs and arrays** read as one JSON value. This works for reads, routes (to a `json`
+tag) and bridge points with `datatype: json`:
+
+| Address | Value |
+|---|---|
+| `"Data".motor` (a struct) | `{"rpm": 1500, "on": false}` |
+| `"Data".levels` (`Array[1..3] of Int`) | `[7, 8, 9]` |
+| `"Data".grid` (`Array[0..1, 1..3] of Int`) | `[[1, 2, 3], [4, 5, 6]]`: one level per dimension, in declared order |
+| `"Data".pumps` (`Array[1..2] of` a struct) | `[{"rpm": 100, "on": false}, {"rpm": 200, "on": true}]` |
+
+- The connector takes the layout from the catalog in memory and reads all members and elements in
+  the same batched requests as single symbols.
+- If one part is `bad`, the whole value is `bad`. Its detail names the part and the reason.
+- At most 2000 values fit in one struct or array. Read a larger one in parts, by member or
+  element.
+- Writes take single members and elements. A whole struct or array is refused with 422.
 
 ### How it works
 
