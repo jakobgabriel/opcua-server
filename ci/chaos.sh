@@ -34,6 +34,7 @@ ASAN_OPTIONS="detect_leaks=1:log_path=$WORK/asan" LSAN_OPTIONS="suppressions=$RO
 UBSAN_OPTIONS="print_stacktrace=1:log_path=$WORK/ubsan" HUB_ADMIN_TOKEN=chaos-token \
     "$BIN" -c "$ROOT/config/hub.json" -c "$ROOT/ci/chaos/chaos.json" --set endpoint.port=48510 \
     --set hub.listen=127.0.0.1:18180 --set hub.persist=false --set discovery.mdns_enabled=false \
+    --set security.auto_cert.dir="$WORK/pki" \
     >"$WORK/server.log" 2>&1 &
 SERVER=$!
 PIDS+=("$SERVER")
