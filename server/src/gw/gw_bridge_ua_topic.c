@@ -267,7 +267,7 @@ static void set_written(gw_bridge *b, void *ctx, const char *status) {
 
 /* The value of a /set message: a JSON value, a {"value": ...} envelope or plain text. */
 static cJSON *decode_set(const uint8_t *p, size_t n) {
-    char *text = strndup((const char *)p, n);
+    char *text = gw_bytes_str((const char *)p, n);
     cJSON *doc = cJSON_Parse(text);
     if (!doc) {
         cJSON *s = cJSON_CreateString(text);
@@ -514,7 +514,7 @@ static void on_call(gw_gateway *gw, void *ctx, const char *address, gw_value *v,
     uint8_t *p;
     size_t n;
     if (!message_bytes(v, &p, &n)) return;
-    char *text = strndup((const char *)p, n);
+    char *text = gw_bytes_str((const char *)p, n);
     free(p);
     cJSON *req = n ? cJSON_Parse(text) : cJSON_CreateObject();
     free(text);

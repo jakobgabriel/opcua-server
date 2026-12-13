@@ -14,12 +14,36 @@ Notable changes to opcua-server. The format follows
   call, a write to a connector address, or tags in and tags out.
 - **Modbus TCP/RTU**: the `modbus` connector kind and the `modbus-to-opcua` bridge, with batched
   polling and write-back.
+- **Siemens S7**: the `s7` connector kind (S7comm over snap7, loaded at run time) for
+  S7-300/400, ET 200, LOGO! and S7-1200/1500 with PUT/GET, with Siemens addresses and types
+  (STRING, WSTRING, S5TIME, DT, DTL), batched multi-variable reads, CPU STOP as uncertain
+  values, data block browsing and CPU identification; the `s7-to-opcua` bridge.
+- **Siemens S7CommPlus**: the `s7plus` connector kind, an own C implementation for S7-1200/1500
+  with symbolic access to optimized data blocks, TLS 1.3 and access-level passwords, symbol
+  browsing and batched reads; the `s7plus-to-opcua` bridge.
 - **OPC UA Studio** documentation: a guide to the web and desktop client, with a demo video.
+- **Quality on source loss**: tags fed by a route go to `uncertain`
+  (`UncertainLastUsableValue`) when the source connector disconnects or a poll fails, keeping
+  the last value and its source timestamp; `source_loss: "bad"` or `"keep"` per route. Before,
+  they stayed `good` with a frozen value.
+- **Robustness testing**: libFuzzer targets for every parser of outside input
+  (`server/tests/fuzz`), an AddressSanitizer + UBSan run of the unit and end-to-end tests
+  (`ci/sanitize.sh`) and a chaos run against the live server (`ci/chaos.sh`), in CI on every
+  pull request (`robustness.yml`).
 - Community files: contributing guide, code of conduct, security policy, issue and pull request
   templates, this changelog.
 
 ### Fixed
 
+- A crash (use after free) when an HTTP connection closed while its response was queued.
+- A crash (undefined behaviour) when an OPC UA, MQTT, Sparkplug or WebSocket peer sent an empty
+  string or payload: empty values are now handled everywhere.
+- NaN values from Sparkplug or OPC UA no longer hit undefined behaviour; they are sent as `null`.
+- Timestamps out of the RFC 3339 range (from epoch numbers sent by peers) are clamped instead of
+  overflowing.
+- A crash when a config layer `$replace`d an element of an identified array (`connectors`, `tags`,
+  ...) and a later layer merged into it.
+- A memory leak per WebSocket `unsubscribe` with a partly invalid `tags` list.
 - `nodeset_files` are loaded: the nodeset loader of open62541 is now detected at build time.
 - The OPC UA client connector resolves `nsu=` addresses in namespaces the server added after
   the connection was made.

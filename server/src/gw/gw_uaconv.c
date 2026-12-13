@@ -67,7 +67,7 @@ const UA_DataType *gw_ua_type_for(gw_scalar s) {
     }
 }
 
-static char *ua_string_dup(const UA_String *s) { return strndup((const char *)s->data, s->length); }
+static char *ua_string_dup(const UA_String *s) { return gw_bytes_str((const char *)s->data, s->length); }
 
 char *gw_ua_nodeid_str(const UA_NodeId *id) {
     UA_String out = UA_STRING_NULL;

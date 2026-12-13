@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Chaos run against a sanitizer build of the server (see ci/sanitize.sh): the hub with MQTT, Sparkplug (host and
+# edge), Modbus, WebSocket and OPC UA client connectors, routes and bridges (ci/chaos/chaos.json), while
+#   - ci/chaos/http_ws_chaos.py sends malformed HTTP, slow and half-open connections, mutated JSON to every API
+#     route and WebSocket garbage,
+#   - ci/chaos/mqtt_garbage.py publishes malformed Sparkplug/JSON payloads to every subscribed topic,
+#   - ci/chaos/modbus_garbage.py plays a Modbus device that answers wrong, short, late or not at all,
+#   - the broker is killed and restarted, and one OPC UA endpoint never exists.
+# Fails when the server exits, stops answering /healthz or the sanitizers report anything.
+#
+#   ci/chaos.sh [path/to/opcua-server] [seconds]      (default: server/build-asan/opcua-server, 120 s)
+# Fixed ports: 18830 (MQTT), 15020 (Modbus), 48510 (OPC UA), 18180 (hub API).
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="${1:-$ROOT/server/build-asan/opcua-server}"
+DURATION="${2:-120}"
+WORK="$(mktemp -d)"
+PIDS=()
+cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done; [ -f "$WORK/mosq.pid" ] && kill "$(cat "$WORK/mosq.pid")" 2>/dev/null || true; }
+trap cleanup EXIT
+
+start_broker() { mosquitto -p 18830 >>"$WORK/mosquitto.log" 2>&1 & echo $! >"$WORK/mosq.pid"; sleep 0.5; }
+start_broker
+
+ASAN_OPTIONS="detect_leaks=1:log_path=$WORK/asan" LSAN_OPTIONS="suppressions=$ROOT/ci/lsan.supp:print_suppressions=0" \
+UBSAN_OPTIONS="print_stacktrace=1:log_path=$WORK/ubsan" HUB_ADMIN_TOKEN=chaos-token \
+    "$BIN" -c "$ROOT/config/hub.json" -c "$ROOT/ci/chaos/chaos.json" --set endpoint.port=48510 \
+    --set hub.listen=127.0.0.1:18180 --set hub.persist=false --set discovery.mdns_enabled=false \
+    >"$WORK/server.log" 2>&1 &
+SERVER=$!
+PIDS+=("$SERVER")
+for _ in $(seq 1 60); do curl -sf 127.0.0.1:18180/healthz >/dev/null && break; sleep 1; done
+
+python3 "$ROOT/ci/chaos/modbus_garbage.py" 15020 "$DURATION" & PIDS+=($!)
+(   # broker: garbage for a few seconds, every fifth round a kill and restart
+    end=$((SECONDS + DURATION)); n=0
+    while [ $SECONDS -lt "$end" ]; do
+        python3 "$ROOT/ci/chaos/mqtt_garbage.py" 18830 4 >>"$WORK/mqtt_garbage.log" 2>&1 || true
+        n=$((n + 1))
+        if [ $((n % 5)) = 0 ]; then kill "$(cat "$WORK/mosq.pid")" 2>/dev/null || true; sleep $((RANDOM % 4)); start_broker; fi
+        sleep 1
+    done
+) & PIDS+=($!)
+
+rc=0
+python3 "$ROOT/ci/chaos/http_ws_chaos.py" 127.0.0.1:18180 chaos-token "$SERVER" "$DURATION" || rc=1
+wait "${PIDS[@]:1}" 2>/dev/null || true
+kill -0 "$SERVER" 2>/dev/null || { echo "server exited"; rc=1; }
+kill -TERM "$SERVER" 2>/dev/null; wait "$SERVER" 2>/dev/null || true   # leak check runs at exit
+reports=$(grep -lE "ERROR: |runtime error" "$WORK"/asan* "$WORK"/ubsan* 2>/dev/null || true)
+if [ -n "$reports" ]; then
+    for f in $reports; do echo "--- $f"; head -60 "$f"; done
+    rc=1
+fi
+if [ "$rc" != 0 ]; then echo "== server log (tail)"; tail -40 "$WORK/server.log"; else echo "chaos: server survived, sanitizers clean"; fi
+exit "$rc"

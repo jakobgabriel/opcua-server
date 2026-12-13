@@ -672,7 +672,7 @@ static bool write_value(void *arg, const char *address, const gw_value *v, const
         size_t n = 0;
         uint8_t *raw = b64 ? gw_base64_decode(b64, &n, false) : NULL;
         if (raw) {
-            msg = strndup((const char *)raw, n);
+            msg = gw_bytes_str((const char *)raw, n);
             free(raw);
         } else {
             msg = cJSON_IsString(v->value) ? strdup(v->value->valuestring) : v->value ? gw_json_print(v->value) : strdup("");

@@ -5,7 +5,7 @@ an MQTT broker, a Sparkplug B network, a WebSocket endpoint, an HTTP API, a
 Modbus device. Every
 connector kind implements the same contract, so the REST API, routes, bridges
 and the tag registry work with any of them the same way. Built-in kinds:
-`opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus` (all in C, in the server
+`opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus`, `s7`, `s7plus` (all in C, in the server
 binary). See [protocols.md](protocols.md) for what each one carries in which
 direction.
 
@@ -82,6 +82,8 @@ first colon belongs to the kind:
 | `sparkplug` | `<group>/<node>[/<device>]:<metric>` (wildcards `+`/`#` as source) | `spb:Plant1/E1/D1:Motor/Speed` |
 | `websocket` | channel, `/`-separated (wildcards `+`/`#` as source); empty for raw messages | `ws1:devices/d1/temp` |
 | `modbus` | `[<unit>/]<table>/<offset>[:<type>[:<order>]]` | `press1:1/hr/100:float32:cdab` |
+| `s7` | Siemens absolute address, optional `:<type>` | `press1:DB10.DBD4:real`, `press1:M0.1` |
+| `s7plus` | Symbol as TIA Portal writes it | `line1:"Oven_DB".actualTemp` |
 
 ## Capabilities
 
@@ -103,6 +105,29 @@ The hub refuses operations and routes a kind cannot serve
 ## Built-in kinds
 
 `GET /api/v1/connector-kinds` returns the full config schema of each kind.
+
+### `s7`
+
+```json
+{"id": "press1", "kind": "s7", "config": {"host": "192.168.0.10", "rack": 0, "slot": 1}}
+```
+
+Siemens S7-300/400, ET 200, LOGO! and S7-1200/1500 (PUT/GET, non-optimized data blocks) over
+S7comm, on [snap7](https://snap7.sourceforge.net/). Addresses are absolute
+(`DB10.DBD4:real`, `DB1.DBX0.3`, `M10.7`, `QW2:int`, `DB1.DBB20:string[16]`). Reads are
+batched into ranges and multi-variable requests. CPU STOP makes values uncertain. Browse lists
+the data blocks. Addresses, types, settings and PLC configuration are described in
+[Siemens S7](siemens-s7.md).
+
+### `s7plus`
+
+```json
+{"id": "line1", "kind": "s7plus", "config": {"host": "192.168.0.11", "tls": true}}
+```
+
+S7-1200/1500 over S7CommPlus with symbolic access to optimized data blocks
+(`"Oven_DB".actualTemp`, `"Motor_DB".speed[2]`), TLS 1.3 and the CPU's access-level password;
+browse walks data blocks, members and arrays. See [Siemens S7](siemens-s7.md#the-s7plus-connector).
 
 ### `modbus`
 

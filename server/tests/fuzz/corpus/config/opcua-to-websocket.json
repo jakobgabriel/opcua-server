@@ -1,0 +1,7 @@
+{
+  "id": "hub-to-dashboard",
+  "type": "opcua-to-websocket",
+  "source": {"connector": "local", "roots": ["nsu=urn:opcua-server:hub;s=folder:Line1"]},
+  "target": {"connector": "ws-dash", "prefix": "plant"},
+  "options": {"write_back": {"enabled": true, "allow": ["Line1/Setpoint"]}}
+}

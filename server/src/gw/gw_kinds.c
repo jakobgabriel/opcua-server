@@ -1,13 +1,16 @@
-/* The connector kinds compiled into the gateway. */
+/* The connector kinds compiled into the gateway (s7 loads snap7 at run time). */
 #include "gw_conn.h"
 
-extern const gw_conn_kind gw_kind_modbus, gw_kind_mqtt, gw_kind_rest, gw_kind_opcua, gw_kind_sparkplug, gw_kind_websocket;
+extern const gw_conn_kind gw_kind_modbus, gw_kind_mqtt, gw_kind_rest, gw_kind_opcua, gw_kind_sparkplug, gw_kind_websocket,
+    gw_kind_s7, gw_kind_s7plus;
 
 const gw_conn_kind *const gw_builtin_kinds[] = {
     &gw_kind_modbus,
     &gw_kind_mqtt,
     &gw_kind_rest,
     &gw_kind_opcua,
+    &gw_kind_s7,
+    &gw_kind_s7plus,
     &gw_kind_sparkplug,
     &gw_kind_websocket,
     NULL,

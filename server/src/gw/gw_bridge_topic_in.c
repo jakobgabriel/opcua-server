@@ -73,7 +73,7 @@ static bool map_mode(gw_bridge *b) { return gw_json_str(b->target, "connector", 
 static bool decode_payload(const uint8_t *p, size_t n, const char *fmt, const char *extract, gw_value *out,
                            const char **style, char **why) {
     bool utf8 = gw_utf8_valid(p, n);
-    char *text = utf8 ? strndup((const char *)p, n) : NULL;
+    char *text = utf8 ? gw_bytes_str((const char *)p, n) : NULL;
     if (gw_str_eq(fmt, "raw")) {
         if (!text) {
             *why = strdup("payload is not UTF-8 text");
@@ -394,7 +394,7 @@ static void on_command(void *ctx, gw_call *call, const cJSON *inputs) {
 
 static void on_reply(tin *t, const char *topic, const uint8_t *payload, size_t n) {
     if (!n) return;
-    char *text = strndup((const char *)payload, n);
+    char *text = gw_bytes_str((const char *)payload, n);
     cJSON *doc = cJSON_Parse(text);
     free(text);
     const cJSON *id = cJSON_GetObjectItem(doc, "id");

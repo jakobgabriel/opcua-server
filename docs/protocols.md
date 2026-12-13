@@ -17,6 +17,7 @@ server) appear in the other protocol.
 | **Sparkplug B** 3.0 | `sparkplug-to-opcua` bridge (host role: edge nodes → nodes) | `opcua-to-sparkplug` bridge (edge role: nodes → metrics) |
 | **WebSocket** | `websocket-to-opcua` bridge (channels → nodes); routes; client API `/api/v1/ws` (write) | `opcua-to-websocket` bridge (nodes → channels); routes; client API `/api/v1/ws` (subscribe) |
 | **Modbus** TCP / RTU | `modbus-to-opcua` bridge (point list, one batched poll); `modbus` connector + routes (polled register or coil → tag) | `modbus-to-opcua` write-back of `writable` points; routes (tag → holding register or coil) |
+| **Siemens S7** | `s7-to-opcua` / `s7plus-to-opcua` bridges (point list, batched reads); `s7` and `s7plus` connectors + routes | write-back of `writable` points; routes (tag → data block, M, Q) |
 | **HTTP / REST** | REST API (`PUT /tags/{name}/value`, batch writes); `rest` connector polling and webhooks + routes | REST API (read, history), SSE `/api/v1/stream`; `rest` connector push + routes |
 
 All six bridge directions and the throughput path (1000 changes/s, nothing lost) are covered by
@@ -43,8 +44,8 @@ connector kinds in [connectors.md](connectors.md) and [sparkplug.md](sparkplug.m
   created by config, the REST API, routes (`create_tag`) or bridges. Every inbound path ends in a
   tag (or a remote node); every outbound path can start at a tag or any node of any OPC UA server.
 - **Connectors** are protocol endpoints: `opcua` (the built-in `local` is this server), `mqtt`,
-  `sparkplug` (role `host`, `edge` or `both`), `websocket` (mode `client` or `server`), `rest` and
-  `modbus` (TCP or RTU).
+  `sparkplug` (role `host`, `edge` or `both`), `websocket` (mode `client` or `server`), `rest`,
+  `modbus` (TCP or RTU) `s7` (Siemens S7comm) and `s7plus` (S7CommPlus, symbolic).
 - **Routes** move single values between a tag and a connector address, with extract, scale,
   deadband and rate limit.
 - **Bridges** mirror a whole tree and follow it as items appear and disappear.

@@ -10,13 +10,14 @@
 #include <string.h>
 
 #include "gw_api.h"
+#include "gw_bus.h"
 #include "gw_conn.h"
 #include "gw_core.h"
 
 
 static const char *const ROUTE_KEYS[] = {"id", "enabled", "description", "source", "target", "mode",
                                          "poll_interval_ms", "create_tag", "tag_template", "extract", "scale",
-                                         "deadband", "min_interval_ms", NULL};
+                                         "deadband", "min_interval_ms", "source_loss", NULL};
 
 typedef struct {
     char *raw, *tag, *conn, *address;
@@ -26,6 +27,8 @@ typedef struct last_fwd {
     char *address;
     int64_t t;
     cJSON *value;
+    char *origin;   /* of the last value written to a target tag */
+    bool lost;      /* marked by source_loss: the next value passes the deadband */
     uint64_t pending_timer;
     struct last_fwd *next;
 } last_fwd;
@@ -61,6 +64,7 @@ struct gw_routes {
     route **v;
     size_t n;
     uint64_t next_uid;
+    gw_bus_sub *conn_events;
 };
 
 static gw_routes *mgr(gw_gateway *gw) {
@@ -251,6 +255,12 @@ static bool validate(gw_gateway *gw, const cJSON *spec, endpoint *src, endpoint 
             goto fail;
         }
     }
+    const cJSON *sl = cJSON_GetObjectItem(spec, "source_loss");
+    if (sl && !(cJSON_IsString(sl) && (!strcmp(sl->valuestring, "uncertain") || !strcmp(sl->valuestring, "bad") ||
+                                       !strcmp(sl->valuestring, "keep")))) {
+        invalid_route(err, "/source_loss", "source_loss is \"uncertain\", \"bad\" or \"keep\"");
+        goto fail;
+    }
     const cJSON *mi = cJSON_GetObjectItem(spec, "min_interval_ms");
     if (mi && (!gw_json_is_int(mi) || mi->valuedouble < 0)) {
         invalid_route(err, "/min_interval_ms", "min_interval_ms must be a non-negative integer");
@@ -398,7 +408,7 @@ static bool transform(route *r, gw_value *v, char **why) {
 static bool passes_deadband(route *r, const char *address, const cJSON *value) {
     const cJSON *db = cJSON_GetObjectItem(r->spec, "deadband");
     last_fwd *l = last_of(r, address, false);
-    if (!cJSON_IsObject(db) || !db->child || !l) return true;
+    if (!cJSON_IsObject(db) || !db->child || !l || l->lost) return true;
     const cJSON *prev = l->value;
     if (!cJSON_IsNumber(value) || !cJSON_IsNumber(prev)) return !gw_json_equal(value, prev);
     double diff = fabs(value->valuedouble - prev->valuedouble);
@@ -501,6 +511,9 @@ static bool deliver(gw_gateway *gw, route *r, const char *address, const gw_valu
             gw_value rec;
             gw_value_copy(&rec, v);
             if (!rec.origin || !*rec.origin) gw_value_set_origin(&rec, r->src.raw);
+            free(l->origin);
+            l->origin = strdup(rec.origin);
+            l->lost = false;
             ok = gw_tags_write(gw->tags, name, &rec, &err) != NULL;
             gw_value_clear(&rec);
         }
@@ -609,6 +622,65 @@ static void drain(void *arg) {
 
 /* ---------------------------------------------------------------- sources */
 
+/* The source of a connector -> tag route is lost (connector down, poll failed): the target tags keep
+ * their last value with the quality of "source_loss" (default uncertain: OPC UA UncertainLastUsableValue;
+ * bad: BadCommunicationError), so nobody reads a frozen value as good. The next value from the source
+ * restores the quality. */
+static void mark_source_loss(gw_gateway *gw, route *r, const char *why) {
+    if (!r->running || !r->dst.tag || r->src.tag) return;
+    const char *policy = gw_json_str(r->spec, "source_loss", "uncertain");
+    if (!strcmp(policy, "keep")) return;
+    bool bad = !strcmp(policy, "bad");
+    gw_quality q = bad ? GW_Q_BAD : GW_Q_UNCERTAIN;
+    for (last_fwd *l = r->last; l; l = l->next) {
+        char *name = target_tag(gw, r, l->address);
+        gw_tag *t = gw_tags_find(gw->tags, name);
+        /* only values this route wrote, and only once: a bad value stays bad */
+        l->lost = true;
+        if (t && t->cur.quality == GW_Q_GOOD && gw_str_eq(t->cur.origin, l->origin)) {
+            gw_value v;
+            gw_value_init(&v, t->cur.value ? cJSON_Duplicate(t->cur.value, true) : NULL, q);
+            int64_t src = t->cur.source_ts;
+            gw_value_stamp(&v);
+            if (src) v.source_ts = src;
+            v.status_detail = strdup(bad ? "BadCommunicationError" : "UncertainLastUsableValue");
+            gw_value_set_origin(&v, l->origin);
+            gw_err err = {0};
+            if (!gw_tags_write(gw->tags, name, &v, &err)) GW_WARN("route %s: cannot mark %s: %s", r->id, name, err.message);
+            gw_err_clear(&err);
+            gw_value_clear(&v);
+        }
+        free(name);
+        if (!(r = by_uid(gw, r->uid))) return; /* a tag listener may have replaced the route */
+    }
+    (void)why;
+}
+
+static bool conn_event_filter(void *ctx, const char *type, const cJSON *data) {
+    (void)ctx;
+    (void)data;
+    return !strcmp(type, "connector");
+}
+
+static void conn_event(void *ctx, const char *type, const cJSON *data) {
+    gw_gateway *gw = ctx;
+    (void)type;
+    const char *id = gw_json_str(data, "id", NULL), *state = gw_json_str(data, "state", "");
+    if (!id) return;
+    bool lost = !strcmp(state, "reconnecting") || !strcmp(state, "failed") || !strcmp(state, "stopped");
+    if (!lost) return;
+    gw_routes *m = mgr(gw);
+    uint64_t *uids = malloc((m->n ? m->n : 1) * sizeof *uids);
+    size_t n = 0;
+    for (size_t i = 0; i < m->n; i++)
+        if (m->v[i]->running && gw_str_eq(m->v[i]->src.conn, id)) uids[n++] = m->v[i]->uid;
+    for (size_t i = 0; i < n; i++) {
+        route *r = by_uid(gw, uids[i]);
+        if (r) mark_source_loss(gw, r, state);
+    }
+    free(uids);
+}
+
 static void conn_sink(gw_gateway *gw, void *ctx, const char *address, gw_value *v, const char *error) {
     route *r = by_uid(gw, (uint64_t)(uintptr_t)ctx);
     if (!r) return;
@@ -650,6 +722,7 @@ static void poll_done(gw_gateway *gw, gw_op *op) {
         char *m = gw_printf("poll: %s", op->err.message ? op->err.message : "failed");
         route_error(r, m);
         free(m);
+        mark_source_loss(gw, r, "poll failed");
         return;
     }
     if (op->nvalues) {
@@ -728,6 +801,7 @@ static void route_free(gw_gateway *gw, route *r) {
         last_fwd *l = r->last;
         r->last = l->next;
         free(l->address);
+        free(l->origin);
         cJSON_Delete(l->value);
         free(l);
     }
@@ -814,10 +888,12 @@ void gw_routes_init(gw_gateway *gw) {
     mgr(gw);
     gw_tag_listener l = {.ctx = gw, .value = on_tag_value};
     gw_tags_add_listener(gw->tags, &l);
+    mgr(gw)->conn_events = gw_bus_subscribe(gw->bus, conn_event_filter, conn_event, gw);
 }
 
 void gw_routes_shutdown(gw_gateway *gw) {
     gw_routes *m = mgr(gw);
+    if (m->conn_events) gw_bus_unsubscribe(gw->bus, m->conn_events);
     for (size_t i = 0; i < m->n; i++) route_free(gw, m->v[i]);
     free(m->v);
     free(m);

@@ -78,6 +78,12 @@ static cJSON *merge_into(cJSON *base, const cJSON *over);
 /* A fresh copy of `over` with the merge directives applied to nothing. */
 static cJSON *materialise(const cJSON *over) { return merge_into(NULL, over); }
 
+/* The identity of an array element, or NULL; an element merged with "$replace" can lose it. */
+static const char *id_of(const cJSON *e, const char *key) {
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(e, key);
+    return cJSON_IsString(id) ? id->valuestring : NULL;
+}
+
 static cJSON *merge_arrays(cJSON *base, const cJSON *over) {
     const char *key = cJSON_GetArraySize(over) > 0 ? identity_key(base, over) : NULL;
     if (!key) {
@@ -92,11 +98,12 @@ static cJSON *merge_arrays(cJSON *base, const cJSON *over) {
     }
     const cJSON *e;
     cJSON_ArrayForEach(e, over) {
-        const char *id = cJSON_GetObjectItemCaseSensitive(e, key)->valuestring;
+        const char *id = id_of(e, key);
         int idx = 0;
         cJSON *match = NULL, *b;
         cJSON_ArrayForEach(b, base) {
-            if (!strcmp(cJSON_GetObjectItemCaseSensitive(b, key)->valuestring, id)) {
+            const char *bid = id_of(b, key);
+            if (id && bid && !strcmp(bid, id)) {
                 match = b;
                 break;
             }

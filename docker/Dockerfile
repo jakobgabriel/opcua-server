@@ -10,7 +10,7 @@ RUN apk add --no-cache \
     mbedtls-dev mbedtls-static openssl-dev \
     avahi-dev mosquitto-dev libxml2-dev \
     libwebsockets-dev protobuf-c-dev curl-dev libmodbus-dev \
-    linux-headers
+    linux-headers bash
 
 WORKDIR /src
 RUN git clone --depth 1 --branch ${OPEN62541_TAG} https://github.com/open62541/open62541.git \
@@ -44,6 +44,10 @@ RUN cmake .. -G Ninja \
  && ninja \
  && ninja install
 
+# snap7 for the s7 connector (LGPL-3.0, a shared library the server loads at run time)
+COPY ci/build-snap7.sh /src/ci/build-snap7.sh
+RUN bash /src/ci/build-snap7.sh /opt/snap7
+
 COPY server /src/server
 COPY config/schema /src/config/schema
 WORKDIR /src/server/build
@@ -59,7 +63,9 @@ RUN cmake .. -G Ninja \
 
 # Tests and C client examples (ci/e2e.sh): docker build --target test -t opcua-server:e2e-tests .
 FROM builder AS test
-RUN apk add --no-cache mosquitto
+RUN apk add --no-cache mosquitto openssl py3-pip \
+ && python3 -m venv /opt/s7plus-venv \
+ && /opt/s7plus-venv/bin/pip install --no-cache-dir s7commplus==0.9.0
 COPY examples/client /src/examples/client
 # repository files the tests validate or load: shipped configs and overlays,
 # bridge examples, the JSON examples in the docs, and the example nodesets
@@ -77,14 +83,16 @@ RUN cmake .. -G Ninja \
     -DCMAKE_PREFIX_PATH=/opt/open62541 \
  && ninja
 ENV LD_LIBRARY_PATH=/opt/open62541/lib \
-    MOSQUITTO=/usr/sbin/mosquitto
+    MOSQUITTO=/usr/sbin/mosquitto \
+    OPCUA_SNAP7_LIB=/opt/snap7/lib/libsnap7.so.1 \
+    S7PLUS_PYTHON=/opt/s7plus-venv/bin/python
 CMD ["ctest", "--output-on-failure"]
 
 FROM alpine:${ALPINE_VERSION} AS runtime
 
 RUN apk add --no-cache \
     mbedtls openssl avahi-libs mosquitto-libs libxml2 \
-    libwebsockets protobuf-c libcurl libmodbus \
+    libwebsockets protobuf-c libcurl libmodbus libstdc++ \
     netcat-openbsd ca-certificates tini bash
 
 # Fixed numeric ids so Kubernetes can enforce runAsNonRoot (USER must be numeric).
@@ -94,6 +102,8 @@ RUN addgroup -S -g 10001 opcua \
 COPY --from=builder /opt/open62541/lib/libopen62541.so* /usr/local/lib/
 COPY --from=builder /opt/bin/opcua-server /usr/local/bin/opcua-server
 COPY --from=builder /opt/bin/opcua-healthprobe /usr/local/bin/opcua-healthprobe
+COPY --from=builder /opt/snap7/lib/libsnap7.so.1 /usr/local/lib/libsnap7.so.1
+COPY --from=builder /opt/snap7/share/licenses/snap7 /usr/share/licenses/snap7
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY docker/healthcheck.sh /usr/local/bin/healthcheck.sh

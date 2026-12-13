@@ -1,0 +1,187 @@
+{
+ "hub": {
+  "connectors": [
+   {
+    "id": "broker1",
+    "kind": "mqtt",
+    "config": {
+     "broker_url": "mqtt://127.0.0.1:18830",
+     "reconnect": {
+      "initial_ms": 200
+     }
+    }
+   },
+   {
+    "id": "spb-edge",
+    "kind": "sparkplug",
+    "config": {
+     "broker_url": "mqtt://127.0.0.1:18830",
+     "role": "edge",
+     "group_id": "GE",
+     "edge_node_id": "E1"
+    }
+   },
+   {
+    "id": "sph",
+    "kind": "sparkplug",
+    "config": {
+     "broker_url": "mqtt://127.0.0.1:18830",
+     "role": "host",
+     "host_id": "H1",
+     "groups": [
+      "G1"
+     ]
+    }
+   },
+   {
+    "id": "mb",
+    "kind": "modbus",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 15020
+    }
+   },
+   {
+    "id": "wsin",
+    "kind": "websocket",
+    "config": {
+     "mode": "server",
+     "inbound_token": "wstok-0123456789abcdef0123456789"
+    }
+   },
+   {
+    "id": "self",
+    "kind": "opcua",
+    "config": {
+     "endpoint_url": "opc.tcp://127.0.0.1:48510"
+    }
+   },
+   {
+    "id": "gone",
+    "kind": "opcua",
+    "config": {
+     "endpoint_url": "opc.tcp://127.0.0.1:48599"
+    }
+   }
+  ],
+  "tags": [
+   {
+    "name": "Line1/Setpoint",
+    "datatype": "double",
+    "writable": true
+   },
+   {
+    "name": "Line1/Temp",
+    "datatype": "double"
+   },
+   {
+    "name": "MB/Speed",
+    "datatype": "float"
+   }
+  ],
+  "routes": [
+   {
+    "id": "speed",
+    "source": "mb:1/hr/10:float32",
+    "target": "tag:MB/Speed",
+    "poll_interval_ms": 100
+   },
+   {
+    "id": "temp-out",
+    "source": "tag:Line1/Temp",
+    "target": "broker1:factory/line1/temp"
+   }
+  ],
+  "bridges": [
+   {
+    "id": "line1-to-sparkplug",
+    "type": "opcua-to-sparkplug",
+    "source": {
+     "connector": "local",
+     "roots": [
+      "nsu=urn:opcua-server:hub;s=folder:Line1"
+     ]
+    },
+    "target": {
+     "connector": "spb-edge",
+     "devices": "per_root"
+    },
+    "options": {
+     "batch_ms": 50,
+     "write_back": {
+      "enabled": true,
+      "allow": [
+       "Line1/Setpoint"
+      ]
+     }
+    }
+   },
+   {
+    "id": "uns-in",
+    "type": "mqtt-to-opcua",
+    "source": {
+     "connector": "broker1",
+     "topics": [
+      "factory/line2/#"
+     ],
+     "format": "auto"
+    },
+    "target": {
+     "root": "UNS"
+    },
+    "options": {
+     "stale_after_s": 60,
+     "commands": [
+      {
+       "name": "Line2/Reset",
+       "request_topic": "factory/cmd/line2/reset",
+       "response_topic": "factory/cmd/line2/reset/ack",
+       "timeout_ms": 5000,
+       "inputs": [
+        {
+         "name": "reason",
+         "datatype": "string"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "id": "sparkplug-to-uns",
+    "type": "opcua-to-mqtt",
+    "source": {
+     "connector": "local",
+     "roots": [
+      "nsu=urn:opcua-server:hub;s=folder:Sparkplug/Plant1"
+     ]
+    },
+    "target": {
+     "connector": "broker1",
+     "prefix": "uns",
+     "format": "json",
+     "retain": true
+    },
+    "options": {
+     "metadata": true
+    }
+   },
+   {
+    "id": "plant1-from-sparkplug",
+    "type": "sparkplug-to-opcua",
+    "source": {
+     "connector": "spb-host",
+     "include": [
+      "Plant1/*"
+     ]
+    },
+    "target": {
+     "root": "Sparkplug"
+    },
+    "options": {
+     "include_control": true
+    }
+   }
+  ]
+ }
+}

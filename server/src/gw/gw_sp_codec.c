@@ -205,13 +205,13 @@ static cJSON *decode_array(int t, const uint8_t *raw, size_t len) {
         size_t start = 0;
         for (size_t i = 0; i < len; i++)
             if (!raw[i]) {
-                char *s = strndup((const char *)raw + start, i - start);
+                char *s = gw_bytes_str((const char *)raw + start, i - start);
                 cJSON_AddItemToArray(out, cJSON_CreateString(s));
                 free(s);
                 start = i + 1;
             }
         if (start < len) { /* unterminated last string */
-            char *s = strndup((const char *)raw + start, len - start);
+            char *s = gw_bytes_str((const char *)raw + start, len - start);
             cJSON_AddItemToArray(out, cJSON_CreateString(s));
             free(s);
         }

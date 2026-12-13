@@ -27,6 +27,9 @@ int64_t gw_mono_ms(void) {
 }
 
 const char *gw_ts_format(int64_t ms, char buf[32]) {
+    /* RFC 3339 has four-digit years: clamp to 0001-01-01 .. 9999-12-31 (also keeps the arithmetic in range) */
+    if (ms < -62135596800000LL) ms = -62135596800000LL;
+    if (ms > 253402300799999LL) ms = 253402300799999LL;
     time_t secs = (time_t)(ms >= 0 ? ms / 1000 : (ms - 999) / 1000);
     int frac = (int)(ms - (int64_t)secs * 1000);
     struct tm tm;
@@ -127,6 +130,17 @@ bool gw_ts_parse(const cJSON *v, int64_t *ms) {
 
 char *gw_strdup(const char *s) { return s ? strdup(s) : NULL; }
 char *gw_strndup(const char *s, size_t n) { return s ? strndup(s, n) : NULL; }
+
+/* Bytes with a length (UA_String, MQTT/WebSocket payloads) as a C string: always allocated, "" for
+   no bytes. Empty UA_Strings and empty MQTT payloads have a NULL pointer, and strndup(NULL, 0) is
+   undefined behaviour. */
+char *gw_bytes_str(const void *data, size_t len) {
+    char *s = malloc(len + 1);
+    if (!s) return NULL;
+    if (data && len) memcpy(s, data, len);
+    s[len] = 0;
+    return s;
+}
 
 char *gw_printf(const char *fmt, ...) {
     va_list ap;

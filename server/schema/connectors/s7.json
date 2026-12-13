@@ -1,0 +1,143 @@
+{
+  "id": "s7",
+  "title": "Siemens S7 (S7comm, PUT/GET)",
+  "version": "1.0.0",
+  "capabilities": [
+    "read",
+    "write",
+    "browse"
+  ],
+  "address_syntax": "DB<n>.DBX<byte>.<bit> | DB<n>.DB{B|W|D}<byte> | {I|Q|M}{X|B|W|D}<byte>[.<bit>] | T<n> | C<n>, then optionally :<type> (bool byte sint usint char word int uint dword dint udint real lword lint ulint lreal date time tod s5time dt dtl string[n] wstring[n])  e.g. DB1.DBD4:real, DB10.DBB20:string[16], M10.3, QW2:int",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "host"
+    ],
+    "properties": {
+      "host": {
+        "type": "string",
+        "description": "The PLC (or CP) address",
+        "examples": [
+          "192.168.0.1"
+        ]
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "default": 102
+      },
+      "rack": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 7,
+        "default": 0
+      },
+      "slot": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 31,
+        "default": 1,
+        "description": "CPU slot: 1 for S7-1200/1500 and ET 200SP, 2 for S7-300, as configured for S7-400"
+      },
+      "local_tsap": {
+        "type": "string",
+        "pattern": "^[0-9A-Fa-f]{2}\\.[0-9A-Fa-f]{2}$",
+        "description": "Explicit TSAPs instead of rack and slot (LOGO!, CPs, S7-200): local, e.g. 01.00",
+        "examples": [
+          "01.00"
+        ]
+      },
+      "remote_tsap": {
+        "type": "string",
+        "pattern": "^[0-9A-Fa-f]{2}\\.[0-9A-Fa-f]{2}$",
+        "description": "Remote TSAP, e.g. 02.00 (LOGO!) or 03.01",
+        "examples": [
+          "02.00"
+        ]
+      },
+      "connection_type": {
+        "enum": [
+          "pg",
+          "op",
+          "basic"
+        ],
+        "default": "pg",
+        "description": "Connection resource the PLC assigns: pg (programming device), op (HMI), basic"
+      },
+      "password": {
+        "type": "string",
+        "maxLength": 8,
+        "description": "Protection-level password (S7-300/400), sent after connecting",
+        "x-secret": true
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 60000,
+        "default": 2000,
+        "description": "Connect, send and reply timeout. A reply that does not come in time ends the connection"
+      },
+      "pdu_size": {
+        "type": "integer",
+        "minimum": 240,
+        "maximum": 960,
+        "default": 960,
+        "description": "PDU size to request; the PLC may grant less (S7-300: 240)"
+      },
+      "max_gap": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 512,
+        "default": 16,
+        "description": "Unused bytes a batched read may span to join two addresses"
+      },
+      "cpu_state_check_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 5000,
+        "description": "How often to check RUN/STOP while reading (0: never). In STOP the connector is degraded and values are uncertain"
+      },
+      "poll_interval_ms": {
+        "type": "integer",
+        "minimum": 50,
+        "default": 1000,
+        "description": "Poll interval of routes and bridges from this connector that set none"
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Writes held while reconnecting (0: they fail with 503)"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2
+          }
+        }
+      }
+    }
+  }
+}

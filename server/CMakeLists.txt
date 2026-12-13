@@ -53,6 +53,7 @@ set(SRV_SRC
 
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
+find_package(OpenSSL 1.1.1 REQUIRED)
 pkg_check_modules(LWS REQUIRED IMPORTED_TARGET libwebsockets)
 pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)
 pkg_check_modules(PROTOBUFC REQUIRED IMPORTED_TARGET libprotobuf-c)
@@ -85,6 +86,12 @@ set(GW_SRC
     src/gw/gw_kind_rest.c
     src/gw/gw_modbus.c
     src/gw/gw_kind_modbus.c
+    src/gw/gw_s7.c
+    src/gw/gw_snap7.c
+    src/gw/gw_kind_s7.c
+    src/gw/gw_s7plus.c
+    src/gw/gw_s7plus_conn.c
+    src/gw/gw_kind_s7plus.c
     src/gw/gw_kind_opcua.c
     src/gw/gw_kind_ws.c
     src/gw/gw_api_ws.c
@@ -100,6 +107,8 @@ set(GW_SRC
     src/gw/gw_bridge_ua_topic.c
     src/gw/gw_bridge_ua_sp.c
     src/gw/gw_bridge_mb_in.c
+    src/gw/gw_bridge_s7_in.c
+    src/gw/gw_bridge_s7plus_in.c
     src/gw/gw_cfgsrc.c
     src/gw/gw_nodesets.c
     src/gw/gw_bindings.c
@@ -113,6 +122,8 @@ set(GW_RESOURCES
     "kind_modbus|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/modbus.json"
     "kind_mqtt|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/mqtt.json"
     "kind_rest|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/rest.json"
+    "kind_s7|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/s7.json"
+    "kind_s7plus|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/s7plus.json"
     "kind_sparkplug|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/sparkplug.json"
     "kind_websocket|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/websocket.json"
 )
@@ -132,7 +143,7 @@ endforeach()
 add_library(gw_core STATIC ${GW_SRC})
 target_include_directories(gw_core PUBLIC src/gw ${CJSON_DIR})
 target_link_libraries(gw_core PUBLIC open62541::open62541 cjson_local
-    PkgConfig::LWS PkgConfig::MOSQ PkgConfig::PROTOBUFC PkgConfig::CURL PkgConfig::MODBUS Threads::Threads m)
+    PkgConfig::LWS PkgConfig::MOSQ PkgConfig::PROTOBUFC PkgConfig::CURL PkgConfig::MODBUS OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS} m)
 
 # Certificate generation (srv_cert.c) uses mbedTLS directly; open62541 is built on it.
 find_path(MBEDTLS_INCLUDE_DIR mbedtls/x509_crt.h)
@@ -180,4 +191,22 @@ if(OPCUA_SERVER_TESTS)
     add_dependencies(test_e2e opcua-server)
     add_test(NAME e2e COMMAND test_e2e $<TARGET_FILE:opcua-server>)
     set_tests_properties(e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()
+
+# libFuzzer targets for everything that parses outside input (clang only):
+#   CC=clang cmake -B build-fuzz -DOPCUA_SERVER_FUZZ=ON -DOPCUA_SERVER_TESTS=OFF -DOPCUA_SERVER_EXAMPLES=OFF
+#   build-fuzz/fuzz_sp_decode tests/fuzz/corpus/sp_decode -max_total_time=60
+option(OPCUA_SERVER_FUZZ "Build the libFuzzer targets (clang)" OFF)
+if(OPCUA_SERVER_FUZZ)
+    set(FUZZ_FLAGS -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    target_compile_options(gw_core PRIVATE ${FUZZ_FLAGS})
+    target_compile_options(cjson_local PRIVATE ${FUZZ_FLAGS})
+    # gw_core is instrumented for the fuzzer here: the server binaries are not built in this tree
+    set_target_properties(opcua-server PROPERTIES EXCLUDE_FROM_ALL ON)
+    foreach(t sp_decode sp_topic nodeset_scan value parsers config s7 s7plus)
+        add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.c)
+        target_compile_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
+        target_link_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined)
+        target_link_libraries(fuzz_${t} PRIVATE gw_core)
+    endforeach()
 endif()

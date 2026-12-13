@@ -1,0 +1,77 @@
+name: robustness
+
+# Sanitizers and fuzzing: the unit and end-to-end tests against an AddressSanitizer + UBSan build of the
+# server, and a short libFuzzer run of every parser that reads outside input. See docs/development.md.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    paths: ["server/**", "config/**", "ci/sanitize.sh", "ci/fuzz.sh", "ci/chaos.sh", "ci/chaos/**", "ci/lsan.supp", ".github/workflows/robustness.yml"]
+  schedule:
+    - cron: "17 3 * * 1" # weekly long fuzz run
+  workflow_dispatch:
+
+env:
+  OPEN62541_TAG: v1.4.6
+  OPEN62541_PREFIX: /opt/open62541
+
+jobs:
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - &deps
+        name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build cmake clang libclang-rt-18-dev \
+            libmbedtls-dev libssl-dev python3-venv libxml2-dev libmosquitto-dev mosquitto libwebsockets-dev \
+            libprotobuf-c-dev libcurl4-openssl-dev libmodbus-dev libcap-dev
+      - &cache
+        uses: actions/cache@v4
+        id: open62541
+        with:
+          path: /opt/open62541
+          key: open62541-${{ env.OPEN62541_TAG }}-ubuntu-24.04-v1
+      - &build62541
+        name: build open62541
+        if: steps.open62541.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$OPEN62541_TAG" https://github.com/open62541/open62541.git /tmp/open62541
+          git -C /tmp/open62541 submodule update --init --recursive
+          cmake -S /tmp/open62541 -B /tmp/open62541/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$OPEN62541_PREFIX" -DBUILD_SHARED_LIBS=ON -DUA_NAMESPACE_ZERO=FULL \
+            -DUA_ENABLE_SUBSCRIPTIONS_EVENTS=ON -DUA_ENABLE_SUBSCRIPTIONS_ALARMS_CONDITIONS=ON \
+            -DUA_MULTITHREADING=100 -DUA_ENABLE_HISTORIZING=ON -DUA_ENABLE_ENCRYPTION=MBEDTLS \
+            -DUA_ENABLE_PUBSUB=ON -DUA_ENABLE_DISCOVERY=ON -DUA_ENABLE_JSON_ENCODING=ON -DUA_ENABLE_XML_ENCODING=ON \
+            -DUA_ENABLE_DIAGNOSTICS=ON -DUA_ENABLE_DA=ON -DUA_ENABLE_NODESETLOADER=ON -DUA_ENABLE_PARSING=ON
+          sudo ninja -C /tmp/open62541/build install
+      - name: snap7 (the s7 connector loads it at run time; the e2e suite runs a snap7 PLC emulator)
+        run: |
+          ci/build-snap7.sh "$HOME/snap7"
+          echo "OPCUA_SNAP7_LIB=$HOME/snap7/lib/libsnap7.so.1" >> "$GITHUB_ENV"
+      - name: S7CommPlus emulator for the s7plus end-to-end scenario
+        run: |
+          python3 -m venv "$HOME/s7plus-venv"
+          "$HOME/s7plus-venv/bin/pip" install s7commplus==0.9.0
+          echo "S7PLUS_PYTHON=$HOME/s7plus-venv/bin/python" >> "$GITHUB_ENV"
+      - name: unit + end-to-end tests under ASan/UBSan
+        run: E2E_THROUGHPUT_S=5 ci/sanitize.sh
+      - name: chaos (malformed HTTP/WebSocket/MQTT/Modbus, broker restarts) against the sanitizer build
+        run: ci/chaos.sh server/build-asan/opcua-server ${{ github.event_name == 'schedule' && 900 || 120 }}
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - *deps
+      - *cache
+      - *build62541
+      - name: fuzz every parser of outside input
+        run: FUZZ_SECONDS=${{ github.event_name == 'schedule' && 1800 || 60 }} ci/fuzz.sh
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-findings
+          path: server/build-fuzz/findings/
