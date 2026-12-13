@@ -198,14 +198,13 @@ For an [edge fleet](../edge-fleet.md), install the chart once for the central se
 PLC. The central server's values:
 
 ```yaml
-secretEnv:
-  FLEET_KEY: "ed25519:..."          # or leave private_key out: a key is generated on the volume
 config:
   simulators: null
   hub:
     fleet:
       broker: {broker_url: "mqtt://mosquitto:1883"}
-      private_key: "${FLEET_KEY}"
+      # The signing key is generated on the chart's volume. To bring your own, put it in
+      # secretEnv (FLEET_KEY: "ed25519:...") and add: private_key: "${FLEET_KEY}"
       sparkplug_connector: spb
     connectors:
       - {id: spb, kind: sparkplug, config: {broker_url: "mqtt://mosquitto:1883", role: host, host_id: central}}

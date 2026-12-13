@@ -45,6 +45,14 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
     elif d.get("kind") == "ConfigMap" and d["metadata"]["name"].endswith("-overrides"):
         for name, text in data.items():
             open(f"{sys.argv[3]}/{name}", "w").write(text)
+    elif d.get("kind") == "Secret":
+        # the chart's secretEnv and the overlays' secretGenerator reach the pod as environment
+        # variables (envFrom): ${VAR} references in the config resolve against them
+        import base64
+        for k, v in (d.get("stringData") or {}).items():
+            env.append(f"{k}={v}")
+        for k, v in (d.get("data") or {}).items():
+            env.append(f"{k}={base64.b64decode(v).decode()}")
     elif d.get("kind") in ("StatefulSet", "Deployment"):
         for c in d["spec"]["template"]["spec"]["containers"]:
             for e in c.get("env") or []:
