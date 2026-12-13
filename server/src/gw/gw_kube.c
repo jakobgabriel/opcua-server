@@ -27,6 +27,8 @@ typedef struct {
     char *method, *path, *content_type, *body;
     gw_kube_done fn;
     void *ctx;
+    void (*free_ctx)(void *);
+    bool called; /* fn ran and took ctx and resp */
     /* result */
     long status;
     cJSON *resp;
@@ -57,6 +59,7 @@ char *gw_kube_sa_namespace(void) {
 }
 
 static void kreq_free(kreq *r) {
+    if (!r->called && r->free_ctx) r->free_ctx(r->ctx);
     free(r->method);
     free(r->path);
     free(r->content_type);
@@ -84,8 +87,11 @@ static size_t collect(char *ptr, size_t size, size_t n, void *ud) {
 
 static void deliver(void *arg) {
     kreq *r = arg;
-    if (!atomic_load(&r->k->stopped)) r->fn(r->k->gw, r->ctx, r->status, r->resp, r->error);
-    r->resp = NULL; /* the callee's */
+    if (!atomic_load(&r->k->stopped)) {
+        r->called = true;
+        r->fn(r->k->gw, r->ctx, r->status, r->resp, r->error);
+        r->resp = NULL; /* the callee's */
+    }
     kreq_free(r);
 }
 
@@ -205,8 +211,11 @@ gw_kube *gw_kube_start(gw_gateway *gw, const cJSON *cfg, gw_err *err) {
 }
 
 void gw_kube_request(gw_kube *k, const char *method, const char *path, const char *content_type, const char *body,
-                     gw_kube_done fn, void *ctx) {
-    if (!k || atomic_load(&k->stopped)) return;
+                     gw_kube_done fn, void *ctx, void (*free_ctx)(void *)) {
+    if (!k || atomic_load(&k->stopped)) {
+        if (free_ctx) free_ctx(ctx);
+        return;
+    }
     kreq *r = calloc(1, sizeof *r);
     r->k = k;
     r->method = strdup(method);
@@ -215,6 +224,7 @@ void gw_kube_request(gw_kube *k, const char *method, const char *path, const cha
     r->body = body ? strdup(body) : NULL;
     r->fn = fn;
     r->ctx = ctx;
+    r->free_ctx = free_ctx;
     gw_loop_post(k->io, run_on_io, r);
 }
 

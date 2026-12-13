@@ -548,6 +548,8 @@ static void kube_soon(gw_fleet *f, int ms);
 
 static void job_step(gw_fleet *f, kjob *j);
 
+static void kjob_free_any(void *j) { kjob_free(j); }
+
 static void on_job(gw_gateway *gw, void *ctx, long status, cJSON *body, const char *error) {
     (void)gw;
     kjob *j = ctx;
@@ -604,12 +606,12 @@ static void job_step(gw_fleet *f, kjob *j) {
     char *path = object_path(f, gw_json_str(o, "kind", ""), gw_json_str(o, "name", ""));
     if (j->remove) {
         char *p = gw_printf("%s?propagationPolicy=Background", path);
-        gw_kube_request(f->kube, "DELETE", p, NULL, NULL, on_job, j);
+        gw_kube_request(f->kube, "DELETE", p, NULL, NULL, on_job, j, kjob_free_any);
         free(p);
     } else {
         char *p = gw_printf("%s" APPLY_QUERY, path);
         char *body = cJSON_PrintUnformatted(cJSON_GetObjectItem(o, "body"));
-        gw_kube_request(f->kube, "PATCH", p, APPLY_TYPE, body, on_job, j);
+        gw_kube_request(f->kube, "PATCH", p, APPLY_TYPE, body, on_job, j, kjob_free_any);
         free(body);
         free(p);
     }
@@ -736,7 +738,7 @@ static void prune(gw_fleet *f, const cJSON *list, const char *kind) {
         if (e && (deploy_enabled(e) || e->dep_busy)) continue;
         char *path = object_path(f, kind, name);
         char *p = gw_printf("%s?propagationPolicy=Background", path);
-        gw_kube_request(f->kube, "DELETE", p, NULL, NULL, prune_obj, gw_printf("%s %s", kind, name));
+        gw_kube_request(f->kube, "DELETE", p, NULL, NULL, prune_obj, gw_printf("%s %s", kind, name), free);
         free(p);
         free(path);
     }
@@ -811,7 +813,7 @@ static void kube_resync(void *arg) {
         c->f = f;
         c->slot = i;
         char *path = gw_printf(FMT[i], f->kube_ns, sel);
-        gw_kube_request(f->kube, "GET", path, NULL, NULL, on_list, c);
+        gw_kube_request(f->kube, "GET", path, NULL, NULL, on_list, c, free);
         free(path);
     }
     free(sel);

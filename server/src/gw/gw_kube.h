@@ -22,9 +22,10 @@ typedef void (*gw_kube_done)(gw_gateway *gw, void *ctx, long status, cJSON *body
 /* cfg: hub.fleet.kubernetes (api_url, token_file, ca_file, timeout_ms). Defaults are the
  * in-cluster service account. */
 gw_kube *gw_kube_start(gw_gateway *gw, const cJSON *cfg, gw_err *err);
-/* Gateway thread. path starts with "/api" or "/apis"; body may be NULL. */
+/* Gateway thread. path starts with "/api" or "/apis"; body may be NULL. free_ctx (may be
+ * NULL) frees ctx when fn will never run: the client stopped before the answer arrived. */
 void gw_kube_request(gw_kube *k, const char *method, const char *path, const char *content_type, const char *body,
-                     gw_kube_done fn, void *ctx);
+                     gw_kube_done fn, void *ctx, void (*free_ctx)(void *));
 const char *gw_kube_namespace(const gw_kube *k);
 const char *gw_kube_url(const gw_kube *k);
 void gw_kube_stop(gw_kube *k); /* gateway thread: drops queued requests, joins the thread */
