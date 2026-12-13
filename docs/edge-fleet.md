@@ -13,17 +13,7 @@ central server, each at its place in the plant hierarchy (its *UNS path*).
   edge's values at its UNS path. Writes from OPC UA clients go back to the PLC as Sparkplug
   commands and are confirmed when the PLC's value returns.
 
-```text
- OPC UA clients                 central opcua-server
- ──────────────▶  UNS/Acme/Plant1/Line1/Cell1/Counter ...
-                  ├─ hub.fleet: registry (edges, points, UNS paths) ─┐ signed config, retained
-                  └─ sparkplug-to-opcua bridge, {uns} template ◀──┐   │  uns/$edge/<id>/config
-                                                    Sparkplug B  │   ▼
-                                       ┌──────────── MQTT broker ─────────────┐
-                                       │   ▲ status (retained, last will)     │
-                         edge cell1-ads ┘   uns/$edge/<id>/status   edge cell2-mb ┘
-                         ads ⇄ PLC                                  modbus ⇄ PLC
-```
+![The central server with its registry, bridge and deploy controller; the MQTT broker; one edge container per PLC; Kubernetes running the edges](edge-fleet.svg)
 
 Supported PLC kinds on an edge: `ads`, `modbus`, `s7`, `s7plus`.
 
@@ -248,6 +238,33 @@ What the edge does:
    `running`, `rejected`, `offline`), `applied`, `rejected` and `errors`, the PLC connector's
    state. The same topic carries the last will `offline`.
 
+How a change of the tag table reaches the PLC:
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Op as Operator
+  participant R as Central registry
+  participant B as MQTT broker
+  participant E as Edge cell1-ads
+  participant P as PLC
+  participant H as Central bridge {uns}
+  Op->>R: PUT /api/v1/edges/cell1-ads (new points)
+  R->>R: version 4, sign with Ed25519
+  R->>B: uns/$edge/cell1-ads/config (retained)
+  B->>E: config v4
+  E->>E: check signature, edge id, version > 3, secrets
+  E->>E: apply: keep the PLC connection, rebuild points
+  E->>E: write config_file
+  E->>B: status running, applied 4 (retained)
+  E->>B: Sparkplug NBIRTH/DBIRTH with the new metrics
+  B->>H: births
+  H->>H: places the tags at UNS/Acme/Plant1/Line1/Cell1
+  P-->>E: values
+  E->>B: DDATA
+  B->>H: values to OPC UA
+```
+
 Objects of origin `edge` cannot be changed or deleted through the edge's REST API
 (`409 managed`). `GET /api/v1/edge` on the edge shows its status. The edge still serves OPC UA
 locally, which is useful for diagnosis on site; clients normally connect to the central server.
@@ -322,6 +339,27 @@ curl -s -X POST $HUB/api/v1/edges/cell1-ads/deploy -H "$AUTH" -d '{"secret":"cel
 curl -s $HUB/api/v1/edges/cell1-ads -H "$AUTH" | jq .status.deployment
 curl -s -X DELETE $HUB/api/v1/edges/cell1-ads/deploy -H "$AUTH"                            # 202
 curl -s $HUB/api/v1/edges/cell1-ads/manifests -H "$AUTH"                                   # a List
+```
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Op as Operator
+  participant C as Central server
+  participant K as Kubernetes API
+  participant Pod as Edge pod
+  participant B as MQTT broker
+  Op->>C: POST /api/v1/edges/cell1-ads/deploy {"secret":"cell1-ads"}
+  C-->>Op: 202, status.deployment pending
+  C->>K: apply ConfigMap (bootstrap), PVC (with storage), Deployment
+  K->>Pod: start opcua-server with hub.edge
+  Pod->>B: subscribe uns/$edge/cell1-ads/config
+  B->>Pod: retained signed config
+  Pod->>B: status running · Sparkplug births
+  loop every resync_s
+    C->>K: list Deployments, Pods, ConfigMaps, PVCs
+    C->>C: state running · failed (reason) · ...<br/>apply what is missing, prune orphans
+  end
 ```
 
 **Objects.** Per edge, named `opcua-edge-<id>` (lowercased, other characters as `-`, with a hash

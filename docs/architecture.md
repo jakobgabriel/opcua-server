@@ -1,41 +1,71 @@
 # Architecture
 
-![Architecture](architecture.png)
+![opcua-server architecture: OPC UA server and gateway in one process, with clients on the left and connected systems below](architecture.svg)
 
-Source: [architecture.mmd](architecture.mmd) (Mermaid).
+One C process holds the OPC UA server (open62541) and the **gateway**: an HTTP API, a tag registry,
+routes, bridges, connectors and the edge fleet. The gateway works on the server through open62541's
+server API in memory, so there is no client session between them and no second process. Clients
+connect on two ports: OPC UA on 4840 and the HTTP API on 8080.
 
+The images are drawn by scripts in [`docs/diagrams`](https://github.com/jakobgabriel/opcua-server/tree/main/docs/diagrams);
+see [Development](development.md#diagrams).
+
+## Threads
+
+| Thread | What runs there |
+|---|---|
+| OPC UA server (main) | open62541's network loop: sessions, subscriptions, reads, client writes and method calls |
+| Gateway loop | One thread owns all gateway state: tags, routes, bridges, the fleet registry and the state file. Other threads never touch it; they post work to it |
+| HTTP | The REST, SSE and WebSocket API; a request runs its handler on the gateway loop |
+| One per connector | The connector's network I/O, with reconnect backoff, re-subscription and an offline queue (libmosquitto adds its own thread per MQTT session) |
+| Fleet link, Kubernetes client | The registry's MQTT session and the deploy controller's API requests, each on its own thread |
+
+A slow PLC or broker therefore holds up only its own connector, and every route and bridge has its
+own bounded queue.
+
+## A value's way through the gateway
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant PLC as PLC / broker / server
+  participant C as Connector thread
+  participant L as Gateway loop
+  participant S as OPC UA server
+  participant UA as OPC UA client
+  PLC->>C: value (poll, notification, message)
+  C->>L: deliver (posted, never blocking)
+  L->>L: bridge or route maps it to a tag<br/>(scale, deadband, rate)
+  L->>S: batched write every hub.write_batch_ms (20 ms)
+  S-->>UA: subscription notification
+  UA->>S: write a variable / call a method
+  S->>L: callback, handed over in memory
+  L->>C: write or call on the connector's queue
+  C->>PLC: write
+  PLC-->>C: result, new value
+  C-->>L: confirm (Sparkplug: the value comes back)
+  L-->>S: status of the write or call
 ```
-   +-----------------------------------------------------------------+
-   |  Container: alpine:3.20 (non-root user opcua), tini as PID 1     |
-   |   entrypoint.sh -> optional cert auto-gen (openssl)              |
-   |                 -> exec opcua-server                             |
-   |                                                                  |
-   |  opcua-server  (C, links open62541 v1.4.6, one process)          |
-   |   OPC UA server                                                  |
-   |     srv_config.c         JSON config (cJSON) + schema check      |
-   |     srv_security.c       security policies, users, PKI           |
-   |     srv_hub_access.c     node management only in the hub ns      |
-   |     srv_demo_*.c         demo nodes, methods, events             |
-   |     srv_simulators.c     simulated variables                     |
-   |     srv_nodeset_loader.c user nodeset2.xml                       |
-   |     srv_pubsub.c         OPC UA PubSub (UDP/MQTT/Ethernet)       |
-   |     srv_historizing.c    in-memory history                       |
-   |   Gateway (server/src/gw)                                        |
-   |     gw_http.c, gw_api*.c REST, SSE and WebSocket API on :8080    |
-   |     gw_tags.c, gw_ua.c   tags as nodes in urn:opcua-server:hub   |
-   |     gw_routes.c          routes                                  |
-   |     gw_bridges.c, gw_bridge_*.c  the six bridge directions       |
-   |     gw_conns.c           connector runtime                       |
-   |     gw_kind_*.c          opcua, mqtt, sparkplug, websocket,      |
-   |                          rest, modbus                            |
-   |                                                                  |
-   |  opcua-healthprobe (small UA_Client -> 4840)                     |
-   +-------+---------------+----------------+---------------+---------+
-           |               |                |               |
-     opc.tcp :4840    HTTP/WS :8080    MQTT / Sparkplug   other OPC UA
-     OPC UA clients   API clients,     brokers            servers, HTTP
-                      WebSocket peers                     APIs, WS servers
-```
+
+## Source layout
+
+| Where | What |
+|---|---|
+| `server/src/main.c`, `srv_config.c`, `srv_settings.c` | Start-up, layered JSON config with schema check, server settings and limits |
+| `srv_security.c`, `srv_cert.c`, `srv_hub_access.c` | Security policies, users, x509 and trust list, generated certificate; node management only in the hub namespace |
+| `srv_demo_*.c`, `srv_simulators.c`, `srv_nodeset_loader.c`, `srv_historizing.c`, `srv_pubsub.c` | Demo nodes, methods and events, simulators, NodeSet2 import, in-memory history, PubSub |
+| `server/src/gw/gw.c`, `gw_loop.c`, `gw_state.c` | The gateway, its loop thread, the state file |
+| `gw_http.c`, `gw_api*.c` | REST, SSE and WebSocket API |
+| `gw_tags.c`, `gw_ua.c`, `gw_routes.c` | Tags as nodes in `urn:opcua-server:hub`, batched writes, routes |
+| `gw_bridges.c`, `gw_bridge_*.c` | The bridge runtime and each bridge type |
+| `gw_conns.c`, `gw_kinds.c`, `gw_kind_*.c` | The connector runtime and each kind: `opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads` |
+| `gw_mqtt.c`, `gw_sp_codec.c`, `gw_modbus.c`, `gw_s7*.c`, `gw_snap7.c`, `gw_ads.c` | Protocol code, each used only by its own kind and bridge |
+| `gw_fleet.c`, `gw_edge.c`, `gw_link.c`, `gw_sign.c` | Edge fleet: the central registry, edge mode, the MQTT link, Ed25519 signing |
+| `gw_fleet_deploy.c`, `gw_kube.c` | Deploy on click: Kubernetes objects and the API client |
+| `server/src/healthprobe.c` | `opcua-healthprobe`, the container's health check |
+
+The container is `alpine` with `tini` as PID 1; `entrypoint.sh` can generate a certificate and then
+runs `opcua-server` as the non-root user `opcua`.
 
 ## The gateway
 
@@ -47,13 +77,14 @@ open62541's server API, so there is no client session and no second process.
   Gateway values are written into the address space in batches
   (`hub.write_batch_ms`); writes by OPC UA clients come back as callbacks.
 - **Connectors** are instances of a kind (`opcua`, `mqtt`, `sparkplug`,
-  `websocket`, `rest`, `modbus`). Each runs its I/O on its own thread; the runtime gives
+  `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`). Each runs its I/O on its own thread; the runtime gives
   every kind the same lifecycle, reconnect backoff, re-subscription, offline
   queue, counters and secret masking. See [connectors.md](connectors.md).
 - **Routes** connect a connector address and a tag, in either direction. Each
   route has its own bounded queue, so a slow target does not hold up the others.
 - **Bridges** mirror whole trees between OPC UA and MQTT, Sparkplug B or
-  WebSocket, in both directions, including write-back, methods and events. See
+  WebSocket, in both directions, including write-back, methods and events, and bring
+  the declared points of Modbus, S7 and ADS PLCs into OPC UA. See
   [bridges.md](bridges.md), [protocols.md](protocols.md) and
   [methods.md](methods.md).
 - **Gateway methods** (bridge `commands`, Sparkplug `Rebirth()`) are
@@ -61,6 +92,9 @@ open62541's server API, so there is no client session and no second process.
   and never blocks on a device.
 - **State:** objects created through the API are saved to `hub.state_file` when
   `hub.persist` is true.
+- **Edge fleet:** with `hub.fleet` the server keeps a registry of edges (one small
+  `opcua-server` per PLC), sends each its signed config over MQTT and, with
+  `hub.fleet.kubernetes`, creates their containers. See [Edge fleet](edge-fleet.md).
 
 The server's access control keeps node management (add/delete nodes) to users
 with `role: "hub"` and to the namespace `urn:opcua-server:hub` (or allows it to

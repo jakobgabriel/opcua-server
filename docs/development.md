@@ -176,6 +176,22 @@ Add a new page to `website/sidebars.js`. Mark a full configuration with
 `<!-- config: name -->` before its `json` block, and a bridge with `<!-- example: name -->`:
 `test_gw_core` validates them.
 
+### Diagrams
+
+Small flows and sequences are Mermaid blocks in the pages. The two large pictures are SVGs drawn
+by scripts, so they can be changed like code:
+
+| Image | Script |
+|---|---|
+| `docs/architecture.svg` (and `docs/architecture.png` for the README) | `docs/diagrams/architecture.py` |
+| `docs/edge-fleet.svg` | `docs/diagrams/edge-fleet.py` |
+
+```bash
+python3 docs/diagrams/architecture.py docs/architecture.svg
+python3 docs/diagrams/edge-fleet.py docs/edge-fleet.svg
+node docs/diagrams/png.js "$PWD/docs/architecture.svg" "$PWD/docs/architecture.png" 2   # needs Playwright
+```
+
 ## Specifications
 
 Changes are planned with [OpenSpec](https://github.com/Fission-AI/OpenSpec) in `openspec/changes/`:
