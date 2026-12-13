@@ -40,3 +40,10 @@ The `s7plus` kind SHALL connect to S7-1200/1500 controllers with TLS when config
 #### Scenario: Write-back
 - **WHEN** an OPC UA client writes 12.5 to the variable of a writable point `DB1.DBD8:real`
 - **THEN** the PLC holds 12.5 at DB1.DBD8
+
+### Requirement: Browse of large programs
+Browse SHALL stay fast on PLCs with 100,000 symbols. `GET /connectors/{id}/browse` SHALL return one page (`limit`, default 1000, at most 10,000; `offset`) with `total` and `next_offset`, and SHALL accept `filter` (case-insensitive substring of name or display name). The `s7` root SHALL list all data blocks with one request to the PLC. The `s7plus` kind SHALL answer browse from its catalog in memory and build only the requested page, and SHALL back off its catalog reloads (30 s doubling to 10 min) while they find nothing new.
+
+#### Scenario: A data block with 50,000 members
+- **WHEN** a client browses a data block with 50,000 members with the default page size
+- **THEN** it receives 1000 items, `total` 50000 and `next_offset` 1000, without a request to the PLC

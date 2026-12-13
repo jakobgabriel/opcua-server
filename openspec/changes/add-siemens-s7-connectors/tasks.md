@@ -10,6 +10,7 @@
 - [x] 2.1 `s7-to-opcua` and `s7plus-to-opcua` as self-contained bridge modules (no code shared with `modbus-to-opcua`)
 - [x] 2.2 e2e for `s7-to-opcua` incl. write-back and scaling
 - [x] 2.3 e2e: S7 point -> OPC UA read -> `opcua-to-mqtt` -> MQTT value, incl. a PLC-side change and CPU STOP
+- [x] 2.4 Paged and filtered browse; one-request `s7` root; `s7plus` page-aware browse and catalog reload backoff (measured with 100,000 symbols)
 
 ## 3. S7CommPlus
 - [x] 3.1 Transport: TPKT/COTP, S7CommPlus framing, VLQ and PValue codec (unit tests, fuzz target)

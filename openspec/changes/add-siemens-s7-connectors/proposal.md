@@ -35,7 +35,8 @@ Two protocols cover the fleet:
   - Supported PLCs: S7-1200 FW ≥ 4.3 and S7-1500 FW ≥ 2.9 with TLS. Unencrypted V1 is supported
     for the emulator and old firmware that accepts it; legacy session-key firmware is out of
     scope.
-- Bridges: the Modbus point bridge becomes generic. `s7-to-opcua` and `s7plus-to-opcua` publish
+- Bridges: `s7-to-opcua` and `s7plus-to-opcua`, each a self-contained module (no code shared
+  with `modbus-to-opcua`), publish
   declared points as OPC UA variables, with batched polling, scaling and write-back.
 - Build: `ci/build-snap7.sh` builds snap7 as a shared library (dynamic linking, as the LGPL
   requires). The `s7` kind is compiled when snap7 is found. `s7plus` needs only OpenSSL.
