@@ -12,6 +12,7 @@ names must exist first. See [docs/bridges.md](../../docs/bridges.md) for every o
 | `mqtt-to-opcua.json` | MQTT `factory/line2/#` → nodes under `Objects/Hub/UNS`, plus the OPC UA method `UNS/Line2/Reset(reason)` | `broker1` |
 | `opcua-to-websocket.json` | Nodes under `Objects/Hub/Line1` → WebSocket topics under `plant/`, write-back allowed for `Line1/Setpoint` | `local`, `ws-dash` (`websocket`) |
 | `fins-to-opcua.json` | DM words (REAL, INT, UDINT, a string), a CIO bit, a work bit and a BCD timer of an Omron press → nodes under `Objects/Hub/FINS/press2`, with writable setpoint, door bit and recipe | `press2` (`fins`) |
+| `cip-to-opcua.json` | Logix tags of a line (a UDT member, a BOOL member, a program tag, a scaled DINT, a bit, a STRING, a REAL array) → nodes under `Objects/Hub/CIP/line1`, with writable setpoint, motor flag and recipe | `line1` (`cip`) |
 | `modbus-to-opcua.json` | Holding/input registers, a discrete input and a coil of a press → nodes under `Objects/Hub/Modbus/press1`, scaled, with writable setpoint and heater coil | `press1` (`modbus`) |
 | `websocket-to-opcua.json` | WebSocket topics `devices/#` → nodes under `Objects/Hub/WebSocket`, plus the OPC UA method `WebSocket/Devices/Identify(device)` | `ws-dash` |
 

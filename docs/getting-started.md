@@ -18,7 +18,7 @@ flowchart LR
   srv <--> mqtt[("MQTT broker / UNS")]
   srv <--> sp[("Sparkplug B hosts")]
   srv <--> ws[("WebSocket peers")]
-  srv <--> plc[("PLCs<br/>Modbus · S7 · TwinCAT ADS · Omron FINS")]
+  srv <--> plc[("PLCs<br/>Modbus · S7 · TwinCAT ADS · Omron FINS · EtherNet/IP")]
   srv <--> other[("Other OPC UA servers,<br/>HTTP APIs")]
   srv -. "edge fleet:<br/>one container per PLC" .-> edges[("Edge containers<br/>in Kubernetes or Compose")]
 ```

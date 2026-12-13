@@ -24,6 +24,7 @@ KINDS = [
     ("s7plus", "siemens-s7.md#the-s7plus-connector", "Siemens S7"),
     ("ads", "beckhoff-ads.md", "Beckhoff ADS"),
     ("fins", "omron-fins.md", "Omron FINS"),
+    ("cip", "allen-bradley-cip.md", "Allen-Bradley / EtherNet/IP"),
     ("modbus", "connectors.md#modbus", "Connectors"),
     ("mqtt", "connectors.md#mqtt", "Connectors"),
     ("sparkplug", "sparkplug.md", "Sparkplug B"),

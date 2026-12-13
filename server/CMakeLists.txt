@@ -102,6 +102,8 @@ set(GW_SRC
     src/gw/gw_kind_ads.c
     src/gw/gw_fins.c
     src/gw/gw_kind_fins.c
+    src/gw/gw_cip.c
+    src/gw/gw_kind_cip.c
     src/gw/gw_kind_opcua.c
     src/gw/gw_kind_ws.c
     src/gw/gw_api_ws.c
@@ -121,6 +123,7 @@ set(GW_SRC
     src/gw/gw_bridge_s7plus_in.c
     src/gw/gw_bridge_ads_in.c
     src/gw/gw_bridge_fins_in.c
+    src/gw/gw_bridge_cip_in.c
     src/gw/gw_cfgsrc.c
     src/gw/gw_nodesets.c
     src/gw/gw_bindings.c
@@ -132,6 +135,7 @@ set(GW_RESOURCES
     "openapi|${CMAKE_CURRENT_SOURCE_DIR}/schema/openapi.json"
     "kind_ads|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/ads.json"
     "kind_fins|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/fins.json"
+    "kind_cip|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/cip.json"
     "kind_opcua|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/opcua.json"
     "kind_modbus|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/modbus.json"
     "kind_mqtt|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/mqtt.json"
@@ -221,7 +225,7 @@ if(OPCUA_SERVER_FUZZ)
     target_compile_options(cjson_local PRIVATE ${FUZZ_FLAGS})
     # gw_core is instrumented for the fuzzer here: the server binaries are not built in this tree
     set_target_properties(opcua-server PROPERTIES EXCLUDE_FROM_ALL ON)
-    foreach(t sp_decode sp_topic nodeset_scan value parsers config s7 s7plus ads fins edge kube)
+    foreach(t sp_decode sp_topic nodeset_scan value parsers config s7 s7plus ads fins cip edge kube)
         add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.c)
         target_compile_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
         target_link_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined)

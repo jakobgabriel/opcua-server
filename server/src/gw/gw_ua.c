@@ -274,6 +274,11 @@ static void create_node(gw_ua *ua, gw_tag *tag) {
     attr.description = UA_LOCALIZEDTEXT("", tag->description ? tag->description : "");
     attr.dataType = gw_ua_type_for(tag->dt.scalar)->typeId;
     attr.valueRank = tag->dt.array ? UA_VALUERANK_ONE_DIMENSION : UA_VALUERANK_SCALAR;
+    UA_UInt32 any_length = 0; /* value rank 1 needs one array dimension; 0: any length */
+    if (tag->dt.array) {
+        attr.arrayDimensions = &any_length;
+        attr.arrayDimensionsSize = 1;
+    }
     attr.accessLevel = (tag->writable ? rw : UA_ACCESSLEVELMASK_READ) | hbits;
     attr.userAccessLevel = attr.accessLevel;
     attr.historizing = hist;

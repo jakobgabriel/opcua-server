@@ -115,6 +115,7 @@ kind, with its type, default and meaning, is listed in the
 | [`s7plus`](#s7plus) | Siemens S7-1200/1500, optimized DBs | ✓ | ✓ | polled | symbols | TLS, access-level password |
 | [`ads`](#ads) | Beckhoff TwinCAT 2/3 | ✓ sum reads | ✓ | device notifications | symbol table | structs, arrays, route setup |
 | [`fins`](#fins) | Omron CS/CJ/CP, NJ/NX | ✓ batched | ✓ | polled | — | CPU mode and errors |
+| [`cip`](#cip) | Allen-Bradley ControlLogix, CompactLogix, Micro800 (EtherNet/IP) | ✓ Multiple Service Packets | ✓ | polled | tag list, UDT members | UDTs, arrays, mode and faults |
 | [`modbus`](#modbus) | Modbus TCP and RTU devices | ✓ batched | ✓ | polled | — | broadcast, RS-485 |
 | [`mqtt`](#mqtt) | MQTT brokers | — | publish | topics, wildcards | — | MQTT 5, last will |
 | [`sparkplug`](#sparkplug) | Sparkplug B 3.0 | ✓ (cached) | commands | BIRTH/DATA | nodes, metrics | host and edge roles |
@@ -182,6 +183,25 @@ address. Bits are written with the area's bit code. PROGRAM mode makes the conne
 values uncertain. See [Omron FINS](omron-fins.md).
 
 All settings: [connector reference](connector-reference.md#fins).
+
+### `cip`
+
+```json
+{"id": "line1", "kind": "cip", "config": {"host": "192.168.1.10", "path": "1,0"}}
+```
+
+Allen-Bradley ControlLogix, CompactLogix and Micro800 (and other controllers with CIP symbolic
+tags) over EtherNet/IP, with an own C implementation and no Rockwell software. `path` is the
+route from the Ethernet module to the CPU (`1,0`: backplane, slot 0; `""` for Micro800).
+Addresses are tag names: `Speed`, `Motor1.Speed`, `Program:Main.Count`, `Grid[1,2]`,
+`Status.3`, `Speeds[0]{10}`, optionally with a type (`Setpoint:DINT`). Reads are packed into
+Multiple Service Packets; large values are read in fragments. Structures (UDTs) are decoded to
+JSON with the controller's templates. Bits are written with Read-Modify-Write. Browse lists
+the controller and program tags, members and elements from the controller's tag list. PROGRAM
+mode and major faults make the connector degraded and values uncertain. See
+[Allen-Bradley / EtherNet/IP](allen-bradley-cip.md).
+
+All settings: [connector reference](connector-reference.md#cip).
 
 ### `modbus`
 

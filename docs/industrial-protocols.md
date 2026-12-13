@@ -19,7 +19,7 @@ Facts about libraries and licences were checked in December 2026; links are list
 |---|---|---|---|---|
 | 1 | **Modbus TCP / RTU** | **Done:** the [`modbus` connector kind](connectors.md#modbus) | libmodbus (LGPL-2.1+) | S |
 | 2 | **EUROMAP 77 / 83 / 84** (OPC 400xx) | No new protocol; support and test the companion nodesets | — (OPC UA) | S |
-| 3 | **EtherNet/IP (CIP)**: Rockwell, Omron NX/NJ | Build a `cip` connector kind | libplctag (MPL-2.0 or LGPL-2+) | M |
+| 3 | **EtherNet/IP (CIP)**: Rockwell, Omron NX/NJ | **Done:** the [`cip` connector kind](allen-bradley-cip.md) and the `cip-to-opcua` bridge, an own C implementation; PCCC (PLC-5, SLC, MicroLogix) not yet | own (C) | M |
 | 4 | **Siemens S7** | **Done:** the [`s7` and `s7plus` connector kinds](siemens-s7.md) and their bridges; the CPU's own OPC UA server stays the first choice | snap7 (LGPL-3.0), own S7CommPlus | L |
 | 5 | **MTConnect** | No new kind; document a recipe for the `rest` and `mqtt` connectors | — | XS |
 | 6 | **Beckhoff ADS** | **Done:** the [`ads` connector kind](beckhoff-ads.md) and the `ads-to-opcua` bridge, an own C implementation | own (C) | M |
@@ -143,6 +143,13 @@ models properly:
 **Effort.** Small: a test, two example configs and a docs page.
 
 ## 3. EtherNet/IP (CIP): Rockwell and Omron
+
+> **Status:** implemented as the [`cip` connector kind](allen-bradley-cip.md) and the
+> `cip-to-opcua` bridge (change `add-ethernetip-connector`), an own C implementation of
+> EtherNet/IP and CIP explicit messaging, not libplctag: like `ads` and `fins` it needs no
+> library. Browse reads the controller's tag list, and structures are decoded with its
+> templates. A stdlib emulator of a Logix controller is the test target. PCCC (PLC-5, SLC 500,
+> MicroLogix) and connected messaging are not part of it.
 
 **Why.** EtherNet/IP is the second-largest industrial Ethernet. Allen-Bradley ControlLogix and
 CompactLogix are common in North American plants, and Omron NX/NJ speaks the same CIP tag
@@ -288,7 +295,7 @@ keeps the UNS the single integration point.
 2. **EUROMAP nodesets:** a test loading DI, Machinery, 40083 and 40084; a selector example for
    publishing a line to MQTT and Sparkplug; a docs page.
 3. **MTConnect recipe:** docs only.
-4. **`cip` kind** on libplctag, once a test target (a simulator or a lab PLC) is available.
+4. **`cip` kind (done):** an own C implementation, tested against a stdlib Logix emulator.
 5. **`s7` kind** on snap7, only on demand, with the PUT/GET caveats documented.
 
 Each step is a separate OpenSpec change (`openspec/changes/add-<kind>-connector`) with its own

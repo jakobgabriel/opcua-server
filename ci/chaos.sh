@@ -11,6 +11,9 @@
 #   - ci/chaos/fins_chaos.py corrupts what the FINS emulator (tests/fixtures/fins_emulator.py; its CPU mode changes
 #     and it is restarted now and then) answers over FINS/TCP, and plays an Omron PLC that answers garbage over
 #     FINS/TCP and FINS/UDP, for the fins connectors (TCP and UDP) and the fins-to-opcua bridge,
+#   - ci/chaos/cip_chaos.py corrupts what the Logix emulator (tests/fixtures/cip_emulator.py; its mode, faults and
+#     connections change and it is restarted now and then) answers over EtherNet/IP, and plays a controller that
+#     answers garbage, for the cip connectors and the cip-to-opcua bridge,
 #   - the edge fleet runs in the same process (hub.fleet registry and an edge, hub.edge, whose PLC is the ADS proxy):
 #     its tag table changes now and then, and the config topic gets garbage, replayed, unsigned and forged configs,
 #   - ci/chaos/kube_chaos.py plays the Kubernetes API the fleet deploys that edge to, answering wrong, late, huge
@@ -21,7 +24,7 @@
 #   ci/chaos.sh [path/to/opcua-server] [seconds]      (default: server/build-asan/opcua-server, 120 s)
 # Fixed ports: 18830 (MQTT), 15020 (Modbus), 11102 (S7), 11103/11104 (S7CommPlus emulator/proxy),
 # 11105/11106/11107 (ADS emulator/proxy/garbage), 11108 (Kubernetes API), 11109/11110/11111 (FINS
-# emulator/proxy/garbage, TCP and UDP), 18510 (OPC UA),
+# emulator/proxy/garbage, TCP and UDP), 11112/11113/11114 (EtherNet/IP emulator/proxy/garbage), 18510 (OPC UA),
 # 18180 (hub API).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,7 +34,7 @@ WORK="$(mktemp -d)"
 PIDS=()
 cleanup() {
     for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
-    for f in mosq emu ads fins; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
+    for f in mosq emu ads fins cip; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
 }
 trap cleanup EXIT
 
@@ -137,6 +140,30 @@ python3 "$ROOT/ci/chaos/fins_chaos.py" garbage 11111 "$DURATION" >>"$WORK/fins_c
         2) kill "$(cat "$WORK/fins.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_fins ;;
         3) touch "$WORK/fins/refuse"; sleep 1; rm -f "$WORK/fins/refuse" ;;
         *) echo "D100 $(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')" >"$WORK/fins/poke" ;;
+        esac
+    done
+) & PIDS+=($!)
+# EtherNet/IP: a mutating proxy in front of the Logix emulator (11113 -> 11112) and a garbage controller (11114)
+start_cip() {
+    python3 "$ROOT/server/tests/fixtures/cip_emulator.py" 11112 "$WORK/cip" >>"$WORK/cip_emulator.log" 2>&1 &
+    echo $! >"$WORK/cip.pid"
+}
+mkdir -p "$WORK/cip"; start_cip
+python3 "$ROOT/ci/chaos/cip_chaos.py" proxy 11113 11112 "$DURATION" >>"$WORK/cip_chaos.log" 2>&1 & PIDS+=($!)
+python3 "$ROOT/ci/chaos/cip_chaos.py" garbage 11114 "$DURATION" >>"$WORK/cip_chaos.log" 2>&1 & PIDS+=($!)
+(   # PROGRAM/RUN, major faults, no Multiple Service Packet, dropped connections, a hanging controller, random
+    # values, and now and then the controller goes away
+    end=$((SECONDS + DURATION))
+    while [ $SECONDS -lt "$end" ]; do
+        sleep $((2 + RANDOM % 5))
+        case $((RANDOM % 8)) in
+        0) echo program >"$WORK/cip/mode"; sleep 1; rm -f "$WORK/cip/mode" ;;
+        1) touch "$WORK/cip/fault"; sleep 1; rm -f "$WORK/cip/fault" ;;
+        2) touch "$WORK/cip/nomsp"; sleep 2; rm -f "$WORK/cip/nomsp" ;;
+        3) touch "$WORK/cip/drop" ;;
+        4) touch "$WORK/cip/mute"; sleep $((1 + RANDOM % 3)); rm -f "$WORK/cip/mute" ;;
+        5) kill "$(cat "$WORK/cip.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_cip ;;
+        *) echo "Count $((RANDOM - 16384))" >"$WORK/cip/poke" ;;
         esac
     done
 ) & PIDS+=($!)

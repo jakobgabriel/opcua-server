@@ -8,6 +8,21 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Allen-Bradley EtherNet/IP**: the `cip` connector kind, an own C implementation of
+  EtherNet/IP and CIP explicit messaging for ControlLogix, CompactLogix, Micro800 and other
+  controllers with CIP symbolic tags. Addresses are tag names (`Motor1.Speed`,
+  `Program:Main.Count`, `Grid[1,2]`, `Status.3`, `Speeds[0]{10}`, optional `:DINT` types), routed
+  through the chassis with `path` (`1,0`). Reads are packed into Multiple Service Packets
+  (`max_packet`), large values are read with Read Tag Fragmented, and structures (UDTs) are
+  decoded to JSON with the controller's templates. Writes take the type the controller reported;
+  bits use Read-Modify-Write, strings are written as STRING structures. Browse lists controller
+  and program tags, members and elements from the controller's tag list, without system and
+  module tags. PROGRAM mode and major faults make the connector degraded and values uncertain; a
+  session the controller closed is registered again without a gap in the values. Also the
+  `cip-to-opcua` bridge, `cip` as an edge PLC kind, a stdlib Logix emulator for the tests,
+  `fuzz_cip` and an EtherNet/IP chaos run (`ci/chaos/cip_chaos.py`). See
+  `docs/allen-bradley-cip.md`.
+
 - **Connector reference**: `docs/connector-reference.md` lists every setting of every connector
   kind with its type, limits, default and meaning, generated from the kinds' JSON Schemas by
   `ci/connector_docs.py`; the docs build fails when it is out of date. Every setting in the
@@ -130,6 +145,8 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- Array tags (`double[]`, `int32[]`, …) now get their OPC UA variable: the node was refused
+  before because a value rank of 1 needs one array dimension.
 - **A connector could stay `running` on a dead connection** when the connection broke while the
   connector was still starting (for `ads`: a bad frame right after the last start request). The
   runtime dropped that report; it now reconnects. Found by the ADS chaos run.

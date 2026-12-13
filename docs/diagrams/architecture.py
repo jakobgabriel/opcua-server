@@ -52,10 +52,10 @@ box(175,500,660,80,'ext',['MQTT broker','Sparkplug B spBv1.0/… · UNS topics',
 box(1095,500,200,80,'ext',['OPC UA server','of a machine or line'])
 # edge layer
 o.append('<rect x="165" y="620" width="910" height="135" rx="10" fill="none" stroke="#c0563f" stroke-width="1.5" stroke-dasharray="6 4"/>')
-for i,(eid,k) in enumerate([('cell1-ads','ads connector'),('cell2-mb','modbus connector'),('cell3-s7','s7 · s7plus connector'),('cell4-omron','fins connector')]):
+for i,(eid,k) in enumerate([('cell1-ads','ads connector'),('cell2-mb','modbus connector'),('cell3-s7','s7 · s7plus connector'),('cell4-omron','fins · cip connector')]):
     box(CX[i],652,CW,90,'gw',[f'edge {eid}',k,'Sparkplug B edge node'])
 # field
-for i,l in enumerate([['TwinCAT','Beckhoff · ADS'],['Modbus TCP / RTU','devices · PLCs'],['Siemens S7','300/400 · 1200/1500'],['Omron','CS · CJ · CP · NJ/NX']]):
+for i,l in enumerate([['TwinCAT','Beckhoff · ADS'],['Modbus TCP / RTU','devices · PLCs'],['Siemens S7','300/400 · 1200/1500'],['Omron · Allen-Bradley','CS · CJ · NJ/NX · Logix']]):
     box(CX[i],795,CW,80,'ext',l)
 box(1095,795,200,80,'ext',['Machine','with its own OPC UA'])
 # arrows north
@@ -71,7 +71,7 @@ path('M1040,440 V616',color='#c0563f',dash=True); label(1046,520,'deploy on clic
 for i in range(3): path(f'M{cx(i)},648 V584',both=True)
 path(f'M{cx(3)},648 V604 H815 V584',both=True)
 label(281,606,'Sparkplug B up · configs down','start')
-for i,p in enumerate(['ADS','Modbus','S7','FINS']): path(f'M{cx(i)},791 V746',both=True); label(cx(i)+6,772,p,'start')
+for i,p in enumerate(['ADS','Modbus','S7','FINS · CIP']): path(f'M{cx(i)},791 V746',both=True); label(cx(i)+6,772,p,'start')
 path('M1195,791 V584',both=True); label(1201,700,'OPC UA','start')
 svg=f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
 <defs><marker id="e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>

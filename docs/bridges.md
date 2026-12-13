@@ -18,6 +18,7 @@ discovers its items by itself and follows when items appear or go away.
 | `s7-to-opcua`, `s7plus-to-opcua` | `s7` / `s7plus` connector | the hub's server (tags) | The declared `points`, as for Modbus; `expand: true` makes a struct, UDT or array point one variable per member; see [Siemens S7](siemens-s7.md#structs-arrays-and-udts-in-opc-ua) |
 | `ads-to-opcua` | `ads` connector | the hub's server (tags) | The declared `points`, on change by ADS device notifications; structures and arrays as one variable per member with `expand`; see [Beckhoff ADS](beckhoff-ads.md#the-ads-to-opcua-bridge) |
 | `fins-to-opcua` | `fins` connector | the hub's server (tags) | The declared `points` of an Omron PLC, polled with one batched read, with `scale`/`offset` and write-back; see [Omron FINS](omron-fins.md#the-fins-to-opcua-bridge) |
+| `cip-to-opcua` | `cip` connector | the hub's server (tags) | The declared `points` of a Logix controller (tags, members, elements, bits), polled with one read packed into Multiple Service Packets, with `scale`/`offset` and write-back; see [Allen-Bradley / EtherNet/IP](allen-bradley-cip.md#the-cip-to-opcua-bridge) |
 
 [protocols.md](protocols.md) shows which protocol pairs these cover; [methods.md](methods.md)
 describes method calls over every bridge in detail.

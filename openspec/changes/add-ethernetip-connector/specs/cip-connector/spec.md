@@ -22,7 +22,7 @@ The `cip` kind SHALL accept tag addresses: a controller-scoped name, a program-s
 - **THEN** the request is refused with 422 and the message names the problem
 
 ### Requirement: Types and structures
-Values SHALL be decoded by the type code the controller returns. Atomic types SHALL map to JSON booleans and numbers, LEN/DATA string structures (STRING and custom string types) to JSON strings, and other structures to JSON objects whose members come from the controller's template, read once per structure type and cached. Hidden members (names starting with `__` or `ZZZZZZZZZZ`) SHALL be left out.
+Values SHALL be decoded by the type code the controller returns. Atomic types SHALL map to JSON booleans and numbers, LEN/DATA string structures (STRING and custom string types) to JSON strings, and other structures to JSON objects whose members come from the controller's template, read once per structure type, together with the templates of its nested structures, and cached. Hidden members (names starting with `__` or `ZZZZZZZZZZ`) SHALL be left out.
 
 #### Scenario: A UDT
 - **WHEN** a route reads `plc1:Motor1` of a UDT with members `Speed` (REAL), `Running` (BOOL) and `Name` (STRING)
@@ -49,6 +49,10 @@ A write SHALL use Write Tag with the type code (and structure handle, for string
 #### Scenario: Setting one bit
 - **WHEN** a client writes `true` to `Status.3` and the DINT `Status` holds 1
 - **THEN** `Status` holds 9
+
+#### Scenario: A string with characters a STRING cannot show
+- **WHEN** a write sends `"Line 2\u00f8"` to a STRING tag
+- **THEN** it is refused with 422, because a STRING holds printable ASCII characters (0x20 to 0x7E), the characters a read returns
 
 ### Requirement: Route path and session
 The kind SHALL register an EtherNet/IP session over TCP and send each request with SendRRData. With a non-empty `path` (port,link pairs, e.g. `1,0`) the request SHALL be wrapped in Unconnected Send; with an empty `path` it SHALL go to the Message Router directly. Every length read from the network SHALL be checked; an encapsulation length beyond `max_packet` plus the header SHALL end the connection.

@@ -29,6 +29,7 @@ Settings that every kind shares:
 | [`s7plus`](#s7plus) | Siemens S7-1200/1500 (S7CommPlus, symbolic) | read, write, browse |
 | [`ads`](#ads) | Beckhoff TwinCAT (ADS) | read, write, subscribe, browse |
 | [`fins`](#fins) | Omron FINS (TCP / UDP) | read, write |
+| [`cip`](#cip) | EtherNet/IP (CIP): Allen-Bradley Logix, Micro800, Omron NJ/NX | read, write, browse |
 | [`modbus`](#modbus) | Modbus TCP / RTU | read, write |
 | [`mqtt`](#mqtt) | MQTT client (3.1.1 / 5) | publish, subscribe, write |
 | [`sparkplug`](#sparkplug) | Sparkplug B 3.0 (host application and/or edge node) | browse, read, subscribe, write |
@@ -182,6 +183,30 @@ Settings that every kind shares:
 | `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
 | `max_words` | integer (1–999) | `500` | Words per Memory Area Read |
 | `max_gap` | integer (0–998) | `0` | Unused words a batched read may span to join two addresses |
+| `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
+| `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
+| `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |
+| `reconnect.factor` | number (≥ 1) | `2` | Each further delay is the previous one times this factor |
+| `reconnect.max_ms` | integer (≥ 10) | `60000` | Longest delay between two attempts |
+| `reconnect.jitter` | number (0–1) | `0.2` | Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step |
+
+## `cip`
+
+**EtherNet/IP (CIP): Allen-Bradley Logix, Micro800, Omron NJ/NX.** How it works: [Allen-Bradley / EtherNet/IP](allen-bradley-cip.md).
+
+- Capabilities: `read`, `write`, `browse`
+- Addresses: `<tag>[.<member>][[i[,j[,k]]]][.<bit>][{<count>}][:<type>]  tag: a controller tag or Program:<program>.<tag>; type BOOL|SINT|INT|DINT|LINT|USINT|UINT|UDINT|ULINT|REAL|LREAL|STRING  e.g. Line1.Speed, Program:Main.Count, Speeds[0]{10}, Status.3, Setpoint:DINT`
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `host` **required** | string |  | The controller, or the EtherNet/IP module (ENBT, EN2T, ...) in its chassis |
+| `port` | integer (1–65535) | `44818` | EtherNet/IP TCP port |
+| `path` | string | `1,0` | Route path from the Ethernet module to the CPU as port,link pairs: 1,0 is backplane slot 0 (ControlLogix: the CPU's slot; CompactLogix: 1,0). Empty for controllers addressed directly (Micro800, Omron NJ/NX) |
+| `timeout_ms` | integer (100–60000) | `2000` | How long to wait for each reply; a request that times out makes its values bad |
+| `max_packet` | integer (100–4000) | `500` | Largest request or reply in bytes a Multiple Service Packet may grow to. Unconnected messages to Logix controllers are limited to about 500 bytes |
+| `reconnect_after_timeouts` | integer (≥ 0) | `3` | Reconnect after this many timeouts in a row; 0 never |
+| `status_interval_ms` | integer (≥ 0) | `5000` | How often the controller's status is read (0: never); a major fault or PROGRAM mode makes values uncertain |
+| `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
 | `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
 | `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |

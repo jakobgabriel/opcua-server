@@ -1,0 +1,52 @@
+{
+  "id": "line1-points",
+  "type": "cip-to-opcua",
+  "source": {
+    "connector": "line1",
+    "poll_interval_ms": 500,
+    "points": [
+      {
+        "name": "Motor/Speed",
+        "address": "Motor1.Speed:REAL",
+        "unit": "rpm"
+      },
+      {
+        "name": "Motor/Running",
+        "address": "Motor1.Running:BOOL",
+        "writable": true
+      },
+      {
+        "name": "Count",
+        "address": "Program:Main.Count:DINT"
+      },
+      {
+        "name": "Setpoint",
+        "address": "Setpoint:DINT",
+        "scale": 0.1,
+        "unit": "°C",
+        "writable": true
+      },
+      {
+        "name": "Alarm3",
+        "address": "Status.3"
+      },
+      {
+        "name": "Recipe",
+        "address": "Recipe:STRING",
+        "writable": true
+      },
+      {
+        "name": "Trend",
+        "address": "Trend[0]{10}:REAL"
+      }
+    ]
+  },
+  "target": {
+    "root": "CIP"
+  },
+  "options": {
+    "deadband": {
+      "absolute": 0.1
+    }
+  }
+}
