@@ -3362,6 +3362,10 @@ static void test_edge_deploy(void) {
     }
     edge_base = 10000 + (int)(getpid() % 1000) * 6;
     kube_port = edge_base + 4;
+    /* start from an empty registry: test_edge_fleet leaves its edges in the same work dir */
+    char *clear = gw_printf("rm -rf '%s/central/edges'", workdir);
+    CHECKM(system(clear) == 0, "the central registry starts empty");
+    free(clear);
     ads_emu e = {0};
     bool ok = ads_emu_start(&e, "1000");
     CHECKM(ok, "ads emulator listens");
