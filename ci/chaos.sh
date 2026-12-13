@@ -5,18 +5,25 @@
 #     route and WebSocket garbage,
 #   - ci/chaos/mqtt_garbage.py publishes malformed Sparkplug/JSON payloads to every subscribed topic,
 #   - ci/chaos/modbus_garbage.py plays a Modbus device that answers wrong, short, late or not at all,
+#   - ci/chaos/s7_chaos.py plays an S7comm PLC that answers wrong, short, late or not at all, and corrupts the
+#     replies of the S7CommPlus emulator (tests/fixtures/s7plus_emulator.py, when $S7PLUS_PYTHON can run it;
+#     restarted now and then), for the s7 (snap7, $OPCUA_SNAP7_LIB) and s7plus connectors and their bridges,
 #   - the broker is killed and restarted, and one OPC UA endpoint never exists.
 # Fails when the server exits, stops answering /healthz or the sanitizers report anything.
 #
 #   ci/chaos.sh [path/to/opcua-server] [seconds]      (default: server/build-asan/opcua-server, 120 s)
-# Fixed ports: 18830 (MQTT), 15020 (Modbus), 48510 (OPC UA), 18180 (hub API).
+# Fixed ports: 18830 (MQTT), 15020 (Modbus), 11102 (S7), 11103/11104 (S7CommPlus emulator/proxy), 48510 (OPC UA),
+# 18180 (hub API).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="${1:-$ROOT/server/build-asan/opcua-server}"
 DURATION="${2:-120}"
 WORK="$(mktemp -d)"
 PIDS=()
-cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done; [ -f "$WORK/mosq.pid" ] && kill "$(cat "$WORK/mosq.pid")" 2>/dev/null || true; }
+cleanup() {
+    for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
+    for f in mosq emu; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
+}
 trap cleanup EXIT
 
 start_broker() { mosquitto -p 18830 >>"$WORK/mosquitto.log" 2>&1 & echo $! >"$WORK/mosq.pid"; sleep 0.5; }
@@ -32,6 +39,23 @@ PIDS+=("$SERVER")
 for _ in $(seq 1 60); do curl -sf 127.0.0.1:18180/healthz >/dev/null && break; sleep 1; done
 
 python3 "$ROOT/ci/chaos/modbus_garbage.py" 15020 "$DURATION" & PIDS+=($!)
+python3 "$ROOT/ci/chaos/s7_chaos.py" s7 11102 "$DURATION" >>"$WORK/s7_chaos.log" 2>&1 & PIDS+=($!)
+python3 "$ROOT/ci/chaos/s7_chaos.py" proxy 11104 11103 "$DURATION" >>"$WORK/s7_chaos.log" 2>&1 & PIDS+=($!)
+if [ -n "${S7PLUS_PYTHON:-}" ] && "$S7PLUS_PYTHON" -c "import s7commplus.server" 2>/dev/null; then
+    start_emu() {
+        "$S7PLUS_PYTHON" "$ROOT/server/tests/fixtures/s7plus_emulator.py" 11103 "$WORK/emu" >>"$WORK/emulator.log" 2>&1 &
+        echo $! >"$WORK/emu.pid"
+    }
+    mkdir -p "$WORK/emu"; start_emu
+    (   # the PLC goes away now and then (a download, a power cycle)
+        end=$((SECONDS + DURATION))
+        while [ $SECONDS -lt "$end" ]; do
+            sleep $((15 + RANDOM % 15)); kill "$(cat "$WORK/emu.pid")" 2>/dev/null || true; sleep $((RANDOM % 4)); start_emu
+        done
+    ) & PIDS+=($!)
+else
+    echo "chaos: no S7CommPlus emulator (\$S7PLUS_PYTHON cannot import s7commplus); s7plus only sees a dead PLC"
+fi
 (   # broker: garbage for a few seconds, every fifth round a kill and restart
     end=$((SECONDS + DURATION)); n=0
     while [ $SECONDS -lt "$end" ]; do

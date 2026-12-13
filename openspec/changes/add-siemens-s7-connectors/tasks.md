@@ -23,7 +23,7 @@
 ## 4. Docs and CI
 - [x] 4.1 `docs/siemens-s7.md`, connectors/protocols/bridges pages, CHANGELOG
 - [x] 4.2 CI: snap7 and the emulator in the e2e and robustness workflows
-- [ ] 4.3 Chaos run with a misbehaving S7 peer (not done yet)
+- [x] 4.3 Chaos run with misbehaving S7 peers (`ci/chaos/s7_chaos.py`: a broken S7comm PLC, corrupted S7CommPlus replies, emulator restarts); found and fixed: snap7 trusts reply lengths (`ci/snap7-bounds.patch`, guarded read buffers, PDU below 240 refused) and out-of-range timestamps overflowing the OPC UA conversion
 
 ## 5. Structs and arrays
 - [x] 5.1 `s7plus`: a whole struct or array reads as JSON (objects, arrays nested per dimension, arrays of structs), batched, at most 2000 values; e2e with a 2D array and an array of structs

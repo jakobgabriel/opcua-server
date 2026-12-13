@@ -83,3 +83,10 @@ A `s7-to-opcua` or `s7plus-to-opcua` point with `expand: true` SHALL become one 
 #### Scenario: An expanded UDT
 - **WHEN** a point `M` with address `DB3.DBB52:UDT_Motor` has `expand: true`
 - **THEN** OPC UA shows `M/speed` (Float), `M/running` (Boolean) and `M/count` (Int16), and a write of 77 to `M/count` reaches DB3.DBW58
+
+### Requirement: Misbehaving PLCs
+Neither S7 connector SHALL write outside its buffers or stop the process on any reply from the network. A reply with lengths that do not match the request SHALL count as an invalid answer, and the connector SHALL reconnect. The `s7` kind SHALL guard the buffers snap7 fills against any snap7 build, and SHALL refuse a negotiated PDU smaller than 240 bytes.
+
+#### Scenario: A read reply longer than asked
+- **WHEN** a PLC answers a read of 4 bytes with 1638 bytes of data
+- **THEN** no memory past the read buffer changes, the read fails as an invalid PLC answer, and the connector reconnects

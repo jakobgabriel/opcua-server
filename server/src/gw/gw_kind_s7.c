@@ -148,7 +148,32 @@ typedef struct {
     int64_t cpu_checked;
     bool cpu_stop;
     s7_udts *udts; /* NULL: none declared */
+    uint8_t *scratch; /* what snap7 reads into, see guarded() */
+    size_t scratch_cap;
+    uint8_t canary[16];
 } s7c;
+
+/* snap7 copies as many bytes as the PLC's reply claims for an item (up to 64 KiB), whatever was asked
+ * for; ci/snap7-bounds.patch fixes that in the snap7 this project builds, but the library can be any
+ * build. So snap7 only ever reads into c->scratch, with S7_SLACK bytes to spare after the last item,
+ * and a canary right after each item's requested bytes: a reply longer than asked overwrites it and
+ * counts as an invalid answer. */
+#define S7_SLACK 65536
+#define S7_CANARY 16
+
+static uint8_t *guarded(s7c *c, size_t need) {
+    need += S7_SLACK;
+    if (need > c->scratch_cap) {
+        uint8_t *b = realloc(c->scratch, need);
+        if (!b) return NULL;
+        c->scratch = b;
+        c->scratch_cap = need;
+    }
+    return c->scratch;
+}
+
+static void arm(const s7c *c, uint8_t *at) { memcpy(at, c->canary, S7_CANARY); }
+static bool intact(const s7c *c, const uint8_t *at) { return !memcmp(at, c->canary, S7_CANARY); }
 
 static const char *err_text(int code, char *buf, int len) { return gw_snap7_error(code, buf, len); }
 
@@ -179,6 +204,7 @@ static void stop(void *p) {
         c->s7->Cli_Destroy(&c->cli);
     }
     free(c->where);
+    free(c->scratch);
     s7_udts_free(c->udts);
     free(c);
 }
@@ -253,7 +279,15 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     }
     int req = 0;
     s7->Cli_GetPduLength(c->cli, &req, &c->pdu);
-    if (c->pdu < 240) c->pdu = 240;
+    if (c->pdu < 240) { /* below the protocol's minimum; some snap7 builds would loop on reads */
+        gw_fail(err, GW_E_IO, 0, "%s negotiated a PDU of %d bytes (the protocol needs at least 240)", c->where, c->pdu);
+        stop(c);
+        return NULL;
+    }
+    if (c->pdu > pdu) c->pdu = pdu < 240 ? 240 : pdu;
+    char hex[2 * sizeof c->canary + 1];
+    gw_random_hex(hex, sizeof c->canary);
+    for (size_t i = 0; i < sizeof c->canary; i++) c->canary[i] = (uint8_t)strtoul((char[3]){hex[2 * i], hex[2 * i + 1], 0}, NULL, 16);
     const char *pw = gw_json_str(config, "password", NULL);
     if (pw && *pw) {
         char p8[9] = {0};
@@ -341,10 +375,24 @@ static void decode_into(s7c *c, const s7_addr *a, const uint8_t *at, gw_value *v
     if (c->cpu_stop) v->status_detail = strdup("UncertainLastUsableValue");
 }
 
-/* Read one range with ReadArea (which splits what exceeds the PDU). 0 or the snap7 error. */
+/* Read one range with ReadArea, one reply's worth at a time (each into the guarded scratch).
+ * 0 or the snap7 error. */
 static int read_area(s7c *c, range *r, const s7_addr *first) {
     int wl = first->area == S7_T ? S7WL_TIMER : first->area == S7_C ? S7WL_COUNTER : S7WL_BYTE;
-    return c->s7->Cli_ReadArea(c->cli, area_code(first->area), first->db, r->start, r->n, wl, r->buf);
+    int ub = unit_bytes(first->area), per = (c->pdu - 18 - 4) / ub;
+    for (int done = 0; done < r->n;) {
+        int n = r->n - done < per ? r->n - done : per;
+        size_t bytes = (size_t)n * (size_t)ub;
+        uint8_t *b = guarded(c, bytes + S7_CANARY);
+        if (!b) return S7E_INVALID_PLC_ANSWER;
+        arm(c, b + bytes);
+        int rc = c->s7->Cli_ReadArea(c->cli, area_code(first->area), first->db, r->start + done, n, wl, b);
+        if (!rc && !intact(c, b + bytes)) rc = S7E_INVALID_PLC_ANSWER;
+        if (rc) return rc;
+        memcpy(r->buf + (size_t)done * (size_t)ub, b, bytes);
+        done += n;
+    }
+    return 0;
 }
 
 static bool read_values(void *p, const char *const *addresses, size_t n, gw_value *out, gw_err *err) {
@@ -396,7 +444,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
             req += 12;
             resp += 5 + bytes;
         }
-        if (r1 == r0) { /* one range larger than a reply: ReadArea splits it */
+        if (r1 == r0) { /* one range larger than a reply: read_area splits it */
             range *r = &ranges[r0];
             const s7_addr *f = &items[r->i].a;
             r->buf = calloc(1, (size_t)r->n * (size_t)unit_bytes(f->area));
@@ -404,19 +452,35 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
             if (r->result && conn_error(r->result)) ok = lost(c, r->result, err);
             r1 = r0 + 1;
         } else {
+            size_t at[S7_MAX_VARS], total = 0;
             for (size_t k = r0; k < r1; k++) {
+                at[k - r0] = total;
+                total += (size_t)ranges[k].n * (size_t)unit_bytes(items[ranges[k].i].a.area) + S7_CANARY;
+            }
+            uint8_t *g = guarded(c, total);
+            for (size_t k = r0; k < r1 && g; k++) {
                 range *r = &ranges[k];
                 const s7_addr *f = &items[r->i].a;
-                r->buf = calloc(1, (size_t)r->n * (size_t)unit_bytes(f->area));
+                size_t bytes = (size_t)r->n * (size_t)unit_bytes(f->area);
+                r->buf = calloc(1, bytes ? bytes : 1);
+                memset(g + at[k - r0], 0, bytes);
+                arm(c, g + at[k - r0] + bytes);
                 di[k - r0] = (s7_data_item){.Area = area_code(f->area),
                                             .WordLen = f->area == S7_T ? S7WL_TIMER : f->area == S7_C ? S7WL_COUNTER : S7WL_BYTE,
                                             .DBNumber = f->db,
                                             .Start = r->start,
                                             .Amount = r->n,
-                                            .pdata = r->buf};
+                                            .pdata = g + at[k - r0]};
             }
-            int rc = c->s7->Cli_ReadMultiVars(c->cli, di, (int)(r1 - r0));
-            for (size_t k = r0; k < r1; k++) ranges[k].result = rc ? rc : di[k - r0].Result;
+            int rc = g ? c->s7->Cli_ReadMultiVars(c->cli, di, (int)(r1 - r0)) : S7E_INVALID_PLC_ANSWER;
+            for (size_t k = r0; k < r1; k++) {
+                range *r = &ranges[k];
+                size_t bytes = (size_t)r->n * (size_t)unit_bytes(items[r->i].a.area);
+                r->result = rc ? rc : di[k - r0].Result;
+                if (!rc && !intact(c, g + at[k - r0] + bytes)) rc = S7E_INVALID_PLC_ANSWER; /* longer than asked */
+                if (!r->result && r->buf) memcpy(r->buf, g + at[k - r0], bytes);
+            }
+            if (rc) for (size_t k = r0; k < r1; k++) ranges[k].result = rc;
             if (rc && conn_error(rc)) ok = lost(c, rc, err);
         }
         /* decode; a refused range of several addresses is read address by address */

@@ -70,6 +70,13 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- **S7 replies that claim more data than asked for**: snap7 copies as many bytes as a PLC's reply
+  claims. The snap7 built by `ci/build-snap7.sh` and the image is now patched
+  (`ci/snap7-bounds.patch`), and the `s7` connector guards its read buffers against any snap7
+  build. Such replies count as invalid answers and make the connector reconnect. A negotiated PDU
+  below 240 bytes is refused. Found by the new S7 chaos run (`ci/chaos/s7_chaos.py`).
+- **Out-of-range timestamps** (`"ts": 1e300`, Sparkplug timestamps above year 9999) no longer
+  overflow on their way to OPC UA. Timestamps outside years 1 to 9999 are ignored.
 - A crash (use after free) when an HTTP connection closed while its response was queued.
 - A crash (undefined behaviour) when an OPC UA, MQTT, Sparkplug or WebSocket peer sent an empty
   string or payload: empty values are now handled everywhere.

@@ -7,7 +7,7 @@ on:
   push:
     branches: [main, master]
   pull_request:
-    paths: ["server/**", "config/**", "ci/sanitize.sh", "ci/fuzz.sh", "ci/chaos.sh", "ci/chaos/**", "ci/lsan.supp", ".github/workflows/robustness.yml"]
+    paths: ["server/**", "config/**", "ci/sanitize.sh", "ci/fuzz.sh", "ci/chaos.sh", "ci/chaos/**", "ci/build-snap7.sh", "ci/snap7-bounds.patch", "ci/lsan.supp", ".github/workflows/robustness.yml"]
   schedule:
     - cron: "17 3 * * 1" # weekly long fuzz run
   workflow_dispatch:
@@ -58,7 +58,7 @@ jobs:
           echo "S7PLUS_PYTHON=$HOME/s7plus-venv/bin/python" >> "$GITHUB_ENV"
       - name: unit + end-to-end tests under ASan/UBSan
         run: E2E_THROUGHPUT_S=5 ci/sanitize.sh
-      - name: chaos (malformed HTTP/WebSocket/MQTT/Modbus, broker restarts) against the sanitizer build
+      - name: chaos (malformed HTTP/WebSocket/MQTT/Modbus/S7, broker and PLC restarts) against the sanitizer build
         run: ci/chaos.sh server/build-asan/opcua-server ${{ github.event_name == 'schedule' && 900 || 120 }}
 
   fuzz:

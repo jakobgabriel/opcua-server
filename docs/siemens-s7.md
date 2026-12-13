@@ -586,3 +586,24 @@ Both scenarios also run the bridges. Without snap7 or the emulator, the scenario
 
 To build snap7 for a local build: `ci/build-snap7.sh /opt/snap7`. The server finds it in
 `/opt/snap7/lib` or on the library path, or from `OPCUA_SNAP7_LIB`.
+
+**The snap7 this project builds is patched.** Unpatched snap7 copies as many bytes as a reply
+claims, without checking them against the request or against what arrived. This happens in reads,
+multi-variable reads, SZL reads (CPU state, identification) and block lists. A broken or hostile
+device that answers on port 102 could write past a buffer. `ci/snap7-bounds.patch` makes snap7
+refuse such replies as an invalid PLC answer. The script and the container image apply it.
+
+If you use another snap7 build:
+
+- **Reads stay safe.** The connector reads into a buffer with 64 KiB to spare after each item. A
+  marker after each item's requested bytes catches longer replies, and the connector then
+  reconnects.
+- **One hole remains.** Only the patch protects snap7's own buffer in SZL reads. The connector
+  makes them for the RUN/STOP check and for describe, which returns the CPU's identification.
+  Without the patch, on networks you do not trust, set `cpu_state_check_ms` to `0` and do not
+  use describe.
+- **PDU size.** The connector refuses a PDU smaller than the protocol's 240 bytes. Unpatched
+  snap7 would loop forever on reads with one.
+
+The robustness run (`ci/chaos.sh`) runs both connectors against misbehaving peers: an S7comm
+device that answers wrong, short, oversized, late or not at all, and corrupted S7CommPlus replies.

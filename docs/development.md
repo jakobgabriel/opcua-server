@@ -122,6 +122,11 @@ same time:
   the broker (`ci/chaos/mqtt_garbage.py`);
 - plays a Modbus device that answers with exceptions, short, oversized or late frames, or hangs up
   (`ci/chaos/modbus_garbage.py`);
+- plays an S7comm PLC that answers reads and writes with error classes, wrong item counts, short
+  or oversized data, broken TPKT frames, late or not at all. It also sits between the `s7plus`
+  connector and the S7CommPlus emulator, corrupting, truncating, splitting and stalling the
+  PLC's replies, while the emulator is restarted now and then (`ci/chaos/s7_chaos.py`). Both
+  connectors run routes and bridges with arrays, UDTs and `expand`;
 - points one OPC UA client connector at an endpoint that never exists.
 
 The run fails when the server exits, `/healthz` stops answering, or the sanitizers report anything,

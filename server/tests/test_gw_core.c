@@ -35,6 +35,13 @@ static void test_timestamps(void) {
     CHECK(gw_ts_parse(n, &ms) && ms == 1765447200000);
     cJSON_SetNumberValue(n, 1765447200123.0);
     CHECK(gw_ts_parse(n, &ms) && ms == 1765447200123);
+    /* out of years 1..9999: refused, never an overflowed integer */
+    cJSON_SetNumberValue(n, 1e300);
+    CHECK(!gw_ts_parse(n, &ms));
+    cJSON_SetNumberValue(n, -1e300);
+    CHECK(!gw_ts_parse(n, &ms));
+    cJSON_SetNumberValue(n, 9.3e18);
+    CHECK(!gw_ts_parse(n, &ms));
     cJSON_Delete(n);
 }
 
