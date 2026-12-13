@@ -120,6 +120,38 @@
       "max_ms": 500
      }
     }
+   },
+   {
+    "id": "adsbad",
+    "kind": "ads",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11106,
+     "ams_net_id": "127.0.0.1.1.1",
+     "timeout_ms": 500,
+     "poll_interval_ms": 100,
+     "state_check_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "adsjunk",
+    "kind": "ads",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11107,
+     "ams_net_id": "127.0.0.1.1.1",
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "state_check_ms": 200,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
    }
   ],
   "tags": [
@@ -171,6 +203,38 @@
    {
     "name": "S7P/Name",
     "datatype": "string"
+   },
+   {
+    "name": "ADS/Counter",
+    "datatype": "int32"
+   },
+   {
+    "name": "ADS/Temp",
+    "datatype": "double"
+   },
+   {
+    "name": "ADS/Name",
+    "datatype": "string"
+   },
+   {
+    "name": "ADS/Motor",
+    "datatype": "json"
+   },
+   {
+    "name": "ADS/Level",
+    "datatype": "int16"
+   },
+   {
+    "name": "ADS/Out",
+    "datatype": "double"
+   },
+   {
+    "name": "ADS/Junk",
+    "datatype": "double"
+   },
+   {
+    "name": "ADS/JunkMotor",
+    "datatype": "json"
    }
   ],
   "routes": [
@@ -231,6 +295,46 @@
     "id": "s7p-name",
     "source": "s7pbad:Data.name",
     "target": "tag:S7P/Name"
+   },
+   {
+    "id": "ads-counter",
+    "source": "adsbad:MAIN.counter",
+    "target": "tag:ADS/Counter"
+   },
+   {
+    "id": "ads-temp",
+    "source": "adsbad:MAIN.temp",
+    "target": "tag:ADS/Temp"
+   },
+   {
+    "id": "ads-name",
+    "source": "adsbad:MAIN.name",
+    "target": "tag:ADS/Name"
+   },
+   {
+    "id": "ads-motor",
+    "source": "adsbad:GVL.motor",
+    "target": "tag:ADS/Motor"
+   },
+   {
+    "id": "ads-level",
+    "source": "adsbad:GVL.levels[2]",
+    "target": "tag:ADS/Level"
+   },
+   {
+    "id": "ads-out",
+    "source": "tag:ADS/Out",
+    "target": "adsbad:GVL.setpoint"
+   },
+   {
+    "id": "ads-junk",
+    "source": "adsjunk:MAIN.temp",
+    "target": "tag:ADS/Junk"
+   },
+   {
+    "id": "ads-junkmotor",
+    "source": "adsjunk:GVL.motor",
+    "target": "tag:ADS/JunkMotor"
    }
   ],
   "bridges": [
@@ -385,6 +489,77 @@
        "name": "Speed",
        "address": "Motor_DB.speed",
        "writable": true
+      }
+     ]
+    }
+   },
+   {
+    "id": "ads-points",
+    "type": "ads-to-opcua",
+    "source": {
+     "connector": "adsbad",
+     "cycle_time_ms": 50,
+     "points": [
+      {
+       "name": "M",
+       "address": "GVL.motor",
+       "expand": true,
+       "writable": true
+      },
+      {
+       "name": "Motors",
+       "address": "GVL.motors",
+       "expand": true
+      },
+      {
+       "name": "Grid",
+       "address": "GVL.grid",
+       "expand": true
+      },
+      {
+       "name": "Set",
+       "address": "GVL.setpoint",
+       "writable": true
+      },
+      {
+       "name": "Count",
+       "address": "MAIN.counter",
+       "scale": 0.5
+      }
+     ]
+    }
+   },
+   {
+    "id": "ads-junk-points",
+    "type": "ads-to-opcua",
+    "source": {
+     "connector": "adsjunk",
+     "points": [
+      {
+       "name": "M",
+       "address": "GVL.motor",
+       "expand": true,
+       "writable": true
+      },
+      {
+       "name": "Motors",
+       "address": "GVL.motors",
+       "expand": true
+      },
+      {
+       "name": "Grid",
+       "address": "GVL.grid",
+       "expand": true
+      },
+      {
+       "name": "Set",
+       "address": "GVL.setpoint",
+       "writable": true
+      },
+      {
+       "name": "Count",
+       "address": "MAIN.counter",
+       "scale": 0.5
       }
      ]
     }

@@ -150,10 +150,55 @@ PLC.
 - **Quality** follows the connector: `Uncertain` while the PLC is not in RUN,
   `UncertainLastUsableValue` while reconnecting, `Bad` for a symbol the PLC does not know.
 
+### Structures and arrays as variables (`expand`)
+
+Without options, a structure or array symbol is one `json` variable. With `expand: true` the point
+becomes a folder of typed variables instead, one per member, each its own device notification:
+
+```json
+{"name": "Motor", "address": "GVL.motor", "expand": true, "writable": true},
+{"name": "Grid", "address": "GVL.grid", "expand": true},
+{"name": "Motors", "address": "GVL.motors", "expand": true}
+```
+
+| Symbol | Variables |
+|---|---|
+| `GVL.motor : ST_Motor` (`speed REAL`, `running BOOL`, `name STRING(20)`) | `Motor/speed` (Float), `Motor/running` (Boolean), `Motor/name` (String) |
+| `GVL.grid : ARRAY [0..1,0..2] OF REAL` | `Grid/0/0` … `Grid/1/2` |
+| `GVL.motors : ARRAY [1..2] OF ST_Motor` | `Motors/1/speed`, `Motors/1/running`, … `Motors/2/name` |
+
+- **Members come from the PLC.** The bridge browses the connector (its symbol and datatype tables,
+  already in memory) once the connector is connected, down to the leaves of nested structures
+  and arrays. Until then the point has no variables.
+- **Online changes.** A new symbol version makes the connector reconnect and load the tables
+  again; the bridge then browses again. Members that are gone are deleted, new ones are added,
+  and a member whose type changed is subscribed again with its new type.
+- **Writable** applies to every member: a write goes to that member only.
+- **Not with** `scale`/`offset`, or with a raw `ig=…` address (it has no members to browse).
+  `datatype`, `unit` and `eu_range` of the point are ignored: each member takes its own type.
+- **Limits.** At most 10,000 members per bridge; the bridge warns and leaves the rest out.
+
 The variables appear under `Objects/Hub/ADS/<connector>/…` in the namespace
 `urn:opcua-server:hub`. To publish them on MQTT, add an
 [`opcua-to-mqtt`](bridges.md#opcua-to-mqtt) bridge with the root
 `nsu=urn:opcua-server:hub;s=folder:ADS`, as for [Siemens S7](siemens-s7.md#from-the-plc-to-mqtt).
+
+## Robustness
+
+The connector reads frames from the network with lengths it checks against what it received:
+AMS/TCP and AMS lengths, read results, notification stamps and samples, and the symbol and
+datatype tables. The codec is fuzzed (`ci/fuzz.sh ads`), and the chaos run
+(`ci/chaos.sh`) puts two misbehaving PLCs in front of the connector under the sanitizers:
+
+- a proxy in front of the ADS emulator that corrupts the PLC's answers: lengths that lie, error
+  codes, answers to nobody, truncated, split and duplicated frames, corrupted symbol tables,
+  stalls and resets. Each connection gets its own share of corrupted frames, so some run long
+  enough to subscribe and expand. Online changes, STOP/RUN and restarts of the PLC happen at
+  the same time;
+- a PLC that answers every request with random frames.
+
+A connection that breaks makes the connector reconnect, including one that breaks while the
+connector is still starting.
 
 ## Large programs
 

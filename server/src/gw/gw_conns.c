@@ -225,6 +225,7 @@ struct gw_conn {
     int64_t last_error_ts;
     uint64_t values_in, values_out, errors, dropped;
     char *degraded;
+    char *lost_early; /* the instance starting now reported a loss before its start completed */
     sub *subs;
     queued_write *outbox; /* ring */
     size_t ob_head, ob_len, ob_cap;
@@ -525,6 +526,8 @@ static double next_delay(gw_conn *c) {
 static void attempt(gw_conn *c) {
     c->gen++;
     c->connected = false;
+    free(c->lost_early);
+    c->lost_early = NULL;
     set_state(c, c->first ? GW_CS_STARTING : GW_CS_RECONNECTING);
     start_task *t = calloc(1, sizeof *t);
     t->c = c;
@@ -564,6 +567,20 @@ static void on_started(void *arg) {
     start_result *r = arg;
     gw_conn *c = by_uid(r->gw, r->uid);
     if (!c || r->gen != c->gen) goto out;
+    if (r->ok && c->lost_early) {
+        /* The connection broke while the start was still running (a kind's reader
+         * thread saw it go): the start's success is stale, so reconnect. */
+        record_error(c, c->lost_early);
+        free(c->lost_early);
+        c->lost_early = NULL;
+        c->first = false;
+        free(c->degraded);
+        c->degraded = NULL;
+        gw_loop_post(c->io, io_stop, c);
+        set_state(c, GW_CS_RECONNECTING);
+        schedule_retry(c);
+        goto out;
+    }
     if (!r->ok) {
         record_error(c, r->err.message);
         c->connected = false;
@@ -636,6 +653,9 @@ static void on_report(void *arg) {
     } else if (c && !r->lost && r->gen == c->gen) {
         free(c->degraded); /* remembered for when the start completes */
         c->degraded = r->msg ? strdup(r->msg) : NULL;
+    } else if (c && r->lost && r->gen == c->gen && !c->lost_early) {
+        c->lost_early = r->msg; /* the start is still running: settled when it completes */
+        r->msg = NULL;
     }
     free(r->msg);
     free(r);
@@ -1437,6 +1457,7 @@ static void destroy(gw_conn *c) {
     free(c->origin);
     free(c->last_error);
     free(c->degraded);
+    free(c->lost_early);
     free(c);
 }
 

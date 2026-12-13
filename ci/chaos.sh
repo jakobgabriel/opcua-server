@@ -12,7 +12,8 @@
 # Fails when the server exits, stops answering /healthz or the sanitizers report anything.
 #
 #   ci/chaos.sh [path/to/opcua-server] [seconds]      (default: server/build-asan/opcua-server, 120 s)
-# Fixed ports: 18830 (MQTT), 15020 (Modbus), 11102 (S7), 11103/11104 (S7CommPlus emulator/proxy), 48510 (OPC UA),
+# Fixed ports: 18830 (MQTT), 15020 (Modbus), 11102 (S7), 11103/11104 (S7CommPlus emulator/proxy),
+# 11105/11106/11107 (ADS emulator/proxy/garbage), 48510 (OPC UA),
 # 18180 (hub API).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,7 +23,7 @@ WORK="$(mktemp -d)"
 PIDS=()
 cleanup() {
     for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
-    for f in mosq emu; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
+    for f in mosq emu ads; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
 }
 trap cleanup EXIT
 
@@ -56,6 +57,26 @@ if [ -n "${S7PLUS_PYTHON:-}" ] && "$S7PLUS_PYTHON" -c "import s7commplus.server"
 else
     echo "chaos: no S7CommPlus emulator (\$S7PLUS_PYTHON cannot import s7commplus); s7plus only sees a dead PLC"
 fi
+# ADS: a mutating proxy in front of the ADS emulator (11106 -> 11105) and a garbage PLC (11107)
+start_ads() {
+    python3 "$ROOT/server/tests/fixtures/ads_emulator.py" 11105 "$WORK/ads" >>"$WORK/ads_emulator.log" 2>&1 &
+    echo $! >"$WORK/ads.pid"
+}
+mkdir -p "$WORK/ads"; start_ads
+python3 "$ROOT/ci/chaos/ads_chaos.py" proxy 11106 11105 "$DURATION" >>"$WORK/ads_chaos.log" 2>&1 & PIDS+=($!)
+python3 "$ROOT/ci/chaos/ads_chaos.py" garbage 11107 "$DURATION" >>"$WORK/ads_chaos.log" 2>&1 & PIDS+=($!)
+(   # online changes, STOP/RUN, and now and then the PLC goes away
+    end=$((SECONDS + DURATION))
+    while [ $SECONDS -lt "$end" ]; do
+        sleep $((3 + RANDOM % 6))
+        case $((RANDOM % 4)) in
+        0) touch "$WORK/ads/symver" ;;
+        1) echo 6 >"$WORK/ads/state"; sleep 1; echo 5 >"$WORK/ads/state" ;;
+        2) kill "$(cat "$WORK/ads.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_ads ;;
+        *) echo "GVL.motor $(head -c 36 /dev/urandom | od -An -tx1 | tr -d ' \n')" >"$WORK/ads/poke" ;;
+        esac
+    done
+) & PIDS+=($!)
 (   # broker: garbage for a few seconds, every fifth round a kill and restart
     end=$((SECONDS + DURATION)); n=0
     while [ $SECONDS -lt "$end" ]; do

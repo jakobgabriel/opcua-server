@@ -1984,14 +1984,14 @@ typedef struct {
     pid_t pid;
 } ads_emu;
 
-static bool ads_emu_start(ads_emu *e, const char *max_notes) {
+static bool ads_emu_start_with(ads_emu *e, const char *max_notes, const char *extra) {
     char port[16], udp[16], log[340];
     snprintf(port, sizeof port, "%d", ads_port);
     snprintf(udp, sizeof udp, "%d", ads_udp_port);
     snprintf(log, sizeof log, "%s/emulator.log", e->dir);
     char *script = gw_printf("%s/ads_emulator.py", FIXTURES_DIR);
     char *argv[] = {"/usr/bin/python3", "-I", script, port, e->dir, "--udp", udp, "--require-route",
-                    "--max-notes", (char *)max_notes, NULL};
+                    "--max-notes", (char *)max_notes, (char *)extra, NULL};
     e->pid = spawn(argv, log);
     free(script);
     if (e->pid <= 0) return false;
@@ -1999,6 +1999,8 @@ static bool ads_emu_start(ads_emu *e, const char *max_notes) {
     if (!up) stop(&e->pid);
     return up;
 }
+
+static bool ads_emu_start(ads_emu *e, const char *max_notes) { return ads_emu_start_with(e, max_notes, NULL); }
 
 static void ads_file(ads_emu *e, const char *name, const char *text) {
     char tmp[340], path[340];
@@ -2181,6 +2183,33 @@ static void test_ads(void) {
              NULL);
     CHECKM(st == 422, "bridge: scaled string refused (%ld)", st);
 
+    /* expand: structures and arrays as one typed variable per member */
+    st = api("POST", "/bridges",
+             "{\"id\":\"symx\",\"type\":\"ads-to-opcua\",\"source\":{\"connector\":\"plc\",\"cycle_time_ms\":50,"
+             "\"points\":[{\"name\":\"M\",\"address\":\"gvl.motor\",\"expand\":true,\"writable\":true},"
+             "{\"name\":\"Grid\",\"address\":\"GVL.grid\",\"expand\":true},"
+             "{\"name\":\"Motors\",\"address\":\"GVL.motors\",\"expand\":true}]}}",
+             NULL);
+    CHECKM(st == 201 || st == 200, "expand bridge created (%ld)", st);
+    CHECKM(WAIT_FOR(tag_field_is("ADS/plc/M/running", "datatype", "bool") && tag_value_json("ADS/plc/M/running", "true") &&
+                        tag_field_is("ADS/plc/M/name", "datatype", "string") && tag_field_is("ADS/plc/M/speed", "datatype", "float"),
+                    5000),
+           "expand: struct members as typed variables");
+    CHECKM(WAIT_FOR(tag_num("ADS/plc/Grid/1/2") == 12 && tag_num("ADS/plc/Grid/0/1") == 1, 3000),
+           "expand: two-dimensional array elements (%g)", tag_num("ADS/plc/Grid/1/2"));
+    CHECKM(WAIT_FOR(tag_num("ADS/plc/Motors/2/speed") == 2.5 && tag_value_json("ADS/plc/Motors/2/running", "true"), 3000),
+           "expand: array of structures (%g)", tag_num("ADS/plc/Motors/2/speed"));
+    st = api("PUT", "/tags/ADS%2Fplc%2FM%2Fspeed/value", "{\"value\":33.5}", NULL);
+    CHECKM((st == 200 || st == 202 || st == 204) && WAIT_FOR(tag_num("ADS/plc/M/speed") == 33.5, 3000),
+           "expand: a member written from OPC UA comes back from the PLC (%ld)", st);
+    ads_file(&e, "poke", "GVL.grid 000000000000803f00000040000020410000304100004040\n"); /* [1,2] = 12 -> 3 */
+    CHECKM(WAIT_FOR(tag_num("ADS/plc/Grid/1/2") == 3, 3000), "expand: a member follows the PLC (%g)", tag_num("ADS/plc/Grid/1/2"));
+    st = api("POST", "/bridges",
+             "{\"id\":\"symy\",\"type\":\"ads-to-opcua\",\"source\":{\"connector\":\"plc\","
+             "\"points\":[{\"name\":\"X\",\"address\":\"GVL.motor\",\"expand\":true,\"scale\":2}]}}",
+             NULL);
+    CHECKM(st == 422, "expand with scale refused (%ld)", st);
+
     /* The whole chain: PLC -> OPC UA node (read by a client) -> opcua-to-mqtt -> MQTT */
     UA_Client *ua = ua_connect();
     CHECKM(ua != NULL, "OPC UA client connects");
@@ -2243,6 +2272,11 @@ static void test_ads(void) {
     CHECKM(WAIT_FOR(connector_state_is("plc", "running"), 4000), "... and the connector runs again");
     ads_file(&e, "poke", "MAIN.counter 2a000000\n"); /* 42 */
     CHECKM(WAIT_FOR(tag_num("ADS/Counter") == 42, 3000), "routes work after the online change");
+    ads_file(&e, "poke", "GVL.motors 000090400000000001000000000000000000000000000000000000000000000000000000000020400100000002000000\n"); /* [1].speed 1.5 -> 4.5 */
+    CHECKM(WAIT_FOR(tag_field_is("ADS/plc/Motors/1/speed", "quality", "good") && tag_num("ADS/plc/Motors/1/speed") == 4.5, 4000),
+           "expanded members are browsed again and follow the PLC after the online change (%g)",
+           tag_num("ADS/plc/Motors/1/speed"));
+    api("DELETE", "/bridges/symx", NULL, NULL);
     api("DELETE", "/bridges/sym", NULL, NULL);
 
     stop(&e.pid);
@@ -2256,6 +2290,17 @@ static void test_ads(void) {
     CHECKM(WAIT_FOR(tag_num("ADS/Temp") == 21.5 && tag_field_is("ADS/Temp", "quality", "good"), 4000),
            "values resume (%g)", tag_num("ADS/Temp"));
     CHECKM(WAIT_FOR(tag_field_is("ADS/Counter", "quality", "good"), 3000), "a notified value is good again");
+
+    /* The connection breaks while the connector is still starting (its reader thread sees
+     * it before the start returns): the connector must reconnect, not run on a dead link. */
+    stop(&e.pid);
+    CHECKM(WAIT_FOR(connector_state_is("plc", "reconnecting"), 4000), "PLC gone again");
+    CHECKM(ads_emu_start_with(&e, "4", "--break-at-start"), "emulator restarts, breaking the first connection at start");
+    CHECKM(WAIT_FOR(ads_stat(&e, "connections") >= 2 && connector_state_is("plc", "running"), 10000),
+           "a connection that breaks during the start is reconnected (%g connections)", ads_stat(&e, "connections"));
+    ads_file(&e, "poke", "MAIN.counter 07000000\n"); /* 7 */
+    CHECKM(WAIT_FOR(tag_num("ADS/Counter") == 7 && tag_field_is("ADS/Counter", "quality", "good"), 4000),
+           "... and values flow on the new connection (%g)", tag_num("ADS/Counter"));
     stop(&server_pid);
 out:
     stop(&e.pid);

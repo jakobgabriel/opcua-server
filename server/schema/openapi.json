@@ -5922,6 +5922,11 @@
               "type": "boolean",
               "default": false,
               "description": "OPC UA clients may write it (the PLC decides what it accepts)"
+             },
+             "expand": {
+              "type": "boolean",
+              "default": false,
+              "description": "A structure or array symbol becomes one variable per member, <name>/<member>/..., typed from the PLC's datatype table, each its own device notification. Members follow online changes. Not with scale or offset, or an ig= address."
              }
             }
            }

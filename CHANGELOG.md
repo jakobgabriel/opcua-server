@@ -23,6 +23,11 @@ Notable changes to opcua-server. The format follows
   becomes a folder of typed OPC UA variables, one per member (`Motor1/speed`, `Grid/0/1`),
   each writable on its own. s7 takes the members from the UDT layouts; s7plus browses them
   from the PLC after each connect.
+- **`expand: true`** on `ads-to-opcua` points: a TwinCAT structure or array symbol becomes one
+  typed variable per member, each its own device notification. The members are browsed from the
+  PLC's symbol and datatype tables after each connect, so they follow online changes.
+- **ADS chaos run**: `ci/chaos/ads_chaos.py` corrupts an ADS PLC's answers through a proxy and
+  plays a PLC that answers with random frames, in `ci/chaos.sh`.
 - **Runtime nodesets**: upload, replace and delete NodeSet2 documents through `/api/v1/nodesets`
   without a restart; uploads are kept across restarts.
 - **Method bindings** (`/api/v1/method-bindings`): implement nodeset methods with a connector
@@ -70,6 +75,11 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- **A connector could stay `running` on a dead connection** when the connection broke while the
+  connector was still starting (for `ads`: a bad frame right after the last start request). The
+  runtime dropped that report; it now reconnects. Found by the ADS chaos run.
+- **Docker builds** failed because the build context left out `ci/build-snap7.sh` and
+  `ci/snap7-bounds.patch`.
 - **S7 replies that claim more data than asked for**: snap7 copies as many bytes as a PLC's reply
   claims. The snap7 built by `ci/build-snap7.sh` and the image is now patched
   (`ci/snap7-bounds.patch`), and the `s7` connector guards its read buffers against any snap7

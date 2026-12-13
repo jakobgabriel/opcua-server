@@ -6,7 +6,7 @@ sum read/write), symbol and datatype upload, device notifications (on change, se
 TCP as TwinCAT does), the symbol version, and route registration over UDP.
 
 usage: ads_emulator.py <tcp port> <state dir> [--udp <port>] [--require-route]
-                       [--bulk <namespace> <count>] [--max-notes <n>]
+                       [--bulk <namespace> <count>] [--max-notes <n>] [--break-at-start]
 
 Symbols (index group 0x4020, %M memory):
 
@@ -17,6 +17,11 @@ Symbols (index group 0x4020, %M memory):
     and, with --bulk NS N, NS.v0 .. NS.v<N-1> as REAL.
 
     ST_Motor: speed REAL @0, running BOOL @4, count DINT @8, name STRING(20) @12 (36 bytes)
+
+--break-at-start: on the first connection, the answer to the symbol-version notification
+(the connector's last request before it reports itself connected) comes with bytes that
+are not AMS/TCP behind it, in the same segment: the connection breaks while the connector
+is still starting.
 
 The test drives it through files in <state dir>:
     poke       "<symbol> <hex>" per line: written, then the file is removed
@@ -132,6 +137,7 @@ class Plc:
         self.notes = {}  # handle -> [client, ig, io, len, last bytes]
         self.next_handle = 1000
         self.max_notes = max_notes
+        self.broke_at_start = False
         self.stats = {"samples": 0, "read": 0, "write": 0, "readwrite": 0, "sum_read": 0, "sum_read_items": 0, "sum_rw": 0,
                       "addnote": 0, "delnote": 0, "routes": [], "connections": 0}
         at = 0
@@ -294,10 +300,10 @@ class Client:
         self.me = None
         self.closed = False
 
-    def send(self, target, tport, source, sport, cmd, flags, invoke, data, error=0):
+    def send(self, target, tport, source, sport, cmd, flags, invoke, data, error=0, trailer=b""):
         hdr = target + struct.pack("<H", tport) + source + struct.pack("<H", sport)
         hdr += struct.pack("<HHIII", cmd, flags, len(data), error, invoke)
-        frame = struct.pack("<HI", 0, len(hdr) + len(data)) + hdr + data
+        frame = struct.pack("<HI", 0, len(hdr) + len(data)) + hdr + data + trailer
         with self.send_lock:
             try:
                 self.sock.sendall(frame)
@@ -393,6 +399,10 @@ class Client:
                     _, cur = p.read(ig, io, n)
                     p.notes[h] = [self, ig, io, n, cur]
                     reply = struct.pack("<II", 0, h)
+            if ig == 0xF008 and self.args.break_at_start and not p.broke_at_start:
+                p.broke_at_start = True
+                self.send(source, sport, target, tport, cmd, 0x0005, invoke, reply, trailer=b"\xff\xff" + bytes(10))
+                return False
             self.send(source, sport, target, tport, cmd, 0x0005, invoke, reply)
             if struct.unpack_from("<I", reply)[0] == 0:
                 self.notify([(h, cur)])  # the current value comes right after the reply
@@ -497,6 +507,7 @@ def main():
 
     class Args:
         require_route = "--require-route" in sys.argv
+        break_at_start = "--break-at-start" in sys.argv
 
     bulk, max_notes, udp = None, 1000, None
     if "--bulk" in sys.argv:
