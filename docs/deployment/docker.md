@@ -55,6 +55,7 @@ proxy's CA, if it intercepts TLS).
 | `OPCUA__<path>` | | one setting, e.g. `OPCUA__log__level=debug`, `OPCUA__hub__limits__route_queue=5000` (see [Configuration](../configuration.md)) |
 | `OPCUA_PORT` | `4840` | port the health check probes |
 | `OPCUA_PROBE_ENDPOINT` | | endpoint for `opcua-healthprobe` instead of `opc.tcp://127.0.0.1:$OPCUA_PORT` |
+| `MALLOC_ARENA_MAX` | `2` | glibc malloc arenas; more arenas keep more freed memory resident after bursts (about 30% more at 100,000 tags) |
 | any name in `token_env` / `password_env` | | API tokens and OPC UA passwords; the server refuses to start when one is missing |
 
 ## Start-up

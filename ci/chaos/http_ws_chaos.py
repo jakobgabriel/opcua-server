@@ -196,6 +196,10 @@ def ids(t, coll, key):
     return [x.get(key) for x in t.get(coll, []) if isinstance(x, dict) and isinstance(x.get(key), str)]
 
 
+EDGE = {"id": "fz", "uns_path": "A/B", "group_id": "G1", "connector": {"kind": "modbus", "config": {"host": "127.0.0.1", "port": 1}},
+        "points": [{"name": "P", "address": "hr/0"}, {"name": "S", "address": "hr/1", "writable": True}]}
+
+
 def phase_api(until):
     t = templates()
     cids, tags = ids(t, "connectors", "id"), ids(t, "tags", "name")
@@ -246,6 +250,18 @@ def phase_api(until):
             ("POST", "/api/v1/tags", lambda: "{" + ",".join(f'"k{i}":{i}' for i in range(20000)) + "}"),
             ("POST", "/api/v1/tags", lambda: bytes(rnd.randrange(256) for _ in range(rnd.randint(1, 500)))),
             ("GET", f"/api/v1/connector-kinds/{rnd.choice(['opcua', 'x', '%00', ''])}", None),
+            ("POST", "/api/v1/edges", lambda: mutate(EDGE)),
+            ("PUT", f"/api/v1/edges/{rnd.choice(['chaos-edge', 'fz', 'a' * 200, '%00'])}", lambda: mutate(EDGE)),
+            ("PUT", "/api/v1/edges/fz/points", lambda: mutate(EDGE["points"])),
+            ("GET", f"/api/v1/edges?limit={rnd.choice(['-1', '0', 'x', '5'])}", None),
+            ("GET", f"/api/v1/edges/{rnd.choice(['chaos-edge', 'fz', '%2F'])}", None),
+            ("GET", "/api/v1/fleet", None),
+            ("GET", "/api/v1/edge", None),
+            ("DELETE", "/api/v1/edges/fz", None),
+            ("POST", f"/api/v1/edges/{rnd.choice(['chaos-edge', 'fz', '%00'])}/deploy",
+             lambda: mutate({"secret": "chaos-edge", "node_selector": {"zone": "a"}})),
+            ("DELETE", f"/api/v1/edges/{rnd.choice(['chaos-edge', 'fz'])}/deploy", None),
+            ("GET", f"/api/v1/edges/{rnd.choice(['chaos-edge', 'fz', 'x' * 300])}/manifests", None),
         ]
         m, p, f = rnd.choice(ops)
         body = f() if f else None

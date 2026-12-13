@@ -122,9 +122,13 @@ RUN mkdir -p \
         /var/lib/opcua-server/hub \
  && chown -R opcua:opcua /var/lib/opcua-server /etc/opcua-server
 
+# MALLOC_ARENA_MAX: two malloc arenas instead of one per thread. The work happens on a few
+# threads; with more arenas, memory freed after bursts (e.g. thousands of Sparkplug BIRTHs) stays
+# spread over them: about 30% more resident memory at 100,000 tags (ci/load-fleet.sh).
 ENV OPCUA_CONFIG=/etc/opcua-server/config.json \
     OPCUA_PORT=4840 \
-    LD_LIBRARY_PATH=/usr/local/lib
+    LD_LIBRARY_PATH=/usr/local/lib \
+    MALLOC_ARENA_MAX=2
 
 EXPOSE 4840/tcp 4840/udp 5353/udp 8080/tcp
 

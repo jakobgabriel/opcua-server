@@ -22,7 +22,7 @@ one role:
 |---|---|
 | `viewer` | read tags, values, history, connectors, routes, the stream |
 | `operator` | as viewer, and write values (tags and connector addresses) |
-| `admin` | as operator, and create, change and delete tags, connectors and routes |
+| `admin` | as operator, and create, change and delete tags, connectors, routes, bridges and edges |
 
 The hub refuses to start if no tokens are configured, unless
 `hub.auth.allow_anonymous: true` is set. `/healthz`, `/readyz` and the OpenAPI
@@ -65,7 +65,11 @@ Validation errors list each problem with a JSON pointer into the request:
 | `load_failed` | 422 | the nodeset loader rejected the document; nothing was kept |
 | `not_supported` | 501 | the server was built without the nodeset loader |
 | `conflict` | 409 | the method already has a binding |
-| `managed` | 409 | methods of the gateway's own namespace cannot be bound |
+| `managed` | 409 | methods of the gateway's own namespace cannot be bound; on an edge, objects of origin `edge` come from the registry and cannot be changed |
+| `invalid_edge` | 422 | the edge entry does not validate, or a secret field holds a literal value instead of `${secret:<name>}` |
+| `fleet_disabled` | 404 | this server holds no edge registry (`hub.fleet`) |
+| `uns_path_in_use` | 409 | another edge is registered at that `uns_path` |
+| `kubernetes_disabled` | 409 | deploy and manifests need `hub.fleet.kubernetes` |
 
 ## Lists
 
@@ -290,6 +294,40 @@ curl -s -X DELETE $HUB/api/v1/bridges/line1-uns -H "$AUTH"         # also delete
 `PUT` replaces a bridge (its type cannot change). Invalid definitions answer
 `422 invalid_bridge` with JSON pointers. Tags created by a bridge answer
 `409 managed_by_bridge` to `PUT`/`DELETE` on `/tags`.
+
+## Edges
+
+With `hub.fleet`, the server is the central registry of an [edge fleet](edge-fleet.md): one
+container per PLC, each configured from here.
+
+| Method and path | Role | |
+|---|---|---|
+| `GET /api/v1/fleet` | viewer | public key, number of edges, up to date, online, broker session |
+| `GET /api/v1/edges` | viewer | paged list (`limit`, `cursor`, `prefix`) with kind, number of points and status |
+| `POST /api/v1/edges` | admin | register an edge: `201`; `409 already_exists` |
+| `GET /api/v1/edges/{id}` | viewer | the entry with `version`, `updated` and `status` |
+| `PUT /api/v1/edges/{id}` | admin | replace (or create, `201`); the same content keeps the version |
+| `DELETE /api/v1/edges/{id}` | admin | `204`; clears the edge's retained config |
+| `GET`/`PUT /api/v1/edges/{id}/points` | viewer / admin | only the tag table |
+| `GET /api/v1/edges/{id}/config` | admin | the signed message the edge receives |
+| `POST /api/v1/edges/{id}/deploy` | admin | [deploy on click](edge-fleet.md#deploy-on-click): sets `deploy.enabled` (the body may set `secret`, `node_selector`) and applies the edge's Kubernetes objects; `202` |
+| `DELETE /api/v1/edges/{id}/deploy` | admin | clears `deploy.enabled` and deletes the objects; `202` |
+| `GET /api/v1/edges/{id}/manifests` | admin | the edge's objects as a Kubernetes `List`; `422 invalid_edge` when they cannot be rendered |
+| `GET /api/v1/edge` | viewer | on an edge (`hub.edge`): its state, applied version and errors |
+
+```sh
+curl -s -X POST $HUB/api/v1/edges -H "$AUTH" -H 'Content-Type: application/json' -d '{
+  "id": "cell2-mb", "uns_path": "Acme/Plant1/Line1/Cell2", "group_id": "Plant1",
+  "connector": {"kind": "modbus", "config": {"host": "10.10.1.30"}},
+  "points": [{"name": "Pressure", "address": "hr/0"}, {"name": "Setpoint", "address": "hr/1", "writable": true}]}'
+curl -s $HUB/api/v1/edges/cell2-mb -H "$AUTH"
+# {..., "version": 1, "status": {"wanted": 1, "applied": 1, "up_to_date": true, "state": "running", "online": true, ...}}
+```
+
+With `hub.fleet.kubernetes`, `status.deployment` shows the edge's Kubernetes state
+(`{"state": "running", "pod": "...", "ready": true, "restarts": 0}`, or `failed` with `reason`
+and `message`) and `GET /api/v1/fleet` has a `kubernetes` object (namespace, fleet id, `synced`,
+`last_error`).
 
 ## Nodesets and method bindings
 

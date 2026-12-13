@@ -139,6 +139,27 @@ Server-wide limits; unset keys keep the open62541 default.
   `hub.method_timeout_ms` (default 15000) bounds a call of a gateway method before
   the server answers `BadTimeout` (see [methods](methods.md#gateway-methods)).
 
+### `hub.fleet` and `hub.edge`
+
+`hub.fleet` makes this server the central edge registry; `hub.edge` makes it an edge that runs
+one PLC with the config it receives. Both are described in [Edge fleet](edge-fleet.md).
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `hub.fleet.broker` | | MQTT broker the configs are published on (as for the `mqtt` connector kind). |
+| `hub.fleet.dir` | `<dir of hub.state_file>/edges`, else `/data/edges` | One file per registered edge. |
+| `hub.fleet.key_file` | `<dir of hub.state_file>/fleet-signing.key` | Ed25519 signing key, generated when missing. |
+| `hub.fleet.private_key` | | The signing key itself, `ed25519:<base64>`; overrides `key_file`. |
+| `hub.fleet.client_id` | `opcua-server` | MQTT client id. |
+| `hub.fleet.sparkplug_connector` | | Sparkplug host connector used for online state and drift. |
+| `hub.fleet.kubernetes` | | [Deploy on click](edge-fleet.md#deploy-on-click): the server creates each deployed edge's Deployment, ConfigMap and PersistentVolumeClaim. Keys `enabled`, `apply`, `api_url`, `token_file`, `ca_file`, `namespace`, `timeout_ms` (10000), `resync_s` (30, at least 5), `prune` (true), `image` (required), `image_pull_policy`, `image_pull_secrets`, `broker_url`, `broker_secret`, `host_id`, `storage` (`size`, `storage_class`), `resources`, `node_selector`, `tolerations`, `labels`, `log`. |
+| `hub.edge.id` | | Edge id, as registered. |
+| `hub.edge.broker` | | MQTT broker (as for the `mqtt` connector kind). |
+| `hub.edge.central.public_key` | | The registry's public key, `ed25519:<base64>`. |
+| `hub.edge.central.host_id` | | Sparkplug primary host id of the central server. |
+| `hub.edge.config_file` | `<dir of hub.state_file>/edge-config.json`, else `/data/edge-config.json` | The last applied config. |
+| `hub.edge.secrets` | | Values for `${secret:<name>}` in the config. |
+
 ### `hub.limits`
 
 | Key | Default | Meaning |

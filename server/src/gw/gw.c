@@ -7,6 +7,8 @@
 #include "gw_api.h"
 #include "gw_bus.h"
 #include "gw_core.h"
+#include "gw_edge.h"
+#include "gw_fleet.h"
 #include "gw_http.h"
 #include "gw_nodesets.h"
 #include "gw_state.h"
@@ -94,7 +96,7 @@ static void start_on_loop(void *arg) {
     gw_ua_start(gw->ua);
     load_all(gw);
     gw_nodesets_start(gw);
-    s->ok = true;
+    s->ok = gw_fleet_start(gw, s->err) && gw_edge_start(gw, s->err);
 }
 
 bool gw_start(gw_gateway *gw, gw_err *err) {
@@ -115,6 +117,8 @@ bool gw_start(gw_gateway *gw, gw_err *err) {
 static void stop_on_loop(void *arg) {
     gw_gateway *gw = arg;
     gw_state_flush(gw->state);
+    gw_edge_shutdown(gw);
+    gw_fleet_shutdown(gw);
     gw_bridges_shutdown(gw);
     gw_routes_shutdown(gw);
     gw_conns_shutdown(gw);
@@ -132,6 +136,8 @@ void gw_stop(gw_gateway *gw) {
 
 void gw_free(gw_gateway *gw) {
     if (!gw) return;
+    gw_edge_free(gw);
+    gw_fleet_free(gw);
     gw_bindings_free(gw->bindings);
     gw_nodesets_free(gw->nodesets);
     gw_state_free(gw->state);
@@ -160,6 +166,12 @@ bool gw_check_deletable(gw_gateway *gw, gw_kind kind, const char *origin, const 
                        "%s is declared in the config file; remove it there (or enable hub.persist)", what);
     if (kind != GW_K_TAGS && (gw_starts_with(origin, "bridge:") || gw_starts_with(origin, "route:")))
         return gw_fail(err, "managed", 409, "%s is managed by %s", what, origin);
+    return gw_check_editable(origin, what, err);
+}
+
+bool gw_check_editable(const char *origin, const char *what, gw_err *err) {
+    if (gw_str_eq(origin, GW_ORIGIN_EDGE))
+        return gw_fail(err, "managed", 409, "%s is managed by the edge config from the central registry", what);
     return true;
 }
 

@@ -1,0 +1,1 @@
+{"edge_id":"e1","version":2,"sparkplug":{"group_id":"G"},"connector":{"kind":"ads","config":{"host":"h","route":{"password":"${secret:pw}"}}},"points":[{"name":"a","address":"MAIN.x"}]}

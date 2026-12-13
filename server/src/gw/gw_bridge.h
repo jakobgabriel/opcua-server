@@ -61,6 +61,7 @@ typedef struct gw_bridge_type {
     bool owns_tags;        /* bridges into OPC UA: items are bridge-owned tags */
     gw_sanitize sanitize;
     bool scans;            /* rescanning (opcua sources); else event-driven */
+    bool no_item_spec;     /* items keep no copy of their spec (it->spec NULL; saves memory per item) */
     const char *const *placeholders; /* for target.name_template */
     const char *default_template;
 
@@ -85,6 +86,9 @@ typedef struct gw_bridge_type {
     const char *(*degraded_reason)(gw_bridge *b);
     bool (*write_allowed)(gw_bridge *b, const char *key); /* NULL: write_back.allow */
     void (*after_rescan)(gw_bridge *b);
+    /* a template placeholder's value changed for `key` (sparkplug-to-opcua: the edge node id
+     * behind {uns}): place its items again without touching the others. NULL: rebuild the bridge. */
+    void (*relocate)(gw_bridge *b, const char *key);
 } gw_bridge_type;
 
 struct gw_bridge {
@@ -115,6 +119,7 @@ struct gw_bridge {
     /* runtime */
     bool scans;       /* type->scans, a type may override it in init */
     bool running, set_up, conn_ok, scanning, rescan_again;
+    bool has_missing; /* some item may have missing_since set (types that set it set this too) */
     uint64_t watch_timer, rescan_timer, debounce_timer;
     int inflight;
     uint64_t next_token;
@@ -139,9 +144,12 @@ void gw_bridge_resync_soon(gw_bridge *b, int delay_ms);
 /* Discovery. reconcile: add new items, update known ones, start the removal grace of
  * vanished ones; in_scope (may be NULL: all) limits which existing items take part. */
 void gw_bridge_reconcile(gw_bridge *b, const cJSON *found, bool (*in_scope)(void *ctx, gw_bitem *it), void *ctx);
+/* The same with the keys of the items in scope given (a type that indexes its items by scope). */
+void gw_bridge_reconcile_keys(gw_bridge *b, const cJSON *found, const gw_strv *current);
 void gw_bridge_scan_done(gw_bridge *b, const cJSON *found /* NULL: keep items, expire only */);
 gw_bitem *gw_bridge_admit(gw_bridge *b, const char *key, const cJSON *spec);
 gw_bitem *gw_bridge_item(gw_bridge *b, const char *key);
+void gw_bridge_remove_item(gw_bridge *b, gw_bitem *item); /* at once: its target, name and the item */
 gw_bitem *gw_bridge_item_for_target(gw_bridge *b, const char *target);
 
 /* Data: queue a source value of item (deadband, min_interval, then forward). */

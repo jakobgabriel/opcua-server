@@ -135,6 +135,16 @@ serviceAccount:
   name: ""
   annotations: {}
 
+# Deploy on click: the edge fleet registry (config.hub.fleet.kubernetes) creates the
+# Deployment, ConfigMap and PersistentVolumeClaim of each edge itself. This mounts the
+# service account token and grants it a Role for exactly those objects (and reading pods)
+# in `namespace` (default: the release namespace; set hub.fleet.kubernetes.namespace in
+# the config to the same value).
+fleet:
+  kubernetes:
+    enabled: false
+    namespace: ""
+
 podAnnotations: {}
 podLabels: {}
 

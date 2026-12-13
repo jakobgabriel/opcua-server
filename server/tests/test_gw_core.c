@@ -1,5 +1,6 @@
 #define _DEFAULT_SOURCE
 /* Unit tests for the gateway foundation: utilities, values, coercion, schema, loop. */
+#include <ctype.h>
 #include <cJSON.h>
 #include <math.h>
 #include <unistd.h>
@@ -17,6 +18,10 @@
 #include "gw_s7.h"
 #include "gw_s7plus.h"
 #include "gw_ads.h"
+#include "gw_edge.h"
+#include "gw_fleet.h"
+#include "gw_sign.h"
+#include "gw_fleet_deploy.h"
 #include "gw_schema.h"
 #include "gw_sp_codec.h"
 #include "gw_util.h"
@@ -2175,6 +2180,211 @@ static void test_fuzz_regressions(void) {
     cJSON_Delete(over);
 }
 
+/* ---- edge fleet: signatures, config envelopes, secrets, status messages */
+static const cJSON *find_kind(const cJSON *list, const char *kind) {
+    const cJSON *o;
+    cJSON_ArrayForEach(o, list) if (gw_str_eq(gw_json_str(o, "kind", ""), kind)) return o;
+    return NULL;
+}
+
+static void test_edge_deploy(void) {
+    /* names: DNS-1123 labels, unique */
+    char *n1 = gw_fleet_kube_name("cell1-ads"), *n2 = gw_fleet_kube_name("Cell1_ADS"), *n3 = gw_fleet_kube_name("cell1.ads");
+    CHECK_STR(n1, "opcua-edge-cell1-ads");
+    CHECK(gw_starts_with(n2, "opcua-edge-cell1-ads-") && strlen(n2) == strlen("opcua-edge-cell1-ads-") + 8);
+    CHECK(strcmp(n2, n3) && strcmp(n1, n3));
+    char longid[129];
+    memset(longid, 'a', 128);
+    longid[128] = 0;
+    char *n4 = gw_fleet_kube_name(longid), *n5 = gw_fleet_kube_name("x-");
+    CHECK(strlen(n4) <= 63 && n5[strlen(n5) - 1] != '-');
+    for (const char *c = n4; *c; c++) CHECK(islower((unsigned char)*c) || isdigit((unsigned char)*c) || *c == '-');
+    free(n1);
+    free(n2);
+    free(n3);
+    free(n4);
+    free(n5);
+    char *fid = gw_fleet_kube_fleet_id("ed25519:A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=");
+    CHECK(strlen(fid) == 12);
+    char *sel = gw_fleet_kube_selector(fid);
+    CHECK(strstr(sel, "app.kubernetes.io%2Fmanaged-by%3Dopcua-server-fleet%2C") && strstr(sel, fid));
+    free(sel);
+
+    /* manifests: secrets only as references */
+    cJSON *entry = cJSON_Parse("{\"id\":\"cell1-ads\",\"group_id\":\"G\",\"connector\":{\"kind\":\"ads\",\"config\":{\"host\":\"h\","
+                               "\"route\":{\"password\":\"${secret:plc_password}\",\"username\":\"${secret:plc_user}\"}}},"
+                               "\"points\":[],\"deploy\":{\"enabled\":true,\"secret\":\"cell1\",\"node_selector\":{\"zone\":\"a\"}}}");
+    cJSON *kcfg = cJSON_Parse("{\"image\":\"img:1\",\"broker_secret\":\"brk\",\"storage\":{\"size\":\"10Mi\"},\"labels\":{\"team\":\"ot\"}}");
+    gw_fleet_kube_in in = {"cell1-ads", entry, kcfg, "plant1", "ed25519:KEY", "central", "mqtt://b:1883", fid};
+    char *hash = NULL, *why = NULL;
+    cJSON *list = gw_fleet_kube_manifests(&in, &hash, &why);
+    CHECK(list && hash && strlen(hash) == 16 && cJSON_GetArraySize(list) == 3);
+    CHECK(gw_str_eq(gw_json_str(cJSON_GetArrayItem(list, 0), "kind", ""), "PersistentVolumeClaim"));
+    char *text = gw_json_print(list);
+    CHECK(text && !strstr(text, "${secret:") && strstr(text, "\"secretKeyRef\"") && strstr(text, "\"team\":\"ot\""));
+    free(text);
+    const cJSON *cm = find_kind(list, "ConfigMap"), *dep = find_kind(list, "Deployment");
+    CHECK(cm && dep);
+    cJSON *boot = cJSON_Parse(gw_json_str(cJSON_GetObjectItem(cm, "data"), "config.json", ""));
+    cJSON *errs = cJSON_IsObject(boot) ? gw_config_validate(boot) : NULL;
+    CHECK(errs && cJSON_GetArraySize(errs) == 0);
+    if (cJSON_GetArraySize(errs)) {
+        char *e = gw_json_print(errs);
+        fprintf(stderr, "  bootstrap: %s\n", e);
+        free(e);
+    }
+    cJSON_Delete(errs);
+    cJSON *edge = gw_json_pointer(boot, "/hub/edge");
+    CHECK_STR(gw_json_str(edge, "id", ""), "cell1-ads");
+    CHECK_STR(gw_json_str(cJSON_GetObjectItem(edge, "secrets"), "plc_password", ""), "${EDGE_SECRET_0}");
+    CHECK_STR(gw_json_str(cJSON_GetObjectItem(edge, "secrets"), "plc_user", ""), "${EDGE_SECRET_1}");
+    CHECK_STR(gw_json_str(cJSON_GetObjectItem(edge, "broker"), "password", ""), "${EDGE_BROKER_PASSWORD}");
+    CHECK_STR(gw_json_str(cJSON_GetObjectItem(edge, "central"), "host_id", ""), "central");
+    CHECK_STR(gw_json_str(gw_json_pointer(boot, "/hub"), "listen", ""), "127.0.0.1:8080");
+    cJSON_Delete(boot);
+    const cJSON *ctr = gw_json_pointer((cJSON *)dep, "/spec/template/spec/containers/0");
+    CHECK_STR(gw_json_str(ctr, "image", ""), "img:1");
+    const cJSON *env0 = gw_json_pointer((cJSON *)ctr, "/env/0");
+    CHECK_STR(gw_json_str(env0, "name", ""), "EDGE_SECRET_0");
+    CHECK_STR(gw_json_str(gw_json_pointer((cJSON *)env0, "/valueFrom/secretKeyRef"), "key", ""), "plc_password");
+    CHECK_STR(gw_json_str(gw_json_pointer((cJSON *)env0, "/valueFrom/secretKeyRef"), "name", ""), "cell1");
+    CHECK_STR(gw_json_str(gw_json_pointer((cJSON *)dep, "/spec/template/spec/nodeSelector"), "zone", ""), "a");
+    CHECK_STR(gw_json_str(gw_json_pointer((cJSON *)dep, "/metadata/annotations"), GW_KUBE_ANN_EDGE_ID, ""), "cell1-ads");
+    CHECK_STR(gw_json_str(gw_json_pointer((cJSON *)dep, "/metadata"), "namespace", ""), "plant1");
+    CHECK(cJSON_IsTrue(gw_json_pointer((cJSON *)ctr, "/securityContext/readOnlyRootFilesystem")));
+    CHECK_STR(gw_json_str(gw_json_pointer((cJSON *)dep, "/spec/template/spec/volumes/1/persistentVolumeClaim"), "claimName", ""),
+              "opcua-edge-cell1-ads");
+    /* the same input, the same hash; a change, another */
+    char *h2 = NULL;
+    cJSON *again = gw_fleet_kube_manifests(&in, &h2, &why);
+    CHECK_STR(h2, hash);
+    cJSON_Delete(again);
+    free(h2);
+    cJSON_ReplaceItemInObject(kcfg, "image", cJSON_CreateString("img:2"));
+    again = gw_fleet_kube_manifests(&in, &h2, &why);
+    CHECK(h2 && strcmp(h2, hash));
+    cJSON_Delete(again);
+    free(h2);
+    cJSON_Delete(list);
+    free(hash);
+    /* a secret without deploy.secret; no image */
+    cJSON_DeleteItemFromObject(cJSON_GetObjectItem(entry, "deploy"), "secret");
+    CHECK(!gw_fleet_kube_manifests(&in, &hash, &why) && why && strstr(why, "deploy.secret"));
+    free(why);
+    why = NULL;
+    cJSON_DeleteItemFromObject(kcfg, "image");
+    CHECK(!gw_fleet_kube_manifests(&in, &hash, &why) && why);
+    free(why);
+    cJSON_Delete(entry);
+    cJSON_Delete(kcfg);
+
+    /* states from the API's lists */
+    cJSON *deps = cJSON_Parse(
+        "{\"items\":[{\"metadata\":{\"name\":\"a\",\"annotations\":{\"opcua-server.io/edge-id\":\"e1\"}},\"status\":{\"readyReplicas\":1}},"
+        "{\"metadata\":{\"name\":\"b\",\"annotations\":{\"opcua-server.io/edge-id\":\"e2\"}},\"status\":{}},"
+        "{\"metadata\":{\"name\":\"c\",\"annotations\":{\"opcua-server.io/edge-id\":\"e3\"}},\"status\":{\"conditions\":"
+        "[{\"type\":\"Progressing\",\"status\":\"False\",\"reason\":\"ProgressDeadlineExceeded\"}]}},"
+        "{\"metadata\":{\"name\":\"x\"}}, 7, {\"metadata\":{\"annotations\":{\"opcua-server.io/edge-id\":5}}}]}");
+    cJSON *pods = cJSON_Parse(
+        "{\"items\":[{\"metadata\":{\"name\":\"b-1\",\"annotations\":{\"opcua-server.io/edge-id\":\"e2\"}},\"status\":{\"phase\":\"Pending\","
+        "\"containerStatuses\":[{\"restartCount\":3,\"state\":{\"waiting\":{\"reason\":\"ImagePullBackOff\",\"message\":\"no\"}}}]}},"
+        "{\"metadata\":{\"name\":\"zz\",\"annotations\":{\"opcua-server.io/edge-id\":\"nope\"}}}]}");
+    cJSON *st = gw_fleet_kube_states(deps, pods);
+    CHECK_STR(gw_json_str(cJSON_GetObjectItem(st, "e1"), "state", ""), "running");
+    CHECK_STR(gw_json_str(cJSON_GetObjectItem(st, "e2"), "state", ""), "failed");
+    CHECK_STR(gw_json_str(cJSON_GetObjectItem(st, "e2"), "reason", ""), "ImagePullBackOff");
+    CHECK(gw_json_num(cJSON_GetObjectItem(st, "e2"), "restarts", 0) == 3);
+    CHECK_STR(gw_json_str(cJSON_GetObjectItem(st, "e3"), "reason", ""), "ProgressDeadlineExceeded");
+    CHECK(cJSON_GetArraySize(st) == 3);
+    cJSON_Delete(st);
+    st = gw_fleet_kube_states(NULL, cJSON_GetObjectItem(pods, "nope"));
+    CHECK(cJSON_IsObject(st) && cJSON_GetArraySize(st) == 0);
+    cJSON_Delete(st);
+    cJSON_Delete(deps);
+    cJSON_Delete(pods);
+    free(fid);
+}
+
+static void test_edge_fleet(void) {
+    char *priv = gw_sign_keygen(), *other = gw_sign_keygen();
+    CHECK(gw_sign_is_key(priv) && strcmp(priv, other));
+    char *pub = gw_sign_public(priv), *opub = gw_sign_public(other);
+    CHECK(gw_sign_is_key(pub) && !gw_sign_public("ed25519:AAAA") && !gw_sign_public("rsa:x") && !gw_sign_public(NULL));
+    char *sig = gw_sign(priv, "hello", 5);
+    CHECK(sig && gw_sign_verify(pub, "hello", 5, sig));
+    CHECK(!gw_sign_verify(pub, "hellp", 5, sig) && !gw_sign_verify(opub, "hello", 5, sig));
+    CHECK(!gw_sign_verify(pub, "hello", 5, "ed25519:AAAA") && !gw_sign_verify("ed25519:", "hello", 5, sig) &&
+          !gw_sign_verify(pub, "hello", 5, "") && !gw_sign_verify(NULL, "hello", 5, sig) && !gw_sign_verify(pub, "hello", 5, NULL));
+    /* RFC 8032 test vector 1: the empty message */
+    char *vec = gw_sign_public("ed25519:nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=");
+    CHECK_STR(vec, "ed25519:11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=");
+    free(vec);
+
+    cJSON *doc = cJSON_Parse("{\"edge_id\":\"e1\",\"version\":7,\"points\":[]}");
+    char *msg = gw_edge_seal(doc, priv), *why = NULL;
+    cJSON *got = gw_edge_open_envelope(msg, strlen(msg), pub, "e1", &why);
+    CHECK(got && !why && gw_json_num(got, "version", 0) == 7);
+    cJSON_Delete(got);
+    got = gw_edge_open_envelope(msg, strlen(msg), opub, "e1", &why);
+    CHECK(!got && why && strstr(why, "signature"));
+    free(why);
+    got = gw_edge_open_envelope(msg, strlen(msg), pub, "e2", &why);
+    CHECK(!got && why && strstr(why, "'e1'"));
+    free(why);
+    got = gw_edge_open_envelope(msg, strlen(msg) - 1, pub, "e1", &why);
+    CHECK(!got && why);
+    free(why);
+    free(msg);
+    static const char *const BAD[] = {"{\"edge_id\":\"e1\",\"version\":0}", "{\"edge_id\":\"e1\",\"version\":1.5}",
+                                      "{\"edge_id\":\"e1\"}", "[1]", "{\"edge_id\":\"e1\",\"version\":1e300}"};
+    for (size_t i = 0; i < sizeof BAD / sizeof *BAD; i++) {
+        cJSON *d = cJSON_Parse(BAD[i]);
+        msg = gw_edge_seal(d, priv);
+        got = gw_edge_open_envelope(msg, strlen(msg), pub, "e1", &why);
+        CHECK(!got && why);
+        free(why);
+        free(msg);
+        cJSON_Delete(d);
+    }
+    CHECK(!gw_edge_seal(doc, "ed25519:AAAA"));
+    cJSON_Delete(doc);
+    got = gw_edge_open_envelope("{\"config\":1}", 12, pub, "e1", &why);
+    CHECK(!got && why);
+    free(why);
+
+    cJSON *secrets = cJSON_Parse("{\"pw\":\"s3cret\",\"user\":\"admin\"}");
+    cJSON *cfg = cJSON_Parse("{\"a\":\"${secret:pw}\",\"b\":[\"x${secret:user}y${secret:pw}\"],\"c\":{\"d\":\"${secret:nope}\"},"
+                             "\"e\":\"${secret:pw\",\"f\":7}");
+    gw_strv missing = {0};
+    gw_edge_resolve_secrets(cfg, secrets, &missing);
+    CHECK_STR(gw_json_str(cfg, "a", ""), "s3cret");
+    CHECK_STR(cJSON_GetArrayItem(cJSON_GetObjectItem(cfg, "b"), 0)->valuestring, "xadminys3cret");
+    CHECK(missing.n == 1 && !strcmp(missing.v[0], "nope"));
+    CHECK_STR(gw_json_str(cfg, "e", ""), "${secret:pw"); /* not a reference */
+    gw_strv_free(&missing);
+    cJSON_Delete(cfg);
+    cJSON_Delete(secrets);
+
+    CHECK(gw_edge_valid_id("plant1-line3.plc_17") && !gw_edge_valid_id("a/b") && !gw_edge_valid_id("a+b") &&
+          !gw_edge_valid_id("") && !gw_edge_valid_id(NULL) && !gw_edge_valid_id("a b"));
+    char *topic = gw_edge_topic("e1", "config");
+    CHECK_STR(topic, "uns/$edge/e1/config");
+    free(topic);
+    CHECK_STR(gw_edge_bridge_type("s7plus"), "s7plus-to-opcua");
+    CHECK(!gw_edge_bridge_type("rest") && !gw_edge_bridge_type(NULL));
+
+    cJSON *st = gw_fleet_parse_status("{\"state\":\"running\",\"applied\":3}", 33);
+    CHECK(st && gw_json_num(st, "applied", 0) == 3);
+    cJSON_Delete(st);
+    CHECK(!gw_fleet_parse_status("{\"state\":1}", 11) && !gw_fleet_parse_status("{\"state\":\"x\",\"applied\":\"3\"}", 28) &&
+          !gw_fleet_parse_status("", 0) && !gw_fleet_parse_status("nope", 4));
+    free(sig);
+    free(pub);
+    free(opub);
+    free(priv);
+    free(other);
+}
+
 int main(void) {
     RUN(test_repo_configs_validate);
     RUN(test_docs_examples_validate);
@@ -2195,6 +2405,8 @@ int main(void) {
     RUN(test_s7plus);
     RUN(test_ads);
     RUN(test_nodeset_scan);
+    RUN(test_edge_fleet);
+    RUN(test_edge_deploy);
     RUN(test_fuzz_regressions);
     TEST_MAIN_END();
 }

@@ -395,7 +395,7 @@ gw_bitem *gw_bridge_admit(gw_bridge *b, const char *key, const cJSON *spec) {
     }
     it = calloc(1, sizeof *it);
     it->key = strdup(key);
-    it->spec = cJSON_Duplicate(spec, true);
+    it->spec = b->type->no_item_spec ? NULL : cJSON_Duplicate(spec, true);
     gw_err err = {0};
     if (!b->type->add_item(b, it, spec, &err)) {
         if (err.message) gw_bridge_warn(b, "item_failed", key, "%s", err.message);
@@ -416,23 +416,30 @@ static void remove_one(gw_bridge *b, gw_bitem *it) {
     item_free(b, it);
 }
 
+void gw_bridge_remove_item(gw_bridge *b, gw_bitem *it) { remove_one(b, it); }
+
 static void expire(gw_bridge *b) {
+    if (!b->has_missing) return; /* nothing to look at: no scan of every item */
     int64_t grace = (int64_t)(gw_bridge_opt_num(b, "remove_grace_s", 60) * 1000);
     int64_t now = gw_mono_ms();
     gw_strv keys = gw_map_keys_sorted(b->items);
-    bool removed = false;
+    bool removed = false, still = false;
     for (size_t i = 0; i < keys.n; i++) {
         gw_bitem *it = gw_map_get(b->items, keys.v[i]);
         if (it && it->missing_since && now - it->missing_since >= grace) {
             remove_one(b, it);
             removed = true;
+        } else if (it && it->missing_since) {
+            still = true;
         }
     }
+    b->has_missing = still;
     gw_strv_free(&keys);
     if (removed && gw_map_count(b->skipped)) gw_bridge_request_resync(b); /* room for skipped items */
 }
 
-void gw_bridge_reconcile(gw_bridge *b, const cJSON *found, bool (*in_scope)(void *ctx, gw_bitem *it), void *ctx) {
+/* cur: the keys of the items in scope (only these can go missing); full: a whole scan */
+static void reconcile(gw_bridge *b, const cJSON *found, const gw_strv *cur, bool full) {
     gw_strv keys = {0};
     const cJSON *f;
     cJSON_ArrayForEach(f, found) gw_strv_push(&keys, f->string);
@@ -455,30 +462,45 @@ void gw_bridge_reconcile(gw_bridge *b, const cJSON *found, bool (*in_scope)(void
             if (b->type->restored_item) b->type->restored_item(b, it, spec);
         }
         if (b->type->update_item) b->type->update_item(b, it, spec);
-        cJSON_Delete(it->spec);
-        it->spec = cJSON_Duplicate(spec, true);
+        if (!b->type->no_item_spec) {
+            cJSON_Delete(it->spec);
+            it->spec = cJSON_Duplicate(spec, true);
+        }
     }
-    gw_strv cur = gw_map_keys_sorted(b->items);
-    for (size_t i = 0; i < cur.n; i++) {
-        gw_bitem *it = gw_map_get(b->items, cur.v[i]);
-        if (gw_map_has(fset, cur.v[i]) || (in_scope && !in_scope(ctx, it))) continue;
+    for (size_t i = 0; i < cur->n; i++) {
+        gw_bitem *it = gw_map_get(b->items, cur->v[i]);
+        if (!it || gw_map_has(fset, cur->v[i])) continue;
         if (!it->missing_since) {
             it->missing_since = gw_mono_ms();
+            b->has_missing = true;
             if (b->type->mark_missing) b->type->mark_missing(b, it);
             if (!b->scans) gw_bridge_request_resync(b); /* so the removal grace is timed */
         }
     }
-    if (!in_scope) { /* a full scan: forget skipped items that are gone */
+    if (full) { /* a full scan: forget skipped items that are gone */
         gw_strv sk = gw_map_keys_sorted(b->skipped);
         for (size_t i = 0; i < sk.n; i++)
             if (!gw_map_has(fset, sk.v[i])) gw_map_del(b->skipped, sk.v[i]);
         gw_strv_free(&sk);
     }
-    gw_strv_free(&cur);
     gw_strv_free(&sorted);
     gw_strv_free(&keys);
     gw_map_free(fset);
     expire(b);
+}
+
+void gw_bridge_reconcile(gw_bridge *b, const cJSON *found, bool (*in_scope)(void *ctx, gw_bitem *it), void *ctx) {
+    gw_strv cur = {0};
+    const char *k;
+    void *v;
+    for (size_t i = 0; gw_map_next(b->items, &i, &k, &v);)
+        if (!in_scope || in_scope(ctx, v)) gw_strv_push(&cur, k);
+    reconcile(b, found, &cur, !in_scope);
+    gw_strv_free(&cur);
+}
+
+void gw_bridge_reconcile_keys(gw_bridge *b, const cJSON *found, const gw_strv *current) {
+    reconcile(b, found, current, false);
 }
 
 /* ------------------------------------------------------------ main loop */
@@ -1313,6 +1335,91 @@ bool gw_bridges_delete(gw_gateway *gw, const char *id, bool force, gw_err *err) 
     return true;
 }
 
+/* ------------------------------------------------------------ managed */
+
+bool gw_bridges_check(gw_gateway *gw, const cJSON *spec, gw_err *err) {
+    (void)gw;
+    if (!cJSON_IsObject(spec)) return invalid(err, NULL, "a bridge is an object"), false;
+    cJSON *errors = gw_schema_validate(gw_main_schema(), bridge_schema(), spec, "");
+    if (cJSON_GetArraySize(errors)) {
+        gw_fail(err, "invalid_bridge", 422, "bridge does not match the schema");
+        err->errors = errors;
+        return false;
+    }
+    cJSON_Delete(errors);
+    const gw_bridge_type *t = type_of(gw_json_str(spec, "type", ""));
+    if (!t) return invalid(err, "/type", "unknown bridge type"), false;
+    if (t->placeholders) {
+        char *why = gw_bridge_check_template(gw_json_str(cJSON_GetObjectItem(spec, "target"), "name_template",
+                                                         t->default_template),
+                                             t->placeholders);
+        if (why) {
+            invalid(err, "/target/name_template", "%s", why);
+            free(why);
+            return false;
+        }
+    }
+    return true;
+}
+
+static void discard(gw_bridge *b) {
+    bridge_destroy(b);
+    remove_from(mgr(b->gw), b);
+    drop_store(b);
+    bridge_free(b);
+}
+
+bool gw_bridges_put(gw_gateway *gw, const cJSON *spec, const char *origin, gw_err *err) {
+    gw_bridge *old = find(gw, gw_json_str(spec, "id", ""));
+    if (old && !gw_str_eq(old->origin, origin)) {
+        char *what = gw_printf("bridge '%s'", old->id);
+        gw_already_exists(err, what);
+        free(what);
+        return false;
+    }
+    if (old && cJSON_Compare(old->spec, spec, true)) return true;
+    if (!validate(gw, spec, err)) return false;
+    if (old) discard(old);
+    return create(gw, spec, origin, err) != NULL;
+}
+
+void gw_bridges_relocate(gw_gateway *gw, const char *type, const char *template_part, const char *key) {
+    gw_bridges *m = mgr(gw);
+    gw_strv rebuild = {0};
+    for (size_t i = 0; i < m->n; i++) {
+        gw_bridge *b = m->v[i];
+        const char *tmpl = gw_json_str(b->target, "name_template", b->type->default_template);
+        if (!gw_str_eq(b->type->type, type) || (template_part && !(tmpl && strstr(tmpl, template_part)))) continue;
+        if (b->type->relocate) {
+            if (b->running) b->type->relocate(b, key);
+        } else {
+            gw_strv_push(&rebuild, b->id);
+        }
+    }
+    for (size_t i = 0; i < rebuild.n; i++) {
+        gw_bridge *b = find(gw, rebuild.v[i]);
+        if (!b) continue;
+        cJSON *spec = cJSON_Duplicate(b->spec, true);
+        char *origin = strdup(b->origin);
+        discard(b);
+        gw_err err = {0};
+        if (!create(gw, spec, origin, &err)) GW_ERROR("cannot rebuild bridge '%s': %s", rebuild.v[i], err.message);
+        gw_err_clear(&err);
+        cJSON_Delete(spec);
+        free(origin);
+    }
+    gw_strv_free(&rebuild);
+}
+
+void gw_bridges_visit(gw_gateway *gw, const char *type, gw_bridge_visit_fn fn, void *ctx) {
+    gw_bridges *m = mgr(gw);
+    for (size_t i = 0; m && i < m->n; i++) {
+        gw_bridge *b = m->v[i];
+        if (gw_str_eq(b->type->type, type))
+            fn(ctx, b->id, b->target, gw_json_str(b->target, "name_template", b->type->default_template));
+    }
+}
+
 /* ------------------------------------------------------------ API */
 
 static cJSON *bridge_json_at(void *ctx, size_t i) { return bridge_json(mgr(ctx)->v[i]); }
@@ -1363,6 +1470,15 @@ static void h_replace(gw_gateway *gw, gw_req *req, char **p) {
     }
     gw_bridge *old = get_or_404(gw, req, p[0]);
     if (!old) return;
+    {
+        char *what = gw_printf("bridge '%s'", old->id);
+        bool ok = gw_check_editable(old->origin, what, &err);
+        free(what);
+        if (!ok) {
+            gw_http_respond_err(req, &err);
+            return;
+        }
+    }
     cJSON *spec = cJSON_Duplicate(body, true);
     if (cJSON_IsObject(spec)) {
         cJSON_DeleteItemFromObject(spec, "id");

@@ -1,8 +1,17 @@
 #!/usr/bin/env python3
-"""Publishes malformed payloads (raw MQTT 3.1.1, QoS 0) to the topics the gateway's connectors subscribe to."""
+"""Publishes malformed payloads (raw MQTT 3.1.1, QoS 0) to the topics the gateway's connectors subscribe to.
+
+An optional third argument names a file with an old, correctly signed edge config message: it is replayed to the
+edge's config topic now and then, next to unsigned, forged and broken configs."""
 import os, random, socket, struct, sys, time
 
 PORT = int(sys.argv[1]); END = time.time() + float(sys.argv[2])
+REPLAY = b""
+if len(sys.argv) > 3:
+    try:
+        REPLAY = open(sys.argv[3], "rb").read()
+    except OSError:
+        pass
 rnd = random.Random(7)
 
 def rl(n):
@@ -43,7 +52,13 @@ TOPICS = [lambda: f"spBv1.0/G1/{rnd.choice(['NBIRTH','DBIRTH','NDATA','DDATA','N
           lambda: f"spBv1.0/GE/{rnd.choice(['NCMD','DCMD'])}/E1" + rnd.choice(["", "/Line1"]),
           lambda: "spBv1.0/STATE/" + rnd.choice(["H1", "x", ""]),
           lambda: "factory/line2/" + "/".join(rnd.choice(["a", "b", "", "+", "x" * 300]) for _ in range(rnd.randint(1, 6))),
-          lambda: "factory/cmd/line2/reset/ack"]
+          lambda: "factory/cmd/line2/reset/ack",
+          lambda: "uns/$edge/" + rnd.choice(["chaos-edge", "chaos-edge", "other", "+", ""]) + "/" + rnd.choice(["config", "status"])]
+SIG = "ed25519:" + "A" * 86 + "=="
+CONFIGS = [b'{"config":"{\\"edge_id\\":\\"chaos-edge\\",\\"version\\":999999}","signature":"' + SIG.encode() + b'"}',
+           b'{"config":"{}"}', b'{"config":5,"signature":[]}', b'{"signature":"ed25519:"}',
+           b'{"config":"' + b"[" * 5000 + b'","signature":"' + SIG.encode() + b'"}',
+           b'{"state":"running","applied":1e308,"errors":[1,{}]}', b'{"state":"' + b"x" * 70000 + b'"}']
 JSONS = [b'{"value":1e400}', b'{"value":"x","quality":"nope"}', b'{"value":1,"timestamp":-99999999999999999999}',
          b'[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]', b'', b'\x00\x01', b'{"value":{"a":[1,{"b":null}]}}', b'null',
          b'{"ok":"maybe","error":5}', b'"' + b"\\u0000" * 100 + b'"', b'{"value":' + b"9" * 400 + b"}"]
@@ -53,7 +68,10 @@ while time.time() < END:
         c = connect()
         for _ in range(200):
             t = rnd.choice(TOPICS)()
-            p = sp_payload() if t.startswith("spBv1.0") and rnd.random() < 0.8 else rnd.choice(JSONS + [os.urandom(rnd.randint(0, 500))])
+            if t.startswith("uns/"):
+                p = REPLAY if REPLAY and rnd.random() < 0.2 else rnd.choice(CONFIGS + JSONS)
+            else:
+                p = sp_payload() if t.startswith("spBv1.0") and rnd.random() < 0.8 else rnd.choice(JSONS + [os.urandom(rnd.randint(0, 500))])
             pub(c, t, p, retain=rnd.random() < 0.05); sent += 1
         c.close()
     except OSError:

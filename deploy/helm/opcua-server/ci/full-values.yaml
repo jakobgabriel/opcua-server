@@ -88,3 +88,7 @@ nodesets:
   Demo.NodeSet2.xml: '<UANodeSet/>
 
     '
+
+fleet:
+  kubernetes:
+    enabled: true

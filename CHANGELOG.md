@@ -8,6 +8,43 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Architecture diagrams**: a layered overview (field, edge, transport, this server, north)
+  (`docs/architecture.svg`, also the README image), a picture of the edge fleet, and sequence
+  diagrams for a value's way through the gateway, an edge's config rollout and deploy on click.
+  The two large images are drawn by scripts in `docs/diagrams`.
+- **Machine folder properties**: an edge's folder at its UNS path in the central namespace shows
+  `EdgeId`, `Kind`, `ConfigVersion`, `AppliedVersion`, `State`, `Online`, `PlcState`, `LastSeen`
+  and `Deployment` as OPC UA properties. Two edges at one UNS path are refused
+  (`409 uns_path_in_use`).
+- **Deploy on click** ([docs](docs/edge-fleet.md#deploy-on-click)): with `hub.fleet.kubernetes`
+  the central server creates each edge's Deployment, ConfigMap and PersistentVolumeClaim
+  (`POST`/`DELETE /api/v1/edges/{id}/deploy`, `GET .../manifests`), shows their state
+  (`status.deployment`: running, failed with `ImagePullBackOff`, `CrashLoopBackOff`, ...) and
+  prunes orphans. PLC secrets reach the pods as `secretKeyRef`s. The Helm chart grants the Role
+  with `fleet.kubernetes.enabled`. Fuzz target `kube`; a misbehaving Kubernetes API in the chaos
+  run.
+- **Fleet load test** (`ci/load-fleet.sh`, `fleet_load`): edges, tags, change rate; reports the
+  central server's memory, CPU, delivered changes, OPC UA latency and browse times. Measured
+  numbers are in [Edge fleet](docs/edge-fleet.md#sizing).
+- **Fleet scale**: adding, moving or deleting an edge places only that edge's tags again; other
+  edges' OPC UA nodes stay (before, every `{uns}` bridge was rebuilt). A Sparkplug BIRTH no longer
+  costs time proportional to all tags of the bridge, so 100,000 tags from 1,000 edges are placed in
+  seconds. Value updates and folder lookups in the OPC UA projection no longer search lists. The
+  image sets `MALLOC_ARENA_MAX=2` (about 30% less memory at 100,000 tags).
+- **Edge fleet: one container per PLC** ([docs](docs/edge-fleet.md)). `hub.fleet` makes a server
+  the central registry of edges (PLC connection, points, UNS path) under `/api/v1/edges`. It
+  signs each edge's config with Ed25519 and publishes it retained on `uns/$edge/<id>/config`.
+  `hub.edge` makes a server an edge: it checks signature, id and version, keeps the config in a
+  local file, runs the PLC connector and publishes it as Sparkplug B. It reports its state on
+  `uns/$edge/<id>/status`. Secrets stay on the edge (`${secret:<name>}`). The registry shows
+  wanted and applied versions, online state and drift between the edge's BIRTH and its points.
+  Objects an edge got from the registry answer `409 managed`.
+- **`{uns}` in `sparkplug-to-opcua` templates**: places each registered edge at its UNS path in
+  one namespace; unknown Sparkplug nodes go below `target.unregistered` (default `Unregistered`).
+- **`write_back.confirm`** on `sparkplug-to-opcua`: an OPC UA write completes when DATA brings
+  the metric back, else it fails after `timeout_ms` and the old value is restored.
+- **Fuzz target `edge`** (config envelopes, configs, status messages) and edge-fleet traffic in
+  the chaos run (forged, replayed and broken configs; points changed while running).
 - **S7 arrays and UDTs** (`s7` kind): `DB1.DBB0:real[10]` reads an array, `DB10.DBB0:UDT_Motor[4]`
   UDTs, each in one range, as JSON. UDT layouts come from TIA Portal `.udt` sources
   (`udts.files`, offsets computed by the rules for non-optimized blocks) or explicit members

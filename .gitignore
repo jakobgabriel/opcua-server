@@ -13,3 +13,4 @@ compile_commands.json
 .venv-e2e*/
 build-asan/
 build-fuzz/
+__pycache__/

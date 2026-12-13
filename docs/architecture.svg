@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 900" width="1320" height="900" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
+<defs><marker id="e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
+<marker id="s" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" fill="context-stroke"/></marker></defs>
+<rect width="1320" height="900" fill="#fff"/>
+<rect x="10" y="10" width="1300" height="130" rx="10" fill="#f4f8fd"/>
+<text x="24" y="71.0" font-size="15" font-weight="700" fill="#333">North</text>
+<text x="24" y="90.0" font-size="12" fill="#666">who uses the data</text>
+<rect x="10" y="155" width="1300" height="310" rx="10" fill="#fbf7f0"/>
+<text x="24" y="306.0" font-size="15" font-weight="700" fill="#333">This server</text>
+<text x="24" y="325.0" font-size="12" fill="#666">opcua-server</text>
+<rect x="10" y="480" width="1300" height="115" rx="10" fill="#f6f4fb"/>
+<text x="24" y="533.5" font-size="15" font-weight="700" fill="#333">Transport</text>
+<text x="24" y="552.5" font-size="12" fill="#666">broker or OPC UA</text>
+<rect x="10" y="610" width="1300" height="155" rx="10" fill="#fdf5f2"/>
+<text x="24" y="683.5" font-size="15" font-weight="700" fill="#333">Edge</text>
+<text x="24" y="702.5" font-size="12" fill="#666">one container per PLC</text>
+<text x="24" y="718.5" font-size="12" fill="#666">Kubernetes · Compose</text>
+<rect x="10" y="780" width="1300" height="110" rx="10" fill="#f3f6f3"/>
+<text x="24" y="831.0" font-size="15" font-weight="700" fill="#333">Field</text>
+<text x="24" y="850.0" font-size="12" fill="#666">PLCs, machines</text>
+<rect x="175" y="30" width="200" height="90" rx="8" fill="#e8f1fb" stroke="#4a7fb5" stroke-width="1.5"/>
+<text x="275.0" y="70.5" text-anchor="middle" font-size="15" font-weight="600" fill="#1d3d5c">OPC UA clients</text>
+<text x="275.0" y="89.5" text-anchor="middle" font-size="13" font-weight="400" fill="#1d3d5c">SCADA · MES · historians</text>
+<rect x="405" y="30" width="200" height="90" rx="8" fill="#e8f1fb" stroke="#4a7fb5" stroke-width="1.5"/>
+<text x="505.0" y="70.5" text-anchor="middle" font-size="15" font-weight="600" fill="#1d3d5c">MQTT / UNS</text>
+<text x="505.0" y="89.5" text-anchor="middle" font-size="13" font-weight="400" fill="#1d3d5c">consumers</text>
+<rect x="635" y="30" width="200" height="90" rx="8" fill="#e8f1fb" stroke="#4a7fb5" stroke-width="1.5"/>
+<text x="735.0" y="70.5" text-anchor="middle" font-size="15" font-weight="600" fill="#1d3d5c">Sparkplug B</text>
+<text x="735.0" y="89.5" text-anchor="middle" font-size="13" font-weight="400" fill="#1d3d5c">host applications</text>
+<rect x="865" y="30" width="200" height="90" rx="8" fill="#e8f1fb" stroke="#4a7fb5" stroke-width="1.5"/>
+<text x="965.0" y="70.5" text-anchor="middle" font-size="15" font-weight="600" fill="#1d3d5c">Apps · dashboards</text>
+<text x="965.0" y="89.5" text-anchor="middle" font-size="13" font-weight="400" fill="#1d3d5c">Studio · scripts</text>
+<rect x="1095" y="30" width="200" height="90" rx="8" fill="#e8f1fb" stroke="#4a7fb5" stroke-width="1.5"/>
+<text x="1195.0" y="70.5" text-anchor="middle" font-size="15" font-weight="600" fill="#1d3d5c">HTTP APIs · MES</text>
+<text x="1195.0" y="89.5" text-anchor="middle" font-size="13" font-weight="400" fill="#1d3d5c">WebSocket peers</text>
+<rect x="165" y="165" width="1140" height="290" rx="12" fill="none" stroke="#333" stroke-width="2"/>
+<rect x="175" y="180" width="200" height="66" rx="8" fill="#eaf6ea" stroke="#4f9150" stroke-width="1.5"/>
+<text x="275.0" y="208.5" text-anchor="middle" font-size="15" font-weight="600" fill="#1f4720">OPC UA endpoint</text>
+<text x="275.0" y="227.5" text-anchor="middle" font-size="13" font-weight="400" fill="#1f4720">opc.tcp :4840</text>
+<rect x="405" y="180" width="200" height="66" rx="8" fill="#fff3e0" stroke="#c98a2b" stroke-width="1.5"/>
+<text x="505.0" y="208.5" text-anchor="middle" font-size="15" font-weight="600" fill="#5c3d0c">opcua-to-mqtt</text>
+<text x="505.0" y="227.5" text-anchor="middle" font-size="13" font-weight="400" fill="#5c3d0c">bridge</text>
+<rect x="635" y="180" width="200" height="66" rx="8" fill="#fff3e0" stroke="#c98a2b" stroke-width="1.5"/>
+<text x="735.0" y="208.5" text-anchor="middle" font-size="15" font-weight="600" fill="#5c3d0c">opcua-to-sparkplug</text>
+<text x="735.0" y="227.5" text-anchor="middle" font-size="13" font-weight="400" fill="#5c3d0c">bridge</text>
+<rect x="865" y="180" width="200" height="66" rx="8" fill="#fff3e0" stroke="#c98a2b" stroke-width="1.5"/>
+<text x="965.0" y="208.5" text-anchor="middle" font-size="15" font-weight="600" fill="#5c3d0c">HTTP API :8080</text>
+<text x="965.0" y="227.5" text-anchor="middle" font-size="13" font-weight="400" fill="#5c3d0c">REST · SSE · WebSocket</text>
+<rect x="1095" y="180" width="200" height="66" rx="8" fill="#fff3e0" stroke="#c98a2b" stroke-width="1.5"/>
+<text x="1195.0" y="208.5" text-anchor="middle" font-size="15" font-weight="600" fill="#5c3d0c">opcua-to-websocket</text>
+<text x="1195.0" y="227.5" text-anchor="middle" font-size="13" font-weight="400" fill="#5c3d0c">rest push</text>
+<rect x="175" y="270" width="1120" height="80" rx="8" fill="#eaf6ea" stroke="#4f9150" stroke-width="1.5"/>
+<text x="735.0" y="296.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1f4720">OPC UA address space and gateway</text>
+<text x="735.0" y="315.0" text-anchor="middle" font-size="13" font-weight="400" fill="#1f4720">UNS/Acme/Plant1/Line1/Cell1/… · machine folders: EdgeId · Kind · Online · Deployment</text>
+<text x="735.0" y="334.0" text-anchor="middle" font-size="13" font-weight="400" fill="#1f4720">tags · routes · bridges · methods · events · history</text>
+<rect x="175" y="374" width="200" height="66" rx="8" fill="#fff3e0" stroke="#c98a2b" stroke-width="1.5"/>
+<text x="275.0" y="402.5" text-anchor="middle" font-size="15" font-weight="600" fill="#5c3d0c">sparkplug-to-opcua</text>
+<text x="275.0" y="421.5" text-anchor="middle" font-size="13" font-weight="400" fill="#5c3d0c">places edges by {uns}</text>
+<rect x="405" y="374" width="430" height="66" rx="8" fill="#fff3e0" stroke="#c98a2b" stroke-width="1.5"/>
+<text x="620.0" y="402.5" text-anchor="middle" font-size="15" font-weight="600" fill="#5c3d0c">mqtt-to-opcua · routes</text>
+<text x="620.0" y="421.5" text-anchor="middle" font-size="13" font-weight="400" fill="#5c3d0c">any topic into tags</text>
+<rect x="865" y="374" width="200" height="66" rx="8" fill="#fde8e4" stroke="#c0563f" stroke-width="1.5"/>
+<text x="965.0" y="402.5" text-anchor="middle" font-size="15" font-weight="600" fill="#5a1e12">Edge fleet</text>
+<text x="965.0" y="421.5" text-anchor="middle" font-size="13" font-weight="400" fill="#5a1e12">registry · signed configs</text>
+<rect x="1095" y="374" width="200" height="66" rx="8" fill="#fff3e0" stroke="#c98a2b" stroke-width="1.5"/>
+<text x="1195.0" y="402.5" text-anchor="middle" font-size="15" font-weight="600" fill="#5c3d0c">opcua connector</text>
+<text x="1195.0" y="421.5" text-anchor="middle" font-size="13" font-weight="400" fill="#5c3d0c">routes · bridges</text>
+<rect x="175" y="500" width="660" height="80" rx="8" fill="#f1eefa" stroke="#7b67b0" stroke-width="1.5"/>
+<text x="505.0" y="526.0" text-anchor="middle" font-size="15" font-weight="600" fill="#352a57">MQTT broker</text>
+<text x="505.0" y="545.0" text-anchor="middle" font-size="13" font-weight="400" fill="#352a57">Sparkplug B spBv1.0/… · UNS topics</text>
+<text x="505.0" y="564.0" text-anchor="middle" font-size="13" font-weight="400" fill="#352a57">edge configs and status: uns/$edge/&lt;id&gt;/…</text>
+<rect x="1095" y="500" width="200" height="80" rx="8" fill="#f1eefa" stroke="#7b67b0" stroke-width="1.5"/>
+<text x="1195.0" y="535.5" text-anchor="middle" font-size="15" font-weight="600" fill="#352a57">OPC UA server</text>
+<text x="1195.0" y="554.5" text-anchor="middle" font-size="13" font-weight="400" fill="#352a57">of a machine or line</text>
+<rect x="165" y="620" width="680" height="135" rx="10" fill="none" stroke="#c0563f" stroke-width="1.5" stroke-dasharray="6 4"/>
+<rect x="175" y="652" width="200" height="90" rx="8" fill="#fff3e0" stroke="#c98a2b" stroke-width="1.5"/>
+<text x="275.0" y="683.0" text-anchor="middle" font-size="15" font-weight="600" fill="#5c3d0c">edge cell1-ads</text>
+<text x="275.0" y="702.0" text-anchor="middle" font-size="13" font-weight="400" fill="#5c3d0c">ads connector</text>
+<text x="275.0" y="721.0" text-anchor="middle" font-size="13" font-weight="400" fill="#5c3d0c">Sparkplug B edge node</text>
+<rect x="405" y="652" width="200" height="90" rx="8" fill="#fff3e0" stroke="#c98a2b" stroke-width="1.5"/>
+<text x="505.0" y="683.0" text-anchor="middle" font-size="15" font-weight="600" fill="#5c3d0c">edge cell2-mb</text>
+<text x="505.0" y="702.0" text-anchor="middle" font-size="13" font-weight="400" fill="#5c3d0c">modbus connector</text>
+<text x="505.0" y="721.0" text-anchor="middle" font-size="13" font-weight="400" fill="#5c3d0c">Sparkplug B edge node</text>
+<rect x="635" y="652" width="200" height="90" rx="8" fill="#fff3e0" stroke="#c98a2b" stroke-width="1.5"/>
+<text x="735.0" y="683.0" text-anchor="middle" font-size="15" font-weight="600" fill="#5c3d0c">edge cell3-s7</text>
+<text x="735.0" y="702.0" text-anchor="middle" font-size="13" font-weight="400" fill="#5c3d0c">s7 · s7plus connector</text>
+<text x="735.0" y="721.0" text-anchor="middle" font-size="13" font-weight="400" fill="#5c3d0c">Sparkplug B edge node</text>
+<rect x="175" y="795" width="200" height="80" rx="8" fill="#f1eefa" stroke="#7b67b0" stroke-width="1.5"/>
+<text x="275.0" y="830.5" text-anchor="middle" font-size="15" font-weight="600" fill="#352a57">TwinCAT</text>
+<text x="275.0" y="849.5" text-anchor="middle" font-size="13" font-weight="400" fill="#352a57">Beckhoff · ADS</text>
+<rect x="405" y="795" width="200" height="80" rx="8" fill="#f1eefa" stroke="#7b67b0" stroke-width="1.5"/>
+<text x="505.0" y="830.5" text-anchor="middle" font-size="15" font-weight="600" fill="#352a57">Modbus TCP / RTU</text>
+<text x="505.0" y="849.5" text-anchor="middle" font-size="13" font-weight="400" fill="#352a57">devices · PLCs</text>
+<rect x="635" y="795" width="200" height="80" rx="8" fill="#f1eefa" stroke="#7b67b0" stroke-width="1.5"/>
+<text x="735.0" y="830.5" text-anchor="middle" font-size="15" font-weight="600" fill="#352a57">Siemens S7</text>
+<text x="735.0" y="849.5" text-anchor="middle" font-size="13" font-weight="400" fill="#352a57">300/400 · 1200/1500</text>
+<rect x="1095" y="795" width="200" height="80" rx="8" fill="#f1eefa" stroke="#7b67b0" stroke-width="1.5"/>
+<text x="1195.0" y="830.5" text-anchor="middle" font-size="15" font-weight="600" fill="#352a57">Machine</text>
+<text x="1195.0" y="849.5" text-anchor="middle" font-size="13" font-weight="400" fill="#352a57">with its own OPC UA</text>
+<path d="M275.0,176 V124" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M505.0,176 V124" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)"/>
+<path d="M735.0,176 V124" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)"/>
+<path d="M965.0,176 V124" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M1195.0,176 V124" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)"/>
+<path d="M275.0,266 V250" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M505.0,266 V250" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M735.0,266 V250" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M965.0,266 V250" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M1195.0,266 V250" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M275,354 V370" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M620,354 V370" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M1195,354 V370" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M965,354 V370" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M275,496 V444" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<text x="281" y="474" text-anchor="start" font-size="12.5" fill="#444" style="paint-order:stroke" stroke="#fff" stroke-width="4">births · data · DCMD</text>
+<path d="M620,496 V444" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M1195,496 V444" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<text x="1189" y="474" text-anchor="end" font-size="12.5" fill="#444" style="paint-order:stroke" stroke="#fff" stroke-width="4">subscribe · write · call</text>
+<path d="M900,440 V466 H800 V496" fill="none" stroke="#c0563f" stroke-width="1.6" marker-end="url(#e)"/>
+<text x="850" y="458" text-anchor="middle" font-size="12.5" fill="#c0563f" style="paint-order:stroke" stroke="#fff" stroke-width="4">configs</text>
+<path d="M1030,440 V476 H855 V690 H849" fill="none" stroke="#c0563f" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#e)"/>
+<text x="862" y="600" text-anchor="start" font-size="12.5" fill="#c0563f" style="paint-order:stroke" stroke="#fff" stroke-width="4">deploy on click</text>
+<path d="M275.0,648 V584" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M505.0,648 V584" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<path d="M735.0,648 V584" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<text x="281" y="606" text-anchor="start" font-size="12.5" fill="#444" style="paint-order:stroke" stroke="#fff" stroke-width="4">Sparkplug B up · configs down</text>
+<path d="M275.0,791 V746" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<text x="281.0" y="772" text-anchor="start" font-size="12.5" fill="#444" style="paint-order:stroke" stroke="#fff" stroke-width="4">ADS</text>
+<path d="M505.0,791 V746" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<text x="511.0" y="772" text-anchor="start" font-size="12.5" fill="#444" style="paint-order:stroke" stroke="#fff" stroke-width="4">Modbus</text>
+<path d="M735.0,791 V746" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<text x="741.0" y="772" text-anchor="start" font-size="12.5" fill="#444" style="paint-order:stroke" stroke="#fff" stroke-width="4">S7</text>
+<path d="M1195,791 V584" fill="none" stroke="#555" stroke-width="1.6" marker-end="url(#e)" marker-start="url(#s)"/>
+<text x="1201" y="700" text-anchor="start" font-size="12.5" fill="#444" style="paint-order:stroke" stroke="#fff" stroke-width="4">OPC UA</text>
+</svg>

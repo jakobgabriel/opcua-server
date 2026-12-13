@@ -53,14 +53,14 @@
     "id": "self",
     "kind": "opcua",
     "config": {
-     "endpoint_url": "opc.tcp://127.0.0.1:48510"
+     "endpoint_url": "opc.tcp://127.0.0.1:18510"
     }
    },
    {
     "id": "gone",
     "kind": "opcua",
     "config": {
-     "endpoint_url": "opc.tcp://127.0.0.1:48599"
+     "endpoint_url": "opc.tcp://127.0.0.1:18599"
     }
    },
    {
@@ -563,7 +563,64 @@
       }
      ]
     }
+   },
+   {
+    "id": "fleet-uns",
+    "type": "sparkplug-to-opcua",
+    "source": {
+     "connector": "sph",
+     "include": [
+      "G1/chaos-edge/*"
+     ]
+    },
+    "target": {
+     "root": "UNS",
+     "name_template": "{root}/{uns}/{metric}"
+    },
+    "options": {
+     "remove_grace_s": 2,
+     "write_back": {
+      "enabled": true,
+      "allow": [
+       "*"
+      ],
+      "confirm": true,
+      "timeout_ms": 2000
+     }
+    }
    }
-  ]
+  ],
+  "fleet": {
+   "broker": {
+    "broker_url": "mqtt://127.0.0.1:18830"
+   },
+   "private_key": "ed25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+   "sparkplug_connector": "sph",
+   "client_id": "chaos",
+   "kubernetes": {
+    "enabled": true,
+    "api_url": "http://127.0.0.1:11108",
+    "namespace": "chaos",
+    "image": "ghcr.io/example/opcua-server:chaos",
+    "timeout_ms": 1500,
+    "resync_s": 5,
+    "storage": {
+     "size": "64Mi"
+    }
+   }
+  },
+  "edge": {
+   "id": "chaos-edge",
+   "broker": {
+    "broker_url": "mqtt://127.0.0.1:18830"
+   },
+   "central": {
+    "public_key": "ed25519:A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+    "host_id": "H1"
+   },
+   "secrets": {
+    "route_password": "1"
+   }
+  }
  }
 }

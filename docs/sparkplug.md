@@ -79,6 +79,13 @@ The connector uses its own MQTT session(s), separate from any `mqtt` connector.
   `Quality` property: 0 for bad, 500 for uncertain. When it becomes good again, the next DATA
   carries 192.
 
+## One container per PLC
+
+For many PLCs, each PLC can get its own small edge container that publishes Sparkplug B, while a
+central server keeps the tag tables and places every edge at its UNS path in one OPC UA namespace
+(`{uns}` in the `sparkplug-to-opcua` template, confirmed writes with `write_back.confirm`). See
+[Edge fleet](edge-fleet.md).
+
 ## Addresses (routes and the connector API)
 
 `<group>/<edge node>[/<device>]:<metric>`, e.g. `Plant1/Edge1/Press3:Hydraulics/Pressure`.

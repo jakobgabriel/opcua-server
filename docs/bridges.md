@@ -85,7 +85,7 @@ Placeholders per type:
 |---|---|---|
 | `opcua-to-mqtt`, `opcua-to-websocket` | `{prefix}/{path}` | `prefix`, `path`, `root`, `rel` (path below the root), `name` (last segment) |
 | `mqtt-to-opcua`, `websocket-to-opcua` | `{root}/{topic}` | `root`, `topic` |
-| `sparkplug-to-opcua` | `{root}/{group}/{node}/{device}/{metric}` | `root`, `group`, `node`, `device` (empty for node metrics), `metric` |
+| `sparkplug-to-opcua` | `{root}/{group}/{node}/{device}/{metric}` | `root`, `group`, `node`, `device` (empty for node metrics), `metric`, `uns` (the edge's UNS path from the [edge registry](edge-fleet.md); `<target.unregistered>/<group>/<node>` for nodes it does not know, default `Unregistered`) |
 
 ## Tag ownership
 
@@ -112,7 +112,9 @@ sends an NCMD/DCMD with the metric's name, alias and datatype. If delivery fails
 confirmed within `timeout_ms` (broker down, edge node offline, ...) the node is **restored** to its
 last value from the source and a `write_failed` warning is recorded. Clients that need to know
 whether a command arrived should read the value back. Sparkplug commands are confirmations of
-*sending*: the actual value arrives later in DATA.
+*sending*: the actual value arrives later in DATA. With `"confirm": true` (`sparkplug-to-opcua`)
+a write completes only when DATA brings the written metric back; if none arrives within
+`timeout_ms`, the write fails and the node is restored.
 
 **Out of OPC UA, writes are synchronous.** `opcua-to-mqtt` accepts `<topic>/set` (a JSON value, an
 envelope `{"value": ...}` or text) for allow-listed items, writes the node converted to its

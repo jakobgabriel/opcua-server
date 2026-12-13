@@ -590,6 +590,7 @@ static void scan(gw_bridge *b) {
             int64_t *seen = gw_map_get(t->seen, it->key);
             if (!it->missing_since && now - (seen ? *seen : now) >= limit) {
                 it->missing_since = now;
+                b->has_missing = true;
                 mark_missing(b, it);
             }
         }

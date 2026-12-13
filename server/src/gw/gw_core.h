@@ -13,6 +13,9 @@ bool gw_delete_tag(gw_gateway *gw, const char *name, gw_err *err);
 /* Whether an object of this origin may be deleted (builtin, declared_in_config, managed). */
 bool gw_check_deletable(gw_gateway *gw, gw_kind kind, const char *origin, const char *what, gw_err *err);
 
+/* Objects of origin GW_ORIGIN_EDGE belong to the edge config: not changed through the API. */
+bool gw_check_editable(const char *origin, const char *what, gw_err *err);
+
 /* {"ready": bool, "failing": [...]} */
 cJSON *gw_readiness(gw_gateway *gw, bool *ready);
 

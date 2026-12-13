@@ -16,6 +16,7 @@
 
 #define GW_HUB_NS_URI "urn:opcua-server:hub"
 #define GW_ORIGIN_OPCUA_CLIENT "opcua-client"
+#define GW_ORIGIN_EDGE "edge" /* objects built from the edge config (gw_edge.c) */
 
 typedef struct gw_ua gw_ua;
 typedef struct gw_bus gw_bus;
@@ -26,6 +27,8 @@ typedef struct gw_bridges gw_bridges;
 typedef struct gw_state gw_state;
 typedef struct gw_nodesets gw_nodesets;
 typedef struct gw_bindings gw_bindings;
+typedef struct gw_edge gw_edge;
+typedef struct gw_fleet gw_fleet;
 
 typedef struct gw_gateway {
     gw_loop *loop;
@@ -43,6 +46,8 @@ typedef struct gw_gateway {
     gw_state *state;
     gw_nodesets *nodesets; /* NodeSet2 files loaded at runtime */
     gw_bindings *bindings; /* implementations of nodeset methods */
+    gw_edge *edge;         /* edge mode (hub.edge), or NULL */
+    gw_fleet *fleet;       /* central edge registry (hub.fleet), or NULL */
     int64_t started_ms;
     volatile bool stopping;
     /* The builtin "local" connector: this server's own endpoint and the

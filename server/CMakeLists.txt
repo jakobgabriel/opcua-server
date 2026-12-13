@@ -76,6 +76,12 @@ set(GW_SRC
     src/gw/gw_bus.c
     src/gw/gw_http.c
     src/gw/gw_state.c
+    src/gw/gw_sign.c
+    src/gw/gw_kube.c
+    src/gw/gw_fleet_deploy.c
+    src/gw/gw_link.c
+    src/gw/gw_edge.c
+    src/gw/gw_fleet.c
     src/gw/gw.c
     src/gw/gw_api.c
     src/gw/gw_api_tags.c
@@ -195,6 +201,10 @@ if(OPCUA_SERVER_TESTS)
     add_dependencies(test_e2e opcua-server)
     add_test(NAME e2e COMMAND test_e2e $<TARGET_FILE:opcua-server>)
     set_tests_properties(e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+    # Load generator for the central part of an edge fleet (ci/load-fleet.sh).
+    add_executable(fleet_load tests/fleet_load.c)
+    target_link_libraries(fleet_load PRIVATE gw_core)
 endif()
 
 # libFuzzer targets for everything that parses outside input (clang only):
@@ -207,7 +217,7 @@ if(OPCUA_SERVER_FUZZ)
     target_compile_options(cjson_local PRIVATE ${FUZZ_FLAGS})
     # gw_core is instrumented for the fuzzer here: the server binaries are not built in this tree
     set_target_properties(opcua-server PROPERTIES EXCLUDE_FROM_ALL ON)
-    foreach(t sp_decode sp_topic nodeset_scan value parsers config s7 s7plus ads)
+    foreach(t sp_decode sp_topic nodeset_scan value parsers config s7 s7plus ads edge kube)
         add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.c)
         target_compile_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
         target_link_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined)

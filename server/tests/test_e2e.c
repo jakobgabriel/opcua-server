@@ -2939,6 +2939,573 @@ static void test_config_layering(void) {
 }
 
 
+/* ---- edge fleet: a central registry, the broker and one container per PLC (spec edge-runtime,
+ * edge-registry, uns-namespace) */
+
+#include "gw_edge.h"
+#include "gw_sign.h"
+
+static int edge_base;
+static pid_t edge_pid[2];
+
+static int edge_http(int n) { return edge_base + 2 * n + 1; }
+
+/* Starts edge n (its own OPC UA and API ports) from a bootstrap with the central key. */
+static bool start_edge(int n, const char *id, const char *pub_key) {
+    char path[340], log[340], file[340];
+    snprintf(path, sizeof path, "%s/edge-%s.json", workdir, id);
+    snprintf(log, sizeof log, "%s/edge-%s-%d.log", workdir, id, ++scenario_no);
+    snprintf(file, sizeof file, "%s/edge-%s-config.json", workdir, id);
+    FILE *f = fopen(path, "w");
+    fprintf(f,
+            "{\"endpoint\":{\"port\":%d},\"security\":{\"policies\":[\"None\"]},\"auth\":{\"anonymous\":true},"
+            "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{\"listen\":\"127.0.0.1:%d\",\"auth\":{\"tokens\":"
+            "[{\"name\":\"admin\",\"role\":\"admin\",\"token\":\"" TOKEN "\"}]},"
+            "\"edge\":{\"id\":\"%s\",\"broker\":{\"broker_url\":\"mqtt://127.0.0.1:%d\"},"
+            "\"central\":{\"public_key\":\"%s\",\"host_id\":\"central\"},\"config_file\":\"%s\","
+            "\"secrets\":{\"plc_password\":\"1\"}}}}",
+            edge_base + 2 * n, edge_http(n), id, mq_port, pub_key, file);
+    fclose(f);
+    char *argv[] = {(char *)server_bin, "--config", path, NULL};
+    edge_pid[n] = spawn(argv, log);
+    bool ok = WAIT_FOR(port_open(edge_http(n)) && port_open(edge_base + 2 * n), 10000);
+    if (!ok) fprintf(stderr, "  edge %s did not start, see %s\n", id, log);
+    return ok;
+}
+
+static long edge_api(int n, const char *method, const char *path, const char *body, cJSON **out) {
+    int save = http_port;
+    http_port = edge_http(n);
+    long st = api(method, path, body, out);
+    http_port = save;
+    return st;
+}
+
+/* A field of edge n's own status (/edge). */
+static bool edge_state_is(int n, const char *state, double applied) {
+    cJSON *o = NULL;
+    bool ok = edge_api(n, "GET", "/edge", NULL, &o) == 200 && gw_str_eq(gw_json_str(o, "state", ""), state) &&
+              gw_json_num(o, "applied", -1) == applied;
+    cJSON_Delete(o);
+    return ok;
+}
+
+/* The central registry's view of an edge: status.<field> as JSON. */
+static bool fleet_status_is(const char *id, const char *field, const char *json) {
+    char p[160];
+    snprintf(p, sizeof p, "/edges/%s", id);
+    cJSON *o = NULL, *want = cJSON_Parse(json);
+    bool ok = api("GET", p, NULL, &o) == 200 &&
+              cJSON_Compare(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "status"), field), want, true);
+    cJSON_Delete(o);
+    cJSON_Delete(want);
+    return ok;
+}
+
+/* A property of a machine folder, read over OPC UA (local connector): its value equals json. */
+static bool prop_is(const char *folder, const char *name, const char *json) {
+    char *body = gw_printf("{\"addresses\":[\"nsu=urn:opcua-server:hub;s=folder:%s#%s\"]}", folder, name);
+    cJSON *o = NULL, *want = cJSON_Parse(json);
+    bool ok = api("POST", "/connectors/local/read", body, &o) == 200 &&
+              cJSON_Compare(cJSON_GetObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(o, "items"), 0), "value"), want, true);
+    cJSON_Delete(o);
+    cJSON_Delete(want);
+    free(body);
+    return ok;
+}
+
+/* The folder has no such property node. */
+static bool prop_gone(const char *folder, const char *name) {
+    char *body = gw_printf("{\"addresses\":[\"nsu=urn:opcua-server:hub;s=folder:%s#%s\"]}", folder, name);
+    cJSON *o = NULL;
+    long st = api("POST", "/connectors/local/read", body, &o);
+    const cJSON *it = cJSON_GetArrayItem(cJSON_GetObjectItem(o, "items"), 0);
+    bool gone = st != 200 || !gw_str_eq(gw_json_str(it, "quality", "bad"), "good");
+    cJSON_Delete(o);
+    free(body);
+    return gone;
+}
+
+static const char *const FLEET_CENTRAL =
+    "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{" HUB_AUTH "\"state_file\":\"%4$s/central/state.json\","
+    "\"fleet\":{\"broker\":{\"broker_url\":\"mqtt://127.0.0.1:%3$d\"},\"sparkplug_connector\":\"spb\",\"client_id\":\"e2e-central\"%5$s},"
+    "\"connectors\":[{\"id\":\"spb\",\"kind\":\"sparkplug\",\"config\":{\"broker_url\":\"mqtt://127.0.0.1:%3$d\",\"role\":\"host\","
+    "\"host_id\":\"central\"}}],"
+    "\"bridges\":[{\"id\":\"uns\",\"type\":\"sparkplug-to-opcua\",\"source\":{\"connector\":\"spb\"},"
+    "\"target\":{\"root\":\"UNS\",\"name_template\":\"{root}/{uns}/{metric}\"},"
+    "\"options\":{\"remove_grace_s\":1,\"write_back\":{\"enabled\":true,\"allow\":[\"*\"],\"confirm\":true,\"timeout_ms\":3000}}}]}}";
+
+static bool start_central_with(const char *fleet_extra) {
+    /* start_server fills %1$d..%3$d; the work dir and the extra hub.fleet keys go in first */
+    gw_sb sb = {0};
+    for (const char *p = FLEET_CENTRAL; *p; p++) {
+        if (!strncmp(p, "%4$s", 4)) {
+            gw_sb_add(&sb, workdir);
+            p += 3;
+        } else if (!strncmp(p, "%5$s", 4)) {
+            gw_sb_add(&sb, fleet_extra);
+            p += 3;
+        } else {
+            gw_sb_addc(&sb, *p);
+        }
+    }
+    char *rest = gw_sb_take(&sb);
+    char *c = cfg(rest);
+    free(rest);
+    bool up = start_server(c);
+    free(c);
+    return up;
+}
+
+static bool start_central(void) { return start_central_with(""); }
+
+#define ADS_EDGE                                                                                                      \
+    "{\"id\":\"cell1-ads\",\"uns_path\":\"Acme/Plant1/Line1/Cell1\",\"group_id\":\"Plant1\",\"connector\":{\"kind\":"  \
+    "\"ads\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"ams_net_id\":\"127.0.0.1.1.1\",\"timeout_ms\":1000,"     \
+    "\"poll_interval_ms\":100,\"route\":{\"username\":\"Administrator\",\"password\":\"%s\",\"port\":%d}}},"         \
+    "\"points\":[{\"name\":\"Counter\",\"address\":\"MAIN.counter\",\"datatype\":\"int32\"},"                         \
+    "{\"name\":\"Temp\",\"address\":\"MAIN.temp\",\"writable\":true},"                                               \
+    "{\"name\":\"Motor\",\"address\":\"GVL.motor\",\"expand\":true}]}"
+
+#define MB_POINTS                                                                                                     \
+    "[{\"name\":\"Pressure\",\"address\":\"hr/0\"},{\"name\":\"Setpoint\",\"address\":\"hr/1\",\"writable\":true}%s]"
+
+static void test_edge_fleet(void) {
+    if (access("/usr/bin/python3", X_OK)) {
+        fprintf(stderr, "SKIP test_edge_fleet: no /usr/bin/python3\n");
+        return;
+    }
+    edge_base = 10000 + (int)(getpid() % 1000) * 6;
+    ads_emu e = {0};
+    snprintf(e.dir, sizeof e.dir, "%s/fleet-ads", workdir);
+    mkdir(e.dir, 0755);
+    char central_dir[300];
+    snprintf(central_dir, sizeof central_dir, "%s/central", workdir);
+    mkdir(central_dir, 0755);
+    mb_server srv = {.map = modbus_mapping_new(10, 10, 10, 10)};
+    pthread_mutex_init(&srv.mu, NULL);
+    srv.map->tab_registers[0] = 812;
+    srv.map->tab_bits[0] = 1;
+    peer *p = NULL;
+    char *v1 = NULL;
+    bool ok = ads_emu_start(&e, "1000");
+    CHECKM(ok, "ads emulator listens");
+    ok = ok && mb_server_start(&srv);
+    ok = ok && start_central();
+    CHECKM(ok, "central server starts");
+    if (!ok) goto out;
+
+    cJSON *o = NULL;
+    CHECKM(api("GET", "/fleet", NULL, &o) == 200 && gw_sign_is_key(gw_json_str(o, "public_key", NULL)),
+           "the registry has a signing key");
+    char *pub_key = strdup(gw_json_str(o, "public_key", ""));
+    cJSON_Delete(o);
+
+    /* the registry refuses what an edge would refuse */
+    char *bad = gw_printf(ADS_EDGE, ads_port, "1", ads_udp_port);
+    CHECKM(api("POST", "/edges", bad, NULL) == 422, "a literal secret in the connector config -> 422");
+    free(bad);
+    CHECKM(api("POST", "/edges",
+               "{\"id\":\"x\",\"group_id\":\"G\",\"connector\":{\"kind\":\"rest\",\"config\":{}},\"points\":[]}", NULL) == 422,
+           "a kind that cannot run at an edge -> 422");
+    char *ads_edge = gw_printf(ADS_EDGE, ads_port, "${secret:plc_password}", ads_udp_port);
+    CHECKM(api("POST", "/edges", ads_edge, NULL) == 201, "edge cell1-ads registered");
+    char *mbp = gw_printf(MB_POINTS, "");
+    char *mb_edge = gw_printf("{\"id\":\"cell2-mb\",\"uns_path\":\"Acme/Plant1/Line1/Cell2\",\"group_id\":\"Plant1\","
+                              "\"connector\":{\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"timeout_ms\":300}},"
+                              "\"source\":{\"poll_interval_ms\":100},\"points\":%s}",
+                              mb_port, mbp);
+    free(mbp);
+    CHECKM(api("POST", "/edges", mb_edge, NULL) == 201, "edge cell2-mb registered");
+    CHECKM(api("POST", "/edges", mb_edge, NULL) == 409, "an edge id is unique");
+    CHECKM(api("PUT", "/edges/cell2-mb", mb_edge, NULL) == 200 && fleet_status_is("cell2-mb", "wanted", "1"),
+           "an unchanged edge keeps its version");
+    CHECKM(api("GET", "/edges/cell2-mb/config", NULL, &o) == 200 && cJSON_IsString(cJSON_GetObjectItem(o, "signature")),
+           "the signed config message");
+    v1 = gw_json_print(o);
+    cJSON_Delete(o);
+
+    bool edges = start_edge(0, "cell1-ads", pub_key) && start_edge(1, "cell2-mb", pub_key);
+    CHECKM(edges, "two edge containers start");
+    if (!edges) goto out_key;
+    CHECKM(WAIT_FOR(edge_state_is(0, "running", 1) && edge_state_is(1, "running", 1), 8000), "both apply version 1");
+    CHECKM(WAIT_FOR(tag_num("UNS/Acme/Plant1/Line1/Cell1/Counter") == 42, 8000), "ADS edge -> central at its UNS path");
+    CHECKM(WAIT_FOR(tag_num("UNS/Acme/Plant1/Line1/Cell1/Motor/speed") == 12.5, 4000), "expanded structure members");
+    CHECKM(WAIT_FOR(tag_num("UNS/Acme/Plant1/Line1/Cell2/Pressure") == 812, 4000), "Modbus edge -> central");
+    CHECKM(WAIT_FOR(fleet_status_is("cell1-ads", "up_to_date", "true") && fleet_status_is("cell1-ads", "online", "true") &&
+                        fleet_status_is("cell1-ads", "plc", "\"running\""),
+                    4000),
+           "the registry sees the edge applied, online, its PLC running");
+    CHECKM(fleet_status_is("cell1-ads", "drift", "{\"drifted\":false,\"missing\":[]}"), "no drift");
+    {
+        const char *cell1 = "UNS/Acme/Plant1/Line1/Cell1";
+        CHECKM(WAIT_FOR(prop_is(cell1, "EdgeId", "\"cell1-ads\"") && prop_is(cell1, "Kind", "\"ads\"") &&
+                            prop_is(cell1, "ConfigVersion", "1") && prop_is(cell1, "AppliedVersion", "1") &&
+                            prop_is(cell1, "State", "\"running\"") && prop_is(cell1, "Online", "true") &&
+                            prop_is(cell1, "PlcState", "\"running\""),
+                        4000),
+               "the machine folder carries the edge's properties over OPC UA");
+        CHECKM(!prop_gone(cell1, "LastSeen"), "and LastSeen");
+        cJSON *dup = cJSON_Parse(mb_edge);
+        cJSON_ReplaceItemInObject(dup, "id", cJSON_CreateString("cell2-copy"));
+        cJSON_ReplaceItemInObject(dup, "uns_path", cJSON_CreateString("Acme/Plant1/Line1/Cell1"));
+        char *dtext = gw_json_print(dup);
+        cJSON *er = NULL;
+        CHECKM(api("POST", "/edges", dtext, &er) == 409 && gw_str_eq(gw_json_str(er, "code", ""), "uns_path_in_use") &&
+                   api("GET", "/edges/cell2-copy", NULL, NULL) == 404,
+               "a second edge at the same UNS path: 409 uns_path_in_use");
+        cJSON_Delete(er);
+        free(dtext);
+        cJSON_Delete(dup);
+    }
+    CHECKM(edge_api(0, "PUT", "/connectors/plc", "{\"kind\":\"ads\",\"config\":{\"host\":\"10.0.0.1\"}}", NULL) == 409 &&
+               edge_api(0, "DELETE", "/bridges/points", NULL, NULL) == 409,
+           "the edge's objects belong to its config: 409 managed");
+
+    /* writes: OPC UA -> DCMD -> edge -> PLC, done when the value comes back */
+    CHECKM(api("PUT", "/tags/UNS/Acme/Plant1/Line1/Cell2/Setpoint/value", "{\"value\":55}", NULL) == 200, "write accepted");
+    CHECKM(WAIT_FOR(mb_hr(&srv, 1) == 55, 4000), "the write reached the PLC through the edge");
+    CHECKM(WAIT_FOR(tag_num("UNS/Acme/Plant1/Line1/Cell2/Setpoint") == 55, 3000), "and came back");
+    cJSON *b = NULL;
+    CHECKM(WAIT_FOR((api("GET", "/bridges/uns", NULL, &b) == 200 && gw_json_num(b, "writes_forwarded", 0) >= 1) ||
+                        (cJSON_Delete(b), b = NULL, false),
+                    3000),
+           "confirmed by the returning DDATA");
+    cJSON_Delete(b);
+
+    /* a new tag table: only that edge's config changes, its PLC connection stays */
+    cJSON *conn = NULL;
+    edge_api(1, "GET", "/connectors/plc/status", NULL, &conn);
+    char *since = strdup(gw_json_str(conn, "since", ""));
+    cJSON_Delete(conn);
+    char *pts = gw_printf(MB_POINTS, ",{\"name\":\"Running\",\"address\":\"coil/0\"}");
+    CHECKM(api("PUT", "/edges/cell2-mb/points", pts, NULL) == 200 && fleet_status_is("cell2-mb", "wanted", "2"),
+           "points changed: version 2");
+    free(pts);
+    CHECKM(prop_is("UNS/Acme/Plant1/Line1/Cell2", "ConfigVersion", "2"), "ConfigVersion follows at once");
+    CHECKM(WAIT_FOR(edge_state_is(1, "running", 2), 5000), "the edge applies version 2");
+    CHECKM(WAIT_FOR(prop_is("UNS/Acme/Plant1/Line1/Cell2", "AppliedVersion", "2"), 3000), "AppliedVersion when it reports it");
+    CHECKM(WAIT_FOR(tag_value_json("UNS/Acme/Plant1/Line1/Cell2/Running", "true"), 5000), "the new point reaches the central part");
+    conn = NULL;
+    edge_api(1, "GET", "/connectors/plc/status", NULL, &conn);
+    CHECKM(gw_str_eq(gw_json_str(conn, "since", ""), since) && gw_str_eq(gw_json_str(conn, "state", ""), "running"),
+           "the PLC connection stayed up");
+    cJSON_Delete(conn);
+    free(since);
+    CHECKM(edge_state_is(0, "running", 1), "the other edge is untouched");
+
+    /* configs the edge must not apply */
+    const char *subs[] = {"uns/$edge/+/status", NULL};
+    p = peer_new("e2e-fleet", NULL, subs);
+    pubs(p, "uns/$edge/cell2-mb/config", v1); /* replayed version 1 */
+    sleep_ms(700);
+    CHECKM(edge_state_is(1, "running", 2), "a replayed older version is ignored");
+    char *other = gw_sign_keygen();
+    cJSON *forged = cJSON_Parse("{\"edge_id\":\"cell2-mb\",\"version\":99,\"sparkplug\":{\"group_id\":\"Plant1\"},"
+                                "\"connector\":{\"kind\":\"modbus\",\"config\":{\"host\":\"10.9.9.9\"}},\"points\":[]}");
+    char *msg = gw_edge_seal(forged, other);
+    pubs(p, "uns/$edge/cell2-mb/config", msg);
+    free(msg);
+    CHECKM(WAIT_FOR(edge_state_is(1, "rejected", 2), 3000), "a config signed by another key is rejected, version 2 stays");
+    CHECKM(WAIT_FOR(fleet_status_is("cell2-mb", "state", "\"rejected\""), 3000), "the registry shows the rejection");
+    pubs(p, "uns/$edge/cell2-mb/config", "{\"config\":\"{}\"}");
+    sleep_ms(500);
+    CHECKM(edge_state_is(1, "rejected", 2), "an unsigned config is rejected");
+    char path[340];
+    snprintf(path, sizeof path, "%s/edge-cell2-mb-config.json", workdir);
+    FILE *cf = fopen(path, "rb");
+    char text[65536] = {0};
+    if (cf) {
+        size_t n = fread(text, 1, sizeof text - 1, cf);
+        text[n] = 0;
+        fclose(cf);
+    }
+    CHECKM(strstr(text, "\\\"version\\\":2") && !strstr(text, "10.9.9.9"), "the local file holds version 2 only");
+    CHECKM(tag_num("UNS/Acme/Plant1/Line1/Cell2/Pressure") == 812, "data still flows");
+    free(other);
+    cJSON_Delete(forged);
+
+    /* the machine moves: a new UNS path, the same NodeIds rule */
+    char *moved = gw_printf("{\"uns_path\":\"Acme/Plant1/Line2/Cell2\",\"group_id\":\"Plant1\",\"connector\":{\"kind\":\"modbus\","
+                            "\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"timeout_ms\":300}},\"source\":{\"poll_interval_ms\":100},"
+                            "\"points\":" MB_POINTS "}",
+                            mb_port, ",{\"name\":\"Running\",\"address\":\"coil/0\"}");
+    CHECKM(api("PUT", "/edges/cell2-mb", moved, NULL) == 200, "UNS path changed: version 3");
+    free(moved);
+    CHECKM(WAIT_FOR(edge_state_is(1, "running", 3), 5000), "the edge applies version 3 and is running again");
+    CHECKM(WAIT_FOR(tag_num("UNS/Acme/Plant1/Line2/Cell2/Pressure") == 812, 5000), "its variables moved to the new path");
+    CHECKM(WAIT_FOR(!tag_exists("UNS/Acme/Plant1/Line1/Cell2/Pressure"), 3000), "and left the old one");
+    CHECKM(WAIT_FOR(prop_is("UNS/Acme/Plant1/Line2/Cell2", "EdgeId", "\"cell2-mb\"") &&
+                        prop_gone("UNS/Acme/Plant1/Line1/Cell2", "EdgeId"),
+                    4000),
+           "its properties moved with it");
+
+    /* an edge stops: its data stays, uncertain */
+    stop(&edge_pid[0]);
+    CHECKM(WAIT_FOR(tag_field_is("UNS/Acme/Plant1/Line1/Cell1/Counter", "quality", "uncertain"), 5000),
+           "a stopped edge's values are UncertainLastUsableValue");
+    CHECKM(WAIT_FOR(fleet_status_is("cell1-ads", "online", "false") && fleet_status_is("cell1-ads", "state", "\"offline\""), 4000),
+           "the registry shows it offline");
+    CHECKM(WAIT_FOR(prop_is("UNS/Acme/Plant1/Line1/Cell1", "Online", "false") &&
+                        prop_is("UNS/Acme/Plant1/Line1/Cell1", "State", "\"offline\""),
+                    4000),
+           "and so do the folder's properties");
+
+    /* restart while the broker is down: it runs from its local file */
+    peer_free(p);
+    p = NULL;
+    stop(&broker_pid);
+    CHECKM(start_edge(0, "cell1-ads", pub_key), "edge restarts without a broker");
+    CHECKM(WAIT_FOR(edge_state_is(0, "running", 1), 5000), "from its local config file");
+    cJSON *t = NULL;
+    CHECKM(WAIT_FOR((edge_api(0, "GET", "/tags/PLC/Counter/value", NULL, &t) == 200 && gw_json_num(t, "value", 0) == 42) ||
+                        (cJSON_Delete(t), t = NULL, false),
+                    5000),
+           "and reads its PLC");
+    cJSON_Delete(t);
+    CHECKM(start_broker(), "broker back");
+    CHECKM(WAIT_FOR(tag_field_is("UNS/Acme/Plant1/Line1/Cell1/Counter", "quality", "good"), 15000), "data flows again");
+    CHECKM(WAIT_FOR(fleet_status_is("cell2-mb", "applied", "3"), 10000), "the registry republished the retained configs");
+
+    /* the central part restarts: the registry is its files */
+    stop(&server_pid);
+    CHECKM(start_central(), "central restarts");
+    CHECKM(fleet_status_is("cell2-mb", "wanted", "3") && fleet_status_is("cell1-ads", "wanted", "1"), "versions kept");
+    CHECKM(WAIT_FOR(tag_num("UNS/Acme/Plant1/Line2/Cell2/Pressure") == 812 && tag_num("UNS/Acme/Plant1/Line1/Cell1/Counter") == 42,
+                    10000),
+           "the namespace is back (rebirth)");
+
+    /* removing an edge from the registry: its node is shown as unregistered */
+    CHECKM(api("DELETE", "/edges/cell2-mb", NULL, NULL) == 204 && api("GET", "/edges/cell2-mb", NULL, NULL) == 404, "edge deleted");
+    CHECKM(WAIT_FOR(tag_num("UNS/Unregistered/Plant1/cell2-mb/Pressure") == 812, 5000), "an unknown edge node goes below Unregistered");
+    CHECKM(WAIT_FOR(prop_gone("UNS/Acme/Plant1/Line2/Cell2", "EdgeId"), 3000) &&
+               prop_gone("UNS/Unregistered/Plant1/cell2-mb", "EdgeId"),
+           "a deleted edge's properties are gone");
+    CHECKM(api("POST", "/edges", mb_edge, &o) == 201 && gw_json_num(o, "version", 0) == 4, "a new edge of that id continues the versions (%g)",
+           gw_json_num(o, "version", 0));
+    cJSON_Delete(o);
+    CHECKM(WAIT_FOR(edge_state_is(1, "running", 4), 5000), "and the edge takes it");
+
+out_key:
+    free(pub_key);
+    free(ads_edge);
+    free(mb_edge);
+out:
+    free(v1);
+    if (p) peer_free(p);
+    for (int i = 0; i < 2; i++) stop(&edge_pid[i]);
+    stop(&server_pid);
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    stop(&e.pid);
+}
+
+/* ---- deploy on click: a fake Kubernetes API whose kubelet runs the edges as processes */
+
+static int kube_port;
+static pid_t kube_pid;
+
+static long kube_req(const char *method, const char *path, const char *body, cJSON **out) {
+    CURL *c = curl_easy_init();
+    char url[512];
+    snprintf(url, sizeof url, "http://127.0.0.1:%d%s", kube_port, path);
+    struct curl_slist *h = curl_slist_append(NULL, "Authorization: Bearer " TOKEN);
+    h = curl_slist_append(h, "Content-Type: application/json");
+    buf b = {0};
+    curl_easy_setopt(c, CURLOPT_URL, url);
+    curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, method);
+    curl_easy_setopt(c, CURLOPT_HTTPHEADER, h);
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_body);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, &b);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, 10L);
+    curl_easy_setopt(c, CURLOPT_NOPROXY, "*");
+    if (body) curl_easy_setopt(c, CURLOPT_POSTFIELDS, body);
+    long status = 0;
+    if (curl_easy_perform(c) == CURLE_OK) curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
+    curl_slist_free_all(h);
+    curl_easy_cleanup(c);
+    if (out) *out = b.data ? cJSON_Parse(b.data) : NULL;
+    free(b.data);
+    return status;
+}
+
+/* status.deployment.<field> of an edge equals json ("null": no deployment). */
+static bool deployment_is(const char *id, const char *field, const char *json) {
+    char p[160];
+    snprintf(p, sizeof p, "/edges/%s", id);
+    cJSON *o = NULL, *want = cJSON_Parse(json);
+    bool ok = false;
+    if (api("GET", p, NULL, &o) == 200) {
+        const cJSON *d = cJSON_GetObjectItem(cJSON_GetObjectItem(o, "status"), "deployment");
+        ok = !strcmp(json, "null") ? d == NULL : cJSON_Compare(cJSON_GetObjectItem(d, field), want, true);
+    }
+    cJSON_Delete(o);
+    cJSON_Delete(want);
+    return ok;
+}
+
+static int kube_count(const char *path) {
+    cJSON *o = NULL;
+    int n = kube_req("GET", path, NULL, &o) == 200 ? cJSON_GetArraySize(cJSON_GetObjectItem(o, "items")) : -1;
+    cJSON_Delete(o);
+    return n;
+}
+
+#define NS_PATH "/api/v1/namespaces/plant1"
+#define DEP_PATH "/apis/apps/v1/namespaces/plant1/deployments"
+#define FLEET_SEL "?labelSelector=app.kubernetes.io%2Fmanaged-by%3Dopcua-server-fleet"
+
+static void test_edge_deploy(void) {
+    if (access("/usr/bin/python3", X_OK)) {
+        fprintf(stderr, "SKIP test_edge_deploy: no /usr/bin/python3\n");
+        return;
+    }
+    edge_base = 10000 + (int)(getpid() % 1000) * 6;
+    kube_port = edge_base + 4;
+    /* start from an empty registry: test_edge_fleet leaves its edges in the same work dir */
+    char *clear = gw_printf("rm -rf '%s/central/edges'", workdir);
+    CHECKM(system(clear) == 0, "the central registry starts empty");
+    free(clear);
+    ads_emu e = {0};
+    bool ok = ads_emu_start(&e, "1000");
+    CHECKM(ok, "ads emulator listens");
+    char token_file[320], kport[16], eport[16], log[340];
+    snprintf(token_file, sizeof token_file, "%s/kube-token", workdir);
+    FILE *tf = fopen(token_file, "w");
+    fprintf(tf, "%s\n", TOKEN);
+    fclose(tf);
+    snprintf(kport, sizeof kport, "%d", kube_port);
+    /* pod ports 16000..19999, see main() for the port layout */
+    snprintf(eport, sizeof eport, "%d", 16000 + (int)(getpid() % 100) * 40);
+    snprintf(log, sizeof log, "%s/kube-fake.log", workdir);
+    char *script = gw_printf("%s/kube_fake.py", FIXTURES_DIR);
+    char *argv[] = {"/usr/bin/python3", "-I", script, kport, workdir, (char *)server_bin, TOKEN, eport, NULL};
+    kube_pid = spawn(argv, log);
+    free(script);
+    ok = ok && WAIT_FOR(port_open(kube_port), 5000);
+    CHECKM(ok, "fake Kubernetes API listens");
+    char *extra = gw_printf(",\"kubernetes\":{\"api_url\":\"http://127.0.0.1:%d\",\"token_file\":\"%s\",\"namespace\":\"plant1\","
+                            "\"image\":\"ghcr.io/jakobgabriel/opcua-server:test\",\"resync_s\":5,\"labels\":{\"team\":\"ot\"}}",
+                            kube_port, token_file);
+    ok = ok && start_central_with(extra);
+    free(extra);
+    CHECKM(ok, "central server with hub.fleet.kubernetes starts");
+    if (!ok) goto out;
+    cJSON *o = NULL;
+    CHECKM(api("GET", "/fleet", NULL, &o) == 200 &&
+               gw_str_eq(gw_json_str(cJSON_GetObjectItem(o, "kubernetes"), "namespace", ""), "plant1"),
+           "GET /fleet shows the deployment settings");
+    cJSON_Delete(o);
+
+    char *ads_edge = gw_printf(ADS_EDGE, ads_port, "${secret:plc_password}", ads_udp_port);
+    CHECKM(api("POST", "/edges", ads_edge, NULL) == 201, "edge cell1-ads registered");
+    CHECKM(api("GET", "/edges/cell1-ads/manifests", NULL, &o) == 422, "manifests need deploy.secret for its ${secret:...}");
+    cJSON_Delete(o);
+    CHECKM(api("POST", "/edges/cell1-ads/deploy", "{}", NULL) == 202 &&
+               WAIT_FOR(deployment_is("cell1-ads", "state", "\"error\"") && deployment_is("cell1-ads", "reason", "\"invalid\""), 3000),
+           "deploying without deploy.secret: state error");
+    CHECKM(fleet_status_is("cell1-ads", "wanted", "1"), "deploy settings do not change the config version");
+
+    /* the Secret lives in Kubernetes only */
+    CHECKM(kube_req("POST", NS_PATH "/secrets",
+                    "{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"name\":\"cell1-secrets\"},"
+                    "\"stringData\":{\"plc_password\":\"1\"}}",
+                    NULL) == 201,
+           "Secret cell1-secrets created in the cluster");
+    CHECKM(api("POST", "/edges/cell1-ads/deploy", "{\"secret\":\"cell1-secrets\"}", &o) == 202, "deploy on click: 202");
+    cJSON_Delete(o);
+    CHECKM(api("GET", "/edges/cell1-ads/manifests", NULL, &o) == 200 && gw_str_eq(gw_json_str(o, "kind", ""), "List") &&
+               cJSON_GetArraySize(cJSON_GetObjectItem(o, "items")) == 2,
+           "manifests: ConfigMap and Deployment");
+    char *mtext = o ? gw_json_print(o) : NULL;
+    CHECKM(mtext && strstr(mtext, "EDGE_SECRET_0") && strstr(mtext, "\"secretKeyRef\"") && !strstr(mtext, "${secret:"),
+           "secrets appear only as secretKeyRefs");
+    free(mtext);
+    cJSON_Delete(o);
+    CHECKM(WAIT_FOR(kube_count(DEP_PATH FLEET_SEL) == 1 && kube_count(NS_PATH "/configmaps" FLEET_SEL) == 1, 5000),
+           "the Deployment and ConfigMap are applied");
+    CHECKM(WAIT_FOR(deployment_is("cell1-ads", "state", "\"running\""), 20000), "the pod runs: deployment state running");
+    CHECKM(WAIT_FOR(tag_num("UNS/Acme/Plant1/Line1/Cell1/Counter") == 42, 15000),
+           "the deployed edge gets its config and its values reach the central namespace");
+    CHECKM(WAIT_FOR(fleet_status_is("cell1-ads", "applied", "1") && fleet_status_is("cell1-ads", "online", "true"), 5000),
+           "and it reports applied and online");
+    CHECKM(WAIT_FOR(prop_is("UNS/Acme/Plant1/Line1/Cell1", "Deployment", "\"running\""), 8000),
+           "the machine folder's Deployment property");
+    o = NULL;
+    CHECKM(kube_req("GET", DEP_PATH "/opcua-edge-cell1-ads", NULL, &o) == 200 &&
+               gw_str_eq(gw_json_str(gw_json_pointer(o, "/metadata/labels"), "team", ""), "ot") &&
+               gw_str_eq(gw_json_str(gw_json_pointer(o, "/metadata/annotations"), "opcua-server.io/edge-id", ""), "cell1-ads"),
+           "labels and the edge-id annotation");
+    cJSON_Delete(o);
+
+    /* a missing Secret: the pod cannot start */
+    char *e3 = gw_printf("{\"id\":\"cell3-ads\",\"uns_path\":\"Acme/Plant1/Line1/Cell3\",\"group_id\":\"Plant1\",\"connector\":{\"kind\":"
+                         "\"ads\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"ams_net_id\":\"127.0.0.1.1.1\","
+                         "\"route\":{\"username\":\"Administrator\",\"password\":\"${secret:plc_password}\",\"port\":%d}}},"
+                         "\"points\":[{\"name\":\"Counter\",\"address\":\"MAIN.counter\"}],"
+                         "\"deploy\":{\"enabled\":true,\"secret\":\"nope\"}}",
+                         ads_port, ads_udp_port);
+    CHECKM(api("POST", "/edges", e3, NULL) == 201, "edge cell3-ads registered with deploy.enabled");
+    free(e3);
+    CHECKM(WAIT_FOR(deployment_is("cell3-ads", "state", "\"failed\"") &&
+                        deployment_is("cell3-ads", "reason", "\"CreateContainerConfigError\""),
+                    15000),
+           "a missing Secret: failed, CreateContainerConfigError");
+
+    /* the API refuses */
+    CHECKM(kube_req("POST", "/fake/forbid/deployments", "", NULL) == 200, "service account loses the right to write Deployments");
+    CHECKM(api("POST", "/edges/cell3-ads/deploy", "{\"secret\":\"cell1-secrets\"}", NULL) == 202 &&
+               WAIT_FOR(deployment_is("cell3-ads", "state", "\"error\""), 5000),
+           "RBAC refusal: state error");
+    o = NULL;
+    api("GET", "/edges/cell3-ads", NULL, &o);
+    CHECKM(strstr(gw_json_str(gw_json_pointer(o, "/status/deployment"), "message", ""), "forbidden") != NULL,
+           "with the API's message");
+    cJSON_Delete(o);
+    CHECKM(api("GET", "/fleet", NULL, NULL) == 200, "the gateway keeps answering");
+    kube_req("DELETE", "/fake/forbid/deployments", NULL, NULL);
+    CHECKM(WAIT_FOR(deployment_is("cell3-ads", "state", "\"running\""), 25000), "rights back: the next resync deploys it");
+
+    /* undeploy and prune */
+    CHECKM(api("DELETE", "/edges/cell1-ads/deploy", NULL, NULL) == 202, "undeploy: 202");
+    CHECKM(WAIT_FOR(kube_req("GET", DEP_PATH "/opcua-edge-cell1-ads", NULL, NULL) == 404 &&
+                        kube_req("GET", NS_PATH "/configmaps/opcua-edge-cell1-ads", NULL, NULL) == 404,
+                    5000),
+           "its objects are deleted");
+    CHECKM(WAIT_FOR(deployment_is("cell1-ads", "", "null"), 5000), "status.deployment is gone");
+    CHECKM(WAIT_FOR(fleet_status_is("cell1-ads", "online", "false"), 8000), "the edge's pod stopped: offline");
+    CHECKM(WAIT_FOR(prop_is("UNS/Acme/Plant1/Line1/Cell1", "Deployment", "\"not_deployed\""), 5000), "Deployment property: not_deployed");
+    CHECKM(kube_req("POST", DEP_PATH,
+                    "{\"apiVersion\":\"apps/v1\",\"kind\":\"Deployment\",\"metadata\":{\"name\":\"opcua-edge-ghost\",\"labels\":{"
+                    "\"app.kubernetes.io/managed-by\":\"opcua-server-fleet\",\"opcua-server.io/fleet\":\"x\"},"
+                    "\"annotations\":{\"opcua-server.io/edge-id\":\"ghost\"}},\"spec\":{\"template\":{\"metadata\":{},\"spec\":"
+                    "{\"containers\":[{\"name\":\"edge\",\"image\":\"bad\"}]}}}}",
+                    NULL) == 201,
+           "a Deployment of another fleet");
+    o = NULL;
+    api("GET", "/fleet", NULL, &o);
+    char *fid = strdup(gw_json_str(cJSON_GetObjectItem(o, "kubernetes"), "fleet_id", ""));
+    cJSON_Delete(o);
+    char *orphan = gw_printf("{\"apiVersion\":\"v1\",\"kind\":\"ConfigMap\",\"metadata\":{\"name\":\"opcua-edge-gone\",\"labels\":{"
+                             "\"app.kubernetes.io/managed-by\":\"opcua-server-fleet\",\"opcua-server.io/fleet\":\"%s\"},"
+                             "\"annotations\":{\"opcua-server.io/edge-id\":\"gone\"}},\"data\":{}}",
+                             fid);
+    free(fid);
+    CHECKM(kube_req("POST", NS_PATH "/configmaps", orphan, NULL) == 201, "an object of this fleet whose edge is gone");
+    free(orphan);
+    CHECKM(WAIT_FOR(kube_req("GET", NS_PATH "/configmaps/opcua-edge-gone", NULL, NULL) == 404, 12000), "is pruned");
+    CHECKM(kube_req("GET", DEP_PATH "/opcua-edge-ghost", NULL, NULL) == 200, "another fleet's objects are left alone");
+
+    /* deleting a deployed edge deletes its objects */
+    CHECKM(api("DELETE", "/edges/cell3-ads", NULL, NULL) == 204, "deployed edge deleted");
+    CHECKM(WAIT_FOR(kube_req("GET", DEP_PATH "/opcua-edge-cell3-ads", NULL, NULL) == 404, 8000), "and its Deployment with it");
+    free(ads_edge);
+out:
+    stop(&server_pid);
+    stop(&kube_pid);
+    stop(&e.pid);
+}
+
 /* ============================================================ server settings */
 
 #include <ifaddrs.h>
@@ -3519,7 +4086,10 @@ int main(int argc, char **argv) {
     atexit(cleanup);
     snprintf(workdir, sizeof workdir, "/tmp/opcua-e2e-XXXXXX");
     if (!mkdtemp(workdir)) return 2;
-    base_port = 30000 + (int)(getpid() % 3000) * 10;
+    /* Every port stays below the kernel's ephemeral range (32768..60999 by default), where a client
+     * socket of this or another process may already hold it: base_port 20000..29999, edge_base
+     * 10000..15999, fake-Kubernetes pods 16000..19999. */
+    base_port = 20000 + (int)(getpid() % 1000) * 10;
     ua_port = base_port;
     http_port = base_port + 1;
     mq_port = base_port + 2;
@@ -3553,6 +4123,8 @@ int main(int argc, char **argv) {
         SCENARIO(test_source_loss);
         SCENARIO(test_sparkplug_to_opcua);
         SCENARIO(test_opcua_to_sparkplug);
+        SCENARIO(test_edge_fleet);
+        SCENARIO(test_edge_deploy);
         SCENARIO(test_throughput);
     } else {
         fprintf(stderr, "SKIP MQTT and Sparkplug scenarios: no mosquitto (set $MOSQUITTO)\n");

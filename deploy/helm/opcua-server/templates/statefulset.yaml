@@ -39,7 +39,7 @@ spec:
         {{- end }}
     spec:
       serviceAccountName: {{ include "opcua-server.serviceAccountName" . }}
-      automountServiceAccountToken: false
+      automountServiceAccountToken: {{ .Values.fleet.kubernetes.enabled }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       {{- with .Values.priorityClassName }}
       priorityClassName: {{ . }}

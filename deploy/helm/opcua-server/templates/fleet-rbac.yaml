@@ -1,0 +1,37 @@
+{{- if .Values.fleet.kubernetes.enabled }}
+{{- $ns := default .Release.Namespace .Values.fleet.kubernetes.namespace }}
+# The edge fleet's deploy controller: the objects it applies, prunes and watches (hub.fleet.kubernetes).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "opcua-server.fullname" . }}-fleet
+  namespace: {{ $ns }}
+  labels:
+    {{- include "opcua-server.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, persistentvolumeclaims]
+    verbs: [get, list, create, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, create, patch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "opcua-server.fullname" . }}-fleet
+  namespace: {{ $ns }}
+  labels:
+    {{- include "opcua-server.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "opcua-server.fullname" . }}-fleet
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "opcua-server.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
