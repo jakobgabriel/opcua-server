@@ -216,8 +216,9 @@ members or elements instead.
 
 ## The `s7-to-opcua` and `s7plus-to-opcua` bridges
 
-This bridge declares a list of S7 points and turns each one into an OPC UA variable. It works like
-[`modbus-to-opcua`](bridges.md#modbus-to-opcua): one batched read per poll, an optional linear
+This bridge declares a list of S7 points and turns each one into an OPC UA variable. It behaves like
+[`modbus-to-opcua`](bridges.md#modbus-to-opcua), but it is a separate module with its own code, as
+every connector and bridge is: one batched read per poll, an optional linear
 `scale`/`offset`, and write-back for points with `writable: true`.
 
 <!-- example: s7-to-opcua -->
@@ -278,6 +279,42 @@ is up to the PLC.
   "target": {"root": "S7"}
 }
 ```
+
+## From the PLC to MQTT
+
+The S7 points are ordinary OPC UA variables. An OPC UA client can browse, read and subscribe to them
+under `Objects/Hub/S7/<connector>/…` in the namespace `urn:opcua-server:hub`. Tags fed by
+[routes](rest-api.md#routes) appear under their own names in the same folder tree.
+
+To get them onto MQTT as well, add an [`opcua-to-mqtt`](bridges.md#opcua-to-mqtt) bridge. Use the
+server itself (`local`) as its source and the `S7` folder as its root:
+
+<!-- example: s7-to-mqtt -->
+```json
+{
+  "id": "s7-uns",
+  "type": "opcua-to-mqtt",
+  "source": {"connector": "local", "roots": ["nsu=urn:opcua-server:hub;s=folder:S7"]},
+  "target": {"connector": "broker1", "prefix": "acme/plant1", "retain": true}
+}
+```
+
+The point `Barrel/Zone1/Temp` of the connector `press1` is then published on
+`acme/plant1/S7/press1/Barrel/Zone1/Temp` as `{"value": 21.5, "quality": "good", "timestamp": …}`.
+Its unit and datatype go to `…/$meta`.
+
+How the values flow:
+
+1. The connector reads the PLC every `poll_interval_ms`. S7comm and S7CommPlus have no subscriptions,
+   so polling is the only way.
+2. A changed value updates the OPC UA variable. OPC UA subscriptions get a data change
+   notification, with the PLC timestamp and quality.
+3. The bridge publishes each change on MQTT. A value that does not change is not sent again. With
+   `retain: true` the broker keeps the last value for new subscribers. A quality change, such as
+   CPU STOP or a lost connection, is published as well.
+
+The end-to-end test covers this chain: it changes a value in the emulated PLC and checks that the
+new value is published on MQTT.
 
 ## Testing without a PLC
 

@@ -107,6 +107,8 @@ set(GW_SRC
     src/gw/gw_bridge_ua_topic.c
     src/gw/gw_bridge_ua_sp.c
     src/gw/gw_bridge_mb_in.c
+    src/gw/gw_bridge_s7_in.c
+    src/gw/gw_bridge_s7plus_in.c
     src/gw/gw_cfgsrc.c
     src/gw/gw_nodesets.c
     src/gw/gw_bindings.c

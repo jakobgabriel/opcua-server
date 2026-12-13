@@ -56,6 +56,7 @@ static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
 static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port;
 static pid_t broker_pid, server_pid;
+static bool have_broker;
 static int scenario_no;
 
 static int64_t now_ms(void) { return gw_mono_ms(); }
@@ -1379,6 +1380,55 @@ static void test_s7(void) {
              "\"points\":[{\"name\":\"X\",\"address\":\"DB1.DBB8:string[10]\",\"scale\":2}]}}",
              NULL);
     CHECKM(st == 422, "bridge: scaled string refused (%ld)", st);
+
+    /* The whole chain: PLC -> OPC UA node (read by a client) -> opcua-to-mqtt -> MQTT message with the value */
+    UA_Client *ua = ua_connect();
+    CHECKM(ua != NULL, "OPC UA client connects");
+    if (ua) {
+        UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:hub");
+        double d = 0;
+        CHECKM(ua_read_double(ua, ns, "S7/plc/Count", &d) && d == -2.5, "OPC UA client reads the S7 point (%g)", d);
+        UA_Client_disconnect(ua);
+        UA_Client_delete(ua);
+    }
+    if (have_broker) {
+        char *mq = gw_printf("{\"id\":\"s7mq\",\"kind\":\"mqtt\",\"config\":{\"broker_url\":\"mqtt://127.0.0.1:%d\","
+                             "\"reconnect\":{\"initial_ms\":200}}}",
+                             mq_port);
+        st = api("POST", "/connectors", mq, NULL);
+        free(mq);
+        CHECKM(st == 201 || st == 200, "mqtt connector created (%ld)", st);
+        const char *subs[] = {"plant/#", NULL};
+        peer *p = peer_new("e2e-s7mq", NULL, subs);
+        int64_t t = now_ms();
+        st = api("POST", "/bridges",
+                 "{\"id\":\"s7up\",\"type\":\"opcua-to-mqtt\",\"source\":{\"connector\":\"local\","
+                 "\"roots\":[\"nsu=urn:opcua-server:hub;s=folder:S7\"]},\"target\":{\"connector\":\"s7mq\",\"prefix\":\"plant\"}}",
+                 NULL);
+        CHECKM(st == 201 || st == 200, "opcua-to-mqtt bridge created (%ld)", st);
+        CHECKM(wait_msg(p, "plant/S7/plc/Temp", t, json_field_num, "value=30", 5000, NULL),
+               "S7 bridge point on MQTT with its value");
+        CHECKM(wait_msg(p, "plant/S7/Temp", t, json_field_num, "value=30", 3000, NULL),
+               "S7 route tag on MQTT with its value");
+        CHECKM(wait_msg(p, "plant/S7/plc/Temp/$meta", 0, payload_has, "degC", 3000, NULL), "$meta carries the unit");
+        t = now_ms();
+        s7_poke(&srv, srv.m->db1, (uint8_t[]){0x42, 0x0C, 0, 0}, 4); /* 35.0 in the PLC */
+        CHECKM(wait_msg(p, "plant/S7/plc/Temp", t, json_field_num, "value=35", 3000, NULL),
+               "a PLC change is polled and published on MQTT");
+        CHECKM(wait_msg(p, "plant/S7/Temp", t, json_field_num, "value=35", 3000, NULL),
+               "the route tag follows on MQTT");
+        t = now_ms();
+        srv.m->cpu = S7_CPU_STOP;
+        CHECKM(wait_msg(p, "plant/S7/plc/Temp", t, payload_has, "\"uncertain\"", 4000, NULL),
+               "CPU STOP: the quality change is published on MQTT");
+        srv.m->cpu = S7_CPU_RUN;
+        CHECKM(WAIT_FOR(connector_state_is("plc", "running"), 3000), "CPU RUN again");
+        api("DELETE", "/bridges/s7up", NULL, NULL);
+        api("DELETE", "/connectors/s7mq", NULL, NULL);
+        peer_free(p);
+        s7_poke(&srv, srv.m->db1, (uint8_t[]){0x41, 0xF0, 0, 0}, 4); /* back to 30.0 */
+        CHECKM(WAIT_FOR(tag_num("S7/Temp") == 30, 2000), "value restored");
+    }
     api("DELETE", "/bridges/pts", NULL, NULL);
 
     srv.m->cpu = S7_CPU_STOP;
@@ -2651,7 +2701,6 @@ static UA_StatusCode ua_scale(double value, double factor, double *result, char 
     return st;
 }
 
-static bool have_broker;
 
 static void test_nodesets(void) {
     char *xml = fixture("MethodDemo.NodeSet2.xml");

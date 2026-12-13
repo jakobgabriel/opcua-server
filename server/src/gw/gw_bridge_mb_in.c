@@ -1,17 +1,17 @@
-/* Point bridges: a declared list of points of a polled connector as OPC UA
- * variables. modbus-to-opcua (spec bridges/modbus-to-opcua) and s7-to-opcua
- * share this code; a profile per type tells what an address holds.
+/* modbus-to-opcua: a declared list of Modbus points as OPC UA variables
+ * (spec bridges/modbus-to-opcua).
  *
- * These protocols are not browsed for values, so the items are the configured
- * points: each point {name, address, ...} becomes a bridge-owned tag named by
+ * Modbus cannot be browsed, so the items are the configured points: each point
+ * {name, address, ...} becomes a bridge-owned tag named by
  * target.name_template. Every poll_interval_ms the bridge reads all points with
- * ONE connector read, which the kind batches into as few requests as the
- * address layout allows. Values pass the bridge pipeline (deadband,
+ * ONE connector read, which the modbus kind batches into as few requests as the
+ * register layout allows. Values pass the bridge pipeline (deadband,
  * min_interval_ms) into the tags.
  *
  * Points may carry a linear transform (value = raw * scale + offset) and are
- * writable from OPC UA when they set writable: true (where the address can be
- * written); a write is transformed back and rounded for integer types. */
+ * writable from OPC UA when they set writable: true (coils and holding
+ * registers only); a write is transformed back and rounded for integer
+ * registers. */
 #define _GNU_SOURCE
 #include <math.h>
 #include <stdio.h>
@@ -20,7 +20,6 @@
 
 #include "gw_bridge.h"
 #include "gw_modbus.h"
-#include "gw_s7.h"
 #include "gw_tags.h"
 
 static const char *const PLACEHOLDERS[] = {"root", "connector", "name", NULL};
@@ -49,99 +48,39 @@ static bool transformed(const cJSON *p) {
     return cJSON_GetObjectItem(p, "scale") || cJSON_GetObjectItem(p, "offset");
 }
 
-/* What an address holds, as far as the bridge cares. */
-typedef struct {
-    const char *datatype; /* default tag datatype */
-    bool numeric;         /* scale/offset apply */
-    bool integral;        /* write-back rounds */
-    bool writable;        /* the address can be written */
-} point_info;
-
-static bool probe_modbus(const cJSON *config, const char *address, point_info *pi, gw_err *err) {
-    mb_defaults d = {.unit = (int)gw_json_num(config, "unit_id", 1),
-                     .base = (int)gw_json_num(config, "address_base", 0),
-                     .order = gw_json_str(config, "byte_order", "abcd")};
-    mb_addr a;
-    char *why = NULL;
-    if (!mb_parse_address(address, &d, &a, &why)) {
-        gw_invalid_address(err, address, "%s", why);
-        free(why);
-        return false;
-    }
-    static const char *const DT[] = {[MB_BOOL] = "bool",   [MB_I16] = "int16",  [MB_U16] = "uint16",
-                                     [MB_I32] = "int32",   [MB_U32] = "uint32", [MB_I64] = "int64",
-                                     [MB_U64] = "uint64",  [MB_F32] = "float",  [MB_F64] = "double",
-                                     [MB_STRING] = "string"};
-    pi->datatype = DT[a.type];
-    pi->numeric = a.type != MB_STRING && a.type != MB_BOOL;
-    pi->integral = a.type != MB_F32 && a.type != MB_F64;
-    pi->writable = a.table == MB_COIL || a.table == MB_HR;
-    return true;
-}
-
-static bool probe_s7(const cJSON *config, const char *address, point_info *pi, gw_err *err) {
-    (void)config;
-    s7_addr a;
-    char *why = NULL;
-    if (!s7_parse_address(address, &a, &why)) {
-        gw_invalid_address(err, address, "%s", why);
-        free(why);
-        return false;
-    }
-    pi->datatype = s7_datatype(&a);
-    pi->numeric = s7_is_numeric(&a);
-    pi->integral = s7_is_integral(&a);
-    pi->writable = !s7_not_writable(&a);
-    return true;
-}
-
-/* s7plus: symbols are typed by the PLC, which only a live connection can ask, so the
- * datatype comes from the point (default double) and the PLC decides what it takes. */
-static bool probe_symbolic(const cJSON *config, const char *address, point_info *pi, gw_err *err) {
-    (void)config;
-    (void)address;
-    (void)err;
-    pi->datatype = NULL; /* from the point */
-    pi->writable = true;
-    return true;
-}
-
-typedef struct {
-    const char *type, *root;
-    bool (*probe)(const cJSON *config, const char *address, point_info *pi, gw_err *err);
-} profile;
-
-static const profile PROFILES[] = {
-    {"modbus-to-opcua", "Modbus", probe_modbus},
-    {"s7-to-opcua", "S7", probe_s7},
-    {"s7plus-to-opcua", "S7", probe_symbolic},
-};
-
-static const profile *profile_of(const char *type) {
-    for (size_t i = 0; i < sizeof PROFILES / sizeof *PROFILES; i++)
-        if (gw_str_eq(PROFILES[i].type, type)) return &PROFILES[i];
-    return &PROFILES[0];
-}
-
-static bool parse_point(gw_gateway *gw, const char *type, const char *conn, const cJSON *p, point_info *pi, gw_err *err) {
-    gw_conn *c = gw_conn_find(gw, conn);
-    if (!profile_of(type)->probe(c ? gw_conn_config(c) : NULL, gw_json_str(p, "address", ""), pi, err)) return false;
-    if (!pi->datatype) {
-        const char *dt = gw_json_str(p, "datatype", "double");
-        pi->datatype = dt;
-        pi->numeric = strcmp(dt, "bool") && strcmp(dt, "string") && strcmp(dt, "datetime") && strcmp(dt, "json") &&
-                      strcmp(dt, "bytes") && strcmp(dt, "guid") && !strchr(dt, '[');
-        pi->integral = gw_starts_with(dt, "int") || gw_starts_with(dt, "uint");
-    }
-    return true;
-}
-
-/* The tag datatype of a point: given, else from the address (double when transformed). */
-static const char *datatype_of(const cJSON *p, const point_info *pi) {
+/* The tag datatype of a point: given, else from the register type (double when transformed). */
+static const char *datatype_of(const cJSON *p, const mb_addr *a) {
     const char *dt = gw_json_str(p, "datatype", NULL);
     if (dt) return dt;
-    if (transformed(p) && pi->numeric) return "double";
-    return pi->datatype;
+    if (transformed(p) && a->type != MB_STRING && a->type != MB_BOOL) return "double";
+    switch (a->type) {
+    case MB_BOOL: return "bool";
+    case MB_I16: return "int16";
+    case MB_U16: return "uint16";
+    case MB_I32: return "int32";
+    case MB_U32: return "uint32";
+    case MB_I64: return "int64";
+    case MB_U64: return "uint64";
+    case MB_F32: return "float";
+    case MB_F64: return "double";
+    case MB_STRING: return "string";
+    }
+    return "double";
+}
+
+static bool parse_point(gw_gateway *gw, const char *conn, const cJSON *p, mb_addr *a, gw_err *err) {
+    gw_conn *c = gw_conn_find(gw, conn);
+    const char *address = gw_json_str(p, "address", "");
+    mb_defaults d = {.unit = (int)gw_json_num(gw_conn_config(c), "unit_id", 1),
+                     .base = (int)gw_json_num(gw_conn_config(c), "address_base", 0),
+                     .order = gw_json_str(gw_conn_config(c), "byte_order", "abcd")};
+    char *why = NULL;
+    if (!mb_parse_address(address, &d, a, &why)) {
+        gw_invalid_address(err, address, "%s", why);
+        free(why);
+        return false;
+    }
+    return true;
 }
 
 /* ------------------------------------------------------------ validation */
@@ -182,12 +121,12 @@ static bool validate(gw_gateway *gw, const cJSON *spec, gw_err *err) {
             gw_err_clear(&e);
             break;
         }
-        point_info pi = {0};
-        parse_point(gw, gw_json_str(spec, "type", ""), conn, p, &pi, &e);
+        mb_addr a;
+        parse_point(gw, conn, p, &a, &e);
         gw_err_clear(&e);
-        if (transformed(p) && !pi.numeric) {
+        if (transformed(p) && (a.type == MB_STRING || a.type == MB_BOOL)) {
             ok = gw_fail_ptr(err, "invalid_bridge", 422, ptr, "scale/offset need a numeric type",
-                             "point '%s': scale and offset apply to numeric values only", name);
+                             "point '%s': scale and offset apply to numeric registers only", name);
             break;
         }
         if (cJSON_GetObjectItem(p, "scale") && gw_json_num(p, "scale", 1) == 0) {
@@ -201,10 +140,10 @@ static bool validate(gw_gateway *gw, const cJSON *spec, gw_err *err) {
 
 /* ------------------------------------------------------------ items */
 
-static cJSON *tag_spec(gw_bridge *b, const cJSON *p, const point_info *pi) {
+static cJSON *tag_spec(gw_bridge *b, const cJSON *p, const mb_addr *a) {
     cJSON *spec = cJSON_CreateObject();
-    cJSON_AddStringToObject(spec, "datatype", datatype_of(p, pi));
-    bool w = gw_json_bool(p, "writable", false) && pi->writable;
+    cJSON_AddStringToObject(spec, "datatype", datatype_of(p, a));
+    bool w = gw_json_bool(p, "writable", false) && (a->table == MB_COIL || a->table == MB_HR);
     cJSON_AddStringToObject(spec, "access", w ? "readwrite" : "read");
     static const char *const COPY[] = {"unit", "description", "eu_range", NULL};
     for (size_t i = 0; COPY[i]; i++) {
@@ -216,18 +155,18 @@ static cJSON *tag_spec(gw_bridge *b, const cJSON *p, const point_info *pi) {
 }
 
 static bool add_item(gw_bridge *b, gw_bitem *it, const cJSON *p, gw_err *err) {
-    point_info pi = {0};
-    if (!parse_point(b->gw, b->type->type, gw_bridge_src_conn(b), p, &pi, err)) return false;
+    mb_addr a;
+    if (!parse_point(b->gw, gw_bridge_src_conn(b), p, &a, err)) return false;
     mpoint *mp = calloc(1, sizeof *mp);
     mp->address = strdup(gw_json_str(p, "address", ""));
     mp->transform = transformed(p);
     mp->scale = gw_json_num(p, "scale", 1);
     mp->offset = gw_json_num(p, "offset", 0);
     mp->writable = gw_json_bool(p, "writable", false);
-    mp->integral = pi.integral;
+    mp->integral = a.type != MB_F32 && a.type != MB_F64;
     it->data = mp;
     cJSON *vals = cJSON_CreateObject();
-    cJSON_AddStringToObject(vals, "root", gw_json_str(b->target, "root", profile_of(b->type->type)->root));
+    cJSON_AddStringToObject(vals, "root", gw_json_str(b->target, "root", "Modbus"));
     cJSON_AddStringToObject(vals, "connector", gw_bridge_src_conn(b));
     cJSON_AddStringToObject(vals, "name", it->key);
     char *missing = NULL;
@@ -236,7 +175,7 @@ static bool add_item(gw_bridge *b, gw_bitem *it, const cJSON *p, gw_err *err) {
     cJSON_Delete(vals);
     const gw_mapped *m = gw_bridge_assign(b, it->key, &segs);
     gw_strv_free(&segs);
-    cJSON *spec = tag_spec(b, p, &pi);
+    cJSON *spec = tag_spec(b, p, &a);
     size_t slashes = 0;
     for (const char *q = m->name; *q; q++) slashes += *q == '/';
     if ((size_t)cJSON_GetArraySize(m->display) == slashes + 1)
@@ -433,50 +372,6 @@ static void connectors_changed(gw_bridge *b, bool ok) {
 const gw_bridge_type gw_bridge_mb_in = {
     .type = "modbus-to-opcua",
     .source_kinds = {"modbus", NULL},
-    .owns_tags = true,
-    .sanitize = GW_SAN_TAG,
-    .placeholders = PLACEHOLDERS,
-    .default_template = DEFAULT_TEMPLATE,
-    .validate = validate,
-    .init = init,
-    .fini = fini,
-    .setup = setup,
-    .teardown = teardown,
-    .add_item = add_item,
-    .remove_item = remove_item,
-    .mark_missing = mark_missing,
-    .item_free = item_free,
-    .connectors_changed = connectors_changed,
-    .forward = forward,
-    .deliver_write = deliver_write,
-    .write_allowed = write_allowed,
-};
-
-const gw_bridge_type gw_bridge_s7_in = {
-    .type = "s7-to-opcua",
-    .source_kinds = {"s7", NULL},
-    .owns_tags = true,
-    .sanitize = GW_SAN_TAG,
-    .placeholders = PLACEHOLDERS,
-    .default_template = DEFAULT_TEMPLATE,
-    .validate = validate,
-    .init = init,
-    .fini = fini,
-    .setup = setup,
-    .teardown = teardown,
-    .add_item = add_item,
-    .remove_item = remove_item,
-    .mark_missing = mark_missing,
-    .item_free = item_free,
-    .connectors_changed = connectors_changed,
-    .forward = forward,
-    .deliver_write = deliver_write,
-    .write_allowed = write_allowed,
-};
-
-const gw_bridge_type gw_bridge_s7plus_in = {
-    .type = "s7plus-to-opcua",
-    .source_kinds = {"s7plus", NULL},
     .owns_tags = true,
     .sanitize = GW_SAN_TAG,
     .placeholders = PLACEHOLDERS,

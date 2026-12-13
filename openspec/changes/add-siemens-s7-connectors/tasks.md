@@ -7,8 +7,9 @@
 - [x] 1.4 e2e `test_s7` against an in-process snap7 server
 
 ## 2. Point bridge
-- [x] 2.1 Generalise `modbus-to-opcua` to declared points of any polled kind; `s7-to-opcua`
+- [x] 2.1 `s7-to-opcua` and `s7plus-to-opcua` as self-contained bridge modules (no code shared with `modbus-to-opcua`)
 - [x] 2.2 e2e for `s7-to-opcua` incl. write-back and scaling
+- [x] 2.3 e2e: S7 point -> OPC UA read -> `opcua-to-mqtt` -> MQTT value, incl. a PLC-side change and CPU STOP
 
 ## 3. S7CommPlus
 - [x] 3.1 Transport: TPKT/COTP, S7CommPlus framing, VLQ and PValue codec (unit tests, fuzz target)
