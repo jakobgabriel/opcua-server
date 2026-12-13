@@ -53,14 +53,14 @@
     "id": "self",
     "kind": "opcua",
     "config": {
-     "endpoint_url": "opc.tcp://127.0.0.1:48510"
+     "endpoint_url": "opc.tcp://127.0.0.1:18510"
     }
    },
    {
     "id": "gone",
     "kind": "opcua",
     "config": {
-     "endpoint_url": "opc.tcp://127.0.0.1:48599"
+     "endpoint_url": "opc.tcp://127.0.0.1:18599"
     }
    },
    {

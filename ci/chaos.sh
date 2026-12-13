@@ -17,7 +17,7 @@
 #
 #   ci/chaos.sh [path/to/opcua-server] [seconds]      (default: server/build-asan/opcua-server, 120 s)
 # Fixed ports: 18830 (MQTT), 15020 (Modbus), 11102 (S7), 11103/11104 (S7CommPlus emulator/proxy),
-# 11105/11106/11107 (ADS emulator/proxy/garbage), 11108 (Kubernetes API), 48510 (OPC UA),
+# 11105/11106/11107 (ADS emulator/proxy/garbage), 11108 (Kubernetes API), 18510 (OPC UA),
 # 18180 (hub API).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,7 +40,7 @@ start_broker
 
 ASAN_OPTIONS="detect_leaks=1:log_path=$WORK/asan" LSAN_OPTIONS="suppressions=$ROOT/ci/lsan.supp:print_suppressions=0" \
 UBSAN_OPTIONS="print_stacktrace=1:log_path=$WORK/ubsan" HUB_ADMIN_TOKEN=chaos-token \
-    "$BIN" -c "$ROOT/config/hub.json" -c "$ROOT/ci/chaos/chaos.json" --set endpoint.port=48510 \
+    "$BIN" -c "$ROOT/config/hub.json" -c "$ROOT/ci/chaos/chaos.json" --set endpoint.port=18510 \
     --set hub.listen=127.0.0.1:18180 --set hub.persist=false --set discovery.mdns_enabled=false \
     --set security.auto_cert.dir="$WORK/pki" --set hub.fleet.dir="$WORK/edges" \
     --set hub.edge.config_file="$WORK/edge-config.json" --set hub.fleet.kubernetes.token_file="$WORK/kube-token" \

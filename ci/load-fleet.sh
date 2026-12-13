@@ -22,7 +22,7 @@ OUT="${2:-$PWD/load-report}"
 SCENARIOS="${SCENARIOS:-100x100@1000 100x100@10000 100x1000@10000 500x200@10000 1000x100@10000 100x1000@50000 1000x100@50000}"
 SECONDS_PER="${SECONDS_PER:-30}"
 EDGE_POINTS="${EDGE_POINTS:-1000}"
-MQ=19830 UA=48600 HTTP=18280
+MQ=19830 UA=18600 HTTP=18280
 BIN="$BUILD/opcua-server" LOAD="$BUILD/fleet_load"
 [ -x "$BIN" ] && [ -x "$LOAD" ] || { echo "load-fleet: build opcua-server and fleet_load in $BUILD first"; exit 1; }
 command -v mosquitto >/dev/null || [ -x /usr/sbin/mosquitto ] || { echo "load-fleet: needs mosquitto"; exit 1; }
@@ -89,7 +89,7 @@ for s in $SCENARIOS; do
         echo "load-fleet: the central server did not start (ports $MQ, $UA, $HTTP in use?)"; tail -5 "$WORK/central-$s.log"; exit 1
     fi
     extra=()
-    [ "$s" = "$last" ] && extra=(--edge-bin "$BIN" --edge-points "$EDGE_POINTS" --edge-port 47600 --workdir "$WORK")
+    [ "$s" = "$last" ] && extra=(--edge-bin "$BIN" --edge-points "$EDGE_POINTS" --edge-port 17600 --workdir "$WORK")
     "$LOAD" --pid "$SRV_PID" --hub "http://127.0.0.1:$HTTP" --broker "mqtt://127.0.0.1:$MQ" \
         --opcua "opc.tcp://127.0.0.1:$UA" --edges "$n" --points "$m" --rate "$r" --seconds "$SECONDS_PER" \
         --json "$OUT/$s.json" "${extra[@]}" >/dev/null || echo "load-fleet: $s failed"

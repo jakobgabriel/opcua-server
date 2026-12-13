@@ -3075,7 +3075,7 @@ static void test_edge_fleet(void) {
         fprintf(stderr, "SKIP test_edge_fleet: no /usr/bin/python3\n");
         return;
     }
-    edge_base = 10000 + (int)(getpid() % 3000) * 6;
+    edge_base = 10000 + (int)(getpid() % 1000) * 6;
     ads_emu e = {0};
     snprintf(e.dir, sizeof e.dir, "%s/fleet-ads", workdir);
     mkdir(e.dir, 0755);
@@ -3360,7 +3360,7 @@ static void test_edge_deploy(void) {
         fprintf(stderr, "SKIP test_edge_deploy: no /usr/bin/python3\n");
         return;
     }
-    edge_base = 10000 + (int)(getpid() % 3000) * 6;
+    edge_base = 10000 + (int)(getpid() % 1000) * 6;
     kube_port = edge_base + 4;
     ads_emu e = {0};
     bool ok = ads_emu_start(&e, "1000");
@@ -3371,7 +3371,8 @@ static void test_edge_deploy(void) {
     fprintf(tf, "%s\n", TOKEN);
     fclose(tf);
     snprintf(kport, sizeof kport, "%d", kube_port);
-    snprintf(eport, sizeof eport, "%d", 40000 + (int)(getpid() % 1000) * 20);
+    /* pod ports 16000..19999, see main() for the port layout */
+    snprintf(eport, sizeof eport, "%d", 16000 + (int)(getpid() % 100) * 40);
     snprintf(log, sizeof log, "%s/kube-fake.log", workdir);
     char *script = gw_printf("%s/kube_fake.py", FIXTURES_DIR);
     char *argv[] = {"/usr/bin/python3", "-I", script, kport, workdir, (char *)server_bin, TOKEN, eport, NULL};
@@ -4081,7 +4082,10 @@ int main(int argc, char **argv) {
     atexit(cleanup);
     snprintf(workdir, sizeof workdir, "/tmp/opcua-e2e-XXXXXX");
     if (!mkdtemp(workdir)) return 2;
-    base_port = 30000 + (int)(getpid() % 3000) * 10;
+    /* Every port stays below the kernel's ephemeral range (32768..60999 by default), where a client
+     * socket of this or another process may already hold it: base_port 20000..29999, edge_base
+     * 10000..15999, fake-Kubernetes pods 16000..19999. */
+    base_port = 20000 + (int)(getpid() % 1000) * 10;
     ua_port = base_port;
     http_port = base_port + 1;
     mq_port = base_port + 2;

@@ -50,7 +50,7 @@ static struct {
     bool keep;
 } opt = {.hub = "http://127.0.0.1:8080", .broker = "mqtt://127.0.0.1:1883", .opcua = "opc.tcp://127.0.0.1:4840",
          .bridge = "uns", .prefix = "load", .host_id = "central", .workdir = "/tmp", .edges = 100, .points = 100,
-         .rate = 10000, .seconds = 30, .threads = 2, .edge_points = 1000, .edge_port = 47000};
+         .rate = 10000, .seconds = 30, .threads = 2, .edge_points = 1000, .edge_port = 17000};
 
 static double now_s(void) {
     struct timespec ts;
