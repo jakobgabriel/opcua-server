@@ -143,6 +143,17 @@ Notable changes to opcua-server. The format follows
 - Community files: contributing guide, code of conduct, security policy, issue and pull request
   templates, this changelog.
 
+### Changed
+
+- **Siemens S7 without snap7**: the `s7` connector speaks S7comm with its own client instead of
+  snap7 (LGPL-3.0). Nothing changes in configs, addresses or the REST API; `OPCUA_SNAP7_LIB` is no
+  longer read, and the image no longer contains snap7. Reads are pipelined up to the parallel
+  jobs the CPU grants (the log names them when connecting), every reply is checked against its
+  request before use, and late replies are dropped by PDU reference. The S7comm client has its
+  own fuzz target (`fuzz_s7comm`). snap7 is still built for the tests, as an independent S7 PLC.
+- **Repository**: two files written by the test emulators at the repository root are removed and
+  ignored.
+
 ### Fixed
 
 - Array tags (`double[]`, `int32[]`, …) now get their OPC UA variable: the node was refused
@@ -155,13 +166,10 @@ Notable changes to opcua-server. The format follows
   product, zero-size nested structures), running out of memory. Dimensions are checked against
   the value's size and a decode creates at most a number of nodes proportional to it. Found by
   `fuzz_ads`.
-- **Docker builds** failed because the build context left out `ci/build-snap7.sh` and
-  `ci/snap7-bounds.patch`.
-- **S7 replies that claim more data than asked for**: snap7 copies as many bytes as a PLC's reply
-  claims. The snap7 built by `ci/build-snap7.sh` and the image is now patched
-  (`ci/snap7-bounds.patch`), and the `s7` connector guards its read buffers against any snap7
-  build. Such replies count as invalid answers and make the connector reconnect. A negotiated PDU
-  below 240 bytes is refused. Found by the new S7 chaos run (`ci/chaos/s7_chaos.py`).
+- **Docker builds** failed because the build context left out `ci/build-snap7.sh`.
+- **S7 replies that claim more data than asked for** count as invalid answers and make the `s7`
+  connector reconnect; nothing past the bytes asked for is used. A negotiated PDU below 240 bytes
+  is refused. Found by the new S7 chaos run (`ci/chaos/s7_chaos.py`).
 - **Out-of-range timestamps** (`"ts": 1e300`, Sparkplug timestamps above year 9999) no longer
   overflow on their way to OPC UA. Timestamps outside years 1 to 9999 are ignored.
 - A crash (use after free) when an HTTP connection closed while its response was queued.

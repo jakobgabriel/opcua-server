@@ -93,7 +93,7 @@ set(GW_SRC
     src/gw/gw_modbus.c
     src/gw/gw_kind_modbus.c
     src/gw/gw_s7.c
-    src/gw/gw_snap7.c
+    src/gw/gw_s7comm.c
     src/gw/gw_kind_s7.c
     src/gw/gw_s7plus.c
     src/gw/gw_s7plus_conn.c
@@ -201,7 +201,7 @@ if(OPCUA_SERVER_TESTS)
     add_test(NAME gw_core COMMAND test_gw_core)
 
     # End-to-end: the binary against Mosquitto and scripted peers (needs mosquitto).
-    add_executable(test_e2e tests/test_e2e.c)
+    add_executable(test_e2e tests/test_e2e.c tests/snap7_peer.c)
     target_include_directories(test_e2e PRIVATE tests)
     target_link_libraries(test_e2e PRIVATE gw_core)
     target_compile_definitions(test_e2e PRIVATE OPCUA_SERVER_BIN="$<TARGET_FILE:opcua-server>"
@@ -225,7 +225,7 @@ if(OPCUA_SERVER_FUZZ)
     target_compile_options(cjson_local PRIVATE ${FUZZ_FLAGS})
     # gw_core is instrumented for the fuzzer here: the server binaries are not built in this tree
     set_target_properties(opcua-server PROPERTIES EXCLUDE_FROM_ALL ON)
-    foreach(t sp_decode sp_topic nodeset_scan value parsers config s7 s7plus ads fins cip edge kube)
+    foreach(t sp_decode sp_topic nodeset_scan value parsers config s7 s7comm s7plus ads fins cip edge kube)
         add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.c)
         target_compile_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
         target_link_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined)

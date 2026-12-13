@@ -4,9 +4,9 @@
 - [x] 0.1 Remove emulator outputs committed at the root and ignore them
 
 ## 1. S7comm (snap7, LGPL-3.0)
-- [ ] 1.1 Own S7comm client: ISO-on-TCP, setup communication, read/write var, SZL CPU state
-- [ ] 1.2 `s7` kind on the own client; snap7 loading, `OPCUA_SNAP7_LIB`, build script and patch removed from the server image
-- [ ] 1.3 Unit tests, fuzz target and corpus for replies; e2e against an independent S7 server; chaos
+- [x] 1.1 Own S7comm client: ISO-on-TCP, setup communication, read/write var, SZL CPU state
+- [x] 1.2 `s7` kind on the own client; snap7 loading, `OPCUA_SNAP7_LIB`, build script and patch removed from the server image
+- [x] 1.3 Unit tests, fuzz target and corpus for replies; e2e against an independent S7 server; chaos
 
 ## 2. Modbus (libmodbus, LGPL-2.1)
 - [ ] 2.1 Own Modbus TCP and RTU client in the `modbus` kind; libmodbus not linked by the server

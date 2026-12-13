@@ -132,9 +132,9 @@ kind, with its type, default and meaning, is listed in the
 ```
 
 Siemens S7-300/400, ET 200, LOGO! and S7-1200/1500 (PUT/GET, non-optimized data blocks) over
-S7comm, on [snap7](https://snap7.sourceforge.net/). Addresses are absolute
+S7comm, with the gateway's own S7comm client. Addresses are absolute
 (`DB10.DBD4:real`, `DB1.DBX0.3`, `M10.7`, `QW2:int`, `DB1.DBB20:string[16]`). Reads are
-batched into ranges and multi-variable requests. Arrays (`DB1.DBD0:real[10]`) and UDTs
+batched into ranges and multi-variable requests, pipelined up to the parallel jobs the CPU grants. Arrays (`DB1.DBD0:real[10]`) and UDTs
 (`DB10.DBB0:UDT_Motor`, layouts from TIA Portal sources or explicit members, also managed over
 REST at `/connectors/{id}/udts`) read as JSON. CPU STOP makes values uncertain. Browse lists
 the data blocks. Addresses, types, settings and PLC configuration are described in

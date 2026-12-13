@@ -40,7 +40,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include "gw_snap7.h"
+#include "snap7_peer.h"
 #include "gw_sp_codec.h"
 #include "gw_test.h"
 #include "gw_util.h"
@@ -1499,7 +1499,10 @@ static void test_s7(void) {
         char *text = NULL;
         if (u2) {
             UA_UInt16 ns = ua_ns(u2, "urn:opcua-server:hub");
-            CHECKM(ua_read_string(u2, ns, "S7/plc/Motor2", &text) && text && strstr(text, "\"count\":2"),
+            /* the server writes OPC UA values in batches (write_batch_ms): wait for the node */
+            CHECKM(WAIT_FOR((free(text), text = NULL, ua_read_string(u2, ns, "S7/plc/Motor2", &text) && text &&
+                                                          strstr(text, "\"count\":2")),
+                            2000),
                    "OPC UA: the UDT is a String variable holding JSON (%s)", text ? text : "-");
             free(text);
             UA_Client_disconnect(u2);

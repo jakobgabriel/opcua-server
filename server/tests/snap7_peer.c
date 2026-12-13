@@ -1,4 +1,4 @@
-#include "gw_snap7.h"
+#include "snap7_peer.h"
 
 #include <dlfcn.h>
 #include <pthread.h>

@@ -44,10 +44,6 @@ RUN cmake .. -G Ninja \
  && ninja \
  && ninja install
 
-# snap7 for the s7 connector (LGPL-3.0, a shared library the server loads at run time)
-COPY ci/build-snap7.sh ci/snap7-bounds.patch /src/ci/
-RUN bash /src/ci/build-snap7.sh /opt/snap7
-
 COPY server /src/server
 COPY config/schema /src/config/schema
 WORKDIR /src/server/build
@@ -63,6 +59,9 @@ RUN cmake .. -G Ninja \
 
 # Tests and C client examples (ci/e2e.sh): docker build --target test -t opcua-server:e2e-tests .
 FROM builder AS test
+# snap7 (LGPL-3.0): the e2e suite runs a snap7 server as an independent S7 PLC; only this stage has it
+COPY ci/build-snap7.sh /src/ci/
+RUN bash /src/ci/build-snap7.sh /opt/snap7
 RUN apk add --no-cache mosquitto openssl py3-pip \
  && python3 -m venv /opt/s7plus-venv \
  && /opt/s7plus-venv/bin/pip install --no-cache-dir s7commplus==0.9.0
@@ -102,8 +101,6 @@ RUN addgroup -S -g 10001 opcua \
 COPY --from=builder /opt/open62541/lib/libopen62541.so* /usr/local/lib/
 COPY --from=builder /opt/bin/opcua-server /usr/local/bin/opcua-server
 COPY --from=builder /opt/bin/opcua-healthprobe /usr/local/bin/opcua-healthprobe
-COPY --from=builder /opt/snap7/lib/libsnap7.so.1 /usr/local/lib/libsnap7.so.1
-COPY --from=builder /opt/snap7/share/licenses/snap7 /usr/share/licenses/snap7
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY docker/healthcheck.sh /usr/local/bin/healthcheck.sh

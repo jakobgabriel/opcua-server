@@ -272,6 +272,6 @@ Notable changes are listed in the [changelog](CHANGELOG.md).
 opcua-server is licensed under the [Apache License 2.0](LICENSE).
 
 It builds on [open62541](https://github.com/open62541/open62541) (MPL-2.0), cJSON (MIT), mbedTLS
-(Apache-2.0), Mosquitto (EPL/EDL), libcurl (curl), libmodbus (LGPL-2.1+, linked dynamically), snap7 (LGPL-3.0, loaded at run time) and
+(Apache-2.0), Mosquitto (EPL/EDL), libcurl (curl), libmodbus (LGPL-2.1+, linked dynamically) and
 tini (MIT); see [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY). OPC UA is a trademark of the
 OPC Foundation; this project is not affiliated with or certified by the OPC Foundation.

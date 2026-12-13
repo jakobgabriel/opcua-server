@@ -9,7 +9,7 @@ The gateway talks to Siemens SIMATIC controllers directly. It has two connector 
 | Addressing | absolute: `DB1.DBD4:real`, `M10.3`, `QW2:int` | symbolic: `"Motor_DB".speed` |
 | Optimized data blocks | no: the data block must have optimized block access turned off | yes |
 | Security | none (S7comm has no encryption); optional protection-level password | TLS 1.3 when the CPU offers it; PLC access password |
-| Library | [snap7](https://snap7.sourceforge.net/) (LGPL-3.0), loaded at run time | own C implementation |
+| Implementation | own C implementation (no library) | own C implementation |
 
 **Which one?**
 
@@ -227,9 +227,13 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: text/plain" \
 - **Reads are batched.** First, addresses in the same area and data block are joined into ranges.
   Two addresses join when they touch or are at most `max_gap` bytes apart. Then up to 20 ranges go
   into one request, as far as the negotiated PDU allows.
+  - **Requests are pipelined.** When connecting, the connector asks for up to 8 parallel jobs and
+    keeps as many requests in flight as the CPU grants. An S7-300 usually grants 1, newer CPUs
+    more. The log line `connected to … (PDU 480 bytes, 3 parallel jobs)` shows what was agreed.
+    Replies are matched to requests by their PDU reference.
   - A larger value, such as a long `wstring`, is read in several PDUs.
-  - A range the CPU refuses is read again address by address. One bad address does not fail
-    its neighbours.
+  - A range the CPU refuses is read again address by address, in one pipelined batch. One bad
+    address does not fail its neighbours.
 - **Writes** go to one address at a time.
   - A `bool` is written as a single bit, so the other bits of the byte are kept.
   - Inputs (`I`/`E`) cannot be written.
@@ -246,10 +250,13 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: text/plain" \
 | PUT/GET is disabled, or the data block is optimized | That value is `bad`: "enable Permit access with PUT/GET communication and turn off optimized block access…". |
 | The PLC holds a value the type cannot represent (bad BCD, an invalid date) | That value is `bad`. |
 | The CPU is in STOP | The connector is `degraded`. Values are `uncertain` (`UncertainLastUsableValue`): the process image is frozen. |
-| No reply within `timeout_ms`, connection reset | The connection is closed and opened again with backoff. Route targets become `uncertain`, or what the route's `source_loss` says. |
+| No reply within `timeout_ms`, connection reset, or a reply that does not match its request | The connection is closed and opened again with backoff. Route targets become `uncertain`, or what the route's `source_loss` says. |
 
-snap7 does not match replies to requests. A late reply could be taken for the answer to the
-next request, so after a timeout the connector always reconnects instead of carrying on.
+Every reply is checked against its request before a byte of it is used: PDU reference, function,
+item count, return codes, transport sizes, and lengths against what was asked and against what
+arrived. A late reply (one whose request was given up) is dropped, never taken for another. Still,
+after a timeout or a reply that fails a check, the connector reconnects instead of carrying on:
+a PLC that answers wrong is not trusted to be in step.
 
 ### PLC settings (TIA Portal, S7-1200/1500)
 
@@ -580,30 +587,29 @@ The end-to-end suite (`server/tests/test_e2e.c`) has two Siemens scenarios:
   self-signed certificate. Set `S7PLUS_PYTHON` to a Python that has the package.
 - `test_s7` runs a snap7 server as an emulated CPU, with data blocks, I/Q/M areas and the
   RUN/STOP state. It covers batching and per-address errors, bit, string and DTL encoding, CPU
-  STOP, and loss of the PLC with reconnection.
+  STOP, and loss of the PLC with reconnection. snap7 is an independent S7 implementation here:
+  the connector itself does not use it.
 
 Both scenarios also run the bridges. Without snap7 or the emulator, the scenario is skipped.
 
-To build snap7 for a local build: `ci/build-snap7.sh /opt/snap7`. The server finds it in
-`/opt/snap7/lib` or on the library path, or from `OPCUA_SNAP7_LIB`.
+To build snap7 for the tests: `ci/build-snap7.sh /opt/snap7`, then set
+`OPCUA_SNAP7_LIB=/opt/snap7/lib/libsnap7.so.1` for `test_e2e`.
 
-**The snap7 this project builds is patched.** Unpatched snap7 copies as many bytes as a reply
-claims, without checking them against the request or against what arrived. This happens in reads,
-multi-variable reads, SZL reads (CPU state, identification) and block lists. A broken or hostile
-device that answers on port 102 could write past a buffer. `ci/snap7-bounds.patch` makes snap7
-refuse such replies as an invalid PLC answer. The script and the container image apply it.
+### The S7comm client
 
-If you use another snap7 build:
+The `s7` connector speaks S7comm itself (`server/src/gw/gw_s7comm.c`, about 850 lines, no
+library): ISO-on-TCP (RFC 1006 and COTP class 0), setup communication, read and write var, and
+the user-data functions it needs (CPU state and identification from system status lists, the
+block list, block info, the session password). Earlier versions used snap7
+(LGPL-3.0), loaded at run time; `OPCUA_SNAP7_LIB` is no longer read by the server.
 
-- **Reads stay safe.** The connector reads into a buffer with 64 KiB to spare after each item. A
-  marker after each item's requested bytes catches longer replies, and the connector then
-  reconnects.
-- **One hole remains.** Only the patch protects snap7's own buffer in SZL reads. The connector
-  makes them for the RUN/STOP check and for describe, which returns the CPU's identification.
-  Without the patch, on networks you do not trust, set `cpu_state_check_ms` to `0` and do not
-  use describe.
-- **PDU size.** The connector refuses a PDU smaller than the protocol's 240 bytes. Unpatched
-  snap7 would loop forever on reads with one.
+- **Safe with any peer.** No length from the network is used before it is checked against the
+  request and the bytes received. The parsers have a libFuzzer target (`fuzz_s7comm`) that also
+  drives the whole client over a socket pair, and unit tests on exact bytes.
+- **Faster.** Requests are pipelined up to the parallel jobs the CPU grants, where snap7 sent one
+  request at a time. Reading 200 ranges from a snap7 server with 1 ms of network delay each way
+  took 5.5 ms instead of 33 ms; how much a real CPU gains depends on the jobs it grants.
+- **Leaner.** About 15 KB of machine code, no run-time loading, nothing extra in the image.
 
 The robustness run (`ci/chaos.sh`) runs both connectors against misbehaving peers: an S7comm
 device that answers wrong, short, oversized, late or not at all, and corrupted S7CommPlus replies.

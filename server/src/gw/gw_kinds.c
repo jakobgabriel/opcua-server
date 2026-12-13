@@ -1,4 +1,4 @@
-/* The connector kinds compiled into the gateway (s7 loads snap7 at run time). */
+/* The connector kinds compiled into the gateway. */
 #include "gw_conn.h"
 
 extern const gw_conn_kind gw_kind_ads, gw_kind_cip, gw_kind_fins, gw_kind_modbus, gw_kind_mqtt, gw_kind_rest, gw_kind_opcua, gw_kind_sparkplug, gw_kind_websocket,

@@ -34,12 +34,6 @@ Third-party components bundled or linked at runtime:
   License: LGPL-2.1-or-later
   Used as: shared library linked dynamically by opcua-server (modbus connector); not modified.
 
-- snap7 (https://snap7.sourceforge.net/, https://github.com/davenardella/snap7)
-  License: LGPL-3.0 (with the snap7 linking notes)
-  Used as: shared library libsnap7.so.1, built unmodified by ci/build-snap7.sh and
-  loaded at run time with dlopen by the s7 connector; it can be replaced
-  (OPCUA_SNAP7_LIB). License texts ship in /usr/share/licenses/snap7 in the image.
-
 - OpenSSL (https://www.openssl.org/)
   License: Apache-2.0
   Used as: shared library linked by opcua-server (TLS of the s7plus connector).

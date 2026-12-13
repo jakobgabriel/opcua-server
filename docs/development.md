@@ -24,8 +24,9 @@ sidebar_position: 90
 
 Dependencies: a C compiler, CMake ≥ 3.16, pkg-config, open62541 v1.4 (installed with its CMake
 package), libwebsockets, libmosquitto, protobuf-c, libcurl, libmodbus, mbedTLS, OpenSSL, libxml2. Mosquitto (the
-broker) for the end-to-end tests. Optional for the Siemens tests: snap7 (`ci/build-snap7.sh /opt/snap7`;
-the server loads it at run time) and the `s7commplus` Python package as the S7CommPlus emulator
+broker) for the end-to-end tests. Optional for the Siemens tests: snap7 as an independent S7 PLC
+(`ci/build-snap7.sh /opt/snap7`, then `OPCUA_SNAP7_LIB=/opt/snap7/lib/libsnap7.so.1`; the server itself
+does not use it) and the `s7commplus` Python package as the S7CommPlus emulator
 (`python3 -m venv ~/s7 && ~/s7/bin/pip install s7commplus==0.9.0`, then `S7PLUS_PYTHON=~/s7/bin/python`).
 Without them the `test_s7` and `test_s7plus` scenarios are skipped.
 
@@ -104,6 +105,7 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 | `fuzz_config` | configuration documents: schema validation, layering (`$replace`, `$delete`), interpolation, masking, parsing |
 | `fuzz_edge` | edge-fleet messages from the broker: signed config envelopes, configs (also signed, to reach the parser behind the signature), secret references, status messages |
 | `fuzz_s7` | S7 addresses, PLC memory decoded by type, values encoded for the PLC, UDT layouts (TIA sources, JSON) |
+| `fuzz_s7comm` | The S7comm client: COTP data units, setup, read/write var and user-data replies, CPU state and identification, and the whole client (reassembly, pipelining, references, continuations) on a socket pair |
 | `fuzz_s7plus` | S7CommPlus replies from a PLC (frames, PValues, Get/SetMulti, CreateObject, explore, protection), symbols, values |
 | `fuzz_ads` | ADS replies from a PLC (AMS/TCP frames, symbol and datatype uploads, sum replies, notifications, route replies), symbol paths, values |
 | `fuzz_fins` | FINS replies from a PLC (FINS/TCP stream, FINS/UDP datagrams, end codes, controller data and status), FINS addresses, values decoded and encoded |

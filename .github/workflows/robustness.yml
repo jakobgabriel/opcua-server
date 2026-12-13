@@ -7,7 +7,7 @@ on:
   push:
     branches: [main, master]
   pull_request:
-    paths: ["server/**", "config/**", "ci/sanitize.sh", "ci/fuzz.sh", "ci/chaos.sh", "ci/chaos/**", "ci/build-snap7.sh", "ci/snap7-bounds.patch", "ci/lsan.supp", ".github/workflows/robustness.yml"]
+    paths: ["server/**", "config/**", "ci/sanitize.sh", "ci/fuzz.sh", "ci/chaos.sh", "ci/chaos/**", "ci/build-snap7.sh", "ci/lsan.supp", ".github/workflows/robustness.yml"]
   schedule:
     - cron: "17 3 * * 1" # weekly long fuzz run
   workflow_dispatch:
@@ -47,7 +47,7 @@ jobs:
             -DUA_ENABLE_PUBSUB=ON -DUA_ENABLE_DISCOVERY=ON -DUA_ENABLE_JSON_ENCODING=ON -DUA_ENABLE_XML_ENCODING=ON \
             -DUA_ENABLE_DIAGNOSTICS=ON -DUA_ENABLE_DA=ON -DUA_ENABLE_NODESETLOADER=ON -DUA_ENABLE_PARSING=ON
           sudo ninja -C /tmp/open62541/build install
-      - name: snap7 (the s7 connector loads it at run time; the e2e suite runs a snap7 PLC emulator)
+      - name: snap7 (the e2e suite runs a snap7 server as an independent S7 PLC; the server does not use it)
         run: |
           ci/build-snap7.sh "$HOME/snap7"
           echo "OPCUA_SNAP7_LIB=$HOME/snap7/lib/libsnap7.so.1" >> "$GITHUB_ENV"

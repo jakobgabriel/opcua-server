@@ -11,7 +11,7 @@ PREFIX="${OPEN62541_PREFIX:-/opt/open62541}"
 OUT="${OUT:-$ROOT/server/build-fuzz/findings}"
 SECONDS_EACH="${FUZZ_SECONDS:-60}"
 TARGETS=("$@")
-[ ${#TARGETS[@]} -gt 0 ] || TARGETS=(sp_decode sp_topic nodeset_scan value parsers config s7 s7plus ads fins cip edge kube)
+[ ${#TARGETS[@]} -gt 0 ] || TARGETS=(sp_decode sp_topic nodeset_scan value parsers config s7 s7comm s7plus ads fins cip edge kube)
 
 CC="${CC:-clang}" cmake -S "$ROOT/server" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DCMAKE_PREFIX_PATH="$PREFIX" -DOPCUA_SERVER_FUZZ=ON -DOPCUA_SERVER_TESTS=OFF -DOPCUA_SERVER_EXAMPLES=OFF
