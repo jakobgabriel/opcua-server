@@ -174,11 +174,21 @@ including leaks at shutdown. A connector that loses its peer reports `reconnecti
 
 | Workflow | Runs | Does |
 |---|---|---|
-| `build.yml` | pushes to `main`, pull requests | builds the image |
+| `build.yml` | pushes to `main`, pull requests | `ci/module_size.py` (no source file over 500 lines), builds the image |
 | `e2e.yml` | pushes to `main`, pull requests | `ci/e2e.sh` (30 s throughput), `ci/pod-smoke.sh`, `ci/k8s-check.sh`, `ci/kind-e2e.sh` |
 | `release.yml` | pushes to `main`, tags `v*.*.*` | pushes the image to GHCR; on tags also the Helm chart |
 | `robustness.yml` | pushes to `main`, pull requests that change `server/`, `config/` or `ci/`, weekly | `ci/sanitize.sh`, `ci/chaos.sh` (120 s; 15 min weekly), `ci/fuzz.sh` (60 s per target; 30 min weekly) |
 | `docs.yml` | pushes to `main`, pull requests that change `docs/`, `website/` or the connector schemas | builds the site (fails on broken links and an out-of-date connector reference); on `main` deploys it to GitHub Pages |
+
+### Module size
+
+No C file under `server/src` has more than 500 lines. `python3 ci/module_size.py` checks it; CI
+runs it on every pull request. Split a module that would grow past the limit into files by
+concern (for example the S7comm client: connection, read/write, user data) with an internal
+header `<module>_int.h` for the types and functions they share, and add the files to `GW_SRC` in
+`server/CMakeLists.txt`. Files that were larger before the rule are listed with their size in
+`ci/module_size.allow`: they may shrink, never grow, and come off the list once split
+(`python3 ci/module_size.py --update` lowers the entries).
 
 ## Documentation site
 

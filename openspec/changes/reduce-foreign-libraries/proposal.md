@@ -48,6 +48,10 @@ the next:
 Tests keep talking to independent implementations (python-snap7 or snap7 server, libmodbus or
 Python peers, the Mosquitto broker); a library used only by tests is not shipped.
 
+Own code stays modular: no source file under `server/src` grows past 500 lines
+(`ci/module_size.py` in CI; files that were larger before are listed and may only shrink). The S7
+code is the first to be split this way.
+
 Config, REST API, OPC UA address space and wire behaviour stay the same; no user-facing setting
 changes, except that `OPCUA_SNAP7_LIB` is no longer needed.
 

@@ -93,11 +93,26 @@ set(GW_SRC
     src/gw/gw_modbus.c
     src/gw/gw_kind_modbus.c
     src/gw/gw_s7.c
+    src/gw/gw_s7_value.c
+    src/gw/gw_s7_udt.c
+    src/gw/gw_s7_scl.c
     src/gw/gw_s7comm.c
+    src/gw/gw_s7comm_rw.c
+    src/gw/gw_s7comm_ud.c
     src/gw/gw_kind_s7.c
+    src/gw/gw_kind_s7_info.c
+    src/gw/gw_kind_s7_udts.c
     src/gw/gw_s7plus.c
+    src/gw/gw_s7plus_req.c
+    src/gw/gw_s7plus_resp.c
+    src/gw/gw_s7plus_types.c
+    src/gw/gw_s7plus_names.c
+    src/gw/gw_s7plus_value.c
     src/gw/gw_s7plus_conn.c
+    src/gw/gw_s7plus_session.c
     src/gw/gw_kind_s7plus.c
+    src/gw/gw_kind_s7plus_rw.c
+    src/gw/gw_kind_s7plus_browse.c
     src/gw/gw_ads.c
     src/gw/gw_kind_ads.c
     src/gw/gw_fins.c
@@ -121,6 +136,7 @@ set(GW_SRC
     src/gw/gw_bridge_mb_in.c
     src/gw/gw_bridge_s7_in.c
     src/gw/gw_bridge_s7plus_in.c
+    src/gw/gw_bridge_s7plus_in_expand.c
     src/gw/gw_bridge_ads_in.c
     src/gw/gw_bridge_fins_in.c
     src/gw/gw_bridge_cip_in.c

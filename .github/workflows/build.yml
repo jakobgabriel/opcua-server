@@ -8,6 +8,13 @@ on:
     paths-ignore: ["**.md", "website/**"]
 
 jobs:
+  module-size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: no module over 500 lines (ci/module_size.py)
+        run: python3 ci/module_size.py
+
   docker-build:
     runs-on: ubuntu-latest
     steps:

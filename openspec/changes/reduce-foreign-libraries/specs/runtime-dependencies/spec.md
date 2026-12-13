@@ -26,3 +26,10 @@ Every parser added by this change SHALL check every length from the network agai
 #### Scenario: An S7 reply longer than the request
 - **WHEN** a PLC answers a read var with more data bytes than requested or than the packet holds
 - **THEN** the read fails as an invalid PLC answer and no byte past the buffer is read or written
+
+### Requirement: Small modules
+No C source or header under `server/src`, other than generated code, SHALL have more than 500 lines, except the files listed in `ci/module_size.allow`, which SHALL NOT grow beyond their listed size. Own protocol code written for this change SHALL meet the limit, split into files by concern with an internal header for what they share. CI SHALL check the limit on every pull request.
+
+#### Scenario: A module grows past the limit
+- **WHEN** a change makes a source file under `server/src` longer than 500 lines, or a listed file longer than its entry
+- **THEN** `ci/module_size.py` fails and names the file

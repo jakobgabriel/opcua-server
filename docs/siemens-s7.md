@@ -597,8 +597,7 @@ To build snap7 for the tests: `ci/build-snap7.sh /opt/snap7`, then set
 
 ### The S7comm client
 
-The `s7` connector speaks S7comm itself (`server/src/gw/gw_s7comm.c`, about 850 lines, no
-library): ISO-on-TCP (RFC 1006 and COTP class 0), setup communication, read and write var, and
+The `s7` connector speaks S7comm itself (`server/src/gw/gw_s7comm*.c`, no library): ISO-on-TCP (RFC 1006 and COTP class 0), setup communication, read and write var, and
 the user-data functions it needs (CPU state and identification from system status lists, the
 block list, block info, the session password). Earlier versions used snap7
 (LGPL-3.0), loaded at run time; `OPCUA_SNAP7_LIB` is no longer read by the server.
@@ -610,6 +609,22 @@ block list, block info, the session password). Earlier versions used snap7
   request at a time. Reading 200 ranges from a snap7 server with 1 ms of network delay each way
   took 5.5 ms instead of 33 ms; how much a real CPU gains depends on the jobs it grants.
 - **Leaner.** About 15 KB of machine code, no run-time loading, nothing extra in the image.
+
+### Source files
+
+Both kinds are split into modules of at most 500 lines (`ci/module_size.py`). Each group has an
+internal header (`*_int.h`) for what its files share; nothing outside the group includes it.
+
+| Files | What |
+|---|---|
+| `gw_s7.c`, `gw_s7_value.c`, `gw_s7_udt.c`, `gw_s7_scl.c` (`gw_s7.h`) | S7 addresses and types; decoding and encoding values; UDT layouts; the SCL source parser for `.udt` files |
+| `gw_s7comm.c`, `gw_s7comm_rw.c`, `gw_s7comm_ud.c` (`gw_s7comm.h`) | The S7comm client: connection and framing; read and write var; user data (SZL, CPU, blocks, password) |
+| `gw_kind_s7.c`, `gw_kind_s7_info.c`, `gw_kind_s7_udts.c` | The `s7` kind: config, connection, reads and writes; browse and describe; UDTs over REST |
+| `gw_bridge_s7_in.c` | The `s7-to-opcua` bridge |
+| `gw_s7plus.c`, `gw_s7plus_req.c`, `gw_s7plus_resp.c`, `gw_s7plus_types.c`, `gw_s7plus_names.c`, `gw_s7plus_value.c` (`gw_s7plus.h`) | The S7CommPlus codec: encoding primitives and PValues; frames and requests; responses; program and type info; symbol names; values and legitimation |
+| `gw_s7plus_conn.c`, `gw_s7plus_session.c` (`gw_s7plus_conn.h`) | S7CommPlus transport (TCP, COTP, TLS, the frame stream) and the session |
+| `gw_kind_s7plus.c`, `gw_kind_s7plus_rw.c`, `gw_kind_s7plus_browse.c` | The `s7plus` kind: config, catalog and symbol resolution; reads and writes; structs as JSON, browse and describe |
+| `gw_bridge_s7plus_in.c`, `gw_bridge_s7plus_in_expand.c` | The `s7plus-to-opcua` bridge and its `expand` |
 
 The robustness run (`ci/chaos.sh`) runs both connectors against misbehaving peers: an S7comm
 device that answers wrong, short, oversized, late or not at all, and corrupted S7CommPlus replies.

@@ -75,6 +75,11 @@ sequenceDiagram
 | `gw_fleet_deploy.c`, `gw_kube.c` | Deploy on click: Kubernetes objects and the API client |
 | `server/src/healthprobe.c` | `opcua-healthprobe`, the container's health check |
 
+New source files have at most 500 lines (`ci/module_size.py`, run by `build.yml`). A module that
+outgrows that is split into files by concern, with an internal header (`*_int.h`) for what they
+share; [Siemens S7](siemens-s7.md#source-files) shows how the S7 code is laid out. Files that were
+larger before the rule are listed in `ci/module_size.allow` and may only shrink.
+
 The container is `alpine` with `tini` as PID 1; `entrypoint.sh` can generate a certificate and then
 runs `opcua-server` as the non-root user `opcua`.
 

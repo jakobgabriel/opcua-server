@@ -145,6 +145,12 @@ Notable changes to opcua-server. The format follows
 
 ### Changed
 
+- **Smaller modules**: no source file of the S7 connectors has more than 500 lines. The S7comm
+  client, the S7CommPlus codec and transport, both kinds and the `s7plus-to-opcua` bridge are
+  split into files by concern, each group with an internal header (see the source files in
+  `docs/siemens-s7.md`). `ci/module_size.py` holds every C file under `server/src` to 500 lines;
+  the files that were already larger are listed in `ci/module_size.allow` and may only shrink.
+
 - **Siemens S7 without snap7**: the `s7` connector speaks S7comm with its own client instead of
   snap7 (LGPL-3.0). Nothing changes in configs, addresses or the REST API; `OPCUA_SNAP7_LIB` is no
   longer read, and the image no longer contains snap7. Reads are pipelined up to the parallel

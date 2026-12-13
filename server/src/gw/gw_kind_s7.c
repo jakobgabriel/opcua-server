@@ -34,6 +34,7 @@
 #include "gw_conn.h"
 #include "gw_s7.h"
 #include "gw_s7comm.h"
+#include "gw_kind_s7_int.h"
 
 /* ------------------------------------------------------------------ config */
 
@@ -137,25 +138,13 @@ static bool validate_address(const cJSON *config, const char *address, gw_addr_r
 
 /* --------------------------------------------------------------- instance */
 
-typedef struct {
-    gw_conn_ctx *x;
-    s7cli *cli;
-    char *where;
-    int pdu; /* negotiated PDU size */
-    int max_gap;
-    int cpu_check_ms;
-    int64_t cpu_checked;
-    bool cpu_stop;
-    s7_udts *udts; /* NULL: none declared */
-} s7c;
-
 static const char *err_text(int code, char *buf, int len) { return s7c_strerror(code, buf, (size_t)len); }
 
 /* A failed call: true when the connection is gone (timeout, I/O, a malformed reply). */
-static bool conn_error(int code) { return code < 0; }
+bool s7k_conn_error(int code) { return code < 0; }
 
 /* Why a value is bad, for an item or request error the PLC reported. */
-static const char *item_why(int code, char *buf, int len) {
+const char *s7k_item_why(int code, char *buf, int len) {
     switch (code) {
     case S7C_R_ACCESS:
         return "the PLC refused access: enable \"Permit access with PUT/GET communication\" and turn off optimized "
@@ -233,7 +222,7 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     }
     const char *pw = gw_json_str(config, "password", NULL);
     if (pw && *pw && (rc = s7c_password(c->cli, pw)) != 0) {
-        gw_fail(err, conn_error(rc) ? GW_E_IO : GW_E_PERMANENT, 0, "%s refused the password: %s", c->where,
+        gw_fail(err, s7k_conn_error(rc) ? GW_E_IO : GW_E_PERMANENT, 0, "%s refused the password: %s", c->where,
                 err_text(rc, eb, sizeof eb));
         stop(c);
         return NULL;
@@ -251,7 +240,7 @@ static void bad(gw_value *v, const char *why) {
 }
 
 /* A lost connection: report it, fail the operation. */
-static bool lost(s7c *c, int code, gw_err *err) {
+bool s7k_lost(s7c *c, int code, gw_err *err) {
     char eb[256];
     const char *why = err_text(code, eb, sizeof eb);
     gw_conn_lost(c->x, "%s", why);
@@ -273,11 +262,11 @@ static uint8_t area_code(s7_area a) {
     return S7C_AREA_DB;
 }
 
-static bool tc(s7_area a) { return a == S7_T || a == S7_C; }
+bool s7k_tc(s7_area a) { return a == S7_T || a == S7_C; }
 static uint8_t word_len(s7_area a) { return a == S7_T ? S7C_WL_TIMER : a == S7_C ? S7C_WL_COUNTER : S7C_WL_BYTE; }
 /* Position and extent in the area's units (bytes; timers/counters for T and C). */
-static int units(const s7_addr *a) { return tc(a->area) ? 1 : s7_size(a); }
-static int unit_bytes(s7_area a) { return tc(a) ? 2 : 1; }
+static int units(const s7_addr *a) { return s7k_tc(a->area) ? 1 : s7_size(a); }
+static int unit_bytes(s7_area a) { return s7k_tc(a) ? 2 : 1; }
 
 typedef struct {
     size_t index;
@@ -361,7 +350,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
     bool ok = true;
     char eb[256];
     int rc = s7c_read(c->cli, ri, nr);
-    if (rc) ok = lost(c, rc, err);
+    if (rc) ok = s7k_lost(c, rc, err);
     /* decode; addresses of refused ranges of several addresses are read again one by one */
     size_t nretry = 0;
     s7c_item *retry = ok ? calloc(n ? n : 1, sizeof *retry) : NULL;
@@ -374,7 +363,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
             if (!ri[k].result) {
                 decode_into(c, a, ri[k].data + (size_t)(a->start - r->start) * (size_t)unit_bytes(a->area), v);
             } else if (r->j - r->i == 1) {
-                bad(v, item_why(ri[k].result, eb, sizeof eb));
+                bad(v, s7k_item_why(ri[k].result, eb, sizeof eb));
             } else {
                 retry_of[nretry] = m;
                 retry[nretry++] = read_item(a, a->start, units(a));
@@ -383,12 +372,12 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
     }
     if (ok && nretry) {
         rc = s7c_read(c->cli, retry, nretry);
-        if (rc) ok = lost(c, rc, err);
+        if (rc) ok = s7k_lost(c, rc, err);
         for (size_t k = 0; k < nretry && ok; k++) {
             const s7_addr *a = &items[retry_of[k]].a;
             gw_value *v = &out[items[retry_of[k]].index];
             if (!retry[k].result) decode_into(c, a, retry[k].data, v);
-            else bad(v, item_why(retry[k].result, eb, sizeof eb));
+            else bad(v, s7k_item_why(retry[k].result, eb, sizeof eb));
         }
     }
     for (size_t k = 0; k < nretry; k++) free(retry[k].data);
@@ -417,301 +406,17 @@ static bool write_value(void *p, const char *address, const gw_value *v, const c
     if (!s7_encode(&a, v->value, b, err)) return false;
     s7c_item it = {.area = area_code(a.area), .db = (uint16_t)a.db, .data = b, .amount = 1};
     if (a.type == S7_BOOL) it.wordlen = S7C_WL_BIT, it.start = a.start * 8 + a.bit;
-    else if (tc(a.area)) it.wordlen = word_len(a.area), it.db = 0, it.start = a.start;
+    else if (s7k_tc(a.area)) it.wordlen = word_len(a.area), it.db = 0, it.start = a.start;
     else it.wordlen = S7C_WL_BYTE, it.start = a.start, it.amount = s7_size(&a);
     int rc = s7c_write(c->cli, &it);
     if (!rc) return true;
-    if (conn_error(rc)) return lost(c, rc, err);
+    if (s7k_conn_error(rc)) return s7k_lost(c, rc, err);
     char eb[256];
-    return gw_fail(err, GW_E_IO, 0, "%s", item_why(rc, eb, sizeof eb));
-}
-
-/* ------------------------------------------------------- browse, describe */
-
-/* Root: the data blocks and the memory areas, in one request however many blocks the
- * CPU has (a block's size costs a request of its own, so it is in describe). A data
- * block lists nothing: S7comm carries no symbols. */
-#define S7_MAX_BLOCKS 0x10000
-
-static cJSON *browse(void *p, const char *node, gw_err *err) {
-    s7c *c = p;
-    cJSON *items = cJSON_CreateArray();
-    if (node && *node) return items;
-    uint16_t *list = malloc(S7_MAX_BLOCKS * sizeof *list);
-    if (!list) {
-        cJSON_Delete(items);
-        return gw_fail(err, "internal", 500, "out of memory"), NULL;
-    }
-    size_t count = 0;
-    int rc = s7c_list_dbs(c->cli, list, S7_MAX_BLOCKS, &count);
-    char eb[256];
-    if (rc && conn_error(rc)) {
-        free(list);
-        cJSON_Delete(items);
-        lost(c, rc, err);
-        return NULL;
-    }
-    if (!rc) {
-        for (size_t i = 0; i < count; i++) {
-            char addr[32], name[16];
-            snprintf(addr, sizeof addr, "DB%u.DBB0", list[i]);
-            snprintf(name, sizeof name, "DB%u", list[i]);
-            cJSON *it = gw_browse_item(addr, name, NULL, "DataBlock", NULL, false);
-            cJSON_AddNumberToObject(it, "db_number", list[i]);
-            cJSON_AddItemToArray(items, it);
-        }
-    } else {
-        gw_conn_log(c->x, GW_LOG_DEBUG, "listing data blocks: %s", item_why(rc, eb, sizeof eb));
-    }
-    free(list);
-    static const struct {
-        const char *addr, *name, *dn;
-    } AREAS[] = {{"IB0", "I", "Inputs"}, {"QB0", "Q", "Outputs"}, {"MB0", "M", "Bit memory"}};
-    for (size_t i = 0; i < 3; i++)
-        cJSON_AddItemToArray(items, gw_browse_item(AREAS[i].addr, AREAS[i].name, AREAS[i].dn, "Area", NULL, false));
-    return items;
-}
-
-static void add_text(cJSON *o, const char *key, const char *s) {
-    char b[64];
-    size_t n = strnlen(s, sizeof b - 1);
-    memcpy(b, s, n);
-    while (n && b[n - 1] == ' ') n--;
-    b[n] = 0;
-    if (n) cJSON_AddStringToObject(o, key, b);
-}
-
-/* The CPU: order code, firmware, names, RUN/STOP, PDU size. NULL when the connection broke. */
-static cJSON *cpu_json(s7c *c, gw_err *err) {
-    s7c_cpu_info ci;
-    int rc = s7c_get_cpu_info(c->cli, &ci);
-    if (conn_error(rc)) return lost(c, rc, err), NULL;
-    cJSON *o = cJSON_CreateObject();
-    add_text(o, "module_type", ci.module_type);
-    add_text(o, "serial_number", ci.serial_number);
-    add_text(o, "plant_id", ci.as_name);
-    add_text(o, "module_name", ci.module_name);
-    add_text(o, "order_code", ci.order_code);
-    if (ci.fw[0] >= 0) {
-        char fw[24];
-        snprintf(fw, sizeof fw, "V%d.%d.%d", ci.fw[0], ci.fw[1], ci.fw[2]);
-        cJSON_AddStringToObject(o, "firmware", fw);
-    }
-    int st = S7C_CPU_UNKNOWN;
-    rc = s7c_cpu_state(c->cli, &st);
-    if (conn_error(rc)) {
-        cJSON_Delete(o);
-        return lost(c, rc, err), NULL;
-    }
-    cJSON_AddStringToObject(o, "state", st == S7C_CPU_RUN ? "run" : st == S7C_CPU_STOP ? "stop" : "unknown");
-    cJSON_AddNumberToObject(o, "pdu_size", c->pdu);
-    return o;
-}
-
-/* How an address is read (area, offset, type, size, datatype), and the CPU. */
-static cJSON *describe(void *p, const char *address, gw_err *err) {
-    s7c *c = p;
-    s7_addr a;
-    char *why = NULL;
-    if (!s7_parse_address_udt(address, c->udts, &a, &why)) {
-        gw_invalid_address(err, address, "%s", why);
-        free(why);
-        return NULL;
-    }
-    cJSON *cpu = cpu_json(c, err);
-    if (!cpu) return NULL;
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "address", address);
-    cJSON_AddStringToObject(o, "area", s7_area_name(a.area));
-    if (a.area == S7_DB) {
-        cJSON_AddNumberToObject(o, "db", a.db);
-        int mc7 = 0;
-        int brc = s7c_db_size(c->cli, (int)a.db, &mc7);
-        if (brc && conn_error(brc)) {
-            cJSON_Delete(o);
-            cJSON_Delete(cpu);
-            lost(c, brc, err);
-            return NULL;
-        }
-        if (!brc) cJSON_AddNumberToObject(o, "db_size", mc7);
-    }
-    cJSON_AddNumberToObject(o, tc(a.area) ? "number" : "byte", a.start);
-    if (a.type == S7_BOOL) cJSON_AddNumberToObject(o, "bit", a.bit);
-    cJSON_AddStringToObject(o, "type", a.type == S7_UDT ? s7_struct_name(a.udt) : s7_type_name(a.type));
-    if (a.count) cJSON_AddNumberToObject(o, "count", a.count);
-    cJSON_AddNumberToObject(o, "size", s7_size(&a));
-    if (a.type == S7_UDT) {
-        cJSON_AddNumberToObject(o, "udt_size", s7_struct_size(a.udt));
-        /* the members of the first element, each with its own address */
-        s7_addr first = a;
-        first.count = 0;
-        cJSON_AddItemToObject(o, "members", s7_struct_members(&first, 2000));
-    }
-    cJSON_AddStringToObject(o, "datatype", s7_datatype(&a));
-    cJSON_AddBoolToObject(o, "writable", !s7_not_writable(&a));
-    cJSON_AddItemToObject(o, "cpu", cpu);
-    return o;
-}
-
-/* ------------------------------------------------- UDTs over REST, live */
-
-/* A changed udts config: the new layouts take effect for the next read, without a reconnect. */
-static void reconfigure(void *p, const cJSON *config) {
-    s7c *c = p;
-    const cJSON *udts = cJSON_GetObjectItem(config, "udts");
-    s7_udts *u = NULL;
-    if (udts) {
-        char *why = NULL, *where = NULL;
-        u = s7_udts_load(udts, &why, &where);
-        if (!u) { /* a file changed since the check: keep what runs */
-            gw_conn_log(c->x, GW_LOG_WARN, "udts not applied: %s", why);
-            free(why);
-            free(where);
-            return;
-        }
-    }
-    s7_udts_free(c->udts);
-    c->udts = u;
-    gw_conn_log(c->x, GW_LOG_INFO, "%zu UDT layouts in use", s7_udts_count(u));
+    return gw_fail(err, GW_E_IO, 0, "%s", s7k_item_why(rc, eb, sizeof eb));
 }
 
 static const char *const LIVE_KEYS[] = {"udts", NULL};
 static const char *const RESOURCES[] = {"udts", NULL};
-
-static cJSON *child_ci(const cJSON *o, const char *name) {
-    cJSON *it;
-    cJSON_ArrayForEach(it, o) if (it->string && !strcasecmp(it->string, name)) return it;
-    return NULL;
-}
-
-/* One UDT: name, size, where it is declared; with members (offsets) and its source or layout. */
-static cJSON *udt_view(const s7_udts *u, const cJSON *udts, const char *name, bool full) {
-    const s7_struct *st = s7_udts_find(u, name);
-    if (!st) return NULL;
-    cJSON *o = cJSON_CreateObject();
-    const char *where = s7_struct_where(st);
-    cJSON_AddStringToObject(o, "name", s7_struct_name(st));
-    cJSON_AddNumberToObject(o, "size", s7_struct_size(st));
-    const char *origin = !strncmp(where, "types/", 6) ? "layout" : !strncmp(where, "sources/", 8) ? "source" : "file";
-    cJSON_AddStringToObject(o, "origin", origin);
-    cJSON_AddStringToObject(o, "declared_at", where);
-    if (!full) return o;
-    s7_addr a = {.area = S7_DB, .db = 1, .type = S7_UDT, .udt = st};
-    cJSON *members = s7_struct_members(&a, 10000), *m;
-    cJSON_ArrayForEach(m, members) cJSON_DeleteItemFromObject(m, "address"); /* offsets: the UDT has no place yet */
-    cJSON_AddItemToObject(o, "members", members);
-    if (!strcmp(origin, "source")) {
-        /* the source the UDT came from: "sources/<key>:<line>" */
-        char key[160];
-        snprintf(key, sizeof key, "%s", where + 8);
-        char *colon = strrchr(key, ':');
-        if (colon) *colon = 0;
-        const cJSON *src = cJSON_GetObjectItem(cJSON_GetObjectItem(udts, "sources"), key);
-        if (cJSON_IsString(src)) cJSON_AddStringToObject(o, "source", src->valuestring);
-    } else if (!strcmp(origin, "layout")) {
-        const cJSON *l = child_ci(cJSON_GetObjectItem(udts, "types"), s7_struct_name(st));
-        if (l) cJSON_AddItemToObject(o, "layout", cJSON_Duplicate(l, true));
-    }
-    return o;
-}
-
-static bool load_err(gw_err *err, int status, const char *what, char *why, char *where) {
-    gw_fail(err, status == 409 ? "in_use" : "invalid_config", status, "%s%s", what, why ? why : "invalid");
-    free(why);
-    free(where);
-    return false;
-}
-
-/* GET /connectors/{id}/udts[/{name}], PUT (a TIA source as text, {"source": ...} or a
- * layout {"members": [...]}) and DELETE /connectors/{id}/udts/{name}. */
-static int resource(const cJSON *config, const char *name, const char *method, const char *item, const cJSON *json,
-                    const char *text, cJSON **new_config, cJSON **out, gw_err *err) {
-    (void)name;
-    const cJSON *udts = cJSON_GetObjectItem(config, "udts");
-    char *why = NULL, *where = NULL;
-    if (!strcmp(method, "GET")) {
-        s7_udts *u = udts ? s7_udts_load(udts, &why, &where) : s7_udts_new();
-        if (!u) return load_err(err, 409, "the udts do not load: ", why, where);
-        if (!item) {
-            cJSON *items = cJSON_CreateArray();
-            gw_strv names = s7_udts_names(u);
-            for (size_t i = 0; i < names.n; i++) cJSON_AddItemToArray(items, udt_view(u, udts, names.v[i], false));
-            gw_strv_free(&names);
-            *out = cJSON_CreateObject();
-            cJSON_AddItemToObject(*out, "items", items);
-        } else {
-            *out = udt_view(u, udts, item, true);
-            if (!*out) gw_fail(err, "not_found", 404, "no UDT '%s'", item);
-        }
-        s7_udts_free(u);
-        return *out ? 200 : 0;
-    }
-    if (!item || !*item || strlen(item) > 128 || strpbrk(item, "\"/\\"))
-        return gw_fail(err, "invalid_request", 400, "a UDT name has 1..128 characters, without quotes or slashes"), 0;
-    cJSON *nc = cJSON_Duplicate(config, true);
-    cJSON *nu = cJSON_GetObjectItem(nc, "udts");
-    if (!nu) nu = cJSON_AddObjectToObject(nc, "udts");
-    bool existed = false;
-    static const char *const PARTS[] = {"sources", "types"};
-    for (int i = 0; i < 2; i++) {
-        cJSON *part = cJSON_GetObjectItem(nu, PARTS[i]), *old = child_ci(part, item);
-        if (old) {
-            cJSON_Delete(cJSON_DetachItemViaPointer(part, old));
-            existed = true;
-        }
-        if (part && !cJSON_GetArraySize(part)) cJSON_DeleteItemFromObject(nu, PARTS[i]);
-    }
-    if (!strcmp(method, "PUT")) {
-        const char *src = NULL;
-        const cJSON *layout = NULL;
-        if (cJSON_IsString(json)) src = json->valuestring;
-        else if (cJSON_IsString(cJSON_GetObjectItem(json, "source"))) src = cJSON_GetObjectItem(json, "source")->valuestring;
-        else if (cJSON_IsObject(json) && cJSON_GetObjectItem(json, "members")) layout = json;
-        else if (!json && text && *text) src = text;
-        if (!src && !layout) {
-            cJSON_Delete(nc);
-            return gw_fail(err, "invalid_request", 400,
-                           "send the TIA Portal source as text/plain, {\"source\": \"...\"}, or a layout "
-                           "{\"members\": [...]}"), 0;
-        }
-        if (src && strlen(src) > (4u << 20)) {
-            cJSON_Delete(nc);
-            return gw_fail(err, "invalid_request", 413, "the source is larger than 4 MiB"), 0;
-        }
-        const char *part = src ? "sources" : "types";
-        cJSON *dst = cJSON_GetObjectItem(nu, part);
-        if (!dst) dst = cJSON_AddObjectToObject(nu, part);
-        cJSON_AddItemToObject(dst, item, src ? cJSON_CreateString(src) : cJSON_Duplicate(layout, true));
-    } else if (!existed) { /* DELETE of what is not in sources or types */
-        s7_udts *u = udts ? s7_udts_load(udts, &why, &where) : NULL;
-        const s7_struct *st = s7_udts_find(u, item);
-        if (st) gw_fail(err, "in_use", 409, "UDT '%s' is declared in %s: remove it from udts.files", item, s7_struct_where(st));
-        else gw_fail(err, "not_found", 404, "no UDT '%s'", item);
-        s7_udts_free(u);
-        free(why);
-        free(where);
-        cJSON_Delete(nc);
-        return 0;
-    }
-    if (!cJSON_GetArraySize(nu)) cJSON_DeleteItemFromObject(nc, "udts");
-    nu = cJSON_GetObjectItem(nc, "udts");
-    s7_udts *u = nu ? s7_udts_load(nu, &why, &where) : s7_udts_new();
-    if (!u) {
-        cJSON_Delete(nc);
-        return load_err(err, strcmp(method, "PUT") ? 409 : 422, strcmp(method, "PUT") ? "other UDTs need it: " : "", why, where);
-    }
-    if (!strcmp(method, "PUT")) {
-        *out = udt_view(u, nu, item, true);
-        if (!*out) { /* a layout named differently cannot happen; a source must declare it (load checks) */
-            s7_udts_free(u);
-            cJSON_Delete(nc);
-            return gw_fail(err, "invalid_request", 422, "the source does not declare TYPE \"%s\"", item), 0;
-        }
-    }
-    s7_udts_free(u);
-    *new_config = nc;
-    return !strcmp(method, "PUT") ? (existed ? 200 : 201) : 204;
-}
 
 const gw_conn_kind gw_kind_s7 = {
     .kind = "s7",
@@ -723,10 +428,10 @@ const gw_conn_kind gw_kind_s7 = {
     .stop = stop,
     .read = read_values,
     .write = write_value,
-    .browse = browse,
-    .describe = describe,
+    .browse = s7k_browse,
+    .describe = s7k_describe,
     .live_keys = LIVE_KEYS,
-    .reconfigure = reconfigure,
+    .reconfigure = s7k_reconfigure,
     .resources = RESOURCES,
-    .resource = resource,
+    .resource = s7k_resource,
 };
