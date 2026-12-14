@@ -200,6 +200,9 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- **Docs site on phones and tablets**: 28 of 31 pages were wider than a phone screen (up to 1061
+  px on 390 px) because tables were forced to the page width. Wide tables, diagrams and commands
+  now scroll inside their own box. Checked on iPhone SE, iPhone 13, Galaxy S9+ and iPad Mini.
 - **The image starts from a Windows checkout**: the container scripts are stripped of CRLF line
   endings when the image is built (before, `exec /usr/local/bin/entrypoint.sh failed: No such file
   or directory`), and `.gitattributes` checks text files out with LF on every OS.

@@ -66,7 +66,7 @@ export default function Home() {
               Deploy
             </Link>
           </div>
-          <pre className="margin-top--lg" style={{display: 'inline-block', textAlign: 'left'}}>
+          <pre className="margin-top--lg" style={{display: 'inline-block', textAlign: 'left', maxWidth: '100%', overflowX: 'auto'}}>
             <code>docker run -p 4840:4840 ghcr.io/jakobgabriel/opcua-server:main</code>
           </pre>
         </div>

@@ -27,6 +27,46 @@
   width: 100%;
 }
 
+/* Phones and tablets: a wide table, diagram or command scrolls inside its own box, never the page. */
+@media (max-width: 996px) {
+  .markdown table {
+    display: block;
+    width: auto;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    font-size: 0.875rem;
+  }
+  .markdown th,
+  .markdown td {
+    padding: 0.4rem 0.6rem;
+  }
+  /* keep identifiers whole and columns readable: a wide table scrolls sideways instead */
+  .markdown td {
+    min-width: 7rem;
+  }
+  .markdown td code {
+    white-space: nowrap;
+  }
+  .markdown img,
+  .markdown svg,
+  .markdown video {
+    max-width: 100%;
+    height: auto;
+  }
+  .markdown .docusaurus-mermaid-container {
+    overflow-x: auto;
+  }
+  .hero--opcua {
+    padding: 2.5rem 0 2rem;
+  }
+  .hero--opcua pre {
+    max-width: 100%;
+    overflow-x: auto;
+    text-align: left;
+  }
+}
+
 .hero--opcua {
   padding: 4rem 0 3rem;
   text-align: center;
