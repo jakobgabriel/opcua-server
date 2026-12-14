@@ -8,13 +8,38 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
-- **Laptop lab** (`lab/`): `docker compose up -d --build` starts the gateway, Mosquitto, Node-RED
-  and simulated PLCs of every protocol: S7comm, S7CommPlus, ADS, FINS, EtherNet/IP, and Modbus TCP
-  and Sparkplug B served by Node-RED. Node-RED runs a bottling line that writes its values into the
-  PLCs and reads setpoints back, so writes from OPC UA change the process. The protocol emulators
-  in `server/tests/fixtures` listen on `$EMU_HOST` when it is set. `--profile studio` adds the OPC UA
-  Studio web app, built from an opcua-studio checkout. See
-  `docs/deployment/laptop-lab.md`.
+- **Laptop lab** (`lab/`): `docker compose up -d --build` starts an extrusion line.
+  - **PLCs**: a Beckhoff head PLC (ADS) and eight machine PLCs over S7comm, S7CommPlus, FINS,
+    Modbus TCP and EtherNet/IP (two extruders, vacuum tank, cooling bath, puller, online lamination,
+    cutter, packaging).
+  - **UNS**: the gateway puts every PLC variable into the UNS `acme/Werk1/Extrusion/Line3` in OPC UA
+    and on MQTT.
+  - **Node-RED 5** simulates each machine in its own flow and runs the head PLC's program, which
+    commands the machines through the UNS.
+  - **Leitstand**: a second Node-RED (Dashboard 2.0, port 1881) is the Leitstand. It starts, stops
+    and resets the line and sends setpoints and orders, all through the head PLC only. A line
+    dashboard shows KPIs and OEE, and a simulation page injects faults and switches PLCs off.
+  - **One source**: the line is one file, `lab/line.json`. `lab/tools/gen_lab.py` generates the
+    gateway config and the flows from it.
+  - **Studio**: `--profile studio` adds the OPC UA Studio web app, built from an opcua-studio
+    checkout.
+  - **Emulators**: the protocol emulators in `server/tests/fixtures` listen on `$EMU_HOST` when it
+    is set. The ADS emulator takes extra symbols (`--symbols`), the CIP emulator extra tags
+    (`--tags`).
+  - See `docs/deployment/laptop-lab.md`.
+
+- **PLC fault harness** (`ci/plc_faults.py`): puts every PLC kind (s7, s7plus, ads, fins, cip,
+  modbus) behind a fault proxy and checks how the gateway copes with each fault.
+  - **Faults**: a pulled cable, a connection reset, a PLC switched off, a slow network, a PLC
+    restart, a PLC out of RUN and a CIP fault.
+  - **Checks**:
+    - the connector notices within seconds;
+    - the other PLCs keep updating;
+    - a write during the fault ends applied or failed, never stale or lost;
+    - the connector recovers;
+    - the API stays fast.
+
+  See `docs/development.md`.
 
 - **S7 PLC services as methods**: the own S7comm client now has every client service of snap7,
   and the `s7` connector offers them on `POST /connectors/{id}/call`: `get_clock`, `read_szl`,

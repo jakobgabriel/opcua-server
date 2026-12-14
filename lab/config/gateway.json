@@ -1,63 +1,737 @@
 {
-  "endpoint": {"app_name": "opcua-server (laptop lab)"},
-  "demo": {"methods": true, "events": true},
   "hub": {
     "persist": false,
-    "connectors": [
-      {"id": "broker", "kind": "mqtt", "config": {"broker_url": "mqtt://mosquitto:1883"}},
-      {"id": "spb-host", "kind": "sparkplug", "config": {"broker_url": "mqtt://mosquitto:1883", "role": "host", "host_id": "LabHost", "groups": ["Lab"]}},
-      {"id": "filler", "kind": "s7", "config": {"host": "plcsim", "port": 102, "rack": 0, "slot": 1, "poll_interval_ms": 500}},
-      {"id": "oven", "kind": "s7plus", "config": {"host": "plcsim", "port": 1102, "tls": false, "poll_interval_ms": 500}},
-      {"id": "packer", "kind": "ads", "config": {"host": "plcsim", "port": 48898, "ams_net_id": "10.10.0.20.1.1"}},
-      {"id": "palletizer", "kind": "fins", "config": {"host": "plcsim", "port": 9600, "poll_interval_ms": 500}},
-      {"id": "conveyor", "kind": "cip", "config": {"host": "plcsim", "port": 44818, "poll_interval_ms": 500}},
-      {"id": "capper", "kind": "modbus", "config": {"host": "nodered", "port": 5020, "poll_interval_ms": 500}}
-    ],
     "tags": [],
     "routes": [],
+    "connectors": [
+      {
+        "id": "broker",
+        "kind": "mqtt",
+        "config": {
+          "broker_url": "mqtt://mosquitto:1883"
+        }
+      },
+      {
+        "id": "head",
+        "kind": "ads",
+        "config": {
+          "host": "plcsim",
+          "port": 48898,
+          "ams_net_id": "10.10.3.10.1.1"
+        }
+      },
+      {
+        "id": "extruder1",
+        "kind": "s7",
+        "config": {
+          "host": "plcsim",
+          "port": 102,
+          "rack": 0,
+          "slot": 1,
+          "poll_interval_ms": 500
+        }
+      },
+      {
+        "id": "extruder2",
+        "kind": "s7plus",
+        "config": {
+          "host": "plcsim",
+          "port": 1102,
+          "tls": false,
+          "poll_interval_ms": 500
+        }
+      },
+      {
+        "id": "vacuumtank",
+        "kind": "fins",
+        "config": {
+          "host": "plcsim",
+          "port": 9600,
+          "poll_interval_ms": 500
+        }
+      },
+      {
+        "id": "coolingbath",
+        "kind": "modbus",
+        "config": {
+          "host": "nodered",
+          "port": 5020,
+          "poll_interval_ms": 500
+        }
+      },
+      {
+        "id": "puller",
+        "kind": "cip",
+        "config": {
+          "host": "plcsim",
+          "port": 44818,
+          "path": "1,0",
+          "poll_interval_ms": 500
+        }
+      },
+      {
+        "id": "lamination",
+        "kind": "modbus",
+        "config": {
+          "host": "nodered",
+          "port": 5021,
+          "poll_interval_ms": 500
+        }
+      },
+      {
+        "id": "cutter",
+        "kind": "cip",
+        "config": {
+          "host": "plcsim",
+          "port": 44819,
+          "path": "",
+          "poll_interval_ms": 500
+        }
+      },
+      {
+        "id": "packaging",
+        "kind": "s7",
+        "config": {
+          "host": "plcsim",
+          "port": 1020,
+          "rack": 0,
+          "slot": 1,
+          "poll_interval_ms": 500
+        }
+      }
+    ],
     "bridges": [
-      {"id": "filler-s7", "type": "s7-to-opcua", "target": {"root": "Lab"}, "source": {"connector": "filler", "points": [
-        {"name": "Speed", "address": "DB1.DBD0:real", "unit": "bottles/min"},
-        {"name": "Temperature", "address": "DB1.DBD4:real", "unit": "°C"},
-        {"name": "Count", "address": "DB1.DBD8:dint"},
-        {"name": "Running", "address": "DB1.DBX12.0"},
-        {"name": "Fault", "address": "DB1.DBX12.1"},
-        {"name": "Setpoint", "address": "DB1.DBD14:real", "unit": "bottles/min", "writable": true}]}},
-      {"id": "oven-s7plus", "type": "s7plus-to-opcua", "target": {"root": "Lab"}, "source": {"connector": "oven", "points": [
-        {"name": "Temperature", "address": "Data.temperature", "unit": "°C"},
-        {"name": "Batches", "address": "Data.count", "datatype": "int16"},
-        {"name": "Running", "address": "Data.running", "datatype": "bool"},
-        {"name": "Setpoint", "address": "Data.setpoint", "unit": "°C", "writable": true},
-        {"name": "FanSpeed", "address": "Motor_DB.speed", "unit": "%"}]}},
-      {"id": "packer-ads", "type": "ads-to-opcua", "target": {"root": "Lab"}, "source": {"connector": "packer", "points": [
-        {"name": "Packs", "address": "MAIN.counter", "datatype": "int32"},
-        {"name": "MotorTemp", "address": "MAIN.temp", "unit": "°C"},
-        {"name": "Running", "address": "MAIN.flag", "datatype": "bool"},
-        {"name": "Motor", "address": "GVL.motor", "expand": true},
-        {"name": "Setpoint", "address": "GVL.setpoint", "unit": "packs/min", "writable": true}]}},
-      {"id": "palletizer-fins", "type": "fins-to-opcua", "target": {"root": "Lab"}, "source": {"connector": "palletizer", "points": [
-        {"name": "Load", "address": "D100:float32", "unit": "kg"},
-        {"name": "Layers", "address": "D10"},
-        {"name": "Pallets", "address": "D11"},
-        {"name": "Running", "address": "CIO0.05"},
-        {"name": "LayersPerPallet", "address": "D200:int16", "writable": true}]}},
-      {"id": "conveyor-cip", "type": "cip-to-opcua", "target": {"root": "Lab"}, "source": {"connector": "conveyor", "points": [
-        {"name": "Speed", "address": "Speed:REAL", "unit": "m/min"},
-        {"name": "Count", "address": "Count:DINT"},
-        {"name": "Running", "address": "Flag:BOOL"},
-        {"name": "Setpoint", "address": "Setpoint:DINT", "unit": "m/min x10", "writable": true}]}},
-      {"id": "capper-modbus", "type": "modbus-to-opcua", "target": {"root": "Lab"}, "source": {"connector": "capper", "points": [
-        {"name": "Speed", "address": "hr/0", "scale": 0.1, "unit": "caps/min"},
-        {"name": "Torque", "address": "hr/1", "scale": 0.1, "unit": "Ncm"},
-        {"name": "Count", "address": "hr/2:uint32"},
-        {"name": "Running", "address": "coil/0"},
-        {"name": "Setpoint", "address": "hr/10", "scale": 0.1, "unit": "caps/min", "writable": true}]}},
-      {"id": "mixer-sparkplug", "type": "sparkplug-to-opcua", "source": {"connector": "spb-host", "include": ["Lab/*"]},
-       "target": {"root": "Sparkplug"}, "options": {"write_back": {"enabled": true, "allow": ["*"]}}},
-      {"id": "energy-mqtt", "type": "mqtt-to-opcua", "source": {"connector": "broker", "topics": ["factory/#"], "format": "auto"},
-       "target": {"root": "UNS"}},
-      {"id": "lab-to-uns", "type": "opcua-to-mqtt", "source": {"connector": "local", "roots": ["nsu=urn:opcua-server:hub;s=folder:Lab"]},
-       "target": {"connector": "broker", "prefix": "uns", "format": "json", "retain": true}}
+      {
+        "id": "head-uns",
+        "type": "ads-to-opcua",
+        "source": {
+          "connector": "head",
+          "points": [
+            {
+              "name": "Cmd/Start",
+              "address": "GVL_Line.cmdStart",
+              "datatype": "bool",
+              "writable": true
+            },
+            {
+              "name": "Cmd/Stop",
+              "address": "GVL_Line.cmdStop",
+              "datatype": "bool",
+              "writable": true
+            },
+            {
+              "name": "Cmd/Reset",
+              "address": "GVL_Line.cmdReset",
+              "datatype": "bool",
+              "writable": true
+            },
+            {
+              "name": "Set/LineSpeed",
+              "address": "GVL_Line.spLineSpeed",
+              "datatype": "float",
+              "unit": "m/min",
+              "writable": true
+            },
+            {
+              "name": "Set/MeltTemp",
+              "address": "GVL_Line.spMeltTemp",
+              "datatype": "float",
+              "unit": "°C",
+              "writable": true
+            },
+            {
+              "name": "Set/CutLength",
+              "address": "GVL_Line.spCutLength",
+              "datatype": "float",
+              "unit": "mm",
+              "writable": true
+            },
+            {
+              "name": "Set/CoexRatio",
+              "address": "GVL_Line.spCoexRatio",
+              "datatype": "float",
+              "unit": "%",
+              "writable": true
+            },
+            {
+              "name": "Set/PiecesPerBundle",
+              "address": "GVL_Line.spPiecesPerBundle",
+              "datatype": "int16",
+              "writable": true
+            },
+            {
+              "name": "Order/Number",
+              "address": "GVL_Line.orderNo",
+              "datatype": "int32",
+              "writable": true
+            },
+            {
+              "name": "Order/Quantity",
+              "address": "GVL_Line.orderQty",
+              "datatype": "int32",
+              "unit": "pcs",
+              "writable": true
+            },
+            {
+              "name": "Order/Done",
+              "address": "GVL_Line.orderDone",
+              "datatype": "int32",
+              "unit": "pcs"
+            },
+            {
+              "name": "State/Code",
+              "address": "GVL_Line.state",
+              "datatype": "int16"
+            },
+            {
+              "name": "State/Text",
+              "address": "GVL_Line.stateText",
+              "datatype": "string"
+            },
+            {
+              "name": "Act/LineSpeed",
+              "address": "GVL_Line.actLineSpeed",
+              "datatype": "float",
+              "unit": "m/min"
+            },
+            {
+              "name": "Act/Output",
+              "address": "GVL_Line.actOutput",
+              "datatype": "float",
+              "unit": "kg/h"
+            },
+            {
+              "name": "Act/MeterWeight",
+              "address": "GVL_Line.actMeterWeight",
+              "datatype": "float",
+              "unit": "g/m"
+            },
+            {
+              "name": "Act/Power",
+              "address": "GVL_Line.actPower",
+              "datatype": "float",
+              "unit": "kW"
+            },
+            {
+              "name": "Count/Good",
+              "address": "GVL_Line.piecesGood",
+              "datatype": "int32",
+              "unit": "pcs"
+            },
+            {
+              "name": "Count/Scrap",
+              "address": "GVL_Line.piecesScrap",
+              "datatype": "int32",
+              "unit": "pcs"
+            },
+            {
+              "name": "Alarm/Code",
+              "address": "GVL_Line.alarmCode",
+              "datatype": "int32"
+            },
+            {
+              "name": "Alarm/Text",
+              "address": "GVL_Line.alarmText",
+              "datatype": "string"
+            },
+            {
+              "name": "Heartbeat",
+              "address": "GVL_Line.heartbeat",
+              "datatype": "int32"
+            }
+          ]
+        },
+        "target": {
+          "root": "acme/Werk1/Extrusion/Line3",
+          "name_template": "{root}/Head/{name}"
+        }
+      },
+      {
+        "id": "extruder1-uns",
+        "type": "s7-to-opcua",
+        "source": {
+          "connector": "extruder1",
+          "points": [
+            {
+              "name": "Cmd/Run",
+              "address": "DB1.DBX0.0",
+              "writable": true
+            },
+            {
+              "name": "Set/ScrewSpeed",
+              "address": "DB1.DBD2:real",
+              "unit": "rpm",
+              "writable": true
+            },
+            {
+              "name": "Set/MeltTemp",
+              "address": "DB1.DBD6:real",
+              "unit": "°C",
+              "writable": true
+            },
+            {
+              "name": "State",
+              "address": "DB1.DBW10:int"
+            },
+            {
+              "name": "Act/ScrewSpeed",
+              "address": "DB1.DBD12:real",
+              "unit": "rpm"
+            },
+            {
+              "name": "Act/MeltTemp",
+              "address": "DB1.DBD16:real",
+              "unit": "°C"
+            },
+            {
+              "name": "Act/MeltPressure",
+              "address": "DB1.DBD20:real",
+              "unit": "bar"
+            },
+            {
+              "name": "Barrel/Zone1",
+              "address": "DB1.DBD24:real",
+              "unit": "°C"
+            },
+            {
+              "name": "Barrel/Zone2",
+              "address": "DB1.DBD28:real",
+              "unit": "°C"
+            },
+            {
+              "name": "Barrel/Zone3",
+              "address": "DB1.DBD32:real",
+              "unit": "°C"
+            },
+            {
+              "name": "Barrel/Zone4",
+              "address": "DB1.DBD36:real",
+              "unit": "°C"
+            },
+            {
+              "name": "Act/MotorLoad",
+              "address": "DB1.DBD40:real",
+              "unit": "%"
+            },
+            {
+              "name": "Act/Throughput",
+              "address": "DB1.DBD44:real",
+              "unit": "kg/h"
+            },
+            {
+              "name": "Act/Power",
+              "address": "DB1.DBD48:real",
+              "unit": "kW"
+            },
+            {
+              "name": "AlarmCode",
+              "address": "DB1.DBW52:int"
+            }
+          ]
+        },
+        "target": {
+          "root": "acme/Werk1/Extrusion/Line3",
+          "name_template": "{root}/Extruder1/{name}"
+        }
+      },
+      {
+        "id": "extruder2-uns",
+        "type": "s7plus-to-opcua",
+        "source": {
+          "connector": "extruder2",
+          "points": [
+            {
+              "name": "Cmd/Run",
+              "address": "Motor_DB.enabled",
+              "datatype": "bool",
+              "writable": true
+            },
+            {
+              "name": "Set/ScrewSpeed",
+              "address": "Data.setpoint",
+              "datatype": "float",
+              "unit": "rpm",
+              "writable": true
+            },
+            {
+              "name": "Running",
+              "address": "Data.running",
+              "datatype": "bool"
+            },
+            {
+              "name": "Act/ScrewSpeed",
+              "address": "Motor_DB.speed",
+              "datatype": "float",
+              "unit": "rpm"
+            },
+            {
+              "name": "Act/MeltTemp",
+              "address": "Data.temperature",
+              "datatype": "float",
+              "unit": "°C"
+            },
+            {
+              "name": "Act/Throughput",
+              "address": "Data.big",
+              "datatype": "int32",
+              "unit": "g/h"
+            },
+            {
+              "name": "AlarmCode",
+              "address": "Data.count",
+              "datatype": "int16"
+            }
+          ]
+        },
+        "target": {
+          "root": "acme/Werk1/Extrusion/Line3",
+          "name_template": "{root}/Extruder2/{name}"
+        }
+      },
+      {
+        "id": "vacuumtank-uns",
+        "type": "fins-to-opcua",
+        "source": {
+          "connector": "vacuumtank",
+          "points": [
+            {
+              "name": "Cmd/Run",
+              "address": "CIO0.00",
+              "writable": true
+            },
+            {
+              "name": "Set/Vacuum",
+              "address": "D100:float32",
+              "unit": "mbar",
+              "writable": true
+            },
+            {
+              "name": "State",
+              "address": "D0:int16"
+            },
+            {
+              "name": "AlarmCode",
+              "address": "D1:int16"
+            },
+            {
+              "name": "Act/Vacuum",
+              "address": "D102:float32",
+              "unit": "mbar"
+            },
+            {
+              "name": "Act/WaterTemp",
+              "address": "D104:float32",
+              "unit": "°C"
+            },
+            {
+              "name": "Act/PumpLoad",
+              "address": "D106:float32",
+              "unit": "%"
+            },
+            {
+              "name": "Act/WaterLevel",
+              "address": "D108:float32",
+              "unit": "%"
+            }
+          ]
+        },
+        "target": {
+          "root": "acme/Werk1/Extrusion/Line3",
+          "name_template": "{root}/VacuumTank/{name}"
+        }
+      },
+      {
+        "id": "coolingbath-uns",
+        "type": "modbus-to-opcua",
+        "source": {
+          "connector": "coolingbath",
+          "points": [
+            {
+              "name": "Cmd/Run",
+              "address": "coil/0",
+              "writable": true
+            },
+            {
+              "name": "Set/WaterTemp",
+              "address": "hr/0",
+              "unit": "°C",
+              "scale": 0.1,
+              "writable": true
+            },
+            {
+              "name": "State",
+              "address": "hr/10"
+            },
+            {
+              "name": "Act/WaterTemp",
+              "address": "hr/11",
+              "unit": "°C",
+              "scale": 0.1
+            },
+            {
+              "name": "Act/Flow",
+              "address": "hr/12",
+              "unit": "m³/h",
+              "scale": 0.1
+            },
+            {
+              "name": "Act/ProfileTemp",
+              "address": "hr/13",
+              "unit": "°C",
+              "scale": 0.1
+            },
+            {
+              "name": "Act/PumpPower",
+              "address": "hr/14",
+              "unit": "kW",
+              "scale": 0.1
+            },
+            {
+              "name": "AlarmCode",
+              "address": "hr/15"
+            }
+          ]
+        },
+        "target": {
+          "root": "acme/Werk1/Extrusion/Line3",
+          "name_template": "{root}/CoolingBath/{name}"
+        }
+      },
+      {
+        "id": "puller-uns",
+        "type": "cip-to-opcua",
+        "source": {
+          "connector": "puller",
+          "points": [
+            {
+              "name": "Cmd/Run",
+              "address": "Cmd_Run:BOOL",
+              "writable": true
+            },
+            {
+              "name": "Set/Speed",
+              "address": "Set_Speed:REAL",
+              "unit": "m/min",
+              "writable": true
+            },
+            {
+              "name": "State",
+              "address": "Sts_State:DINT"
+            },
+            {
+              "name": "Act/Speed",
+              "address": "Act_Speed:REAL",
+              "unit": "m/min"
+            },
+            {
+              "name": "Act/Force",
+              "address": "Act_Force:REAL",
+              "unit": "kN"
+            },
+            {
+              "name": "Act/Length",
+              "address": "Act_Length:LREAL",
+              "unit": "m"
+            },
+            {
+              "name": "AlarmCode",
+              "address": "Sts_Alarm:DINT"
+            }
+          ]
+        },
+        "target": {
+          "root": "acme/Werk1/Extrusion/Line3",
+          "name_template": "{root}/Puller/{name}"
+        }
+      },
+      {
+        "id": "lamination-uns",
+        "type": "modbus-to-opcua",
+        "source": {
+          "connector": "lamination",
+          "points": [
+            {
+              "name": "Cmd/Run",
+              "address": "coil/0",
+              "writable": true
+            },
+            {
+              "name": "Set/Tension",
+              "address": "hr/0",
+              "unit": "N",
+              "scale": 0.1,
+              "writable": true
+            },
+            {
+              "name": "Set/WebSpeed",
+              "address": "hr/1",
+              "unit": "m/min",
+              "scale": 0.01,
+              "writable": true
+            },
+            {
+              "name": "State",
+              "address": "hr/10"
+            },
+            {
+              "name": "Act/WebSpeed",
+              "address": "hr/11",
+              "unit": "m/min",
+              "scale": 0.01
+            },
+            {
+              "name": "Act/Tension",
+              "address": "hr/12",
+              "unit": "N",
+              "scale": 0.1
+            },
+            {
+              "name": "Act/RollerTemp",
+              "address": "hr/13",
+              "unit": "°C",
+              "scale": 0.1
+            },
+            {
+              "name": "Act/FoilLeft",
+              "address": "hr/14",
+              "unit": "m"
+            },
+            {
+              "name": "AlarmCode",
+              "address": "hr/15"
+            }
+          ]
+        },
+        "target": {
+          "root": "acme/Werk1/Extrusion/Line3",
+          "name_template": "{root}/Lamination/{name}"
+        }
+      },
+      {
+        "id": "cutter-uns",
+        "type": "cip-to-opcua",
+        "source": {
+          "connector": "cutter",
+          "points": [
+            {
+              "name": "Cmd/Run",
+              "address": "Cmd_Run:BOOL",
+              "writable": true
+            },
+            {
+              "name": "Set/CutLength",
+              "address": "Set_CutLength:REAL",
+              "unit": "mm",
+              "writable": true
+            },
+            {
+              "name": "Set/LineSpeed",
+              "address": "Set_LineSpeed:REAL",
+              "unit": "m/min",
+              "writable": true
+            },
+            {
+              "name": "State",
+              "address": "Sts_State:DINT"
+            },
+            {
+              "name": "Count/Cuts",
+              "address": "Cnt_Cuts:DINT",
+              "unit": "pcs"
+            },
+            {
+              "name": "Count/OutOfTol",
+              "address": "Cnt_OutOfTol:DINT",
+              "unit": "pcs"
+            },
+            {
+              "name": "Act/LastLength",
+              "address": "Act_LastLength:REAL",
+              "unit": "mm"
+            },
+            {
+              "name": "Act/BladeWear",
+              "address": "Act_BladeWear:REAL",
+              "unit": "%"
+            },
+            {
+              "name": "AlarmCode",
+              "address": "Sts_Alarm:DINT"
+            }
+          ]
+        },
+        "target": {
+          "root": "acme/Werk1/Extrusion/Line3",
+          "name_template": "{root}/Cutter/{name}"
+        }
+      },
+      {
+        "id": "packaging-uns",
+        "type": "s7-to-opcua",
+        "source": {
+          "connector": "packaging",
+          "points": [
+            {
+              "name": "Cmd/Run",
+              "address": "DB1.DBX0.0",
+              "writable": true
+            },
+            {
+              "name": "Set/PiecesPerBundle",
+              "address": "DB1.DBW2:int",
+              "writable": true
+            },
+            {
+              "name": "State",
+              "address": "DB1.DBW10:int"
+            },
+            {
+              "name": "Count/Bundles",
+              "address": "DB1.DBD12:dint",
+              "unit": "bundles"
+            },
+            {
+              "name": "Count/InBundle",
+              "address": "DB1.DBW16:int",
+              "unit": "pcs"
+            },
+            {
+              "name": "Count/Pieces",
+              "address": "DB1.DBD18:dint",
+              "unit": "pcs"
+            },
+            {
+              "name": "Count/Rejects",
+              "address": "DB1.DBD22:dint",
+              "unit": "pcs"
+            },
+            {
+              "name": "AlarmCode",
+              "address": "DB1.DBW26:int"
+            }
+          ]
+        },
+        "target": {
+          "root": "acme/Werk1/Extrusion/Line3",
+          "name_template": "{root}/Packaging/{name}"
+        }
+      },
+      {
+        "id": "uns-to-mqtt",
+        "type": "opcua-to-mqtt",
+        "source": {
+          "connector": "local",
+          "roots": [
+            "nsu=urn:opcua-server:hub;s=folder:acme/Werk1/Extrusion/Line3"
+          ]
+        },
+        "target": {
+          "connector": "broker",
+          "prefix": "acme/Werk1/Extrusion",
+          "format": "json",
+          "retain": true
+        }
+      }
     ]
   }
 }

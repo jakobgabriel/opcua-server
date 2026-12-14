@@ -1,0 +1,616 @@
+[
+  {
+    "id": "ls-main",
+    "type": "tab",
+    "label": "Leitstand",
+    "disabled": false,
+    "info": "Leitstand and line dashboard: reads the UNS over OPC UA, commands only the head PLC."
+  },
+  {
+    "id": "c1bb3adce7617700",
+    "type": "ui-base",
+    "name": "Extrusion Line 3",
+    "path": "/dashboard",
+    "appIcon": "",
+    "includeClientData": true,
+    "acceptsClientConfig": [
+      "ui-notification",
+      "ui-control"
+    ],
+    "showPathInSidebar": false,
+    "headerContent": "page",
+    "navigationStyle": "default",
+    "titleBarStyle": "default",
+    "showReconnectNotification": true,
+    "notificationDisplayTime": 3,
+    "showDisconnectNotification": true,
+    "allowInstall": false
+  },
+  {
+    "id": "82b1068510dcc189",
+    "type": "ui-theme",
+    "name": "Line",
+    "colors": {
+      "surface": "#0d1117",
+      "primary": "#1f6feb",
+      "bgPage": "#f6f8fa",
+      "groupBg": "#ffffff",
+      "groupOutline": "#d0d7de"
+    },
+    "sizes": {
+      "density": "compact",
+      "pagePadding": "10px",
+      "groupGap": "10px",
+      "groupBorderRadius": "6px",
+      "widgetGap": "8px"
+    }
+  },
+  {
+    "id": "7e2bc16c3803e552",
+    "type": "ui-page",
+    "name": "Leitstand",
+    "ui": "c1bb3adce7617700",
+    "path": "/leitstand",
+    "icon": "monitor-dashboard",
+    "layout": "grid",
+    "theme": "82b1068510dcc189",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": 0,
+        "cols": 3
+      },
+      {
+        "name": "Tablet",
+        "px": 576,
+        "cols": 6
+      },
+      {
+        "name": "Small Desktop",
+        "px": 768,
+        "cols": 9
+      },
+      {
+        "name": "Desktop",
+        "px": 1024,
+        "cols": 12
+      }
+    ],
+    "order": 1,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "8e7ff95017dacf3a",
+    "type": "ui-page",
+    "name": "Line dashboard",
+    "ui": "c1bb3adce7617700",
+    "path": "/insights",
+    "icon": "chart-line",
+    "layout": "grid",
+    "theme": "82b1068510dcc189",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": 0,
+        "cols": 3
+      },
+      {
+        "name": "Tablet",
+        "px": 576,
+        "cols": 6
+      },
+      {
+        "name": "Small Desktop",
+        "px": 768,
+        "cols": 9
+      },
+      {
+        "name": "Desktop",
+        "px": 1024,
+        "cols": 12
+      }
+    ],
+    "order": 2,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "a6653a1bbf6ab441",
+    "type": "ui-page",
+    "name": "Simulation",
+    "ui": "c1bb3adce7617700",
+    "path": "/simulation",
+    "icon": "flask",
+    "layout": "grid",
+    "theme": "82b1068510dcc189",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": 0,
+        "cols": 3
+      },
+      {
+        "name": "Tablet",
+        "px": 576,
+        "cols": 6
+      },
+      {
+        "name": "Small Desktop",
+        "px": 768,
+        "cols": 9
+      },
+      {
+        "name": "Desktop",
+        "px": 1024,
+        "cols": 12
+      }
+    ],
+    "order": 3,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "23b74d1c2dbdc43a",
+    "type": "ui-group",
+    "name": "Extrusion Line 3",
+    "page": "7e2bc16c3803e552",
+    "width": 12,
+    "height": 1,
+    "order": 1,
+    "showTitle": false,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "5ff2e77e824030b4",
+    "type": "ui-group",
+    "name": "Key figures",
+    "page": "8e7ff95017dacf3a",
+    "width": 12,
+    "height": 1,
+    "order": 1,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "dcf07b80e65bcc51",
+    "type": "ui-group",
+    "name": "Speed and output",
+    "page": "8e7ff95017dacf3a",
+    "width": 4,
+    "height": 1,
+    "order": 2,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "5d1476dc4add02ff",
+    "type": "ui-group",
+    "name": "Main extruder temperatures",
+    "page": "8e7ff95017dacf3a",
+    "width": 4,
+    "height": 1,
+    "order": 3,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "3c7c343aedbb31c3",
+    "type": "ui-group",
+    "name": "Vacuum, cooling, pressure",
+    "page": "8e7ff95017dacf3a",
+    "width": 4,
+    "height": 1,
+    "order": 4,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "615566ca89df662f",
+    "type": "ui-group",
+    "name": "Machine simulation",
+    "page": "a6653a1bbf6ab441",
+    "width": 12,
+    "height": 1,
+    "order": 1,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "d7fc400b0b8fe985",
+    "type": "comment",
+    "z": "ls-main",
+    "name": "Leitstand: control the line through the head PLC",
+    "info": "The Leitstand is the line's control room. It reads\nthe whole line from the UNS (acme/Werk1/Extrusion/Line3) over OPC UA, and it commands only the head PLC: Start, Stop,\nReset and the line's setpoints go to acme/Werk1/Extrusion/Line3/Head/..., which opcua-server writes into the Beckhoff\nover ADS. The head PLC runs the machines. Dashboard: /dashboard.",
+    "x": 200,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "b12a362573814632",
+    "type": "inject",
+    "z": "ls-main",
+    "name": "every second",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "1",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 170,
+    "y": 120,
+    "wires": [
+      [
+        "6c1e58b55f0ff23d"
+      ]
+    ]
+  },
+  {
+    "id": "6c1e58b55f0ff23d",
+    "type": "function",
+    "z": "ls-main",
+    "name": "Read the line from the UNS (OPC UA)",
+    "func": "// Every second: the whole line from the UNS over OPC UA, as one snapshot for the Leitstand and\n// the dashboard, plus the chart points and the event log. The Leitstand reads only the UNS.\nconst uns = global.get(\"uns\"), LINE = global.get(\"line\"), U = LINE.uns;\nconst names = [];\nfor (const [m, p] of Object.entries(LINE.plcs)) for (const v of Object.keys(p.vars)) names.push(`${U}/${m}/${v}`);\nconst snap = { ts: Date.now(), ok: true, error: \"\", url: uns.url, uns: U, head: {}, m: {}, events: [] };\nlet vals = {};\ntry {\n    vals = await uns.read(names);\n} catch (e) {\n    snap.ok = false; snap.error = e.message;\n}\nfor (const [m, p] of Object.entries(LINE.plcs)) {\n    const o = { _title: p.title, _vendor: p.vendor, _kind: p.kind, _good: snap.ok, _bad: [] };\n    for (const v of Object.keys(p.vars)) {\n        const x = vals[`${U}/${m}/${v}`];\n        o[v] = x ? x.value : null;\n        if (!x || !x.good) { o._good = false; o._bad.push(`${v}: ${x ? x.status : \"no value\"}`); }\n    }\n    if (m === \"Head\") snap.head = o; else snap.m[m] = o;\n}\n// the event log: state changes, alarms, connections\nconst prev = context.get(\"prev\") || {};\nconst log = context.get(\"log\") || [];\nconst ev = (level, text) => log.unshift({ t: snap.ts, level, text });\nconst h = snap.head;\nif (snap.ok !== prev.ok) ev(snap.ok ? \"info\" : \"alarm\", snap.ok ? `UNS connected (${uns.url})` : `UNS not reachable: ${snap.error}`);\nif (snap.ok) {\n    if (h[\"State/Code\"] !== prev.state && prev.state !== undefined) ev(h[\"State/Code\"] === 4 ? \"alarm\" : \"info\", `Line: ${h[\"State/Text\"]}`);\n    if (h[\"Alarm/Code\"] && h[\"Alarm/Code\"] !== prev.alarm) ev(\"alarm\", `Alarm ${h[\"Alarm/Code\"]}: ${h[\"Alarm/Text\"]}`);\n    for (const [m, o] of Object.entries(snap.m)) {\n        const was = (prev.m || {})[m];\n        if (was && was.good !== o._good) ev(o._good ? \"info\" : \"alarm\", `${m}: ${o._good ? \"PLC connection back\" : \"PLC connection lost (\" + o._vendor + \")\"}`);\n        if (was && o.AlarmCode && o.AlarmCode !== was.alarm) ev(\"warn\", `${m}: alarm ${o.AlarmCode}`);\n    }\n}\nlog.splice(60);\ncontext.set(\"log\", log);\ncontext.set(\"prev\", { ok: snap.ok, state: h[\"State/Code\"], alarm: h[\"Alarm/Code\"],\n                      m: Object.fromEntries(Object.entries(snap.m).map(([k, o]) => [k, { good: o._good, alarm: o.AlarmCode }])) });\nsnap.events = log;\n// KPIs: since the dashboard started (availability while not stopped, performance, quality)\nconst k = context.get(\"k\") || { since: snap.ts, planned: 0, running: 0, perf: 0, energy: 0, mass: 0 };\nconst dt = (snap.ts - (k.last || snap.ts)) / 1000; k.last = snap.ts;\nconst state = h[\"State/Code\"];\nif (snap.ok && state !== 0 && state !== null) {\n    k.planned += dt;\n    if (state === 2) {\n        k.running += dt;\n        k.perf += dt * Math.min(1, (h[\"Act/LineSpeed\"] || 0) / Math.max(0.1, h[\"Set/LineSpeed\"] || 1));\n    }\n    k.energy += (h[\"Act/Power\"] || 0) * dt / 3600;   // kWh\n    k.mass += (h[\"Act/Output\"] || 0) * dt / 3600;    // kg\n}\ncontext.set(\"k\", k);\nconst good = h[\"Count/Good\"] || 0, scrap = h[\"Count/Scrap\"] || 0;\nconst A = k.planned ? k.running / k.planned : 0, P = k.running ? k.perf / k.running : 0;\nconst Q = good + scrap ? good / (good + scrap) : 1;\nsnap.kpi = { availability: A, performance: P, quality: Q, oee: A * P * Q, scrapRate: 1 - Q,\n             specificEnergy: k.mass > 0.01 ? k.energy / k.mass : 0, energy: k.energy, mass: k.mass,\n             since: k.since };\nconst sp = [\n    { topic: \"Line speed (m/min)\", payload: h[\"Act/LineSpeed\"] },\n    { topic: \"Line speed setpoint\", payload: h[\"Set/LineSpeed\"] },\n    { topic: \"Output (kg/h ÷ 10)\", payload: (h[\"Act/Output\"] || 0) / 10 },\n];\nconst e1 = snap.m.Extruder1 || {};\nconst temps = [\"Barrel/Zone1\", \"Barrel/Zone2\", \"Barrel/Zone3\", \"Barrel/Zone4\", \"Act/MeltTemp\"]\n    .map((v) => ({ topic: v.replace(\"Barrel/\", \"\").replace(\"Act/\", \"\"), payload: e1[v] }));\nconst proc = [\n    { topic: \"Vacuum (−mbar ÷ 10)\", payload: -((snap.m.VacuumTank || {})[\"Act/Vacuum\"] || 0) / 10 },\n    { topic: \"Cooling water (°C)\", payload: (snap.m.CoolingBath || {})[\"Act/WaterTemp\"] },\n    { topic: \"Profile exit (°C)\", payload: (snap.m.CoolingBath || {})[\"Act/ProfileTemp\"] },\n    { topic: \"Melt pressure (bar ÷ 10)\", payload: (e1[\"Act/MeltPressure\"] || 0) / 10 },\n];\nconst ok = (a) => (snap.ok ? a.filter((x) => typeof x.payload === \"number\") : []);\nnode.status({ fill: snap.ok ? \"green\" : \"red\", shape: \"dot\", text: snap.ok ? `${names.length} UNS tags · ${h[\"State/Text\"]}` : snap.error });\nreturn [{ payload: snap }, ok(sp), ok(temps), ok(proc)];\n",
+    "outputs": 4,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 430,
+    "y": 120,
+    "wires": [
+      [
+        "a3ce391950f2012d",
+        "eb2cbaa7b470c85f"
+      ],
+      [
+        "0e6cf6a1ba4bcdf7"
+      ],
+      [
+        "d8fd76d97979ecca"
+      ],
+      [
+        "703e8df1cac8b2c4"
+      ]
+    ]
+  },
+  {
+    "id": "a3ce391950f2012d",
+    "type": "ui-template",
+    "z": "ls-main",
+    "group": "23b74d1c2dbdc43a",
+    "page": "",
+    "ui": "",
+    "name": "Leitstand",
+    "order": 1,
+    "width": 0,
+    "height": 0,
+    "head": "",
+    "format": "<template>\n  <div class=\"ls\">\n    <div class=\"bar\" :class=\"headOk ? 'st' + st : 'st4'\">\n      <div class=\"badge\">{{ stateName }}</div>\n      <div class=\"txt\">\n        <div class=\"big\">{{ headOk ? (h['State/Text'] || '—') : 'Head PLC not reachable: the line runs without its controller, values shown are the last known' }}</div>\n        <div class=\"small\">Head PLC {{ head._vendor }} · {{ uns }}</div>\n      </div>\n      <div class=\"kv\"><span>Line speed</span><b>{{ f(h['Act/LineSpeed'], 2) }}</b><i>/ {{ f(h['Set/LineSpeed'], 1) }} m/min</i></div>\n      <div class=\"kv\"><span>Output</span><b>{{ f(h['Act/Output'], 1) }}</b><i>kg/h</i></div>\n      <div class=\"kv\"><span>Order {{ h['Order/Number'] }}</span><b>{{ h['Order/Done'] || 0 }}</b><i>/ {{ h['Order/Quantity'] }} pcs</i></div>\n      <div class=\"kv\"><span>Link</span><b :class=\"snap.ok ? 'ok' : 'bad'\">{{ snap.ok ? 'UNS ●' : 'OFFLINE' }}</b><i>hb {{ h.Heartbeat }}</i></div>\n    </div>\n\n    <div v-if=\"snap.ok && !headOk\" class=\"alarm\">⚠ No connection to the head PLC ({{ head._vendor }}): {{ (head._bad || [])[0] }}</div>\n    <div v-if=\"h['Alarm/Code'] && headOk\" class=\"alarm\">⚠ Alarm {{ h['Alarm/Code'] }}: {{ h['Alarm/Text'] }}</div>\n\n    <div class=\"layers\">\n      <div class=\"layer\"><b>Leitstand</b> (this page) <span>→ OPC UA write → UNS <code>{{ uns }}/Head/Cmd/…</code></span></div>\n      <div class=\"layer\"><b>Head PLC</b> {{ head._vendor }} <span>← ADS ← opcua-server · runs the line → OPC UA → UNS <code>…/&lt;Machine&gt;/Cmd/…</code></span></div>\n      <div class=\"layer\"><b>Machine PLCs</b> <span>← S7 · S7CommPlus · FINS · Modbus TCP · EtherNet/IP ← opcua-server</span></div>\n    </div>\n\n    <div class=\"line\">\n      <template v-for=\"(g, gi) in groups\" :key=\"gi\">\n        <div class=\"col\">\n          <div v-for=\"n in g\" :key=\"n\" class=\"card\" :class=\"cstate(n)\">\n            <div class=\"t\">{{ (m[n] || {})._title || n }}</div>\n            <div class=\"v\">{{ (m[n] || {})._vendor }} · <b>{{ (m[n] || {})._kind }}</b></div>\n            <div class=\"s\">{{ cstate(n) === 'nocomm' ? 'NO PLC CONNECTION' : cstate(n).toUpperCase() }}{{ (m[n] || {}).AlarmCode ? ' · ' + m[n].AlarmCode : '' }}</div>\n            <div v-for=\"r in rows[n]\" :key=\"r[0]\" class=\"r\"><span>{{ r[1] }}</span><b>{{ f((m[n] || {})[r[0]], r[2]) }}</b> {{ r[3] }}</div>\n          </div>\n        </div>\n        <div v-if=\"gi < groups.length - 1\" class=\"arrow\">➜</div>\n      </template>\n    </div>\n\n    <div class=\"lower\">\n      <div class=\"panel\">\n        <h3>Line control <small>→ head PLC only</small></h3>\n        <div class=\"btns\">\n          <button class=\"start\" :disabled=\"!headOk || st !== 0\" @click=\"cmd('Cmd/Start')\">▶ Start</button>\n          <button class=\"stop\" :disabled=\"!headOk || !(st === 1 || st === 2)\" @click=\"cmd('Cmd/Stop')\">■ Stop</button>\n          <button class=\"reset\" :disabled=\"!headOk || st !== 4\" @click=\"cmd('Cmd/Reset')\">↺ Reset</button>\n        </div>\n        <div class=\"sps\">\n          <label v-for=\"s in setpoints\" :key=\"s.name\">\n            <span>{{ s.label }}</span>\n            <input type=\"number\" :step=\"s.step\" v-model.number=\"edit[s.name]\" :placeholder=\"f(h[s.name], s.dec)\" />\n            <em>{{ s.unit }} · now {{ f(h[s.name], s.dec) }}</em>\n          </label>\n        </div>\n        <button class=\"apply\" :disabled=\"!snap.ok || !Object.keys(dirty).length\" @click=\"apply\">Send setpoints to the head PLC</button>\n        <div class=\"reply\">{{ reply }}</div>\n      </div>\n      <div class=\"panel log\">\n        <h3>Events and alarms</h3>\n        <div v-for=\"(e, i) in (snap.events || []).slice(0, 14)\" :key=\"i\" :class=\"'ev ' + e.level\">\n          <span>{{ new Date(e.t).toLocaleTimeString() }}</span> {{ e.text }}\n        </div>\n      </div>\n    </div>\n  </div>\n</template>\n\n<script>\nexport default {\n  data () {\n    return {\n      edit: {},\n      reply: '',\n      last: null,\n      groups: [['Extruder1', 'Extruder2'], ['VacuumTank'], ['CoolingBath'], ['Puller'], ['Lamination'], ['Cutter'], ['Packaging']],\n      setpoints: [\n        { name: 'Set/LineSpeed', label: 'Line speed', unit: 'm/min', step: 0.5, dec: 1 },\n        { name: 'Set/MeltTemp', label: 'Melt temperature', unit: '°C', step: 1, dec: 0 },\n        { name: 'Set/CutLength', label: 'Cut length', unit: 'mm', step: 10, dec: 0 },\n        { name: 'Set/CoexRatio', label: 'Co-extrusion share', unit: '%', step: 0.5, dec: 1 },\n        { name: 'Set/PiecesPerBundle', label: 'Pieces per bundle', unit: 'pcs', step: 1, dec: 0 },\n        { name: 'Order/Number', label: 'Order number', unit: '', step: 1, dec: 0 },\n        { name: 'Order/Quantity', label: 'Order quantity', unit: 'pcs', step: 10, dec: 0 }\n      ],\n      rows: {\n        Extruder1: [['Act/ScrewSpeed', 'Screw', 1, 'rpm'], ['Act/MeltTemp', 'Melt', 1, '°C'], ['Act/MeltPressure', 'Pressure', 0, 'bar'], ['Act/Throughput', 'Output', 1, 'kg/h']],\n        Extruder2: [['Act/ScrewSpeed', 'Screw', 1, 'rpm'], ['Act/MeltTemp', 'Melt', 1, '°C'], ['Act/Throughput', 'Output', 0, 'g/h']],\n        VacuumTank: [['Act/Vacuum', 'Vacuum', 0, 'mbar'], ['Act/WaterLevel', 'Level', 0, '%']],\n        CoolingBath: [['Act/WaterTemp', 'Water', 1, '°C'], ['Act/Flow', 'Flow', 1, 'm³/h'], ['Act/ProfileTemp', 'Profile', 1, '°C']],\n        Puller: [['Act/Speed', 'Speed', 2, 'm/min'], ['Act/Force', 'Force', 1, 'kN']],\n        Lamination: [['Act/WebSpeed', 'Web', 2, 'm/min'], ['Act/Tension', 'Tension', 0, 'N'], ['Act/FoilLeft', 'Foil', 0, 'm']],\n        Cutter: [['Count/Cuts', 'Cuts', 0, ''], ['Act/LastLength', 'Last', 1, 'mm'], ['Act/BladeWear', 'Blade', 0, '%']],\n        Packaging: [['Count/Bundles', 'Bundles', 0, ''], ['Count/InBundle', 'In bundle', 0, 'pcs'], ['Count/Rejects', 'Rejects', 0, 'pcs']]\n      }\n    }\n  },\n  computed: {\n    snap () { return this.last || { head: {}, m: {}, events: [] } },\n    h () { return this.snap.head || {} },\n    head () { return this.snap.head || {} },\n    m () { return this.snap.m || {} },\n    uns () { return this.snap.uns || '' },\n    st () { return this.h['State/Code'] ?? -1 },\n    headOk () { return !!this.snap.ok && this.head._good !== false },\n    stateName () { if (this.snap.ok && !this.headOk) return 'NO HEAD PLC'; return this.snap.ok ? (['STOPPED', 'STARTING', 'RUNNING', 'STOPPING', 'FAULT'][this.st] || '?') : 'NO DATA' },\n    dirty () { return Object.fromEntries(Object.entries(this.edit).filter(([, v]) => v !== '' && v !== null && v !== undefined)) }\n  },\n  watch: {\n    msg: {\n      immediate: true,\n      handler (m) {\n        if (m && typeof m.payload === 'string') this.reply = m.payload\n        else if (m && m.payload && m.payload.head) this.last = m.payload\n      }\n    }\n  },\n  methods: {\n    f (v, d = 1) { return typeof v === 'number' ? v.toFixed(d) : v === true ? 'on' : v === false ? 'off' : v ?? '—' },\n    cstate (n) {\n      const o = this.m[n] || {}\n      if (!o._good) return 'nocomm'\n      if (o.AlarmCode) return 'fault'\n      const s = o.State !== undefined ? o.State : (o.Running ? 2 : o['Cmd/Run'] ? 1 : 0)\n      return ['off', 'starting', 'running', 'fault'][s] || 'off'\n    },\n    cmd (name) { this.reply = 'sending ' + name + ' …'; this.send({ topic: 'cmd', payload: { name, value: true } }) },\n    apply () {\n      const writes = Object.entries(this.dirty).map(([name, value]) => ({ name, value: Number(value) }))\n      this.reply = 'sending …'\n      this.send({ topic: 'cmd', payload: { writes } })\n      this.edit = {}\n    }\n  }\n}\n</script>\n\n<style>\n.ls { font-family: system-ui, sans-serif; color: #e6edf3; background: #0d1117; padding: 10px; border-radius: 6px; }\n.ls .bar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 10px; border-radius: 6px; background: #161b22; border-left: 8px solid #6e7681; }\n.ls .bar.st2 { border-color: #2ea043; } .ls .bar.st1, .ls .bar.st3 { border-color: #d29922; } .ls .bar.st4 { border-color: #f85149; }\n.ls .badge { font-weight: 800; font-size: 1.2rem; letter-spacing: .05em; min-width: 7.5rem; }\n.ls .txt { flex: 1 1 16rem; } .ls .big { font-size: 1.05rem; font-weight: 600; } .ls .small { color: #8b949e; font-size: .75rem; }\n.ls .kv { display: flex; flex-direction: column; min-width: 7rem; } .ls .kv span { color: #8b949e; font-size: .72rem; }\n.ls .kv b { font-size: 1.3rem; } .ls .kv i { color: #8b949e; font-size: .72rem; font-style: normal; }\n.ls .ok { color: #3fb950; } .ls .bad { color: #f85149; }\n.ls .alarm { margin-top: 8px; padding: 8px 10px; background: #3d1214; border: 1px solid #f85149; border-radius: 6px; font-weight: 600; }\n.ls .layers { margin: 8px 0; font-size: .75rem; color: #8b949e; display: grid; gap: 2px; }\n.ls .layers b { color: #c9d1d9; } .ls .layers code { color: #79c0ff; }\n.ls .line { display: flex; align-items: center; gap: 4px; overflow-x: auto; padding: 6px 0; }\n.ls .col { display: flex; flex-direction: column; gap: 6px; }\n.ls .arrow { color: #6e7681; font-size: 1.2rem; }\n.ls .card { min-width: 9.5rem; padding: 7px; border-radius: 6px; background: #161b22; border-top: 5px solid #6e7681; font-size: .75rem; }\n.ls .card.running { border-color: #2ea043; } .ls .card.starting { border-color: #d29922; }\n.ls .card.fault { border-color: #f85149; background: #2a1215; } .ls .card.nocomm { border-color: #a371f7; background: #1f1530; }\n.ls .card .t { font-weight: 700; font-size: .85rem; } .ls .card .v { color: #8b949e; font-size: .65rem; min-height: 1.6em; }\n.ls .card .s { font-weight: 700; margin: 3px 0; } .ls .card .r { display: flex; gap: 4px; } .ls .card .r span { color: #8b949e; flex: 1; }\n.ls .lower { display: grid; grid-template-columns: minmax(18rem, 1fr) minmax(18rem, 1fr); gap: 10px; margin-top: 6px; }\n@media (max-width: 800px) { .ls .lower { grid-template-columns: 1fr; } }\n.ls .panel { background: #161b22; border-radius: 6px; padding: 10px; } .ls h3 { margin: 0 0 8px; font-size: .95rem; } .ls h3 small { color: #8b949e; font-weight: 400; }\n.ls .btns { display: flex; gap: 8px; margin-bottom: 10px; }\n.ls button { border: 0; border-radius: 6px; padding: 8px 14px; font-weight: 700; color: #fff; cursor: pointer; }\n.ls button:disabled { opacity: .35; cursor: default; }\n.ls .start { background: #238636; } .ls .stop { background: #b62324; } .ls .reset { background: #9e6a03; } .ls .apply { background: #1f6feb; margin-top: 8px; }\n.ls .sps { display: grid; gap: 4px; } .ls .sps label { display: grid; grid-template-columns: 9.5rem 6rem 1fr; gap: 6px; align-items: center; font-size: .8rem; }\n.ls .sps input { background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 4px; padding: 3px 5px; width: 100%; }\n.ls .sps em { color: #8b949e; font-style: normal; font-size: .72rem; }\n.ls .reply { margin-top: 6px; color: #8b949e; font-size: .75rem; min-height: 1em; }\n.ls .log .ev { font-size: .75rem; padding: 2px 0; border-bottom: 1px solid #21262d; } .ls .log .ev span { color: #8b949e; }\n.ls .ev.alarm { color: #ff7b72; } .ls .ev.warn { color: #e3b341; }\n</style>\n",
+    "storeOutMessages": true,
+    "passthru": false,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "className": "",
+    "x": 780,
+    "y": 80,
+    "wires": [
+      [
+        "0afd3fc57414a446"
+      ]
+    ]
+  },
+  {
+    "id": "0afd3fc57414a446",
+    "type": "function",
+    "z": "ls-main",
+    "name": "Command to the head PLC (OPC UA write)",
+    "func": "// The Leitstand's commands: only into the head PLC, only its writable variables, over OPC UA.\n// msg.payload {\"name\": \"Cmd/Start\", \"value\": true} or {\"writes\": [{name, value}, ...]}\nconst uns = global.get(\"uns\"), LINE = global.get(\"line\");\nconst head = LINE.plcs.Head.vars;\nconst list = msg.payload && msg.payload.writes ? msg.payload.writes : [msg.payload || {}];\nconst done = [], failed = [];\nfor (const w of list) {\n    if (!head[w.name] || !head[w.name].writable) { failed.push(`${w.name}: not a writable variable of the head PLC`); continue; }\n    try {\n        await uns.write(`${LINE.uns}/Head/${w.name}`, w.value);\n        done.push(`${w.name} = ${w.value}`);\n    } catch (e) {\n        failed.push(`${w.name}: ${e.message}`);\n    }\n}\nnode.status({ fill: failed.length ? \"red\" : \"green\", shape: \"dot\", text: (failed[0] || done.join(\", \")).slice(0, 60) });\nreturn { payload: failed.length ? `Not sent: ${failed.join(\"; \")}` : `Sent to the head PLC: ${done.join(\", \")}` };\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 430,
+    "y": 260,
+    "wires": [
+      [
+        "a3ce391950f2012d"
+      ]
+    ]
+  },
+  {
+    "id": "eb2cbaa7b470c85f",
+    "type": "ui-template",
+    "z": "ls-main",
+    "group": "5ff2e77e824030b4",
+    "page": "",
+    "ui": "",
+    "name": "Line dashboard",
+    "order": 1,
+    "width": 0,
+    "height": 0,
+    "head": "",
+    "format": "<template>\n  <div class=\"ins\">\n    <div class=\"tiles\">\n      <div v-for=\"t in tiles\" :key=\"t.l\" class=\"tile\" :class=\"t.c\">\n        <span>{{ t.l }}</span><b>{{ t.v }}</b><i>{{ t.u }}</i>\n      </div>\n    </div>\n    <div class=\"grid\">\n      <div class=\"panel\">\n        <h3>Barrel temperature profile <small>main extruder, setpoint {{ f(h['Set/MeltTemp'], 0) }} °C</small></h3>\n        <div class=\"bars\">\n          <div v-for=\"z in zones\" :key=\"z.n\" class=\"zone\">\n            <div class=\"col\"><div class=\"fill\" :style=\"{ height: z.p + '%' }\" :class=\"{ off: z.d > 6 }\"></div></div>\n            <b>{{ f(z.v, 0) }}°</b><span>{{ z.n }}</span>\n          </div>\n        </div>\n      </div>\n      <div class=\"panel\">\n        <h3>OEE since {{ since }} <small>A × P × Q</small></h3>\n        <div v-for=\"x in oee\" :key=\"x.l\" class=\"meter\">\n          <span>{{ x.l }}</span><div class=\"track\"><div :style=\"{ width: (x.v * 100).toFixed(1) + '%' }\" :class=\"x.v > .85 ? 'g' : x.v > .6 ? 'y' : 'r'\"></div></div><b>{{ (x.v * 100).toFixed(1) }} %</b>\n        </div>\n      </div>\n    </div>\n    <div class=\"panel\">\n      <h3>Machines and their PLCs <small>values from the UNS, quality from opcua-server's connectors</small></h3>\n      <table>\n        <tr><th>Machine</th><th>PLC</th><th>Protocol</th><th>Connection</th><th>State</th><th>Alarm</th><th>Key value</th></tr>\n        <tr v-for=\"(o, n) in m\" :key=\"n\" :class=\"{ bad: !o._good, flt: o.AlarmCode }\">\n          <td>{{ o._title }}</td><td>{{ o._vendor }}</td><td>{{ o._kind }}</td>\n          <td>{{ o._good ? 'good' : 'LOST' }}</td>\n          <td>{{ state(o) }}</td><td>{{ o.AlarmCode || '' }}</td><td>{{ key(n, o) }}</td>\n        </tr>\n      </table>\n    </div>\n  </div>\n</template>\n\n<script>\nexport default {\n  data () { return { last: null } },\n  watch: { msg: { immediate: true, handler (m) { if (m && m.payload && m.payload.head) this.last = m.payload } } },\n  computed: {\n    s () { return this.last || { head: {}, m: {}, kpi: {} } },\n    h () { return this.s.head || {} },\n    m () { return this.s.m || {} },\n    k () { return this.s.kpi || {} },\n    since () { return this.k.since ? new Date(this.k.since).toLocaleTimeString() : '—' },\n    tiles () {\n      const h = this.h, k = this.k, st = ['Stopped', 'Starting', 'Running', 'Stopping', 'Fault'][h['State/Code']] || '—'\n      const left = (h['Order/Quantity'] || 0) - (h['Order/Done'] || 0), spd = h['Act/LineSpeed'] || 0\n      const cut = (h['Set/CutLength'] || 6000) / 1000\n      return [\n        h._good === false\n          ? { l: 'Line state', v: 'head PLC offline', u: 'last known: ' + st, c: 'r' }\n          : { l: 'Line state', v: this.s.ok ? st : 'no data', u: h['Alarm/Code'] ? 'alarm ' + h['Alarm/Code'] : '', c: ['', 'y', 'g', 'y', 'r'][h['State/Code']] },\n        { l: 'Line speed', v: this.f(spd, 2), u: 'm/min of ' + this.f(h['Set/LineSpeed'], 1) },\n        { l: 'Output', v: this.f(h['Act/Output'], 1), u: 'kg/h' },\n        { l: 'Meter weight', v: this.f(h['Act/MeterWeight'], 0), u: 'g/m' },\n        { l: 'Power', v: this.f(h['Act/Power'], 1), u: 'kW' },\n        { l: 'Specific energy', v: this.f(k.specificEnergy, 3), u: 'kWh/kg' },\n        { l: 'OEE', v: this.pct(k.oee), u: '%', c: k.oee > 0.85 ? 'g' : k.oee > 0.6 ? 'y' : 'r' },\n        { l: 'Good pieces', v: h['Count/Good'] ?? '—', u: 'pcs' },\n        { l: 'Scrap rate', v: this.pct(k.scrapRate), u: '% (' + (h['Count/Scrap'] ?? 0) + ' pcs)', c: k.scrapRate > 0.02 ? 'r' : '' },\n        { l: 'Order ' + (h['Order/Number'] ?? ''), v: (h['Order/Done'] ?? 0) + ' / ' + (h['Order/Quantity'] ?? 0), u: spd > 0.1 && left > 0 ? '~' + Math.ceil(left * cut / spd) + ' min left' : 'pcs' },\n        { l: 'Bundles', v: (this.m.Packaging || {})['Count/Bundles'] ?? '—', u: 'packed' },\n        { l: 'Saw blade', v: this.f((this.m.Cutter || {})['Act/BladeWear'], 0), u: '% worn', c: (this.m.Cutter || {})['Act/BladeWear'] > 80 ? 'r' : '' }\n      ]\n    },\n    zones () {\n      const e = this.m.Extruder1 || {}, sp = this.h['Set/MeltTemp'] || 200\n      const zsp = [sp - 25, sp - 15, sp - 5, sp, sp]\n      return ['Zone1', 'Zone2', 'Zone3', 'Zone4', 'Melt'].map((n, i) => {\n        const v = e[i < 4 ? 'Barrel/' + n : 'Act/MeltTemp'] || 0\n        return { n, v, p: Math.max(2, Math.min(100, v / (sp + 40) * 100)), d: Math.abs(v - zsp[i]) }\n      })\n    },\n    oee () { const k = this.k; return [{ l: 'Availability', v: k.availability || 0 }, { l: 'Performance', v: k.performance || 0 }, { l: 'Quality', v: k.quality ?? 1 }, { l: 'OEE', v: k.oee || 0 }] }\n  },\n  methods: {\n    f (v, d = 1) { return typeof v === 'number' ? v.toFixed(d) : v ?? '—' },\n    pct (v) { return typeof v === 'number' ? (v * 100).toFixed(1) : '—' },\n    state (o) {\n      if (o.State !== undefined && o.State !== null) return ['off', 'starting', 'running', 'fault'][o.State] || o.State\n      return o.Running ? 'running' : o['Cmd/Run'] ? 'starting' : 'off'\n    },\n    key (n, o) {\n      const k = { Extruder1: ['Act/Throughput', 'kg/h'], Extruder2: ['Act/Throughput', 'g/h'], VacuumTank: ['Act/Vacuum', 'mbar'], CoolingBath: ['Act/WaterTemp', '°C'], Puller: ['Act/Speed', 'm/min'], Lamination: ['Act/FoilLeft', 'm foil'], Cutter: ['Count/Cuts', 'cuts'], Packaging: ['Count/Bundles', 'bundles'] }[n]\n      return k ? this.f(o[k[0]], typeof o[k[0]] === 'number' && Number.isInteger(o[k[0]]) ? 0 : 1) + ' ' + k[1] : ''\n    }\n  }\n}\n</script>\n\n<style>\n.ins { font-family: system-ui, sans-serif; }\n.ins .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 8px; }\n.ins .tile { background: #fff; border: 1px solid #d9d9e0; border-left: 6px solid #8b949e; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; }\n.ins .tile.g { border-left-color: #2ea043; } .ins .tile.y { border-left-color: #d29922; } .ins .tile.r { border-left-color: #f85149; }\n.ins .tile span { font-size: .72rem; color: #57606a; } .ins .tile b { font-size: 1.35rem; } .ins .tile i { font-size: .72rem; color: #57606a; font-style: normal; }\n.ins .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 8px; margin-top: 8px; }\n.ins .panel { background: #fff; border: 1px solid #d9d9e0; border-radius: 6px; padding: 10px; margin-top: 8px; overflow-x: auto; }\n.ins .grid .panel { margin-top: 0; }\n.ins h3 { margin: 0 0 8px; font-size: .95rem; } .ins h3 small { color: #57606a; font-weight: 400; }\n.ins .bars { display: flex; gap: 14px; align-items: flex-end; height: 9rem; }\n.ins .zone { display: flex; flex-direction: column; align-items: center; font-size: .75rem; }\n.ins .zone .col { width: 2.2rem; height: 6.5rem; background: #eaeef2; border-radius: 4px; display: flex; align-items: flex-end; }\n.ins .zone .fill { width: 100%; background: linear-gradient(#f85149, #d29922); border-radius: 4px; } .ins .zone .fill.off { background: #8b949e; }\n.ins .meter { display: grid; grid-template-columns: 6.5rem 1fr 4.5rem; gap: 8px; align-items: center; font-size: .8rem; margin: 6px 0; }\n.ins .track { background: #eaeef2; height: .8rem; border-radius: 4px; overflow: hidden; } .ins .track div { height: 100%; }\n.ins .track .g { background: #2ea043; } .ins .track .y { background: #d29922; } .ins .track .r { background: #f85149; }\n.ins table { border-collapse: collapse; width: 100%; font-size: .8rem; } .ins th, .ins td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #eaeef2; white-space: nowrap; }\n.ins tr.bad td { background: #f3e8ff; } .ins tr.flt td { background: #ffebe9; }\n</style>\n",
+    "storeOutMessages": true,
+    "passthru": false,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "className": "",
+    "x": 780,
+    "y": 140,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "0e6cf6a1ba4bcdf7",
+    "type": "ui-chart",
+    "z": "ls-main",
+    "group": "dcf07b80e65bcc51",
+    "name": "Line speed and output",
+    "label": "Line speed and output",
+    "order": 1,
+    "chartType": "line",
+    "category": "topic",
+    "categoryType": "msg",
+    "xAxisLabel": "",
+    "xAxisProperty": "",
+    "xAxisPropertyType": "timestamp",
+    "xAxisType": "time",
+    "xAxisFormat": "",
+    "xAxisFormatType": "auto",
+    "yAxisLabel": "",
+    "yAxisProperty": "payload",
+    "yAxisPropertyType": "msg",
+    "ymin": "0",
+    "ymax": "",
+    "action": "append",
+    "stackSeries": false,
+    "pointShape": "false",
+    "pointRadius": 2,
+    "showLegend": true,
+    "removeOlder": "10",
+    "removeOlderUnit": "60",
+    "removeOlderPoints": "",
+    "colors": [
+      "#1f6feb",
+      "#8b949e",
+      "#2ea043",
+      "#d29922",
+      "#f85149",
+      "#a371f7"
+    ],
+    "textColor": [
+      "#666666"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#e5e5e5"
+    ],
+    "gridColorDefault": true,
+    "width": 4,
+    "height": 6,
+    "className": "",
+    "interpolation": "linear",
+    "x": 780,
+    "y": 180,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "d8fd76d97979ecca",
+    "type": "ui-chart",
+    "z": "ls-main",
+    "group": "5d1476dc4add02ff",
+    "name": "Barrel zones and melt (°C)",
+    "label": "Barrel zones and melt (°C)",
+    "order": 1,
+    "chartType": "line",
+    "category": "topic",
+    "categoryType": "msg",
+    "xAxisLabel": "",
+    "xAxisProperty": "",
+    "xAxisPropertyType": "timestamp",
+    "xAxisType": "time",
+    "xAxisFormat": "",
+    "xAxisFormatType": "auto",
+    "yAxisLabel": "",
+    "yAxisProperty": "payload",
+    "yAxisPropertyType": "msg",
+    "ymin": "",
+    "ymax": "",
+    "action": "append",
+    "stackSeries": false,
+    "pointShape": "false",
+    "pointRadius": 2,
+    "showLegend": true,
+    "removeOlder": "10",
+    "removeOlderUnit": "60",
+    "removeOlderPoints": "",
+    "colors": [
+      "#1f6feb",
+      "#8b949e",
+      "#2ea043",
+      "#d29922",
+      "#f85149",
+      "#a371f7"
+    ],
+    "textColor": [
+      "#666666"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#e5e5e5"
+    ],
+    "gridColorDefault": true,
+    "width": 4,
+    "height": 6,
+    "className": "",
+    "interpolation": "linear",
+    "x": 780,
+    "y": 220,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "703e8df1cac8b2c4",
+    "type": "ui-chart",
+    "z": "ls-main",
+    "group": "3c7c343aedbb31c3",
+    "name": "Process values",
+    "label": "Process values",
+    "order": 1,
+    "chartType": "line",
+    "category": "topic",
+    "categoryType": "msg",
+    "xAxisLabel": "",
+    "xAxisProperty": "",
+    "xAxisPropertyType": "timestamp",
+    "xAxisType": "time",
+    "xAxisFormat": "",
+    "xAxisFormatType": "auto",
+    "yAxisLabel": "",
+    "yAxisProperty": "payload",
+    "yAxisPropertyType": "msg",
+    "ymin": "0",
+    "ymax": "",
+    "action": "append",
+    "stackSeries": false,
+    "pointShape": "false",
+    "pointRadius": 2,
+    "showLegend": true,
+    "removeOlder": "10",
+    "removeOlderUnit": "60",
+    "removeOlderPoints": "",
+    "colors": [
+      "#1f6feb",
+      "#8b949e",
+      "#2ea043",
+      "#d29922",
+      "#f85149",
+      "#a371f7"
+    ],
+    "textColor": [
+      "#666666"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#e5e5e5"
+    ],
+    "gridColorDefault": true,
+    "width": 4,
+    "height": 6,
+    "className": "",
+    "interpolation": "linear",
+    "x": 780,
+    "y": 260,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "ada8314a5ef2b2e2",
+    "type": "ui-template",
+    "z": "ls-main",
+    "group": "615566ca89df662f",
+    "page": "",
+    "ui": "",
+    "name": "Simulation",
+    "order": 1,
+    "width": 0,
+    "height": 0,
+    "head": "",
+    "format": "<template>\n  <div class=\"sim\">\n    <p>These buttons change the <b>machine simulation</b> (the lab's Node-RED), not the line's control: they\n      make a machine misbehave the way a real one would, and the Leitstand and dashboard show how the\n      head PLC reacts.</p>\n    <table>\n      <tr v-for=\"f in faults\" :key=\"f.code\">\n        <td>{{ f.m }}</td><td>{{ f.code }}</td><td>{{ f.text }}</td>\n        <td><button @click=\"go({ machine: f.m, action: 'fault', code: f.code })\">inject</button>\n            <button class=\"c\" @click=\"go({ machine: f.m, action: 'clear' })\">clear</button></td>\n      </tr>\n    </table>\n    <h4>Switch a PLC off (a power cut or a pulled cable): the connector reconnects when it is back</h4>\n    <div class=\"row\">\n      <span v-for=\"m in plcs\" :key=\"m\" class=\"plc\">{{ m }}\n        <button @click=\"go({ machine: m, action: 'power', on: false })\">off</button>\n        <button class=\"g\" @click=\"go({ machine: m, action: 'power', on: true })\">on</button>\n      </span>\n    </div>\n    <div class=\"row\">\n      <button class=\"c\" @click=\"go({ action: 'clearall' })\">clear all faults</button>\n      <button @click=\"go({ action: 'rollchange' })\">new foil roll (lamination)</button>\n      <button @click=\"go({ action: 'bladechange' })\">new saw blade (cutter)</button>\n    </div>\n    <div class=\"reply\">{{ reply }}</div>\n  </div>\n</template>\n\n<script>\nexport default {\n  data () {\n    return {\n      reply: '',\n      plcs: ['Head', 'Extruder1', 'Extruder2', 'VacuumTank', 'CoolingBath', 'Puller', 'Lamination', 'Cutter', 'Packaging'],\n      faults: [\n        { m: 'Extruder1', code: 101, text: 'melt pressure high' }, { m: 'Extruder1', code: 102, text: 'heater zone 3 failure' },\n        { m: 'Extruder2', code: 111, text: 'motor overtemperature' }, { m: 'VacuumTank', code: 201, text: 'vacuum lost (seal leak)' },\n        { m: 'VacuumTank', code: 202, text: 'water level low' }, { m: 'CoolingBath', code: 301, text: 'pump overload' },\n        { m: 'Puller', code: 401, text: 'belt slip' }, { m: 'Lamination', code: 501, text: 'web break' },\n        { m: 'Cutter', code: 601, text: 'saw blade jam' }, { m: 'Packaging', code: 701, text: 'strapping head error' }\n      ]\n    }\n  },\n  watch: { msg (m) { if (m && m.payload) this.reply = typeof m.payload === 'string' ? m.payload : JSON.stringify(m.payload) } },\n  methods: { go (payload) { this.reply = '…'; this.send({ payload }) } }\n}\n</script>\n\n<style>\n.sim { font-family: system-ui, sans-serif; font-size: .85rem; }\n.sim table { border-collapse: collapse; } .sim td { padding: 3px 8px; border-bottom: 1px solid #eaeef2; }\n.sim button { border: 0; border-radius: 5px; padding: 4px 10px; margin: 2px; background: #b62324; color: #fff; cursor: pointer; }\n.sim button.c { background: #57606a; } .sim button.g { background: #238636; }\n.sim .plc { display: inline-block; margin: 2px 10px 2px 0; } .sim h4 { margin: 12px 0 4px; font-size: .85rem; } .sim .row { margin-top: 10px; } .sim .reply { margin-top: 8px; color: #57606a; }\n</style>\n",
+    "storeOutMessages": true,
+    "passthru": false,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "className": "",
+    "x": 170,
+    "y": 340,
+    "wires": [
+      [
+        "3efa51cfaff003f3"
+      ]
+    ]
+  },
+  {
+    "id": "3efa51cfaff003f3",
+    "type": "function",
+    "z": "ls-main",
+    "name": "To the machine simulation",
+    "func": "// The Simulation page: faults and maintenance in the machine simulation (lab Node-RED), over its\n// HTTP API. Not part of the line's control path.\nmsg.url = (env.get(\"SIM_URL\") || \"http://nodered:1880\") + \"/sim/action\";\nmsg.method = \"POST\";\nmsg.headers = { \"Content-Type\": \"application/json\" };\nreturn msg;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 430,
+    "y": 340,
+    "wires": [
+      [
+        "0ffc586bc1531594"
+      ]
+    ]
+  },
+  {
+    "id": "0ffc586bc1531594",
+    "type": "http request",
+    "z": "ls-main",
+    "name": "POST /sim/action",
+    "method": "use",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 640,
+    "y": 340,
+    "wires": [
+      [
+        "ada8314a5ef2b2e2"
+      ]
+    ]
+  }
+]

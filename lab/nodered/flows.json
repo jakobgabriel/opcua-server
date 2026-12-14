@@ -1,471 +1,1231 @@
 [
   {
-    "id": "lab",
+    "id": "sim-overview",
     "type": "tab",
-    "label": "Bottling line",
+    "label": "Line overview",
     "disabled": false,
-    "info": "The simulated bottling line of the laptop lab (docs/deployment/laptop-lab.md).\n\n- **Line model** moves every machine once a second and writes its values into the PLCs.\n- **Capper Modbus server** is a Modbus TCP device (port 5020) served by this flow.\n- **Mixer** is a Sparkplug B device of the edge node Lab/NodeRED.\n- **Setpoints** are read back from the PLCs, so writes from OPC UA change the process.\n- The buttons (or MQTT `lab/cmd`: start, stop, fault, reset) drive the line."
+    "info": "The extrusion line of the laptop lab. One tab per machine: its PLC program and physics, reading and writing only its own PLC. The head PLC's program runs the line through the UNS."
   },
   {
-    "id": "c_model",
+    "id": "72fb71787903219c",
     "type": "comment",
-    "z": "lab",
-    "name": "Process: every machine, once a second",
-    "info": "",
-    "x": 190,
-    "y": 40,
+    "z": "sim-overview",
+    "name": "How this Node-RED fits in",
+    "info": "Each machine tab simulates one machine: every 500 ms it reads its\nPLC's memory (the commands and setpoints the line sent), moves the machine and writes the actual values\nback. The PLCs are real protocol servers (plcsim; the two Modbus ones are served from here), and\nopcua-server reads them with its connectors into the UNS acme/Werk1/Extrusion/Line3.\n\nThe \"Head PLC program\" tab is the line controller of the Beckhoff head PLC. It reads its own memory\n(commands from the Leitstand), reads the machines from the UNS over OPC UA and writes their commands\ninto the UNS over OPC UA. opcua-server carries those into each machine's PLC.\n\nSimulation controls (faults, foil roll, saw blade): POST /sim/action, or the Simulation page of the\nLeitstand.",
+    "x": 200,
+    "y": 60,
     "wires": []
   },
   {
-    "id": "i_tick",
-    "type": "inject",
-    "z": "lab",
-    "name": "every 1 s",
-    "props": [
-      {
-        "p": "payload"
-      }
-    ],
-    "repeat": "1",
-    "crontab": "",
-    "once": true,
-    "onceDelay": "1",
-    "topic": "",
-    "payload": "",
-    "payloadType": "date",
-    "x": 130,
-    "y": 100,
+    "id": "145640b0e01a4cd9",
+    "type": "http in",
+    "z": "sim-overview",
+    "name": "",
+    "url": "/sim/action",
+    "method": "post",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 160,
+    "y": 140,
     "wires": [
       [
-        "f_model"
+        "f796efde5780424b"
       ]
     ]
   },
   {
-    "id": "f_model",
+    "id": "f796efde5780424b",
     "type": "function",
-    "z": "lab",
-    "name": "Line model",
-    "func": "// The bottling line. Runs once a second: moves every machine towards its setpoint and writes the\n// process values into the PLCs (plcsim: S7, S7CommPlus, ADS, FINS, CIP), into this flow's own\n// Modbus TCP server (the capper), to the Sparkplug device (the mixer) and to plain MQTT (energy).\nconst PLCSIM = env.get(\"PLCSIM_URL\") || \"http://plcsim:8090\";\nconst sp = flow.get(\"sp\") || {};                 // setpoints, read back from the PLCs\nconst mb = flow.get(\"mb\");                       // the Modbus server's memory\nlet s = flow.get(\"line\");\nif (!s) {\n    s = {running: true, fault: false, t: 0, energy: 0,\n         filler: {speed: 0, temp: 22, count: 0}, oven: {temp: 25, batches: 0, fan: 0},\n         packer: {speed: 0, temp: 25, packs: 0}, pal: {load: 0, layers: 0, pallets: 0},\n         conv: {speed: 0, count: 0}, capper: {speed: 0, torque: 0, count: 0},\n         mixer: {level: 60, temp: 20, rpm: 0}};\n}\nconst run = s.running;\nconst noise = a => (Math.random() - 0.5) * 2 * a;\nconst toward = (v, target, k) => v + (target - v) * k;\nconst hex = (n, w) => { const b = Buffer.alloc(n); w(b); return b.toString(\"hex\"); };\nconst f32be = v => hex(4, b => b.writeFloatBE(v)), i32be = v => hex(4, b => b.writeInt32BE(v));\nconst i16be = v => hex(2, b => b.writeInt16BE(v)), u16be = v => hex(2, b => b.writeUInt16BE(v & 0xffff));\nconst f32le = v => hex(4, b => b.writeFloatLE(v)), i32le = v => hex(4, b => b.writeInt32LE(v));\nconst ascii = (t, n) => { const b = Buffer.alloc(n); b.write(t, \"latin1\"); return b.toString(\"hex\"); };\ns.t += 1;\n\n// Filler: Siemens S7 (S7comm), DB1\nconst f = s.filler;\nf.speed = Math.max(0, toward(f.speed, run && !s.fault ? (sp.filler || 0) : 0, 0.25) + (run && !s.fault ? noise(0.5) : 0));\nf.count += f.speed / 60;\nf.temp = toward(f.temp, run ? 38 : 22, 0.05) + noise(0.1);\nconst filled = f.speed / 60;\n\n// Oven: Siemens S7-1500 (S7CommPlus), \"Data\" and \"Motor_DB\"\nconst o = s.oven;\no.temp = toward(o.temp, run ? (sp.oven || 0) : 25, 0.03) + noise(0.3);\no.fan = toward(o.fan, run ? 70 : 0, 0.2);\nif (run && Math.random() < 0.02) o.batches = (o.batches + 1) % 32768;\n\n// Packer: Beckhoff TwinCAT (ADS), 6 bottles a pack\nconst p = s.packer;\np.speed = toward(p.speed, run && !s.fault ? (sp.packer || 0) : 0, 0.2);\np.packs += Math.min(filled / 6, p.speed / 60);\np.temp = toward(p.temp, run ? 55 : 25, 0.02) + noise(0.2);\n\n// Palletizer: Omron (FINS), 12 packs a layer\nconst pl = s.pal, perPallet = sp.pal || 8;\npl.load += (p.speed / 60) * 6 * 0.5 / 12;       // kg on the current layer (0.5 kg a bottle)\nif (pl.load >= 36) { pl.load = 0; pl.layers += 1; }\nif (pl.layers >= perPallet) { pl.layers = 0; pl.pallets = (pl.pallets + 1) % 65536; }\n\n// Conveyor: Allen-Bradley Logix (EtherNet/IP)\nconst c = s.conv;\nc.speed = toward(c.speed, run ? (sp.conv || 0) / 10 : 0, 0.3);\nc.count += filled;\n\n// Capper: Modbus TCP, served by this flow\nconst k = s.capper;\nk.speed = toward(k.speed, run && !s.fault ? mb.hr[10] / 10 : 0, 0.25);\nk.count += Math.min(filled, k.speed / 60);\nk.torque = k.speed > 1 ? 25 + noise(1.5) : 0;\nconst capCount = Math.floor(k.count) >>> 0;\nmb.hr[0] = Math.round(k.speed * 10); mb.hr[1] = Math.round(k.torque * 10);\nmb.hr[2] = capCount >>> 16; mb.hr[3] = capCount & 0xffff; mb.coils[0] = run;\n\n// Mixer: Sparkplug B edge (this flow)\nconst m = s.mixer;\nm.rpm = toward(m.rpm, run ? (sp.mixer ?? 120) : 0, 0.3);\nm.level = Math.min(100, Math.max(5, m.level + 0.8 - filled * 0.02 + noise(0.2)));\nm.temp = toward(m.temp, 18, 0.05) + noise(0.05);\n\n// Energy, on plain MQTT\nconst power = 4 + f.speed * 0.05 + (o.temp > 30 ? 12 : 0) + p.speed * 0.02 + noise(0.3);\ns.energy += power / 3600;\nflow.set(\"line\", s);\n\nconst post = (device, lines) => ({url: `${PLCSIM}/poke/${device}`, method: \"POST\",\n    headers: {\"content-type\": \"text/plain\"}, payload: lines.join(\"\\n\")});\nconst finsFloat = v => { const h = f32be(v); return h.slice(4) + h.slice(0, 4); };   // low word first\nconst pokes = [\n    post(\"s7\", [`1 0 ${f32be(f.speed)}${f32be(f.temp)}${i32be(Math.floor(f.count))}`,\n                `1 12 ${((run ? 1 : 0) | (s.fault ? 2 : 0)).toString(16).padStart(2, \"0\")}`]),\n    post(\"s7plus\", [`1 0 ${f32be(o.temp)}${i16be(o.batches)}`, `1 6 ${run ? \"02\" : \"00\"}`, `2 0 ${f32be(o.fan)}`]),\n    post(\"ads\", [`MAIN.counter ${i32le(Math.floor(p.packs))}`, `MAIN.temp ${f32le(p.temp)}`, `MAIN.flag ${run ? \"01\" : \"00\"}`,\n                 `GVL.motor ${f32le(p.speed)}${run ? \"01\" : \"00\"}000000${i32le(Math.floor(p.packs))}${ascii(\"Packer\", 24)}`]),\n    post(\"fins\", [`D10 ${u16be(pl.layers)}${u16be(pl.pallets)}`, `D100 ${finsFloat(pl.load)}`, `CIO0 ${run ? \"0020\" : \"0000\"}`]),\n    post(\"cip\", [`Speed ${c.speed.toFixed(2)}`, `Count ${Math.floor(c.count) % 2147483647}`, `Flag ${run ? 1 : 0}`]),\n];\nconst spb = {payload: {metrics: [\n    {name: \"Level\", value: m.level}, {name: \"Temperature\", value: m.temp},\n    {name: \"AgitatorRpm\", value: m.rpm}, {name: \"Running\", value: run},\n    {name: \"Setpoint/Rpm\", value: sp.mixer ?? 120}]}};\nconst energy = [{topic: \"factory/line1/energy/power_kw\", payload: +power.toFixed(2)},\n                {topic: \"factory/line1/energy/energy_kwh\", payload: +s.energy.toFixed(3)}];\nnode.status({fill: run ? (s.fault ? \"red\" : \"green\") : \"grey\", shape: \"dot\",\n             text: run ? (s.fault ? \"fault on the filler\" : `running, ${f.speed.toFixed(0)} bottles/min`) : \"stopped\"});\nreturn [pokes, spb, energy];\n",
-    "outputs": 3,
-    "timeout": 0,
-    "noerr": 0,
-    "initialize": "",
-    "finalize": "",
-    "libs": [],
-    "x": 330,
-    "y": 100,
-    "wires": [
-      [
-        "h_poke"
-      ],
-      [
-        "d_mixer"
-      ],
-      [
-        "o_energy"
-      ]
-    ]
-  },
-  {
-    "id": "h_poke",
-    "type": "http request",
-    "z": "lab",
-    "name": "poke plcsim",
-    "method": "use",
-    "ret": "txt",
-    "paytoqs": "ignore",
-    "url": "",
-    "tls": "",
-    "persist": false,
-    "proxy": "",
-    "insecureHTTPParser": false,
-    "authType": "",
-    "senderr": false,
-    "headers": [],
-    "x": 560,
-    "y": 60,
-    "wires": [
-      []
-    ]
-  },
-  {
-    "id": "d_mixer",
-    "type": "mqtt sparkplug device",
-    "z": "lab",
-    "name": "Mixer",
-    "metrics": {
-      "Level": {
-        "dataType": "Float"
-      },
-      "Temperature": {
-        "dataType": "Float"
-      },
-      "AgitatorRpm": {
-        "dataType": "Float"
-      },
-      "Running": {
-        "dataType": "Boolean"
-      },
-      "Setpoint/Rpm": {
-        "dataType": "Float"
-      }
-    },
-    "broker": "b_spb",
-    "birthImmediately": false,
-    "bufferDevice": false,
-    "x": 550,
-    "y": 100,
-    "wires": [
-      [
-        "f_dcmd"
-      ]
-    ]
-  },
-  {
-    "id": "f_dcmd",
-    "type": "function",
-    "z": "lab",
-    "name": "Mixer DCMD",
-    "func": "// A DCMD from a Sparkplug host (the gateway's sparkplug-to-opcua write-back): the mixer's setpoint\nconst sp = flow.get(\"sp\") || {};\nfor (const m of (msg.payload && msg.payload.metrics) || []) {\n    if (m.name === \"Setpoint/Rpm\" && typeof m.value === \"number\") sp.mixer = m.value;\n}\nflow.set(\"sp\", sp);\nreturn null;",
+    "z": "sim-overview",
+    "name": "Simulation actions",
+    "func": "// The simulation's own controls (not part of the line): POST /sim/action\n//   {\"machine\": \"Puller\", \"action\": \"fault\", \"code\": 401} | {\"machine\": \"Puller\", \"action\": \"clear\"}\n//   {\"action\": \"rollchange\"} (a new foil roll on the lamination) | {\"action\": \"bladechange\"} (cutter)\n//   {\"machine\": \"Cutter\", \"action\": \"power\", \"on\": false}: the machine's PLC goes off the network\nconst plc = global.get(\"plc\"), LINE = plc.line;\nconst b = msg.payload || {};\nconst faults = global.get(\"faults\") || {};\nconst phys = global.get(\"phys\") || {};\nmsg.statusCode = 200;\nif (b.action === \"fault\" && LINE.plcs[b.machine] && b.machine !== \"Head\" && Number.isInteger(b.code)) faults[b.machine] = b.code;\nelse if (b.action === \"clear\" && LINE.plcs[b.machine]) delete faults[b.machine];\nelse if (b.action === \"clearall\") Object.keys(faults).forEach((k) => delete faults[k]);\nelse if (b.action === \"power\" && LINE.plcs[b.machine]) {\n    try {\n        await plc.power(b.machine, !!b.on);\n    } catch (e) {\n        msg.statusCode = 502; msg.payload = { error: e.message }; return msg;\n    }\n}\nelse if (b.action === \"rollchange\") phys.rollChange = true;\nelse if (b.action === \"bladechange\") phys.bladeChange = true;\nelse { msg.statusCode = 400; msg.payload = { error: \"machine and action fault|clear|clearall|power|rollchange|bladechange\" }; return msg; }\nglobal.set(\"faults\", faults);\nglobal.set(\"phys\", phys);\nnode.status({ text: Object.entries(faults).map(([m, c]) => `${m} ${c}`).join(\", \") || \"no faults\" });\nmsg.payload = { faults, done: `${b.action} ${b.machine || \"\"}`.trim() };\nreturn msg;\n",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 730,
-    "y": 100,
+    "info": "",
+    "x": 380,
+    "y": 140,
     "wires": [
-      []
+      [
+        "99ed942afe4515d5"
+      ]
     ]
   },
   {
-    "id": "o_energy",
-    "type": "mqtt out",
-    "z": "lab",
-    "name": "energy",
-    "topic": "",
-    "qos": "0",
-    "retain": "true",
-    "respTopic": "",
-    "contentType": "",
-    "userProps": "",
-    "correl": "",
-    "expiry": "",
-    "broker": "b_mqtt",
-    "x": 550,
+    "id": "99ed942afe4515d5",
+    "type": "http response",
+    "z": "sim-overview",
+    "name": "",
+    "statusCode": "",
+    "headers": {},
+    "x": 580,
     "y": 140,
     "wires": []
   },
   {
-    "id": "c_sp",
-    "type": "comment",
-    "z": "lab",
-    "name": "Setpoints: read back from the PLCs",
-    "info": "",
-    "x": 180,
-    "y": 200,
-    "wires": []
+    "id": "sim-head",
+    "type": "tab",
+    "label": "Head PLC program",
+    "disabled": false,
+    "info": "Head PLC (line controller): Beckhoff CX5140, TwinCAT 3"
   },
   {
-    "id": "i_sp",
+    "id": "26560205fb217ca0",
     "type": "inject",
-    "z": "lab",
-    "name": "every 1 s",
+    "z": "sim-head",
+    "name": "every 500 ms",
     "props": [
       {
         "p": "payload"
       }
     ],
-    "repeat": "1",
+    "repeat": "0.5",
     "crontab": "",
     "once": true,
-    "onceDelay": "1",
+    "onceDelay": "1.5",
     "topic": "",
     "payload": "",
     "payloadType": "date",
-    "x": 130,
-    "y": 240,
-    "wires": [
-      [
-        "f_get"
-      ]
-    ]
-  },
-  {
-    "id": "f_get",
-    "type": "function",
-    "z": "lab",
-    "name": "ask plcsim",
-    "func": "const PLCSIM = env.get(\"PLCSIM_URL\") || \"http://plcsim:8090\";\nreturn [[\"s7\", \"s7plus\", \"ads\", \"fins\", \"cip\"].map(device => ({device, url: `${PLCSIM}/state/${device}`, method: \"GET\"}))];   // one output, five messages",
-    "outputs": 1,
-    "timeout": 0,
-    "noerr": 0,
-    "initialize": "",
-    "finalize": "",
-    "libs": [],
-    "x": 310,
-    "y": 240,
-    "wires": [
-      [
-        "h_get"
-      ]
-    ]
-  },
-  {
-    "id": "h_get",
-    "type": "http request",
-    "z": "lab",
-    "name": "GET state",
-    "method": "use",
-    "ret": "obj",
-    "paytoqs": "ignore",
-    "url": "",
-    "tls": "",
-    "persist": false,
-    "proxy": "",
-    "insecureHTTPParser": false,
-    "authType": "",
-    "senderr": false,
-    "headers": [],
-    "x": 480,
-    "y": 240,
-    "wires": [
-      [
-        "f_sp"
-      ]
-    ]
-  },
-  {
-    "id": "f_sp",
-    "type": "function",
-    "z": "lab",
-    "name": "Setpoints",
-    "func": "// The setpoints the gateway (OPC UA clients) may have written into the PLCs. A setpoint still at\n// zero (a fresh PLC) gets its default, so the line starts on its own.\nconst PLCSIM = env.get(\"PLCSIM_URL\") || \"http://plcsim:8090\";\nconst sp = flow.get(\"sp\") || {};\nconst DEFAULTS = {\n    s7:     {key: \"filler\", value: 120, poke: \"1 14 42f00000\"},          // 120.0 bottles/min\n    s7plus: {key: \"oven\",   value: 180, poke: \"1 264 43340000\"},         // 180.0 °C\n    ads:    {key: \"packer\", value: 20,  poke: \"GVL.setpoint 0000000000003440\"}, // 20.0 packs/min (LREAL)\n    fins:   {key: \"pal\",    value: 8,   poke: \"D200 0008\"},              // 8 layers a pallet\n    cip:    {key: \"conv\",   value: 300, poke: \"Setpoint 300\"},           // 30.0 m/min\n};\nconst m = msg.payload, d = DEFAULTS[msg.device];\nif (!d || msg.statusCode !== 200 || typeof m !== \"object\") return null;\nlet v;\nconst buf = h => Buffer.from(h, \"hex\");\nswitch (msg.device) {\n    case \"s7\":     v = buf(m[\"1\"]).readFloatBE(14); break;\n    case \"s7plus\": v = buf(m[\"1\"]).readFloatBE(264); break;\n    case \"ads\":    v = m[\"GVL.setpoint\"] ? buf(m[\"GVL.setpoint\"]).readDoubleLE(0) : 0; break;\n    case \"fins\":   v = buf(m[\"D200\"]).readInt16BE(0); break;\n    case \"cip\":    v = m.Setpoint; break;\n}\nif (!v) {\n    return {url: `${PLCSIM}/poke/${msg.device}`, method: \"POST\", headers: {\"content-type\": \"text/plain\"}, payload: d.poke};\n}\nsp[d.key] = v;\nflow.set(\"sp\", sp);\nreturn null;\n",
-    "outputs": 1,
-    "timeout": 0,
-    "noerr": 0,
-    "initialize": "",
-    "finalize": "",
-    "libs": [],
-    "x": 650,
-    "y": 240,
-    "wires": [
-      [
-        "h_poke"
-      ]
-    ]
-  },
-  {
-    "id": "c_mb",
-    "type": "comment",
-    "z": "lab",
-    "name": "Capper: Modbus TCP server",
-    "info": "",
     "x": 160,
-    "y": 320,
-    "wires": []
+    "y": 100,
+    "wires": [
+      [
+        "af108695e793b110"
+      ]
+    ]
   },
   {
-    "id": "f_modbus",
+    "id": "af108695e793b110",
     "type": "function",
-    "z": "lab",
-    "name": "Capper Modbus server",
-    "func": "return null;",
-    "outputs": 0,
-    "timeout": 0,
-    "noerr": 0,
-    "initialize": "// The capper's Modbus TCP server (unit 1): holding registers 0..63 and coils 0..63, kept in the\n// flow context (\"mb\") so the line model reads and writes them. hr 10 is the setpoint (x10).\nconst ModbusRTU = global.get(\"modbusSerial\");\nconst N = 64;\nconst mb = {hr: new Array(N).fill(0), coils: new Array(N).fill(false)};\nmb.hr[10] = 1200;\nflow.set(\"mb\", mb);\nconst check = a => { if (a < 0 || a >= N) throw {modbusErrorCode: 0x02, msg: \"illegal data address\"}; };\nconst vector = {\n    getHoldingRegister: a => { check(a); return mb.hr[a]; },\n    getInputRegister:   a => { check(a); return mb.hr[a]; },\n    getCoil:            a => { check(a); return mb.coils[a]; },\n    getDiscreteInput:   a => { check(a); return mb.coils[a]; },\n    setRegister:        (a, v) => { check(a); mb.hr[a] = v & 0xffff; },\n    setCoil:            (a, v) => { check(a); mb.coils[a] = !!v; },\n};\nconst port = Number(env.get(\"MODBUS_PORT\") || 5020);\nconst server = new ModbusRTU.ServerTCP(vector, {host: \"0.0.0.0\", port, unitID: 1});\nserver.on(\"socketError\", e => node.warn(`Modbus: ${e.message}`));\nserver.on(\"error\", e => node.error(`Modbus: ${e.message}`));\ncontext.set(\"server\", server);\nnode.status({fill: \"green\", shape: \"dot\", text: `Modbus TCP server on port ${port}`});\n",
-    "finalize": "const s = context.get(\"server\");\nif (s) s.close(() => {});",
-    "libs": [],
-    "x": 190,
-    "y": 360,
-    "wires": [
-      []
-    ]
-  },
-  {
-    "id": "c_cmd",
-    "type": "comment",
-    "z": "lab",
-    "name": "Commands: click, or publish to MQTT lab/cmd",
-    "info": "",
-    "x": 210,
-    "y": 440,
-    "wires": []
-  },
-  {
-    "id": "i_start",
-    "type": "inject",
-    "z": "lab",
-    "name": "start",
-    "props": [
-      {
-        "p": "payload"
-      }
-    ],
-    "repeat": "",
-    "crontab": "",
-    "once": false,
-    "onceDelay": "1",
-    "topic": "",
-    "payload": "start",
-    "payloadType": "str",
-    "x": 110,
-    "y": 480,
-    "wires": [
-      [
-        "f_cmd"
-      ]
-    ]
-  },
-  {
-    "id": "i_stop",
-    "type": "inject",
-    "z": "lab",
-    "name": "stop",
-    "props": [
-      {
-        "p": "payload"
-      }
-    ],
-    "repeat": "",
-    "crontab": "",
-    "once": false,
-    "onceDelay": "1",
-    "topic": "",
-    "payload": "stop",
-    "payloadType": "str",
-    "x": 110,
-    "y": 520,
-    "wires": [
-      [
-        "f_cmd"
-      ]
-    ]
-  },
-  {
-    "id": "i_fault",
-    "type": "inject",
-    "z": "lab",
-    "name": "fault",
-    "props": [
-      {
-        "p": "payload"
-      }
-    ],
-    "repeat": "",
-    "crontab": "",
-    "once": false,
-    "onceDelay": "1",
-    "topic": "",
-    "payload": "fault",
-    "payloadType": "str",
-    "x": 110,
-    "y": 560,
-    "wires": [
-      [
-        "f_cmd"
-      ]
-    ]
-  },
-  {
-    "id": "i_reset",
-    "type": "inject",
-    "z": "lab",
-    "name": "reset",
-    "props": [
-      {
-        "p": "payload"
-      }
-    ],
-    "repeat": "",
-    "crontab": "",
-    "once": false,
-    "onceDelay": "1",
-    "topic": "",
-    "payload": "reset",
-    "payloadType": "str",
-    "x": 110,
-    "y": 600,
-    "wires": [
-      [
-        "f_cmd"
-      ]
-    ]
-  },
-  {
-    "id": "m_cmd",
-    "type": "mqtt in",
-    "z": "lab",
-    "name": "",
-    "topic": "lab/cmd",
-    "qos": "0",
-    "datatype": "utf8",
-    "broker": "b_mqtt",
-    "nl": false,
-    "rap": true,
-    "rh": 0,
-    "inputs": 0,
-    "x": 120,
-    "y": 640,
-    "wires": [
-      [
-        "f_cmd"
-      ]
-    ]
-  },
-  {
-    "id": "f_cmd",
-    "type": "function",
-    "z": "lab",
-    "name": "Command",
-    "func": "// start, stop, fault (stops the filler, the packer and the capper) or reset\nconst s = flow.get(\"line\");\nif (!s) return null;\nconst c = String(msg.payload).trim().toLowerCase();\nif (c === \"start\") s.running = true;\nelse if (c === \"stop\") s.running = false;\nelse if (c === \"fault\") s.fault = true;\nelse if (c === \"reset\") s.fault = false;\nelse { node.warn(`unknown command \"${c}\": start, stop, fault or reset`); return null; }\nflow.set(\"line\", s);\nnode.status({text: c});\nreturn null;",
+    "z": "sim-head",
+    "name": "Head PLC: line controller",
+    "func": "// The head PLC's program: the line controller of a Beckhoff CX5140 (TwinCAT 3), simulated.\n//\n// Upwards it is the line's one interface: the Leitstand writes its commands and setpoints\n// (GVL_Line.cmdStart, spLineSpeed, ...) through the UNS into this PLC, and reads the line's state\n// from it. Downwards it runs the line: as an OPC UA client (TwinCAT TF6100 in a real line) it\n// reads every machine's state from the UNS and writes their commands and setpoints into the UNS,\n// and opcua-server carries them into each machine's PLC in its own protocol.\n//\n//   0 Stopped -> Start -> 1 Starting (cooling, vacuum, extruders heat) -> 2 Running (speed ramps\n//   to the setpoint, every machine follows) -> Stop or order done -> 3 Stopping (ramp down) -> 0.\n//   A machine alarm or a lost PLC connection in 1..3 -> 4 Fault (the line stops, cooling and\n//   vacuum keep running, the extruders stay hot) -> Reset, once no alarm is left -> 0.\nconst plc = global.get(\"plc\"), uns = global.get(\"uns\"), LINE = plc.line, U = LINE.uns;\nconst MACHINES = Object.keys(LINE.plcs).filter((m) => m !== \"Head\");\nconst T = (m, v) => `${U}/${m}/${v}`;\nconst ALARMS = {\n    101: \"melt pressure high\", 102: \"heater zone 3 failure\", 111: \"motor overtemperature\",\n    201: \"vacuum lost (seal leak)\", 202: \"water level low\", 301: \"pump overload\", 401: \"belt slip\",\n    501: \"web break\", 502: \"foil roll empty\", 601: \"saw blade jam\", 701: \"strapping head error\",\n};\nconst STATE_NAMES = [\"Stopped\", \"Starting\", \"Running\", \"Stopping\", \"Fault\"];\nconst now = Date.now();\nconst dt = Math.min(2, (now - (context.get(\"t\") || now)) / 1000);\ncontext.set(\"t\", now);\n\n// the PLC's own memory (in TwinCAT: the GVL)\nlet me;\ntry {\n    me = await plc.read(\"Head\");\n} catch (e) {\n    node.status({ fill: \"red\", shape: \"ring\", text: `own memory: ${e.message}` });\n    return null;\n}\n// the machines, over OPC UA from the UNS: state, alarms and the values the line needs\nconst WATCH = [];\nfor (const m of MACHINES) {\n    for (const v of [\"State\", \"Running\", \"AlarmCode\", \"Act/Throughput\", \"Act/Power\", \"Act/PumpPower\",\n                     \"Act/PumpLoad\", \"Count/Pieces\", \"Count/Rejects\"]) {\n        if (LINE.plcs[m].vars[v]) WATCH.push(T(m, v));\n    }\n}\nlet ua = null, uaError = \"\";\ntry {\n    ua = await uns.read(WATCH);\n} catch (e) {\n    uaError = e.message;\n}\nconst val = (m, v) => (ua && ua[T(m, v)] ? ua[T(m, v)].value : null);\nconst good = (m) => !!ua && WATCH.filter((n) => n.startsWith(`${U}/${m}/`)).every((n) => ua[n].good);\n\nconst s = context.get(\"s\") || { state: 0, speed: 0, t0: 0, sent: {}, sentAt: {}, base: null, order: null, beat: 0 };\ncontext.set(\"s\", s);\nconst own = {};   // commands are pulses: cleared once seen (only then, not to lose one written meanwhile)\nfor (const c of [\"Cmd/Start\", \"Cmd/Stop\", \"Cmd/Reset\"]) if (me[c]) own[c] = false;\n\n// supervision: what is wrong right now\nconst active = [];\nif (!ua) active.push([900, `UNS not reachable over OPC UA (${uaError})`]);\nelse {\n    MACHINES.forEach((m, i) => {\n        if (!good(m)) active.push([800 + i + 1, `${m}: no connection to its PLC (${LINE.plcs[m].vendor})`]);\n        else if (val(m, \"AlarmCode\")) active.push([val(m, \"AlarmCode\"), `${m}: ${ALARMS[val(m, \"AlarmCode\")] || \"alarm \" + val(m, \"AlarmCode\")}`]);\n    });\n}\nconst waiting = () => [\n    val(\"CoolingBath\", \"State\") !== 2 && \"cooling bath\",\n    val(\"VacuumTank\", \"State\") !== 2 && \"vacuum tank\",\n    val(\"Extruder1\", \"State\") !== 2 && \"main extruder heating\",\n    !val(\"Extruder2\", \"Running\") && \"co-extruder heating\",\n].filter(Boolean);\n\n// commands from the Leitstand\nif (me[\"Cmd/Start\"] && s.state === 0) {\n    if (active.length) s.refused = `Start refused: ${active[0][1]}`;\n    else { s.state = 1; s.t0 = now; s.refused = \"\"; }\n}\nif (me[\"Cmd/Stop\"] && (s.state === 1 || s.state === 2)) s.state = 3;\nif (me[\"Cmd/Reset\"] && s.state === 4) {\n    if (active.length) s.refused = `Reset refused: ${active[0][1]}`;\n    else { s.state = 0; s.alarm = null; s.refused = \"\"; }\n}\nif (s.state === 0 && me[\"Cmd/Start\"] === false && s.refused && !active.length) s.refused = \"\";\n\n// the sequence\nif ([1, 2, 3].includes(s.state) && active.length) { s.state = 4; s.alarm = active[0]; s.speed = 0; }\nlet text = STATE_NAMES[s.state], target = 0;\nconst on = { Extruder1: false, Extruder2: false, VacuumTank: false, CoolingBath: false,\n             Puller: false, Lamination: false, Cutter: false, Packaging: false };\nif (s.state === 1) {\n    Object.assign(on, { CoolingBath: true, VacuumTank: true, Extruder1: true, Extruder2: true });\n    const w = waiting();\n    text = w.length ? `Starting: waiting for ${w.join(\", \")}` : \"Starting\";\n    if (!w.length) s.state = 2;\n    else if (now - s.t0 > 180000) { s.state = 4; s.alarm = [950, `Start-up timeout: ${w.join(\", \")}`]; }\n}\nif (s.state === 2) {\n    Object.keys(on).forEach((m) => { on[m] = true; });\n    target = me[\"Set/LineSpeed\"];\n    text = s.speed < target - 0.05 ? \"Running: ramping up\" : s.speed > target + 0.05 ? \"Running: slowing down\" : \"Running\";\n}\nif (s.state === 3) {\n    Object.keys(on).forEach((m) => { on[m] = true; });\n    text = s.orderDone ? \"Stopping: order complete\" : \"Stopping: ramping down\";\n    if (s.speed <= 0.05) { s.state = 0; text = \"Stopped\"; s.orderDone = false; }\n}\nif (s.state === 4) {\n    Object.assign(on, { CoolingBath: true, VacuumTank: true, Extruder1: true, Extruder2: true });\n    text = `Fault: ${s.alarm ? s.alarm[1] : \"?\"}`;\n}\ns.speed = s.state === 4 ? 0 : s.speed + Math.max(-1.0 * dt, Math.min(0.5 * dt, target - s.speed));\nif (s.state === 0) s.speed = 0;\nif (s.state === 0 && s.refused) text = s.refused;\n\n// the machines' commands and setpoints, down through the UNS (only what changed, and every 10 s)\nconst rpm = s.speed * 7.5;\nconst cmd = {\n    Extruder1: { \"Cmd/Run\": on.Extruder1, \"Set/ScrewSpeed\": rpm, \"Set/MeltTemp\": me[\"Set/MeltTemp\"] },\n    Extruder2: { \"Cmd/Run\": on.Extruder2, \"Set/ScrewSpeed\": rpm * (me[\"Set/CoexRatio\"] || 0) / 100 * 2.5 },\n    VacuumTank: { \"Cmd/Run\": on.VacuumTank, \"Set/Vacuum\": -350 },\n    CoolingBath: { \"Cmd/Run\": on.CoolingBath, \"Set/WaterTemp\": 14 },\n    Puller: { \"Cmd/Run\": on.Puller, \"Set/Speed\": s.speed },\n    Lamination: { \"Cmd/Run\": on.Lamination, \"Set/WebSpeed\": s.speed, \"Set/Tension\": 120 },\n    Cutter: { \"Cmd/Run\": on.Cutter, \"Set/CutLength\": me[\"Set/CutLength\"], \"Set/LineSpeed\": s.speed },\n    Packaging: { \"Cmd/Run\": on.Packaging, \"Set/PiecesPerBundle\": me[\"Set/PiecesPerBundle\"] },\n};\nconst writes = [];\nif (ua) {\n    for (const [m, vars] of Object.entries(cmd)) {\n        for (const [v, x] of Object.entries(vars)) {\n            const value = typeof x === \"number\" ? Math.round(x * 100) / 100 : x;\n            const k = T(m, v);\n            if (s.sent[k] === value && now - (s.sentAt[k] || 0) < 10000) continue;\n            writes.push(uns.write(k, value).then(() => { s.sent[k] = value; s.sentAt[k] = now; },\n                                                 () => { delete s.sent[k]; }));\n        }\n    }\n}\nawait Promise.all(writes);\n\n// what the line produces\nconst out = (val(\"Extruder1\", \"Act/Throughput\") || 0) + (val(\"Extruder2\", \"Act/Throughput\") || 0) / 1000;\nconst pieces = val(\"Packaging\", \"Count/Pieces\") || 0, rejects = val(\"Packaging\", \"Count/Rejects\") || 0;\nconst goodPcs = pieces - rejects;\nif (s.order !== me[\"Order/Number\"] || s.base === null || goodPcs < s.base) { s.order = me[\"Order/Number\"]; s.base = goodPcs; }\nconst orderDone = goodPcs - s.base;\nif (s.state === 2 && me[\"Order/Quantity\"] > 0 && orderDone >= me[\"Order/Quantity\"]) { s.state = 3; s.orderDone = true; }\ns.beat = (s.beat + 1) % 1000000;\nObject.assign(own, {\n    \"State/Code\": s.state,\n    \"State/Text\": text,\n    \"Act/LineSpeed\": Math.round(s.speed * 100) / 100,\n    \"Act/Output\": Math.round(out * 10) / 10,\n    \"Act/MeterWeight\": s.speed > 0.2 ? Math.round(out * 1000 / (s.speed * 60) * 10) / 10 : 0,\n    \"Act/Power\": Math.round(((val(\"Extruder1\", \"Act/Power\") || 0) + (val(\"CoolingBath\", \"Act/PumpPower\") || 0)\n                             + (val(\"VacuumTank\", \"Act/PumpLoad\") || 0) * 0.11 + (s.state ? 4 : 0.5)) * 10) / 10,\n    \"Count/Good\": goodPcs,\n    \"Count/Scrap\": rejects,\n    \"Order/Done\": orderDone,\n    \"Alarm/Code\": s.state === 4 && s.alarm ? s.alarm[0] : (active[0] || [0])[0],\n    \"Alarm/Text\": s.state === 4 && s.alarm ? s.alarm[1] : (active[0] || [0, \"\"])[1],\n    \"Heartbeat\": s.beat,\n});\ntry {\n    await plc.write(\"Head\", own);\n} catch (e) {\n    node.status({ fill: \"red\", shape: \"ring\", text: `own memory: ${e.message}` });\n    return null;\n}\nnode.status({ fill: [\"grey\", \"yellow\", \"green\", \"yellow\", \"red\"][s.state], shape: \"dot\",\n              text: `${text} · ${own[\"Act/LineSpeed\"]} m/min · ${writes.length} writes` });\nreturn { topic: \"Head\", payload: own };\n",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 320,
-    "y": 540,
+    "info": "PLC: Beckhoff CX5140, TwinCAT 3 (ads, port 48898)",
+    "x": 420,
+    "y": 100,
     "wires": [
       []
     ]
   },
   {
-    "id": "b_mqtt",
-    "type": "mqtt-broker",
-    "name": "mosquitto",
-    "broker": "${MQTT_HOST}",
-    "port": "1883",
-    "clientid": "",
-    "autoConnect": true,
-    "usetls": false,
-    "protocolVersion": "4",
-    "keepalive": "60",
-    "cleansession": true,
-    "autoUnsubscribe": true,
-    "birthTopic": "",
-    "closeTopic": "",
-    "willTopic": ""
+    "id": "sim-extruder1",
+    "type": "tab",
+    "label": "Main extruder",
+    "disabled": false,
+    "info": "Siemens S7-1500 (S7comm, PUT/GET), s7"
   },
   {
-    "id": "b_spb",
-    "type": "mqtt-sparkplug-broker",
-    "name": "mosquitto (Sparkplug)",
-    "deviceGroup": "Lab",
-    "eonName": "NodeRED",
-    "broker": "${MQTT_HOST}",
-    "port": "1883",
-    "clientid": "",
-    "usetls": false,
-    "protocolVersion": "4",
-    "keepalive": "60",
-    "cleansession": true,
-    "enableStoreForward": false,
-    "compressAlgorithm": "",
-    "primaryScada": ""
+    "id": "932362b203fa4245",
+    "type": "inject",
+    "z": "sim-extruder1",
+    "name": "every 500 ms",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "0.5",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 100,
+    "wires": [
+      [
+        "c2db9d7ce7574f53"
+      ]
+    ]
+  },
+  {
+    "id": "c2db9d7ce7574f53",
+    "type": "function",
+    "z": "sim-extruder1",
+    "name": "Main extruder: PLC program + physics",
+    "func": "const M = \"Extruder1\";\n// ---- common part of every machine simulation (lab/tools/gen_lab.py puts it in front) ----\nconst plc = global.get(\"plc\");\nconst now = Date.now();\nconst dt = Math.min(2, (now - (context.get(\"t\") || now)) / 1000);\ncontext.set(\"t\", now);\nconst faults = global.get(\"faults\") || {};\nconst fault = faults[M] || 0;\nconst phys = global.get(\"phys\") || {};\nglobal.set(\"phys\", phys);\nconst approach = (x, target, rate) => x + Math.max(-rate * dt, Math.min(rate * dt, target - x));\nconst noise = (a) => (Math.random() * 2 - 1) * a;\nconst r = (x, n = 2) => Math.round(x * 10 ** n) / 10 ** n;\nlet io;\ntry {\n    io = await plc.read(M);            // the PLC's memory: what the line commands\n} catch (e) {\n    node.status({ fill: \"red\", shape: \"ring\", text: e.message });\n    return null;\n}\nconst s = context.get(\"s\") || {};\ncontext.set(\"s\", s);\nconst STATES = [\"off\", \"starting\", \"running\", \"FAULT\"];\nconst done = async (out, text) => {\n    await plc.write(M, out);           // what the machine does, into the PLC's memory\n    const st = out.State !== undefined ? out.State : (out.AlarmCode ? 3 : out.Running ? 2 : io[\"Cmd/Run\"] ? 1 : 0);\n    node.status({ fill: [\"grey\", \"yellow\", \"green\", \"red\"][st], shape: \"dot\", text: `${STATES[st]}${text ? \" · \" + text : \"\"}` });\n    return { topic: M, payload: out };\n};\n// ---- the machine ----\n// Main extruder, Siemens S7-1500: four barrel zones heat to the melt temperature setpoint; the\n// screw turns only when all zones are within 6 °C (State 2). Throughput follows screw speed.\n// Faults: 101 melt pressure high, 102 heater zone 3 failure.\nconst run = io[\"Cmd/Run\"], melt = io[\"Set/MeltTemp\"] || 200;\nconst zsp = [melt - 25, melt - 15, melt - 5, melt];\ns.z = s.z || [22, 22, 22, 22];\ns.z = s.z.map((z, i) => approach(z, run && !(fault === 102 && i === 2) ? zsp[i] : 22, run ? 6 : 1.5) + noise(0.1));\nconst hot = s.z.every((z, i) => Math.abs(z - zsp[i]) < 6);\nconst state = !run ? 0 : fault ? 3 : hot ? 2 : 1;\ns.rpm = approach(s.rpm || 0, state === 2 ? io[\"Set/ScrewSpeed\"] : 0, 10);\ns.melt = approach(s.melt || 22, s.z[3] + s.rpm * 0.08, 5);\nconst thr = s.rpm > 0.2 ? s.rpm * 2.2 * (1 + noise(0.01)) : 0;\nphys.ext1 = thr;\nconst heat = s.z.reduce((p, z, i) => p + (run && z < zsp[i] - 2 ? 9 : run ? 3 : 0), 0);\nreturn await done({\n    \"State\": state,\n    \"Act/ScrewSpeed\": r(s.rpm + (s.rpm > 0.2 ? noise(0.1) : 0)),\n    \"Act/MeltTemp\": r(s.melt + noise(0.2)),\n    \"Act/MeltPressure\": r(s.rpm > 0.2 ? 90 + s.rpm * 2.1 + noise(1.5) + (fault === 101 ? 150 : 0) : 0),\n    \"Barrel/Zone1\": r(s.z[0]), \"Barrel/Zone2\": r(s.z[1]), \"Barrel/Zone3\": r(s.z[2]), \"Barrel/Zone4\": r(s.z[3]),\n    \"Act/MotorLoad\": r(s.rpm > 0.2 ? 18 + s.rpm * 0.9 + noise(0.8) : 0),\n    \"Act/Throughput\": r(thr),\n    \"Act/Power\": r(heat + s.rpm * 0.55),\n    \"AlarmCode\": fault,\n}, `${r(s.rpm, 1)} rpm, ${r(s.melt, 1)} °C`);\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "PLC: Siemens S7-1500 (S7comm, PUT/GET) (s7, port 102)",
+    "x": 420,
+    "y": 100,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "79f5ddd742839f11",
+    "type": "inject",
+    "z": "sim-extruder1",
+    "name": "inject a fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 180,
+    "wires": [
+      [
+        "5beeb56641389dfb"
+      ]
+    ]
+  },
+  {
+    "id": "5beeb56641389dfb",
+    "type": "function",
+    "z": "sim-extruder1",
+    "name": "inject a fault",
+    "func": "const f = global.get(\"faults\") || {};\nf[\"Extruder1\"] = Number(msg.payload) || 101;\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 180,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "886cfbd1cf21f4bf",
+    "type": "inject",
+    "z": "sim-extruder1",
+    "name": "clear the fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 240,
+    "wires": [
+      [
+        "a272e6150a96ede1"
+      ]
+    ]
+  },
+  {
+    "id": "a272e6150a96ede1",
+    "type": "function",
+    "z": "sim-extruder1",
+    "name": "clear the fault",
+    "func": "const f = global.get(\"faults\") || {};\ndelete f[\"Extruder1\"];\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 240,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "sim-extruder2",
+    "type": "tab",
+    "label": "Co-extruder",
+    "disabled": false,
+    "info": "Siemens S7-1200 G2 (S7CommPlus, optimized DB), s7plus"
+  },
+  {
+    "id": "fc822634a9539176",
+    "type": "inject",
+    "z": "sim-extruder2",
+    "name": "every 500 ms",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "0.5",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 100,
+    "wires": [
+      [
+        "51a4a79fed2f6c6d"
+      ]
+    ]
+  },
+  {
+    "id": "51a4a79fed2f6c6d",
+    "type": "function",
+    "z": "sim-extruder2",
+    "name": "Co-extruder: PLC program + physics",
+    "func": "const M = \"Extruder2\";\n// ---- common part of every machine simulation (lab/tools/gen_lab.py puts it in front) ----\nconst plc = global.get(\"plc\");\nconst now = Date.now();\nconst dt = Math.min(2, (now - (context.get(\"t\") || now)) / 1000);\ncontext.set(\"t\", now);\nconst faults = global.get(\"faults\") || {};\nconst fault = faults[M] || 0;\nconst phys = global.get(\"phys\") || {};\nglobal.set(\"phys\", phys);\nconst approach = (x, target, rate) => x + Math.max(-rate * dt, Math.min(rate * dt, target - x));\nconst noise = (a) => (Math.random() * 2 - 1) * a;\nconst r = (x, n = 2) => Math.round(x * 10 ** n) / 10 ** n;\nlet io;\ntry {\n    io = await plc.read(M);            // the PLC's memory: what the line commands\n} catch (e) {\n    node.status({ fill: \"red\", shape: \"ring\", text: e.message });\n    return null;\n}\nconst s = context.get(\"s\") || {};\ncontext.set(\"s\", s);\nconst STATES = [\"off\", \"starting\", \"running\", \"FAULT\"];\nconst done = async (out, text) => {\n    await plc.write(M, out);           // what the machine does, into the PLC's memory\n    const st = out.State !== undefined ? out.State : (out.AlarmCode ? 3 : out.Running ? 2 : io[\"Cmd/Run\"] ? 1 : 0);\n    node.status({ fill: [\"grey\", \"yellow\", \"green\", \"red\"][st], shape: \"dot\", text: `${STATES[st]}${text ? \" · \" + text : \"\"}` });\n    return { topic: M, payload: out };\n};\n// ---- the machine ----\n// Co-extruder, Siemens S7-1200 G2 over S7CommPlus: a small extruder for the colour stripe. It has\n// no state word, only Running and AlarmCode. Faults: 111 motor overtemperature.\nconst run = io[\"Cmd/Run\"];\ns.melt = approach(s.melt || 22, run ? 205 : 22, run ? 6 : 1.5);\nconst running = !!run && !fault && s.melt > 195;\ns.rpm = approach(s.rpm || 0, running ? io[\"Set/ScrewSpeed\"] : 0, 5);\nconst thr = s.rpm > 0.1 ? Math.round(s.rpm * 600 * (1 + noise(0.02))) : 0;   // g/h\nphys.ext2 = thr / 1000;\nreturn await done({\n    \"Running\": running,\n    \"Act/ScrewSpeed\": r(s.rpm),\n    \"Act/MeltTemp\": r(s.melt + noise(0.2)),\n    \"Act/Throughput\": thr,\n    \"AlarmCode\": fault,\n}, `${r(s.rpm, 1)} rpm`);\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "PLC: Siemens S7-1200 G2 (S7CommPlus, optimized DB) (s7plus, port 1102)",
+    "x": 420,
+    "y": 100,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "80d5d7b91d74df70",
+    "type": "inject",
+    "z": "sim-extruder2",
+    "name": "inject a fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 180,
+    "wires": [
+      [
+        "541e42429acc9bef"
+      ]
+    ]
+  },
+  {
+    "id": "541e42429acc9bef",
+    "type": "function",
+    "z": "sim-extruder2",
+    "name": "inject a fault",
+    "func": "const f = global.get(\"faults\") || {};\nf[\"Extruder2\"] = Number(msg.payload) || 111;\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 180,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "068e605763499ac3",
+    "type": "inject",
+    "z": "sim-extruder2",
+    "name": "clear the fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 240,
+    "wires": [
+      [
+        "f475fd099303f4cc"
+      ]
+    ]
+  },
+  {
+    "id": "f475fd099303f4cc",
+    "type": "function",
+    "z": "sim-extruder2",
+    "name": "clear the fault",
+    "func": "const f = global.get(\"faults\") || {};\ndelete f[\"Extruder2\"];\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 240,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "sim-vacuumtank",
+    "type": "tab",
+    "label": "Vacuum calibration tank",
+    "disabled": false,
+    "info": "Omron NX1P2 (FINS/TCP), fins"
+  },
+  {
+    "id": "59f498a2ef62e2ff",
+    "type": "inject",
+    "z": "sim-vacuumtank",
+    "name": "every 500 ms",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "0.5",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 100,
+    "wires": [
+      [
+        "8b70872f3961e790"
+      ]
+    ]
+  },
+  {
+    "id": "8b70872f3961e790",
+    "type": "function",
+    "z": "sim-vacuumtank",
+    "name": "Vacuum calibration tank: PLC program + physics",
+    "func": "const M = \"VacuumTank\";\n// ---- common part of every machine simulation (lab/tools/gen_lab.py puts it in front) ----\nconst plc = global.get(\"plc\");\nconst now = Date.now();\nconst dt = Math.min(2, (now - (context.get(\"t\") || now)) / 1000);\ncontext.set(\"t\", now);\nconst faults = global.get(\"faults\") || {};\nconst fault = faults[M] || 0;\nconst phys = global.get(\"phys\") || {};\nglobal.set(\"phys\", phys);\nconst approach = (x, target, rate) => x + Math.max(-rate * dt, Math.min(rate * dt, target - x));\nconst noise = (a) => (Math.random() * 2 - 1) * a;\nconst r = (x, n = 2) => Math.round(x * 10 ** n) / 10 ** n;\nlet io;\ntry {\n    io = await plc.read(M);            // the PLC's memory: what the line commands\n} catch (e) {\n    node.status({ fill: \"red\", shape: \"ring\", text: e.message });\n    return null;\n}\nconst s = context.get(\"s\") || {};\ncontext.set(\"s\", s);\nconst STATES = [\"off\", \"starting\", \"running\", \"FAULT\"];\nconst done = async (out, text) => {\n    await plc.write(M, out);           // what the machine does, into the PLC's memory\n    const st = out.State !== undefined ? out.State : (out.AlarmCode ? 3 : out.Running ? 2 : io[\"Cmd/Run\"] ? 1 : 0);\n    node.status({ fill: [\"grey\", \"yellow\", \"green\", \"red\"][st], shape: \"dot\", text: `${STATES[st]}${text ? \" · \" + text : \"\"}` });\n    return { topic: M, payload: out };\n};\n// ---- the machine ----\n// Vacuum calibration tank, Omron NX1P2: the pump pulls the vacuum to the setpoint (State 2 within\n// 15 mbar). Faults: 201 vacuum lost (seal leak), 202 water level low.\nconst run = io[\"Cmd/Run\"], sp = io[\"Set/Vacuum\"] || -350;\ns.vac = approach(s.vac || 0, run ? (fault === 201 ? -40 : sp) : 0, 60);\ns.level = approach(s.level || 85, fault === 202 ? 18 : 85, 4);\nconst state = !run ? 0 : fault ? 3 : Math.abs(s.vac - sp) < 15 ? 2 : 1;\nreturn await done({\n    \"State\": state,\n    \"AlarmCode\": fault,\n    \"Act/Vacuum\": r(s.vac + (run ? noise(1.5) : 0)),\n    \"Act/WaterTemp\": r(15 + (phys.lineSpeed || 0) * 0.3 + noise(0.1)),\n    \"Act/PumpLoad\": r(run ? 35 + Math.abs(s.vac) * 0.1 + noise(1) : 0),\n    \"Act/WaterLevel\": r(s.level + noise(0.3)),\n}, `${r(s.vac, 0)} mbar`);\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "PLC: Omron NX1P2 (FINS/TCP) (fins, port 9600)",
+    "x": 420,
+    "y": 100,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "90f0abc29b6acd06",
+    "type": "inject",
+    "z": "sim-vacuumtank",
+    "name": "inject a fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 180,
+    "wires": [
+      [
+        "18a4367cba491d63"
+      ]
+    ]
+  },
+  {
+    "id": "18a4367cba491d63",
+    "type": "function",
+    "z": "sim-vacuumtank",
+    "name": "inject a fault",
+    "func": "const f = global.get(\"faults\") || {};\nf[\"VacuumTank\"] = Number(msg.payload) || 201;\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 180,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "7e774e1674f8c5a8",
+    "type": "inject",
+    "z": "sim-vacuumtank",
+    "name": "clear the fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 240,
+    "wires": [
+      [
+        "1c71c55fd84c0ef7"
+      ]
+    ]
+  },
+  {
+    "id": "1c71c55fd84c0ef7",
+    "type": "function",
+    "z": "sim-vacuumtank",
+    "name": "clear the fault",
+    "func": "const f = global.get(\"faults\") || {};\ndelete f[\"VacuumTank\"];\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 240,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "sim-coolingbath",
+    "type": "tab",
+    "label": "Spray cooling bath",
+    "disabled": false,
+    "info": "WAGO PFC200 (Modbus TCP), modbus"
+  },
+  {
+    "id": "4a90c8286abbb66d",
+    "type": "inject",
+    "z": "sim-coolingbath",
+    "name": "every 500 ms",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "0.5",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 100,
+    "wires": [
+      [
+        "42b0588d51e3bca9"
+      ]
+    ]
+  },
+  {
+    "id": "42b0588d51e3bca9",
+    "type": "function",
+    "z": "sim-coolingbath",
+    "name": "Spray cooling bath: PLC program + physics",
+    "func": "const M = \"CoolingBath\";\n// ---- common part of every machine simulation (lab/tools/gen_lab.py puts it in front) ----\nconst plc = global.get(\"plc\");\nconst now = Date.now();\nconst dt = Math.min(2, (now - (context.get(\"t\") || now)) / 1000);\ncontext.set(\"t\", now);\nconst faults = global.get(\"faults\") || {};\nconst fault = faults[M] || 0;\nconst phys = global.get(\"phys\") || {};\nglobal.set(\"phys\", phys);\nconst approach = (x, target, rate) => x + Math.max(-rate * dt, Math.min(rate * dt, target - x));\nconst noise = (a) => (Math.random() * 2 - 1) * a;\nconst r = (x, n = 2) => Math.round(x * 10 ** n) / 10 ** n;\nlet io;\ntry {\n    io = await plc.read(M);            // the PLC's memory: what the line commands\n} catch (e) {\n    node.status({ fill: \"red\", shape: \"ring\", text: e.message });\n    return null;\n}\nconst s = context.get(\"s\") || {};\ncontext.set(\"s\", s);\nconst STATES = [\"off\", \"starting\", \"running\", \"FAULT\"];\nconst done = async (out, text) => {\n    await plc.write(M, out);           // what the machine does, into the PLC's memory\n    const st = out.State !== undefined ? out.State : (out.AlarmCode ? 3 : out.Running ? 2 : io[\"Cmd/Run\"] ? 1 : 0);\n    node.status({ fill: [\"grey\", \"yellow\", \"green\", \"red\"][st], shape: \"dot\", text: `${STATES[st]}${text ? \" · \" + text : \"\"}` });\n    return { topic: M, payload: out };\n};\n// ---- the machine ----\n// Spray cooling bath, WAGO PFC200 (Modbus TCP, served by this Node-RED): the pump brings the flow\n// up, the chiller holds the water temperature; the profile leaves warmer the faster the line runs.\n// Faults: 301 pump overload.\nconst run = io[\"Cmd/Run\"], sp = io[\"Set/WaterTemp\"] || 14;\ns.flow = approach(s.flow || 0, run && fault !== 301 ? 12.5 : 0, 4);\nconst load = ((phys.ext1 || 0) + (phys.ext2 || 0)) * 0.012;\ns.water = approach(s.water || 18, (run ? sp : 18) + load, 0.5);\nconst speed = phys.lineSpeed || 0;\nconst state = !run ? 0 : fault ? 3 : s.flow > 10 ? 2 : 1;\nreturn await done({\n    \"State\": state,\n    \"Act/WaterTemp\": r(s.water + noise(0.05), 1),\n    \"Act/Flow\": r(s.flow + (run ? noise(0.1) : 0), 1),\n    \"Act/ProfileTemp\": r(speed > 0.2 ? 26 + speed * 2.4 + noise(0.3) : s.water, 1),\n    \"Act/PumpPower\": r(s.flow * 0.35, 1),\n    \"AlarmCode\": fault,\n}, `${r(s.water, 1)} °C, ${r(s.flow, 1)} m³/h`);\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "PLC: WAGO PFC200 (Modbus TCP) (modbus, port 5020)",
+    "x": 420,
+    "y": 100,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "b9a516ff4e0ccf41",
+    "type": "inject",
+    "z": "sim-coolingbath",
+    "name": "inject a fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 180,
+    "wires": [
+      [
+        "37c4311e47bdcab0"
+      ]
+    ]
+  },
+  {
+    "id": "37c4311e47bdcab0",
+    "type": "function",
+    "z": "sim-coolingbath",
+    "name": "inject a fault",
+    "func": "const f = global.get(\"faults\") || {};\nf[\"CoolingBath\"] = Number(msg.payload) || 301;\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 180,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "2aceb4f35ca305e1",
+    "type": "inject",
+    "z": "sim-coolingbath",
+    "name": "clear the fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 240,
+    "wires": [
+      [
+        "a1db783488d48934"
+      ]
+    ]
+  },
+  {
+    "id": "a1db783488d48934",
+    "type": "function",
+    "z": "sim-coolingbath",
+    "name": "clear the fault",
+    "func": "const f = global.get(\"faults\") || {};\ndelete f[\"CoolingBath\"];\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 240,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "sim-puller",
+    "type": "tab",
+    "label": "Caterpillar puller",
+    "disabled": false,
+    "info": "Allen-Bradley CompactLogix 5380 (EtherNet/IP), cip"
+  },
+  {
+    "id": "43199615d75af401",
+    "type": "inject",
+    "z": "sim-puller",
+    "name": "every 500 ms",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "0.5",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 100,
+    "wires": [
+      [
+        "3023693a3545aedd"
+      ]
+    ]
+  },
+  {
+    "id": "3023693a3545aedd",
+    "type": "function",
+    "z": "sim-puller",
+    "name": "Caterpillar puller: PLC program + physics",
+    "func": "const M = \"Puller\";\n// ---- common part of every machine simulation (lab/tools/gen_lab.py puts it in front) ----\nconst plc = global.get(\"plc\");\nconst now = Date.now();\nconst dt = Math.min(2, (now - (context.get(\"t\") || now)) / 1000);\ncontext.set(\"t\", now);\nconst faults = global.get(\"faults\") || {};\nconst fault = faults[M] || 0;\nconst phys = global.get(\"phys\") || {};\nglobal.set(\"phys\", phys);\nconst approach = (x, target, rate) => x + Math.max(-rate * dt, Math.min(rate * dt, target - x));\nconst noise = (a) => (Math.random() * 2 - 1) * a;\nconst r = (x, n = 2) => Math.round(x * 10 ** n) / 10 ** n;\nlet io;\ntry {\n    io = await plc.read(M);            // the PLC's memory: what the line commands\n} catch (e) {\n    node.status({ fill: \"red\", shape: \"ring\", text: e.message });\n    return null;\n}\nconst s = context.get(\"s\") || {};\ncontext.set(\"s\", s);\nconst STATES = [\"off\", \"starting\", \"running\", \"FAULT\"];\nconst done = async (out, text) => {\n    await plc.write(M, out);           // what the machine does, into the PLC's memory\n    const st = out.State !== undefined ? out.State : (out.AlarmCode ? 3 : out.Running ? 2 : io[\"Cmd/Run\"] ? 1 : 0);\n    node.status({ fill: [\"grey\", \"yellow\", \"green\", \"red\"][st], shape: \"dot\", text: `${STATES[st]}${text ? \" · \" + text : \"\"}` });\n    return { topic: M, payload: out };\n};\n// ---- the machine ----\n// Caterpillar puller, CompactLogix: the line speed. Its actual speed moves the profile through\n// the line (phys.lineSpeed, used by the machines downstream). Faults: 401 belt slip.\nconst run = io[\"Cmd/Run\"];\nconst state = !run ? 0 : fault ? 3 : 2;\ns.speed = approach(s.speed || 0, state === 2 ? io[\"Set/Speed\"] : 0, 1.5);\nconst speed = Math.max(0, s.speed + (fault === 401 ? noise(0.8) : 0));\nphys.lineSpeed = speed;\ns.len = (s.len || 0) + speed / 60 * dt;\nreturn await done({\n    \"State\": state,\n    \"Act/Speed\": r(speed + (speed > 0.1 ? noise(0.02) : 0)),\n    \"Act/Force\": r(speed > 0.1 ? 3.5 + speed * 0.25 + noise(0.1) - (fault === 401 ? 2 : 0) : 0),\n    \"Act/Length\": r(s.len, 3),\n    \"AlarmCode\": fault,\n}, `${r(speed, 2)} m/min`);\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "PLC: Allen-Bradley CompactLogix 5380 (EtherNet/IP) (cip, port 44818)",
+    "x": 420,
+    "y": 100,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "5a235e695e7539b3",
+    "type": "inject",
+    "z": "sim-puller",
+    "name": "inject a fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 180,
+    "wires": [
+      [
+        "2500d3778e6ab3d0"
+      ]
+    ]
+  },
+  {
+    "id": "2500d3778e6ab3d0",
+    "type": "function",
+    "z": "sim-puller",
+    "name": "inject a fault",
+    "func": "const f = global.get(\"faults\") || {};\nf[\"Puller\"] = Number(msg.payload) || 401;\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 180,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "fc7b718c90e0db65",
+    "type": "inject",
+    "z": "sim-puller",
+    "name": "clear the fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 240,
+    "wires": [
+      [
+        "36573cbdf0cfbd62"
+      ]
+    ]
+  },
+  {
+    "id": "36573cbdf0cfbd62",
+    "type": "function",
+    "z": "sim-puller",
+    "name": "clear the fault",
+    "func": "const f = global.get(\"faults\") || {};\ndelete f[\"Puller\"];\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 240,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "sim-lamination",
+    "type": "tab",
+    "label": "Online lamination",
+    "disabled": false,
+    "info": "Schneider Modicon M241 (Modbus TCP), modbus"
+  },
+  {
+    "id": "f8787c00d21abc96",
+    "type": "inject",
+    "z": "sim-lamination",
+    "name": "every 500 ms",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "0.5",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 100,
+    "wires": [
+      [
+        "0d89286079ca610b"
+      ]
+    ]
+  },
+  {
+    "id": "0d89286079ca610b",
+    "type": "function",
+    "z": "sim-lamination",
+    "name": "Online lamination: PLC program + physics",
+    "func": "const M = \"Lamination\";\n// ---- common part of every machine simulation (lab/tools/gen_lab.py puts it in front) ----\nconst plc = global.get(\"plc\");\nconst now = Date.now();\nconst dt = Math.min(2, (now - (context.get(\"t\") || now)) / 1000);\ncontext.set(\"t\", now);\nconst faults = global.get(\"faults\") || {};\nconst fault = faults[M] || 0;\nconst phys = global.get(\"phys\") || {};\nglobal.set(\"phys\", phys);\nconst approach = (x, target, rate) => x + Math.max(-rate * dt, Math.min(rate * dt, target - x));\nconst noise = (a) => (Math.random() * 2 - 1) * a;\nconst r = (x, n = 2) => Math.round(x * 10 ** n) / 10 ** n;\nlet io;\ntry {\n    io = await plc.read(M);            // the PLC's memory: what the line commands\n} catch (e) {\n    node.status({ fill: \"red\", shape: \"ring\", text: e.message });\n    return null;\n}\nconst s = context.get(\"s\") || {};\ncontext.set(\"s\", s);\nconst STATES = [\"off\", \"starting\", \"running\", \"FAULT\"];\nconst done = async (out, text) => {\n    await plc.write(M, out);           // what the machine does, into the PLC's memory\n    const st = out.State !== undefined ? out.State : (out.AlarmCode ? 3 : out.Running ? 2 : io[\"Cmd/Run\"] ? 1 : 0);\n    node.status({ fill: [\"grey\", \"yellow\", \"green\", \"red\"][st], shape: \"dot\", text: `${STATES[st]}${text ? \" · \" + text : \"\"}` });\n    return { topic: M, payload: out };\n};\n// ---- the machine ----\n// Online lamination, Modicon M241 (Modbus TCP, served by this Node-RED): laminates foil onto the\n// profile at web speed and tension. The foil roll runs out. Faults: 501 web break, 502 foil roll\n// empty (the \"roll change\" action puts a new roll in).\nconst run = io[\"Cmd/Run\"];\nif (s.foil === undefined || phys.rollChange) { s.foil = 2500; phys.rollChange = false; }\nconst empty = s.foil <= 0;\nconst code = fault || (run && empty ? 502 : 0);\nconst state = !run ? 0 : code ? 3 : 2;\ns.web = approach(s.web || 0, state === 2 ? io[\"Set/WebSpeed\"] : 0, 1.5);\ns.tension = approach(s.tension || 0, state === 2 && s.web > 0.1 ? io[\"Set/Tension\"] : 0, 40);\ns.roller = approach(s.roller || 22, run ? 65 : 22, 1.5);\ns.foil = Math.max(0, s.foil - s.web / 60 * dt);\nreturn await done({\n    \"State\": state,\n    \"Act/WebSpeed\": r(s.web),\n    \"Act/Tension\": r(s.tension + (s.tension > 1 ? noise(1.5) : 0), 1),\n    \"Act/RollerTemp\": r(s.roller + noise(0.1), 1),\n    \"Act/FoilLeft\": Math.round(s.foil),\n    \"AlarmCode\": code,\n}, `${Math.round(s.foil)} m foil left`);\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "PLC: Schneider Modicon M241 (Modbus TCP) (modbus, port 5021)",
+    "x": 420,
+    "y": 100,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "1c71d24b0e916eaa",
+    "type": "inject",
+    "z": "sim-lamination",
+    "name": "inject a fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 180,
+    "wires": [
+      [
+        "3f160e6751d00372"
+      ]
+    ]
+  },
+  {
+    "id": "3f160e6751d00372",
+    "type": "function",
+    "z": "sim-lamination",
+    "name": "inject a fault",
+    "func": "const f = global.get(\"faults\") || {};\nf[\"Lamination\"] = Number(msg.payload) || 501;\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 180,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "861113b45cc5393e",
+    "type": "inject",
+    "z": "sim-lamination",
+    "name": "clear the fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 240,
+    "wires": [
+      [
+        "10631ac7ead13402"
+      ]
+    ]
+  },
+  {
+    "id": "10631ac7ead13402",
+    "type": "function",
+    "z": "sim-lamination",
+    "name": "clear the fault",
+    "func": "const f = global.get(\"faults\") || {};\ndelete f[\"Lamination\"];\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 240,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "sim-cutter",
+    "type": "tab",
+    "label": "Flying saw",
+    "disabled": false,
+    "info": "Allen-Bradley Micro850 (EtherNet/IP), cip"
+  },
+  {
+    "id": "0dbd8473a83bcc61",
+    "type": "inject",
+    "z": "sim-cutter",
+    "name": "every 500 ms",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "0.5",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 100,
+    "wires": [
+      [
+        "f7228c1fabc0dd5d"
+      ]
+    ]
+  },
+  {
+    "id": "f7228c1fabc0dd5d",
+    "type": "function",
+    "z": "sim-cutter",
+    "name": "Flying saw: PLC program + physics",
+    "func": "const M = \"Cutter\";\n// ---- common part of every machine simulation (lab/tools/gen_lab.py puts it in front) ----\nconst plc = global.get(\"plc\");\nconst now = Date.now();\nconst dt = Math.min(2, (now - (context.get(\"t\") || now)) / 1000);\ncontext.set(\"t\", now);\nconst faults = global.get(\"faults\") || {};\nconst fault = faults[M] || 0;\nconst phys = global.get(\"phys\") || {};\nglobal.set(\"phys\", phys);\nconst approach = (x, target, rate) => x + Math.max(-rate * dt, Math.min(rate * dt, target - x));\nconst noise = (a) => (Math.random() * 2 - 1) * a;\nconst r = (x, n = 2) => Math.round(x * 10 ** n) / 10 ** n;\nlet io;\ntry {\n    io = await plc.read(M);            // the PLC's memory: what the line commands\n} catch (e) {\n    node.status({ fill: \"red\", shape: \"ring\", text: e.message });\n    return null;\n}\nconst s = context.get(\"s\") || {};\ncontext.set(\"s\", s);\nconst STATES = [\"off\", \"starting\", \"running\", \"FAULT\"];\nconst done = async (out, text) => {\n    await plc.write(M, out);           // what the machine does, into the PLC's memory\n    const st = out.State !== undefined ? out.State : (out.AlarmCode ? 3 : out.Running ? 2 : io[\"Cmd/Run\"] ? 1 : 0);\n    node.status({ fill: [\"grey\", \"yellow\", \"green\", \"red\"][st], shape: \"dot\", text: `${STATES[st]}${text ? \" · \" + text : \"\"}` });\n    return { topic: M, payload: out };\n};\n// ---- the machine ----\n// Flying saw, Micro850: cuts the profile to length while it moves at the line speed. The cut is\n// as exact as the saw's speed sync (Set/LineSpeed from the head PLC against the real speed) and the\n// blade allow: out of ±3 mm is a reject. Faults: 601 saw blade jam (the \"blade change\" action\n// renews the blade).\nconst run = io[\"Cmd/Run\"], len = Math.max(500, io[\"Set/CutLength\"] || 6000);\nconst speed = phys.lineSpeed || 0;\nconst state = !run ? 0 : fault ? 3 : 2;\ns.cuts = s.cuts || 0; s.oot = s.oot || 0; s.wear = s.wear || 0; s.acc = s.acc || 0; s.last = s.last || 0;\nif (phys.bladeChange) { s.wear = 0; phys.bladeChange = false; }\nif (state === 2) {\n    s.acc += speed * 1000 / 60 * dt;\n    while (s.acc >= len) {\n        s.acc -= len;\n        const sync = Math.abs((io[\"Set/LineSpeed\"] || 0) - speed) * 4;\n        const dev = noise(0.8 + s.wear * 0.05 + sync);\n        s.last = len + dev;\n        s.cuts++;\n        phys.cuts = (phys.cuts || 0) + 1;\n        if (Math.abs(dev) > 3) { s.oot++; phys.oot = (phys.oot || 0) + 1; }\n        s.wear = Math.min(100, s.wear + 0.15);\n    }\n}\nreturn await done({\n    \"State\": state,\n    \"Count/Cuts\": s.cuts,\n    \"Count/OutOfTol\": s.oot,\n    \"Act/LastLength\": r(s.last, 1),\n    \"Act/BladeWear\": r(s.wear, 1),\n    \"AlarmCode\": fault,\n}, `${s.cuts} cuts`);\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "PLC: Allen-Bradley Micro850 (EtherNet/IP) (cip, port 44819)",
+    "x": 420,
+    "y": 100,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "d72ee851198e6a17",
+    "type": "inject",
+    "z": "sim-cutter",
+    "name": "inject a fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 180,
+    "wires": [
+      [
+        "43b05e5e0b14d5b3"
+      ]
+    ]
+  },
+  {
+    "id": "43b05e5e0b14d5b3",
+    "type": "function",
+    "z": "sim-cutter",
+    "name": "inject a fault",
+    "func": "const f = global.get(\"faults\") || {};\nf[\"Cutter\"] = Number(msg.payload) || 601;\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 180,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "6c3be1026ae05bbe",
+    "type": "inject",
+    "z": "sim-cutter",
+    "name": "clear the fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 240,
+    "wires": [
+      [
+        "235327e2192f3c70"
+      ]
+    ]
+  },
+  {
+    "id": "235327e2192f3c70",
+    "type": "function",
+    "z": "sim-cutter",
+    "name": "clear the fault",
+    "func": "const f = global.get(\"faults\") || {};\ndelete f[\"Cutter\"];\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 240,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "sim-packaging",
+    "type": "tab",
+    "label": "Bundling and packaging",
+    "disabled": false,
+    "info": "Siemens S7-1200 (S7comm, PUT/GET), s7"
+  },
+  {
+    "id": "701cd4d28c6a1ab9",
+    "type": "inject",
+    "z": "sim-packaging",
+    "name": "every 500 ms",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "0.5",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 100,
+    "wires": [
+      [
+        "2fe673876b36e426"
+      ]
+    ]
+  },
+  {
+    "id": "2fe673876b36e426",
+    "type": "function",
+    "z": "sim-packaging",
+    "name": "Bundling and packaging: PLC program + physics",
+    "func": "const M = \"Packaging\";\n// ---- common part of every machine simulation (lab/tools/gen_lab.py puts it in front) ----\nconst plc = global.get(\"plc\");\nconst now = Date.now();\nconst dt = Math.min(2, (now - (context.get(\"t\") || now)) / 1000);\ncontext.set(\"t\", now);\nconst faults = global.get(\"faults\") || {};\nconst fault = faults[M] || 0;\nconst phys = global.get(\"phys\") || {};\nglobal.set(\"phys\", phys);\nconst approach = (x, target, rate) => x + Math.max(-rate * dt, Math.min(rate * dt, target - x));\nconst noise = (a) => (Math.random() * 2 - 1) * a;\nconst r = (x, n = 2) => Math.round(x * 10 ** n) / 10 ** n;\nlet io;\ntry {\n    io = await plc.read(M);            // the PLC's memory: what the line commands\n} catch (e) {\n    node.status({ fill: \"red\", shape: \"ring\", text: e.message });\n    return null;\n}\nconst s = context.get(\"s\") || {};\ncontext.set(\"s\", s);\nconst STATES = [\"off\", \"starting\", \"running\", \"FAULT\"];\nconst done = async (out, text) => {\n    await plc.write(M, out);           // what the machine does, into the PLC's memory\n    const st = out.State !== undefined ? out.State : (out.AlarmCode ? 3 : out.Running ? 2 : io[\"Cmd/Run\"] ? 1 : 0);\n    node.status({ fill: [\"grey\", \"yellow\", \"green\", \"red\"][st], shape: \"dot\", text: `${STATES[st]}${text ? \" · \" + text : \"\"}` });\n    return { topic: M, payload: out };\n};\n// ---- the machine ----\n// Bundling and packaging, S7-1200: takes the cut pieces, rejects the ones out of tolerance and\n// straps a bundle every Set/PiecesPerBundle. Faults: 701 strapping head error.\nconst run = io[\"Cmd/Run\"], per = Math.max(1, io[\"Set/PiecesPerBundle\"] || 12);\nconst state = !run ? 0 : fault ? 3 : 2;\ns.seenCuts = s.seenCuts === undefined ? (phys.cuts || 0) : s.seenCuts;\ns.seenOot = s.seenOot === undefined ? (phys.oot || 0) : s.seenOot;\ns.bundles = s.bundles || 0; s.inBundle = s.inBundle || 0; s.pieces = s.pieces || 0; s.rejects = s.rejects || 0;\nconst pieces = (phys.cuts || 0) - s.seenCuts, bad = (phys.oot || 0) - s.seenOot;\nif (state === 2 || !run) {   // stopped by a fault: the pieces wait on the table\n    s.seenCuts += pieces; s.seenOot += bad;\n    s.pieces += pieces; s.rejects += bad;\n    s.inBundle += pieces - bad;\n    while (s.inBundle >= per) { s.inBundle -= per; s.bundles++; }\n}\nreturn await done({\n    \"State\": state,\n    \"Count/Bundles\": s.bundles,\n    \"Count/InBundle\": s.inBundle,\n    \"Count/Pieces\": s.pieces,\n    \"Count/Rejects\": s.rejects,\n    \"AlarmCode\": fault,\n}, `${s.bundles} bundles`);\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "PLC: Siemens S7-1200 (S7comm, PUT/GET) (s7, port 1020)",
+    "x": 420,
+    "y": 100,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "c0fd00c3b2d7b3ef",
+    "type": "inject",
+    "z": "sim-packaging",
+    "name": "inject a fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 180,
+    "wires": [
+      [
+        "b90b433e7f8f1149"
+      ]
+    ]
+  },
+  {
+    "id": "b90b433e7f8f1149",
+    "type": "function",
+    "z": "sim-packaging",
+    "name": "inject a fault",
+    "func": "const f = global.get(\"faults\") || {};\nf[\"Packaging\"] = Number(msg.payload) || 701;\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 180,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "20f3dc2a06227b37",
+    "type": "inject",
+    "z": "sim-packaging",
+    "name": "clear the fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 160,
+    "y": 240,
+    "wires": [
+      [
+        "96ea17b51011d615"
+      ]
+    ]
+  },
+  {
+    "id": "96ea17b51011d615",
+    "type": "function",
+    "z": "sim-packaging",
+    "name": "clear the fault",
+    "func": "const f = global.get(\"faults\") || {};\ndelete f[\"Packaging\"];\nglobal.set(\"faults\", f);\nnode.status({text: JSON.stringify(f)});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "info": "",
+    "x": 420,
+    "y": 240,
+    "wires": [
+      []
+    ]
   }
 ]

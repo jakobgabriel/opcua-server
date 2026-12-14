@@ -85,6 +85,7 @@ Scripts in `ci/`:
 | `sanitize.sh` | open62541 in `$OPEN62541_PREFIX`, Mosquitto | builds with AddressSanitizer + UBSan into `server/build-asan`, runs `test_gw_core` and the whole `test_e2e` suite; any sanitizer report from a test or a server the suite started fails the run |
 | `fuzz.sh [target...]` | clang, open62541 | builds the libFuzzer targets and runs each for `$FUZZ_SECONDS` (default 60) |
 | `chaos.sh [server] [seconds]` | Mosquitto, Python 3, a `sanitize.sh` build | the server under attack and outage, see below |
+| `plc_faults.py <server> <workdir> [plc...]` | Python 3 with python-snap7 and s7commplus (not in CI) | every PLC kind through a fault proxy: cable, reset, power, slow network, restart, mode, see below |
 | `modbus_interop.py <server> <workdir>` | Python 3 with pymodbus and pyserial (not in CI) | the `modbus` connector against pymodbus, an independent Modbus device, over TCP and RTU |
 | `load-fleet.sh [build dir] [out dir]` | Mosquitto, a release build with `fleet_load` | how many edges and tags one central server handles (memory, CPU, delivered rate, latency, browse), see [Edge fleet](edge-fleet.md#sizing) |
 
@@ -175,11 +176,54 @@ including leaks at shutdown. A connector that loses its peer reports `reconnecti
 `uncertain` or `bad` quality with a `status_detail` (routes: `source_loss`, see
 [REST API](rest-api.md#routes)), and it never takes the process down.
 
+### PLC faults
+
+Chaos attacks the gateway with garbage. `ci/plc_faults.py` asks something else: do the PLC
+connectors behave as a shop floor needs, when a PLC fails the ways real ones do?
+
+**Setup.**
+- It starts one PLC of each kind: s7, a python-snap7 server; modbus, a small in-process server;
+  s7plus, ads, fins and cip, the emulators.
+- Each PLC sits behind a proxy that can pass traffic, drop it (a pulled cable), slow it, or refuse
+  connections.
+- The gateway runs one connector and one bridge per PLC, reconnecting with 1 s to 60 s backoff.
+- A counter in every PLC ticks every 100 ms.
+
+**Faults**, one PLC at a time:
+
+| Fault | What happens |
+|---|---|
+| `cable` | traffic stops, connections stay open (6 s) |
+| `reset` | every connection is reset |
+| `off` | connections are reset and new ones refused (6 s) |
+| `slow` | 200 ms more latency in each direction (6 s) |
+| `restart` | the PLC process is stopped and started again, its memory and sessions lost |
+| `mode` | the PLC leaves RUN (ADS state, FINS mode, CIP program mode, S7 CPU stop) |
+| `fault` | a CIP major fault |
+
+**Checks**, for each fault:
+
+- The connector notices within 6 s: its tags are no longer `good`, never a stale good value. Under
+  `slow` and `reset` it may stay up, but values must keep coming under `slow`.
+- The other PLCs' counters keep moving.
+- A write issued during the fault ends `applied` or `failed` (a `write_failed` warning on the
+  bridge), never stale or lost.
+- The tags are `good` again within 12 s after the fault ends.
+- The REST API answers within 1 s throughout.
+
+```bash
+ci/plc_faults.py server/build/opcua-server /tmp/faults            # every PLC
+ci/plc_faults.py server/build/opcua-server /tmp/faults ads cip    # some
+```
+
+It needs python-snap7 3.8 and s7commplus 0.9 and uses ports 15500–15599. It is not part of CI because it runs for several minutes
+and needs those packages.
+
 ## Continuous integration
 
 | Workflow | Runs | Does |
 |---|---|---|
-| `build.yml` | pushes to `main`, pull requests | `ci/module_size.py` (no source file over 500 lines), builds the image |
+| `build.yml` | pushes to `main`, pull requests | `ci/module_size.py` (no source file over 500 lines), `lab/tools/gen_lab.py --check` (the lab's generated files match `lab/line.json`), builds the image |
 | `e2e.yml` | pushes to `main`, pull requests | `ci/e2e.sh` (30 s throughput), `ci/pod-smoke.sh`, `ci/k8s-check.sh`, `ci/kind-e2e.sh` |
 | `release.yml` | pushes to `main`, tags `v*.*.*` | pushes the image to GHCR; on tags also the Helm chart |
 | `robustness.yml` | pushes to `main`, pull requests that change `server/`, `config/` or `ci/`, weekly | `ci/sanitize.sh`, `ci/chaos.sh` (120 s; 15 min weekly), `ci/fuzz.sh` (60 s per target; 30 min weekly) |

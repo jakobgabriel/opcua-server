@@ -95,9 +95,11 @@ curl -s -X POST $HUB/api/v1/bridges -H "$AUTH" -H "$J" -d @examples/bridges/opcu
 The [Getting started](https://jakobgabriel.github.io/opcua-server/docs/) guide walks through it
 step by step.
 
-**4. Or try every protocol at once.** The [laptop lab](docs/deployment/laptop-lab.md) runs a
-bottling line in Node-RED against simulated S7, S7CommPlus, ADS, FINS, EtherNet/IP, Modbus and
-Sparkplug B devices: `cd lab && docker compose up -d --build`.
+**4. Or run a whole line.** The [laptop lab](docs/deployment/laptop-lab.md) is an extrusion line:
+a Beckhoff head PLC (ADS) controls eight machine PLCs over S7comm, S7CommPlus, FINS, Modbus and
+EtherNet/IP. opcua-server couples them all through an OPC UA UNS. Node-RED simulates the machines
+and is the control room (Leitstand) with a line dashboard: `cd lab && docker compose up -d --build`,
+then open <http://localhost:1881/dashboard>.
 
 ## OPC UA Studio
 
@@ -179,7 +181,7 @@ values are written into the address space in batches on the server thread. Detai
 |---|---|---|
 | Docker | `docker run -p 4840:4840 ghcr.io/jakobgabriel/opcua-server:main` | [Docker](docs/deployment/docker.md) |
 | Docker Compose | `docker compose -f compose/docker-compose.yml up -d`, plus `compose.hub.yml`, `compose.secure.yml`, `compose.pubsub-mqtt.yml` | [Compose](docs/deployment/docker-compose.md) |
-| Laptop lab | `cd lab && docker compose up -d --build`: the gateway, Node-RED and simulated PLCs of every protocol | [Laptop lab](docs/deployment/laptop-lab.md) |
+| Laptop lab | `cd lab && docker compose up -d --build`: an extrusion line with a head PLC, eight machine PLCs in six protocols, a UNS and a Node-RED Leitstand | [Laptop lab](docs/deployment/laptop-lab.md) |
 | Kubernetes | `kubectl apply -n opcua -k deploy/kubernetes/overlays/demo` (or `gateway`, `secure`) | [Kubernetes](docs/deployment/kubernetes.md) |
 | Helm | `helm install opcua deploy/helm/opcua-server -n opcua --create-namespace` | [Helm](docs/deployment/helm.md) |
 

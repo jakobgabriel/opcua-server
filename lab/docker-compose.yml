@@ -1,5 +1,7 @@
-# The laptop lab: the gateway, a broker, Node-RED playing a bottling line and the PLCs it drives.
-#   cd lab && docker compose up -d --build        then open http://localhost:1880 and http://localhost:8080/api/v1/docs
+# The laptop lab: an extrusion line. Nine PLCs (a Beckhoff head PLC and eight machine PLCs in six
+# protocols), opcua-server putting them into the UNS, Node-RED simulating the machines and running the
+# head PLC's program, and a Node-RED Leitstand with the line dashboard.
+#   cd lab && docker compose up -d --build        then open http://localhost:1881/dashboard (Leitstand)
 # With OPC UA Studio (built from a checkout of opcua-studio next to this repository, or $STUDIO_DIR):
 #   cd lab && docker compose --profile studio up -d --build        then open http://localhost:8088
 # Every port is published on 127.0.0.1 only. See docs/deployment/laptop-lab.md.
@@ -33,25 +35,33 @@ services:
   plcsim:
     build: {context: .., dockerfile: lab/plcsim/Dockerfile}
     image: opcua-lab-plcsim:latest
-    ports:
-      - "127.0.0.1:102:102"         # S7comm (filler)
-      - "127.0.0.1:1102:1102"       # S7CommPlus (oven)
-      - "127.0.0.1:48898:48898"     # ADS (packer)
-      - "127.0.0.1:9600:9600"       # FINS/TCP (palletizer)
-      - "127.0.0.1:9600:9600/udp"   # FINS/UDP
-      - "127.0.0.1:44818:44818"     # EtherNet/IP (conveyor)
-      - "127.0.0.1:8090:8090"       # plcsim API: /poke, /state
+    ports:                          # the PLCs of lab/line.json, for your own tools
+      - "127.0.0.1:48898:48898"     # Head PLC: Beckhoff ADS
+      - "127.0.0.1:102:102"         # Extruder1: S7comm
+      - "127.0.0.1:1102:1102"       # Extruder2: S7CommPlus
+      - "127.0.0.1:9600:9600"       # VacuumTank: FINS/TCP
+      - "127.0.0.1:44818:44818"     # Puller: EtherNet/IP
+      - "127.0.0.1:44819:44819"     # Cutter: EtherNet/IP
+      - "127.0.0.1:1020:1020"       # Packaging: S7comm
+      - "127.0.0.1:8090:8090"       # plcsim API: /vars/<plc>
     restart: unless-stopped
 
   nodered:
     build: {context: .., dockerfile: lab/nodered/Dockerfile}
     image: opcua-lab-nodered:latest
-    volumes:
-      - nodered-data:/data
     ports:
-      - "127.0.0.1:1880:1880"       # Node-RED editor
-      - "127.0.0.1:5020:5020"       # Modbus TCP (capper)
-    depends_on: [mosquitto, plcsim]
+      - "127.0.0.1:1880:1880"       # Node-RED editor: the machine simulations, the head PLC's program
+      - "127.0.0.1:5020:5020"       # CoolingBath: Modbus TCP
+      - "127.0.0.1:5021:5021"       # Lamination: Modbus TCP
+    depends_on: [plcsim]
+    restart: unless-stopped
+
+  leitstand:
+    build: {context: .., dockerfile: lab/leitstand/Dockerfile}
+    image: opcua-lab-leitstand:latest
+    ports:
+      - "127.0.0.1:1881:1880"       # Leitstand and dashboard: /dashboard; the editor: /
+    depends_on: [opcua-server]
     restart: unless-stopped
 
   studio:
@@ -75,5 +85,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  nodered-data:
   studio-data:
