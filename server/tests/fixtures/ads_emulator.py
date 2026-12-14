@@ -7,6 +7,7 @@ TCP as TwinCAT does), the symbol version, and route registration over UDP.
 
 usage: ads_emulator.py <tcp port> <state dir> [--udp <port>] [--require-route]
                        [--bulk <namespace> <count>] [--max-notes <n>] [--break-at-start]
+It listens on 127.0.0.1, or on $EMU_HOST (the laptop lab, lab/plcsim, sets 0.0.0.0).
 
 Symbols (index group 0x4020, %M memory):
 
@@ -477,7 +478,7 @@ def notifier(plc):
 
 def route_server(plc, port):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.bind(("127.0.0.1", port))
+    s.bind((os.environ.get("EMU_HOST", "127.0.0.1"), port))
     while True:
         data, addr = s.recvfrom(4096)
         if len(data) < 24 or data[:4] != b"\x03\x66\x14\x71":
@@ -520,7 +521,7 @@ def main():
     plc = Plc(bulk, max_notes)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("127.0.0.1", port))
+    srv.bind((os.environ.get("EMU_HOST", "127.0.0.1"), port))
     srv.listen(8)
     threading.Thread(target=notifier, args=(plc,), daemon=True).start()
     if udp:

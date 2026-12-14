@@ -17,6 +17,7 @@ type information a TIA project would give these blocks:
       pumps        Array[1..2] of Struct { rpm UDInt, on Bool } @340
 
 usage: s7plus_emulator.py <port> <state dir> [<cert> <key>]
+It listens on 127.0.0.1, or on $EMU_HOST (the laptop lab, lab/plcsim, sets 0.0.0.0).
 
 The test changes and inspects the memory through files in <state dir>: it writes
 "poke" ("<db> <offset> <hex>" per line), which is applied and removed; the emulator
@@ -140,9 +141,9 @@ def main():
     motor = srv.register_symbolic_db(2, db2, TI_MOTOR, reply, {(10,): ("Real", 0, 0), (11,): ("Bool", 4, 0)})
     motor.name = "Motor_DB"
     if tls:
-        srv.start(host="127.0.0.1", port=port, use_tls=True, tls_cert=sys.argv[3], tls_key=sys.argv[4])
+        srv.start(host=os.environ.get("EMU_HOST", "127.0.0.1"), port=port, use_tls=True, tls_cert=sys.argv[3], tls_key=sys.argv[4])
     else:
-        srv.start(host="127.0.0.1", port=port)
+        srv.start(host=os.environ.get("EMU_HOST", "127.0.0.1"), port=port)
     print("listening", flush=True)
     blocks = {1: data, 2: motor}
     poke = os.path.join(state, "poke")

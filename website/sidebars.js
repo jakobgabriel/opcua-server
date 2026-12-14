@@ -30,6 +30,7 @@ const sidebars = {
       items: [
         'deployment/docker',
         'deployment/docker-compose',
+        'deployment/laptop-lab',
         'deployment/kubernetes',
         'deployment/helm',
         'deployment/production',

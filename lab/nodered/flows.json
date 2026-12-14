@@ -1,0 +1,471 @@
+[
+  {
+    "id": "lab",
+    "type": "tab",
+    "label": "Bottling line",
+    "disabled": false,
+    "info": "The simulated bottling line of the laptop lab (docs/deployment/laptop-lab.md).\n\n- **Line model** moves every machine once a second and writes its values into the PLCs.\n- **Capper Modbus server** is a Modbus TCP device (port 5020) served by this flow.\n- **Mixer** is a Sparkplug B device of the edge node Lab/NodeRED.\n- **Setpoints** are read back from the PLCs, so writes from OPC UA change the process.\n- The buttons (or MQTT `lab/cmd`: start, stop, fault, reset) drive the line."
+  },
+  {
+    "id": "c_model",
+    "type": "comment",
+    "z": "lab",
+    "name": "Process: every machine, once a second",
+    "info": "",
+    "x": 190,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "i_tick",
+    "type": "inject",
+    "z": "lab",
+    "name": "every 1 s",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "1",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 130,
+    "y": 100,
+    "wires": [
+      [
+        "f_model"
+      ]
+    ]
+  },
+  {
+    "id": "f_model",
+    "type": "function",
+    "z": "lab",
+    "name": "Line model",
+    "func": "// The bottling line. Runs once a second: moves every machine towards its setpoint and writes the\n// process values into the PLCs (plcsim: S7, S7CommPlus, ADS, FINS, CIP), into this flow's own\n// Modbus TCP server (the capper), to the Sparkplug device (the mixer) and to plain MQTT (energy).\nconst PLCSIM = env.get(\"PLCSIM_URL\") || \"http://plcsim:8090\";\nconst sp = flow.get(\"sp\") || {};                 // setpoints, read back from the PLCs\nconst mb = flow.get(\"mb\");                       // the Modbus server's memory\nlet s = flow.get(\"line\");\nif (!s) {\n    s = {running: true, fault: false, t: 0, energy: 0,\n         filler: {speed: 0, temp: 22, count: 0}, oven: {temp: 25, batches: 0, fan: 0},\n         packer: {speed: 0, temp: 25, packs: 0}, pal: {load: 0, layers: 0, pallets: 0},\n         conv: {speed: 0, count: 0}, capper: {speed: 0, torque: 0, count: 0},\n         mixer: {level: 60, temp: 20, rpm: 0}};\n}\nconst run = s.running;\nconst noise = a => (Math.random() - 0.5) * 2 * a;\nconst toward = (v, target, k) => v + (target - v) * k;\nconst hex = (n, w) => { const b = Buffer.alloc(n); w(b); return b.toString(\"hex\"); };\nconst f32be = v => hex(4, b => b.writeFloatBE(v)), i32be = v => hex(4, b => b.writeInt32BE(v));\nconst i16be = v => hex(2, b => b.writeInt16BE(v)), u16be = v => hex(2, b => b.writeUInt16BE(v & 0xffff));\nconst f32le = v => hex(4, b => b.writeFloatLE(v)), i32le = v => hex(4, b => b.writeInt32LE(v));\nconst ascii = (t, n) => { const b = Buffer.alloc(n); b.write(t, \"latin1\"); return b.toString(\"hex\"); };\ns.t += 1;\n\n// Filler: Siemens S7 (S7comm), DB1\nconst f = s.filler;\nf.speed = Math.max(0, toward(f.speed, run && !s.fault ? (sp.filler || 0) : 0, 0.25) + (run && !s.fault ? noise(0.5) : 0));\nf.count += f.speed / 60;\nf.temp = toward(f.temp, run ? 38 : 22, 0.05) + noise(0.1);\nconst filled = f.speed / 60;\n\n// Oven: Siemens S7-1500 (S7CommPlus), \"Data\" and \"Motor_DB\"\nconst o = s.oven;\no.temp = toward(o.temp, run ? (sp.oven || 0) : 25, 0.03) + noise(0.3);\no.fan = toward(o.fan, run ? 70 : 0, 0.2);\nif (run && Math.random() < 0.02) o.batches = (o.batches + 1) % 32768;\n\n// Packer: Beckhoff TwinCAT (ADS), 6 bottles a pack\nconst p = s.packer;\np.speed = toward(p.speed, run && !s.fault ? (sp.packer || 0) : 0, 0.2);\np.packs += Math.min(filled / 6, p.speed / 60);\np.temp = toward(p.temp, run ? 55 : 25, 0.02) + noise(0.2);\n\n// Palletizer: Omron (FINS), 12 packs a layer\nconst pl = s.pal, perPallet = sp.pal || 8;\npl.load += (p.speed / 60) * 6 * 0.5 / 12;       // kg on the current layer (0.5 kg a bottle)\nif (pl.load >= 36) { pl.load = 0; pl.layers += 1; }\nif (pl.layers >= perPallet) { pl.layers = 0; pl.pallets = (pl.pallets + 1) % 65536; }\n\n// Conveyor: Allen-Bradley Logix (EtherNet/IP)\nconst c = s.conv;\nc.speed = toward(c.speed, run ? (sp.conv || 0) / 10 : 0, 0.3);\nc.count += filled;\n\n// Capper: Modbus TCP, served by this flow\nconst k = s.capper;\nk.speed = toward(k.speed, run && !s.fault ? mb.hr[10] / 10 : 0, 0.25);\nk.count += Math.min(filled, k.speed / 60);\nk.torque = k.speed > 1 ? 25 + noise(1.5) : 0;\nconst capCount = Math.floor(k.count) >>> 0;\nmb.hr[0] = Math.round(k.speed * 10); mb.hr[1] = Math.round(k.torque * 10);\nmb.hr[2] = capCount >>> 16; mb.hr[3] = capCount & 0xffff; mb.coils[0] = run;\n\n// Mixer: Sparkplug B edge (this flow)\nconst m = s.mixer;\nm.rpm = toward(m.rpm, run ? (sp.mixer ?? 120) : 0, 0.3);\nm.level = Math.min(100, Math.max(5, m.level + 0.8 - filled * 0.02 + noise(0.2)));\nm.temp = toward(m.temp, 18, 0.05) + noise(0.05);\n\n// Energy, on plain MQTT\nconst power = 4 + f.speed * 0.05 + (o.temp > 30 ? 12 : 0) + p.speed * 0.02 + noise(0.3);\ns.energy += power / 3600;\nflow.set(\"line\", s);\n\nconst post = (device, lines) => ({url: `${PLCSIM}/poke/${device}`, method: \"POST\",\n    headers: {\"content-type\": \"text/plain\"}, payload: lines.join(\"\\n\")});\nconst finsFloat = v => { const h = f32be(v); return h.slice(4) + h.slice(0, 4); };   // low word first\nconst pokes = [\n    post(\"s7\", [`1 0 ${f32be(f.speed)}${f32be(f.temp)}${i32be(Math.floor(f.count))}`,\n                `1 12 ${((run ? 1 : 0) | (s.fault ? 2 : 0)).toString(16).padStart(2, \"0\")}`]),\n    post(\"s7plus\", [`1 0 ${f32be(o.temp)}${i16be(o.batches)}`, `1 6 ${run ? \"02\" : \"00\"}`, `2 0 ${f32be(o.fan)}`]),\n    post(\"ads\", [`MAIN.counter ${i32le(Math.floor(p.packs))}`, `MAIN.temp ${f32le(p.temp)}`, `MAIN.flag ${run ? \"01\" : \"00\"}`,\n                 `GVL.motor ${f32le(p.speed)}${run ? \"01\" : \"00\"}000000${i32le(Math.floor(p.packs))}${ascii(\"Packer\", 24)}`]),\n    post(\"fins\", [`D10 ${u16be(pl.layers)}${u16be(pl.pallets)}`, `D100 ${finsFloat(pl.load)}`, `CIO0 ${run ? \"0020\" : \"0000\"}`]),\n    post(\"cip\", [`Speed ${c.speed.toFixed(2)}`, `Count ${Math.floor(c.count) % 2147483647}`, `Flag ${run ? 1 : 0}`]),\n];\nconst spb = {payload: {metrics: [\n    {name: \"Level\", value: m.level}, {name: \"Temperature\", value: m.temp},\n    {name: \"AgitatorRpm\", value: m.rpm}, {name: \"Running\", value: run},\n    {name: \"Setpoint/Rpm\", value: sp.mixer ?? 120}]}};\nconst energy = [{topic: \"factory/line1/energy/power_kw\", payload: +power.toFixed(2)},\n                {topic: \"factory/line1/energy/energy_kwh\", payload: +s.energy.toFixed(3)}];\nnode.status({fill: run ? (s.fault ? \"red\" : \"green\") : \"grey\", shape: \"dot\",\n             text: run ? (s.fault ? \"fault on the filler\" : `running, ${f.speed.toFixed(0)} bottles/min`) : \"stopped\"});\nreturn [pokes, spb, energy];\n",
+    "outputs": 3,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 330,
+    "y": 100,
+    "wires": [
+      [
+        "h_poke"
+      ],
+      [
+        "d_mixer"
+      ],
+      [
+        "o_energy"
+      ]
+    ]
+  },
+  {
+    "id": "h_poke",
+    "type": "http request",
+    "z": "lab",
+    "name": "poke plcsim",
+    "method": "use",
+    "ret": "txt",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 560,
+    "y": 60,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "d_mixer",
+    "type": "mqtt sparkplug device",
+    "z": "lab",
+    "name": "Mixer",
+    "metrics": {
+      "Level": {
+        "dataType": "Float"
+      },
+      "Temperature": {
+        "dataType": "Float"
+      },
+      "AgitatorRpm": {
+        "dataType": "Float"
+      },
+      "Running": {
+        "dataType": "Boolean"
+      },
+      "Setpoint/Rpm": {
+        "dataType": "Float"
+      }
+    },
+    "broker": "b_spb",
+    "birthImmediately": false,
+    "bufferDevice": false,
+    "x": 550,
+    "y": 100,
+    "wires": [
+      [
+        "f_dcmd"
+      ]
+    ]
+  },
+  {
+    "id": "f_dcmd",
+    "type": "function",
+    "z": "lab",
+    "name": "Mixer DCMD",
+    "func": "// A DCMD from a Sparkplug host (the gateway's sparkplug-to-opcua write-back): the mixer's setpoint\nconst sp = flow.get(\"sp\") || {};\nfor (const m of (msg.payload && msg.payload.metrics) || []) {\n    if (m.name === \"Setpoint/Rpm\" && typeof m.value === \"number\") sp.mixer = m.value;\n}\nflow.set(\"sp\", sp);\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 730,
+    "y": 100,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "o_energy",
+    "type": "mqtt out",
+    "z": "lab",
+    "name": "energy",
+    "topic": "",
+    "qos": "0",
+    "retain": "true",
+    "respTopic": "",
+    "contentType": "",
+    "userProps": "",
+    "correl": "",
+    "expiry": "",
+    "broker": "b_mqtt",
+    "x": 550,
+    "y": 140,
+    "wires": []
+  },
+  {
+    "id": "c_sp",
+    "type": "comment",
+    "z": "lab",
+    "name": "Setpoints: read back from the PLCs",
+    "info": "",
+    "x": 180,
+    "y": 200,
+    "wires": []
+  },
+  {
+    "id": "i_sp",
+    "type": "inject",
+    "z": "lab",
+    "name": "every 1 s",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "1",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 130,
+    "y": 240,
+    "wires": [
+      [
+        "f_get"
+      ]
+    ]
+  },
+  {
+    "id": "f_get",
+    "type": "function",
+    "z": "lab",
+    "name": "ask plcsim",
+    "func": "const PLCSIM = env.get(\"PLCSIM_URL\") || \"http://plcsim:8090\";\nreturn [[\"s7\", \"s7plus\", \"ads\", \"fins\", \"cip\"].map(device => ({device, url: `${PLCSIM}/state/${device}`, method: \"GET\"}))];   // one output, five messages",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 310,
+    "y": 240,
+    "wires": [
+      [
+        "h_get"
+      ]
+    ]
+  },
+  {
+    "id": "h_get",
+    "type": "http request",
+    "z": "lab",
+    "name": "GET state",
+    "method": "use",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 480,
+    "y": 240,
+    "wires": [
+      [
+        "f_sp"
+      ]
+    ]
+  },
+  {
+    "id": "f_sp",
+    "type": "function",
+    "z": "lab",
+    "name": "Setpoints",
+    "func": "// The setpoints the gateway (OPC UA clients) may have written into the PLCs. A setpoint still at\n// zero (a fresh PLC) gets its default, so the line starts on its own.\nconst PLCSIM = env.get(\"PLCSIM_URL\") || \"http://plcsim:8090\";\nconst sp = flow.get(\"sp\") || {};\nconst DEFAULTS = {\n    s7:     {key: \"filler\", value: 120, poke: \"1 14 42f00000\"},          // 120.0 bottles/min\n    s7plus: {key: \"oven\",   value: 180, poke: \"1 264 43340000\"},         // 180.0 °C\n    ads:    {key: \"packer\", value: 20,  poke: \"GVL.setpoint 0000000000003440\"}, // 20.0 packs/min (LREAL)\n    fins:   {key: \"pal\",    value: 8,   poke: \"D200 0008\"},              // 8 layers a pallet\n    cip:    {key: \"conv\",   value: 300, poke: \"Setpoint 300\"},           // 30.0 m/min\n};\nconst m = msg.payload, d = DEFAULTS[msg.device];\nif (!d || msg.statusCode !== 200 || typeof m !== \"object\") return null;\nlet v;\nconst buf = h => Buffer.from(h, \"hex\");\nswitch (msg.device) {\n    case \"s7\":     v = buf(m[\"1\"]).readFloatBE(14); break;\n    case \"s7plus\": v = buf(m[\"1\"]).readFloatBE(264); break;\n    case \"ads\":    v = m[\"GVL.setpoint\"] ? buf(m[\"GVL.setpoint\"]).readDoubleLE(0) : 0; break;\n    case \"fins\":   v = buf(m[\"D200\"]).readInt16BE(0); break;\n    case \"cip\":    v = m.Setpoint; break;\n}\nif (!v) {\n    return {url: `${PLCSIM}/poke/${msg.device}`, method: \"POST\", headers: {\"content-type\": \"text/plain\"}, payload: d.poke};\n}\nsp[d.key] = v;\nflow.set(\"sp\", sp);\nreturn null;\n",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 650,
+    "y": 240,
+    "wires": [
+      [
+        "h_poke"
+      ]
+    ]
+  },
+  {
+    "id": "c_mb",
+    "type": "comment",
+    "z": "lab",
+    "name": "Capper: Modbus TCP server",
+    "info": "",
+    "x": 160,
+    "y": 320,
+    "wires": []
+  },
+  {
+    "id": "f_modbus",
+    "type": "function",
+    "z": "lab",
+    "name": "Capper Modbus server",
+    "func": "return null;",
+    "outputs": 0,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "// The capper's Modbus TCP server (unit 1): holding registers 0..63 and coils 0..63, kept in the\n// flow context (\"mb\") so the line model reads and writes them. hr 10 is the setpoint (x10).\nconst ModbusRTU = global.get(\"modbusSerial\");\nconst N = 64;\nconst mb = {hr: new Array(N).fill(0), coils: new Array(N).fill(false)};\nmb.hr[10] = 1200;\nflow.set(\"mb\", mb);\nconst check = a => { if (a < 0 || a >= N) throw {modbusErrorCode: 0x02, msg: \"illegal data address\"}; };\nconst vector = {\n    getHoldingRegister: a => { check(a); return mb.hr[a]; },\n    getInputRegister:   a => { check(a); return mb.hr[a]; },\n    getCoil:            a => { check(a); return mb.coils[a]; },\n    getDiscreteInput:   a => { check(a); return mb.coils[a]; },\n    setRegister:        (a, v) => { check(a); mb.hr[a] = v & 0xffff; },\n    setCoil:            (a, v) => { check(a); mb.coils[a] = !!v; },\n};\nconst port = Number(env.get(\"MODBUS_PORT\") || 5020);\nconst server = new ModbusRTU.ServerTCP(vector, {host: \"0.0.0.0\", port, unitID: 1});\nserver.on(\"socketError\", e => node.warn(`Modbus: ${e.message}`));\nserver.on(\"error\", e => node.error(`Modbus: ${e.message}`));\ncontext.set(\"server\", server);\nnode.status({fill: \"green\", shape: \"dot\", text: `Modbus TCP server on port ${port}`});\n",
+    "finalize": "const s = context.get(\"server\");\nif (s) s.close(() => {});",
+    "libs": [],
+    "x": 190,
+    "y": 360,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "c_cmd",
+    "type": "comment",
+    "z": "lab",
+    "name": "Commands: click, or publish to MQTT lab/cmd",
+    "info": "",
+    "x": 210,
+    "y": 440,
+    "wires": []
+  },
+  {
+    "id": "i_start",
+    "type": "inject",
+    "z": "lab",
+    "name": "start",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1",
+    "topic": "",
+    "payload": "start",
+    "payloadType": "str",
+    "x": 110,
+    "y": 480,
+    "wires": [
+      [
+        "f_cmd"
+      ]
+    ]
+  },
+  {
+    "id": "i_stop",
+    "type": "inject",
+    "z": "lab",
+    "name": "stop",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1",
+    "topic": "",
+    "payload": "stop",
+    "payloadType": "str",
+    "x": 110,
+    "y": 520,
+    "wires": [
+      [
+        "f_cmd"
+      ]
+    ]
+  },
+  {
+    "id": "i_fault",
+    "type": "inject",
+    "z": "lab",
+    "name": "fault",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1",
+    "topic": "",
+    "payload": "fault",
+    "payloadType": "str",
+    "x": 110,
+    "y": 560,
+    "wires": [
+      [
+        "f_cmd"
+      ]
+    ]
+  },
+  {
+    "id": "i_reset",
+    "type": "inject",
+    "z": "lab",
+    "name": "reset",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1",
+    "topic": "",
+    "payload": "reset",
+    "payloadType": "str",
+    "x": 110,
+    "y": 600,
+    "wires": [
+      [
+        "f_cmd"
+      ]
+    ]
+  },
+  {
+    "id": "m_cmd",
+    "type": "mqtt in",
+    "z": "lab",
+    "name": "",
+    "topic": "lab/cmd",
+    "qos": "0",
+    "datatype": "utf8",
+    "broker": "b_mqtt",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 120,
+    "y": 640,
+    "wires": [
+      [
+        "f_cmd"
+      ]
+    ]
+  },
+  {
+    "id": "f_cmd",
+    "type": "function",
+    "z": "lab",
+    "name": "Command",
+    "func": "// start, stop, fault (stops the filler, the packer and the capper) or reset\nconst s = flow.get(\"line\");\nif (!s) return null;\nconst c = String(msg.payload).trim().toLowerCase();\nif (c === \"start\") s.running = true;\nelse if (c === \"stop\") s.running = false;\nelse if (c === \"fault\") s.fault = true;\nelse if (c === \"reset\") s.fault = false;\nelse { node.warn(`unknown command \"${c}\": start, stop, fault or reset`); return null; }\nflow.set(\"line\", s);\nnode.status({text: c});\nreturn null;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 320,
+    "y": 540,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "b_mqtt",
+    "type": "mqtt-broker",
+    "name": "mosquitto",
+    "broker": "${MQTT_HOST}",
+    "port": "1883",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "closeTopic": "",
+    "willTopic": ""
+  },
+  {
+    "id": "b_spb",
+    "type": "mqtt-sparkplug-broker",
+    "name": "mosquitto (Sparkplug)",
+    "deviceGroup": "Lab",
+    "eonName": "NodeRED",
+    "broker": "${MQTT_HOST}",
+    "port": "1883",
+    "clientid": "",
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "enableStoreForward": false,
+    "compressAlgorithm": "",
+    "primaryScada": ""
+  }
+]

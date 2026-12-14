@@ -5,7 +5,9 @@ sidebar_position: 2
 # Docker Compose
 
 [`compose/docker-compose.yml`](../../compose/docker-compose.yml) defines the server (built from
-the repository, or `$OPCUA_SERVER_IMAGE`). Overlay files switch the configuration:
+the repository, or `$OPCUA_SERVER_IMAGE`). To try every protocol against simulated PLCs and a
+Node-RED process on your own machine, use the [laptop lab](laptop-lab.md) instead. Overlay files
+switch the configuration:
 
 | Files | What runs | Config |
 |---|---|---|

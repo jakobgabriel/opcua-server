@@ -8,6 +8,13 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Laptop lab** (`lab/`): `docker compose up -d --build` starts the gateway, Mosquitto, Node-RED
+  and simulated PLCs of every protocol: S7comm, S7CommPlus, ADS, FINS, EtherNet/IP, and Modbus TCP
+  and Sparkplug B served by Node-RED. Node-RED runs a bottling line that writes its values into the
+  PLCs and reads setpoints back, so writes from OPC UA change the process. The protocol emulators
+  in `server/tests/fixtures` listen on `$EMU_HOST` when it is set. See
+  `docs/deployment/laptop-lab.md`.
+
 - **S7 PLC services as methods**: the own S7comm client now has every client service of snap7,
   and the `s7` connector offers them on `POST /connectors/{id}/call`: `get_clock`, `read_szl`,
   `szl_list`, `list_blocks`, `block_info`, `upload_block`, `db_get`, `get_protection`,

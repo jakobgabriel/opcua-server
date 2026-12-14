@@ -10,6 +10,7 @@ Its framing and area codes were checked against the source of two independent FI
 (C, MIT) and the Python "fins" package; see docs/omron-fins.md.
 
 usage: fins_emulator.py <port> <state dir> [--node <n>] [--max-conns <n>]
+It listens on 127.0.0.1, or on $EMU_HOST (the laptop lab, lab/plcsim, sets 0.0.0.0).
 
 Memory (CS/CJ codes): CIO 0xB0, W 0xB1, H 0xB2, A 0xB3 (6144 words each), D 0x82 (32768
 words), EM banks 0..2 0xA0.. (32768 words), timer/counter PV 0x89 and completion flags
@@ -329,10 +330,10 @@ def main():
     plc = Plc(args["node"])
     tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    tcp.bind(("127.0.0.1", port))
+    tcp.bind((os.environ.get("EMU_HOST", "127.0.0.1"), port))
     tcp.listen(16)
     udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    udp.bind(("127.0.0.1", port))
+    udp.bind((os.environ.get("EMU_HOST", "127.0.0.1"), port))
     threading.Thread(target=serve_udp, args=(plc, udp), daemon=True).start()
     threading.Thread(target=watch, args=(plc, sdir), daemon=True).start()
     while True:

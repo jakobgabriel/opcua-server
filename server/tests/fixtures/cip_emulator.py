@@ -2,6 +2,7 @@
 """An Allen-Bradley Logix controller behind an EtherNet/IP module, for the cip connector tests.
 
 usage: cip_emulator.py <port> <state dir> [--path <port,link>] [--reply-limit <bytes>]
+It listens on 127.0.0.1, or on $EMU_HOST (the laptop lab, lab/plcsim, sets 0.0.0.0).
 
 Standard library only. EtherNet/IP encapsulation over TCP (RegisterSession,
 UnRegisterSession, SendRRData), Unconnected Send with the route path given by --path (default
@@ -594,7 +595,7 @@ def main():
     plc = Plc()
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("127.0.0.1", port))
+    srv.bind((os.environ.get("EMU_HOST", "127.0.0.1"), port))
     srv.listen(16)
     threading.Thread(target=watch, args=(plc, sdir), daemon=True).start()
     while True:
