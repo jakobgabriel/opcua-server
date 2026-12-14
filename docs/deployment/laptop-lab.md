@@ -70,7 +70,6 @@ checkout of [opcua-studio](https://github.com/jakobgabriel/opcua-studio) next to
 ```bash
 cd ..                                     # the folder that holds opcua-server
 git clone https://github.com/jakobgabriel/opcua-studio.git
-cd opcua-studio && git checkout claude/web-ui-remove-engel && cd ..   # the web app is on this branch until it is merged
 cd opcua-server/lab
 docker compose --profile studio up -d --build     # the first Studio build takes a few minutes
 ```
