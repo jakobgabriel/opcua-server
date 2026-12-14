@@ -18,3 +18,8 @@
 
 ## 4. Docs
 - [x] 4.1 `docs/development.md` robustness testing, `docs/rest-api.md` `source_loss`, CHANGELOG
+
+## 5. PLC faults
+- [x] 5.1 `ci/plc_faults.py`: every PLC kind behind a fault proxy (cable, reset, off, slow, restart, mode, fault);
+  detection, isolation, write outcome, recovery and API latency checked; full run passed with no connector fix needed
+- [x] 5.2 `docs/development.md` (PLC faults), CHANGELOG

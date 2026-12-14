@@ -29,3 +29,17 @@ For a route from a connector to a tag, when the connector becomes `reconnecting`
 #### Scenario: Bad policy
 - **WHEN** a poll route has `source_loss: "bad"` and the Modbus device disappears
 - **THEN** the tag has quality `bad` and status detail `BadCommunicationError`
+
+### Requirement: PLC connectors survive shop-floor faults
+Each PLC connector kind (s7, s7plus, ads, fins, cip, modbus) SHALL notice a lost PLC, keep the
+other PLCs running, settle every write, and recover on its own.
+
+#### Scenario: A pulled cable
+- **WHEN** the traffic to one PLC stops while its connection stays open
+- **THEN** within 6 s its tags are no longer `good`, the other PLCs' tags keep updating, a write to
+  it ends applied or failed (never pending or silently lost), and its tags are `good` again within
+  12 s of the cable being back
+
+#### Scenario: A PLC leaves RUN or restarts
+- **WHEN** a PLC is restarted, switched to STOP/PROGRAM or reports a major fault
+- **THEN** the connector reports it, and recovers without a restart of the gateway
