@@ -516,7 +516,7 @@ static bool check_spec(gw_gateway *gw, const cJSON *spec, const char *self, gw_e
     if (!strcmp(type, "connector_call")) {
         const char *m = gw_json_str(action, "method", NULL), *obj = gw_json_str(action, "object", NULL);
         if (!m) return gw_fail_ptr(err, "invalid_request", 422, "/action/method", "required", "method is required");
-        return gw_conn_validate_address(c, m, GW_ADDR_TARGET, err) &&
+        return gw_conn_validate_address(c, m, GW_ADDR_METHOD, err) &&
                (!obj || gw_conn_validate_address(c, obj, GW_ADDR_TARGET, err));
     }
     const char *address = gw_json_str(action, "address", NULL);

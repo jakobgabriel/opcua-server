@@ -260,7 +260,7 @@ static void h_call(gw_gateway *gw, gw_req *req, char **p) {
     gw_conn *c = body && gw_api_check_body(body, "CallIn", &err) ? gw_conn_get(gw, p[0], &err) : NULL;
     const char *method = gw_json_str(body, "method", "");
     const char *object = gw_json_str(body, "object", NULL);
-    if (!c || !gw_conn_validate_address(c, method, GW_ADDR_TARGET, &err) ||
+    if (!c || !gw_conn_validate_address(c, method, GW_ADDR_METHOD, &err) ||
         (object && !gw_conn_validate_address(c, object, GW_ADDR_TARGET, &err))) {
         gw_http_respond_err(req, &err);
         return;

@@ -1,0 +1,63 @@
+{
+  "endpoint": {"app_name": "opcua-server (laptop lab)"},
+  "demo": {"methods": true, "events": true},
+  "hub": {
+    "persist": false,
+    "connectors": [
+      {"id": "broker", "kind": "mqtt", "config": {"broker_url": "mqtt://mosquitto:1883"}},
+      {"id": "spb-host", "kind": "sparkplug", "config": {"broker_url": "mqtt://mosquitto:1883", "role": "host", "host_id": "LabHost", "groups": ["Lab"]}},
+      {"id": "filler", "kind": "s7", "config": {"host": "plcsim", "port": 102, "rack": 0, "slot": 1, "poll_interval_ms": 500}},
+      {"id": "oven", "kind": "s7plus", "config": {"host": "plcsim", "port": 1102, "tls": false, "poll_interval_ms": 500}},
+      {"id": "packer", "kind": "ads", "config": {"host": "plcsim", "port": 48898, "ams_net_id": "10.10.0.20.1.1"}},
+      {"id": "palletizer", "kind": "fins", "config": {"host": "plcsim", "port": 9600, "poll_interval_ms": 500}},
+      {"id": "conveyor", "kind": "cip", "config": {"host": "plcsim", "port": 44818, "poll_interval_ms": 500}},
+      {"id": "capper", "kind": "modbus", "config": {"host": "nodered", "port": 5020, "poll_interval_ms": 500}}
+    ],
+    "tags": [],
+    "routes": [],
+    "bridges": [
+      {"id": "filler-s7", "type": "s7-to-opcua", "target": {"root": "Lab"}, "source": {"connector": "filler", "points": [
+        {"name": "Speed", "address": "DB1.DBD0:real", "unit": "bottles/min"},
+        {"name": "Temperature", "address": "DB1.DBD4:real", "unit": "°C"},
+        {"name": "Count", "address": "DB1.DBD8:dint"},
+        {"name": "Running", "address": "DB1.DBX12.0"},
+        {"name": "Fault", "address": "DB1.DBX12.1"},
+        {"name": "Setpoint", "address": "DB1.DBD14:real", "unit": "bottles/min", "writable": true}]}},
+      {"id": "oven-s7plus", "type": "s7plus-to-opcua", "target": {"root": "Lab"}, "source": {"connector": "oven", "points": [
+        {"name": "Temperature", "address": "Data.temperature", "unit": "°C"},
+        {"name": "Batches", "address": "Data.count", "datatype": "int16"},
+        {"name": "Running", "address": "Data.running", "datatype": "bool"},
+        {"name": "Setpoint", "address": "Data.setpoint", "unit": "°C", "writable": true},
+        {"name": "FanSpeed", "address": "Motor_DB.speed", "unit": "%"}]}},
+      {"id": "packer-ads", "type": "ads-to-opcua", "target": {"root": "Lab"}, "source": {"connector": "packer", "points": [
+        {"name": "Packs", "address": "MAIN.counter", "datatype": "int32"},
+        {"name": "MotorTemp", "address": "MAIN.temp", "unit": "°C"},
+        {"name": "Running", "address": "MAIN.flag", "datatype": "bool"},
+        {"name": "Motor", "address": "GVL.motor", "expand": true},
+        {"name": "Setpoint", "address": "GVL.setpoint", "unit": "packs/min", "writable": true}]}},
+      {"id": "palletizer-fins", "type": "fins-to-opcua", "target": {"root": "Lab"}, "source": {"connector": "palletizer", "points": [
+        {"name": "Load", "address": "D100:float32", "unit": "kg"},
+        {"name": "Layers", "address": "D10"},
+        {"name": "Pallets", "address": "D11"},
+        {"name": "Running", "address": "CIO0.05"},
+        {"name": "LayersPerPallet", "address": "D200:int16", "writable": true}]}},
+      {"id": "conveyor-cip", "type": "cip-to-opcua", "target": {"root": "Lab"}, "source": {"connector": "conveyor", "points": [
+        {"name": "Speed", "address": "Speed:REAL", "unit": "m/min"},
+        {"name": "Count", "address": "Count:DINT"},
+        {"name": "Running", "address": "Flag:BOOL"},
+        {"name": "Setpoint", "address": "Setpoint:DINT", "unit": "m/min x10", "writable": true}]}},
+      {"id": "capper-modbus", "type": "modbus-to-opcua", "target": {"root": "Lab"}, "source": {"connector": "capper", "points": [
+        {"name": "Speed", "address": "hr/0", "scale": 0.1, "unit": "caps/min"},
+        {"name": "Torque", "address": "hr/1", "scale": 0.1, "unit": "Ncm"},
+        {"name": "Count", "address": "hr/2:uint32"},
+        {"name": "Running", "address": "coil/0"},
+        {"name": "Setpoint", "address": "hr/10", "scale": 0.1, "unit": "caps/min", "writable": true}]}},
+      {"id": "mixer-sparkplug", "type": "sparkplug-to-opcua", "source": {"connector": "spb-host", "include": ["Lab/*"]},
+       "target": {"root": "Sparkplug"}, "options": {"write_back": {"enabled": true, "allow": ["*"]}}},
+      {"id": "energy-mqtt", "type": "mqtt-to-opcua", "source": {"connector": "broker", "topics": ["factory/#"], "format": "auto"},
+       "target": {"root": "UNS"}},
+      {"id": "lab-to-uns", "type": "opcua-to-mqtt", "source": {"connector": "local", "roots": ["nsu=urn:opcua-server:hub;s=folder:Lab"]},
+       "target": {"connector": "broker", "prefix": "uns", "format": "json", "retain": true}}
+    ]
+  }
+}

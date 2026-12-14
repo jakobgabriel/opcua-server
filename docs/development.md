@@ -23,9 +23,10 @@ sidebar_position: 90
 ## Build
 
 Dependencies: a C compiler, CMake ≥ 3.16, pkg-config, open62541 v1.4 (installed with its CMake
-package), libwebsockets, libmosquitto, protobuf-c, libcurl, libmodbus, mbedTLS, OpenSSL, libxml2. Mosquitto (the
-broker) for the end-to-end tests. Optional for the Siemens tests: snap7 (`ci/build-snap7.sh /opt/snap7`;
-the server loads it at run time) and the `s7commplus` Python package as the S7CommPlus emulator
+package), libwebsockets, libmosquitto, protobuf-c, libcurl, mbedTLS, OpenSSL, libxml2. For the tests: Mosquitto (the
+broker) and libmodbus, whose server plays an independent Modbus device (the server has its own Modbus client). Optional for the Siemens tests: snap7 as an independent S7 PLC
+(`ci/build-snap7.sh /opt/snap7`, then `OPCUA_SNAP7_LIB=/opt/snap7/lib/libsnap7.so.1`; the server itself
+does not use it) and the `s7commplus` Python package as the S7CommPlus emulator
 (`python3 -m venv ~/s7 && ~/s7/bin/pip install s7commplus==0.9.0`, then `S7PLUS_PYTHON=~/s7/bin/python`).
 Without them the `test_s7` and `test_s7plus` scenarios are skipped.
 
@@ -84,6 +85,7 @@ Scripts in `ci/`:
 | `sanitize.sh` | open62541 in `$OPEN62541_PREFIX`, Mosquitto | builds with AddressSanitizer + UBSan into `server/build-asan`, runs `test_gw_core` and the whole `test_e2e` suite; any sanitizer report from a test or a server the suite started fails the run |
 | `fuzz.sh [target...]` | clang, open62541 | builds the libFuzzer targets and runs each for `$FUZZ_SECONDS` (default 60) |
 | `chaos.sh [server] [seconds]` | Mosquitto, Python 3, a `sanitize.sh` build | the server under attack and outage, see below |
+| `modbus_interop.py <server> <workdir>` | Python 3 with pymodbus and pyserial (not in CI) | the `modbus` connector against pymodbus, an independent Modbus device, over TCP and RTU |
 | `load-fleet.sh [build dir] [out dir]` | Mosquitto, a release build with `fleet_load` | how many edges and tags one central server handles (memory, CPU, delivered rate, latency, browse), see [Edge fleet](edge-fleet.md#sizing) |
 
 ## Robustness testing
@@ -104,6 +106,8 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 | `fuzz_config` | configuration documents: schema validation, layering (`$replace`, `$delete`), interpolation, masking, parsing |
 | `fuzz_edge` | edge-fleet messages from the broker: signed config envelopes, configs (also signed, to reach the parser behind the signature), secret references, status messages |
 | `fuzz_s7` | S7 addresses, PLC memory decoded by type, values encoded for the PLC, UDT layouts (TIA sources, JSON) |
+| `fuzz_s7comm` | The S7comm client: COTP data units, setup, read/write var and user-data replies, CPU state and identification, the clock, block info, lists and images, start and stop, and the whole client (reassembly, pipelining, references, continuations, every PLC service with a hostile reply) on a socket pair |
+| `fuzz_modbus` | The Modbus client: replies to every function (with 17, 22, 23, 43 and raw requests), RTU frame lengths and CRC, MBAP headers, device identification, and the whole client (TCP with transactions in flight and auto in flight, RTU with unit and CRC checks, broadcasts) on a socket pair |
 | `fuzz_s7plus` | S7CommPlus replies from a PLC (frames, PValues, Get/SetMulti, CreateObject, explore, protection), symbols, values |
 | `fuzz_ads` | ADS replies from a PLC (AMS/TCP frames, symbol and datatype uploads, sum replies, notifications, route replies), symbol paths, values |
 | `fuzz_fins` | FINS replies from a PLC (FINS/TCP stream, FINS/UDP datagrams, end codes, controller data and status), FINS addresses, values decoded and encoded |
@@ -125,11 +129,14 @@ S7, S7CommPlus, ADS, FINS, EtherNet/IP, WebSocket and OPC UA client connectors, 
 same time:
 
 - sends malformed HTTP, oversized headers and bodies, hundreds of idle and half-sent connections,
-  mutated JSON to every API route and WebSocket garbage (`ci/chaos/http_ws_chaos.py`);
+  mutated JSON to every API route and WebSocket garbage, and calls the PLC services of the `s7`
+  and `modbus` connectors with plausible and hostile arguments against the misbehaving devices
+  below (`ci/chaos/http_ws_chaos.py`);
 - publishes malformed Sparkplug and JSON payloads to every subscribed topic and kills and restarts
   the broker (`ci/chaos/mqtt_garbage.py`);
-- plays a Modbus device that answers with exceptions, short, oversized or late frames, or hangs up
-  (`ci/chaos/modbus_garbage.py`);
+- plays a Modbus device that answers with exceptions, short, oversized or late frames, or hangs up,
+  for connectors with one, four and `auto` requests in flight and with register-bit sources and
+  targets (`ci/chaos/modbus_garbage.py`);
 - plays an S7comm PLC that answers reads and writes with error classes, wrong item counts, short
   or oversized data, broken TPKT frames, late or not at all. It also sits between the `s7plus`
   connector and the S7CommPlus emulator, corrupting, truncating, splitting and stalling the
@@ -172,11 +179,21 @@ including leaks at shutdown. A connector that loses its peer reports `reconnecti
 
 | Workflow | Runs | Does |
 |---|---|---|
-| `build.yml` | pushes to `main`, pull requests | builds the image |
+| `build.yml` | pushes to `main`, pull requests | `ci/module_size.py` (no source file over 500 lines), builds the image |
 | `e2e.yml` | pushes to `main`, pull requests | `ci/e2e.sh` (30 s throughput), `ci/pod-smoke.sh`, `ci/k8s-check.sh`, `ci/kind-e2e.sh` |
 | `release.yml` | pushes to `main`, tags `v*.*.*` | pushes the image to GHCR; on tags also the Helm chart |
 | `robustness.yml` | pushes to `main`, pull requests that change `server/`, `config/` or `ci/`, weekly | `ci/sanitize.sh`, `ci/chaos.sh` (120 s; 15 min weekly), `ci/fuzz.sh` (60 s per target; 30 min weekly) |
 | `docs.yml` | pushes to `main`, pull requests that change `docs/`, `website/` or the connector schemas | builds the site (fails on broken links and an out-of-date connector reference); on `main` deploys it to GitHub Pages |
+
+### Module size
+
+No C file under `server/src` has more than 500 lines. `python3 ci/module_size.py` checks it; CI
+runs it on every pull request. Split a module that would grow past the limit into files by
+concern (for example the S7comm client: connection, read/write, user data) with an internal
+header `<module>_int.h` for the types and functions they share, and add the files to `GW_SRC` in
+`server/CMakeLists.txt`. Files that were larger before the rule are listed with their size in
+`ci/module_size.allow`: they may shrink, never grow, and come off the list once split
+(`python3 ci/module_size.py --update` lowers the entries).
 
 ## Documentation site
 

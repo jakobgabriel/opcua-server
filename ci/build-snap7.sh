@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 # Builds snap7 (classic S7 protocol, LGPL-3.0) as a shared library and installs libsnap7.so and snap7.h
-# under PREFIX. The server loads it at run time (dlopen; OPCUA_SNAP7_LIB names another file), so it can be
-# replaced as the LGPL requires.
-#
-# ci/snap7-bounds.patch is applied first: snap7 copies as many bytes as a PLC's reply claims (read, multi-read,
-# SZL, block list) without checking them against the request or what arrived, so a misbehaving peer could
-# write past the caller's buffer or snap7's own. The patch turns such replies into errCliInvalidPlcAnswer.
+# under PREFIX, for the tests only: the e2e suite runs a snap7 server as an independent S7 PLC
+# (OPCUA_SNAP7_LIB names the library). The server has its own S7comm client and does not use snap7,
+# and no image that is shipped contains it.
 #
 #   ci/build-snap7.sh [PREFIX]          (default /opt/snap7; SNAP7_SRC=<checkout> skips the download)
 set -euo pipefail
@@ -18,13 +15,6 @@ if [ -z "$SRC" ]; then
     git init -q "$SRC"
     git -C "$SRC" fetch -q --depth 1 "$REPO" "$COMMIT"
     git -C "$SRC" checkout -q FETCH_HEAD
-fi
-PATCH="$(cd "$(dirname "$0")" && pwd)/snap7-bounds.patch"
-if git -C "$SRC" apply --check "$PATCH" 2>/dev/null; then
-    git -C "$SRC" apply "$PATCH"
-elif ! git -C "$SRC" apply --reverse --check "$PATCH" 2>/dev/null; then
-    echo "ci/snap7-bounds.patch does not apply to $SRC" >&2
-    exit 1
 fi
 OBJ="$(mktemp -d)"
 CXX="${CXX:-g++}"

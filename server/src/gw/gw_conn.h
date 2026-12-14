@@ -37,7 +37,8 @@ unsigned gw_cap_parse(const char *s);    /* 0 when unknown */
 cJSON *gw_caps_json(unsigned caps);      /* sorted array of names */
 char *gw_caps_names(unsigned caps);      /* "subscribe/inbound" */
 
-typedef enum { GW_ADDR_SOURCE, GW_ADDR_TARGET } gw_addr_role;
+/* What an address is used for: read from, written to, or called (the method of a call). */
+typedef enum { GW_ADDR_SOURCE, GW_ADDR_TARGET, GW_ADDR_METHOD } gw_addr_role;
 
 /* Error codes a kind uses in gw_err. GW_E_IO (anything that may work on retry)
  * is turned into connector_error 502 "<op> failed: <message>"; GW_E_PERMANENT

@@ -132,9 +132,9 @@ kind, with its type, default and meaning, is listed in the
 ```
 
 Siemens S7-300/400, ET 200, LOGO! and S7-1200/1500 (PUT/GET, non-optimized data blocks) over
-S7comm, on [snap7](https://snap7.sourceforge.net/). Addresses are absolute
+S7comm, with the gateway's own S7comm client. Addresses are absolute
 (`DB10.DBD4:real`, `DB1.DBX0.3`, `M10.7`, `QW2:int`, `DB1.DBB20:string[16]`). Reads are
-batched into ranges and multi-variable requests. Arrays (`DB1.DBD0:real[10]`) and UDTs
+batched into ranges and multi-variable requests, pipelined up to the parallel jobs the CPU grants. Arrays (`DB1.DBD0:real[10]`) and UDTs
 (`DB10.DBB0:UDT_Motor`, layouts from TIA Portal sources or explicit members, also managed over
 REST at `/connectors/{id}/udts`) read as JSON. CPU STOP makes values uncertain. Browse lists
 the data blocks. Addresses, types, settings and PLC configuration are described in
@@ -217,19 +217,20 @@ All settings: [connector reference](connector-reference.md#cip).
   "data_bits": 8, "stop_bits": 1, "address_base": 1}}
 ```
 
-Modbus TCP and RTU masters on [libmodbus](https://libmodbus.org).
+Modbus TCP and RTU masters with the project's own Modbus client (`gw_mbclient*.c`, no library).
 
-**Addresses** are `[<unit>/]<table>/<offset>[:<type>[:<order>]]`:
+**Addresses** are `[<unit>/]<table>/<offset>[.<bit>][:<type>[:<order>]]`:
 
 | Part | Values | Default |
 |---|---|---|
 | `unit` | 0–255, the unit (slave) id | `unit_id` (1) |
 | `table` | `coil`, `di` (discrete input), `ir` (input register), `hr` (holding register) | — |
 | `offset` | register or bit number; with `address_base: 1` numbering starts at 1 | — |
+| `.<bit>` | in `ir` and `hr`: one bit of the register, 0 (least significant) to 15; type `bool` | — |
 | `type` | `bool` (coils, inputs); `int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`, `float32`, `float64`, `string<n>` (n bytes) for registers | `bool` / `uint16` |
 | `order` | `abcd` (big endian), `cdab` (word swap), `badc` (byte swap), `dcba` (little endian) | `byte_order` (`abcd`) |
 
-Examples: `1/hr/100:float32:cdab`, `3/coil/7`, `ir/12:int32`, `hr/200:string16`.
+Examples: `1/hr/100:float32:cdab`, `3/coil/7`, `ir/12:int32`, `hr/200:string16`, `hr/40.3`.
 Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them.
 
 - **Sources:** Modbus has no subscriptions, so routes from a `modbus` source
@@ -242,9 +243,37 @@ Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them
   one request of up to `max_registers` (125) registers or `max_bits` (2000) bits.
   If a batch draws a Modbus exception, its addresses are read one at a time, so
   one bad address does not fail its neighbours.
-- **Targets** are coils and holding registers. One coil or register is written
-  with function 5 or 6; set `single_write: false` for devices that only accept
-  15 and 16, which are used for everything wider. A value that does not fit the
+- **Requests in flight (TCP).** All requests of a read go out as one run. With
+  `max_in_flight` > 1 the gateway sends that many before the first reply comes
+  back and matches replies by transaction id, so a poll of many ranges costs
+  about one round trip per `max_in_flight` requests instead of one each. Most
+  Modbus TCP gateways and many PLCs take several; the default 1 suits devices
+  that handle one request at a time. With 1 ms of latency each way, 100 reads
+  took 228 ms one at a time and 16 ms with 16 in flight.
+  `max_in_flight: "auto"` finds the level by itself: it starts at 1 and doubles
+  (up to 16) after 8 polls in a row that wanted more and were answered well. On a
+  timeout, a reply cut off or a stream out of step it goes back to 1, and half the
+  level that failed becomes its ceiling. The ceiling is kept in the connector's
+  store, so a restart does not learn it again the hard way; after 1024 good polls
+  at the ceiling it tries one step higher. On RTU, and with `request_delay_ms`,
+  requests go one at a time whatever `max_in_flight` says. The `in_flight` method shows the level
+  and ceiling. The default stays 1 because a broken gateway that answers under the
+  wrong transaction id with the right byte count would give wrong values without
+  any error, at any level above 1.
+- **Replies are checked.** A reply is used only when it answers its request:
+  function, byte count and register or bit count, the echoed address and value
+  of a write, the transaction id on TCP, unit and CRC on RTU. A late reply to a
+  request that already timed out is recognised by its transaction id and
+  dropped. A TCP stream that is out of step (a bad MBAP header, a reply cut off
+  part way) is closed and opened again. On RTU the gateway keeps the
+  3.5-character silence between frames and drains the line after a bad frame.
+- **Targets** are coils, holding registers and bits of holding registers. One
+  coil or register is written with function 5 or 6; set `single_write: false`
+  for devices that only accept 15 and 16, which are used for everything wider.
+  A register bit (`hr/40.3`) is written with mask write register (22), so the
+  device changes that bit alone. A device without function 22 (exception 1) gets
+  read, change, write instead, which is not atomic: another master may change
+  the register in between. `mask_write: false` uses that from the start. A value that does not fit the
   type (`70000` into `int16`, `1.5` into `int32`) is refused with 422 before
   anything is sent.
 - **Errors.** An exception, a CRC error or a timeout makes the affected values
@@ -262,7 +291,24 @@ Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them
 - **Serial settings (RTU).** `baud`, `parity`, `data_bits`, `stop_bits`;
   `rs485: true` switches the port to RS-485 mode (the driver must support it);
   `byte_timeout_ms` is the largest gap inside a reply; `request_delay_ms` pauses
-  before every request for devices that need a longer silent interval.
+  before every request for devices that need a longer silent interval. For an
+  adapter without automatic direction control and a driver without the kernel's
+  RS-485 mode, `rts: "high"` (or `"low"`) switches the driver with RTS while the
+  gateway sends, waiting `rts_delay_us` before and after.
+- **Methods** (`POST /connectors/{id}/call`, arguments by name or position):
+
+  | Method | Arguments | Outputs |
+  |---|---|---|
+  | `read_device_identification` | `category` (`basic`, `regular`, `extended`), `unit` | `conformity`, `objects` (`VendorName`, `ProductCode`, `MajorMinorRevision`, … and private objects as `0x80`…); function 43/14, following "more follows" |
+  | `report_server_id` | `unit` | `server_id`, `run`, `data` (base64); function 17 |
+  | `mask_write_register` | `address` (`hr/…`), `and_mask`, `or_mask` | —; function 22 |
+  | `read_write_registers` | `read` (`hr/…`), `count`, `write` (`hr/…`), `values` | `values`: the registers read; function 23, the write first |
+  | `in_flight` | — | `mode` (`fixed`, `auto`, `rtu`), `level`, `ceiling` |
+  | `raw_request` | `function`, `data` (base64, after the function code), `unit` | `reply`: the reply after the function code, base64. Needs `allow_raw_requests`; on RTU only functions whose reply length the specification defines (7, 8, 11, 12, 17, 20, 21, 24, 43) |
+
+  A device's exception answers 502 `method_failed`.
+- **Tracing.** `trace: true` logs every frame sent and received, as hex, at
+  debug level.
 - **Scaling.** Use the route transforms (`scale`, `deadband`) for raw counts, or
   `scale`/`offset` per point in the bridge.
 - **RTU in containers** needs the serial device passed in (`docker run --device`,
@@ -439,6 +485,31 @@ any value is missing at the OPC UA client.
 | Run | Sent | Rate | Received over OPC UA |
 |---|---|---|---|
 | C gateway, native, 2026-12-12 (server and Mosquitto on one Linux VM) | 30 000 | 1 000/s | 30 000 |
+
+### Own clients against the libraries they replaced
+
+The `s7` and `modbus` kinds once used snap7 and libmodbus. Their own clients were measured
+against them with the same server (a snap7 server for S7, a libmodbus server for Modbus), once
+on one machine and once through a proxy that delays each direction by 1 ms:
+
+| Workload | Before | Own client |
+|---|---|---|
+| S7: read 200 ranges, 1 ms each way | 33.4 ms (snap7) | 4.9 ms |
+| S7: write 8 KB, 1 ms each way | 29.5 ms (snap7) | 4.7 ms |
+| Modbus: one read, 1 ms each way | 2.3 ms (libmodbus) | 2.3 ms (`max_in_flight` 1) |
+| Modbus: 100 reads, 1 ms each way | 233 ms (libmodbus) | 16 ms (`max_in_flight` 16) |
+
+A Modbus read takes 3 system calls instead of libmodbus' 7. Against a device that misbehaves,
+libmodbus (with the flush the connector used to do) mistook a late reply for the next one and
+returned wrong values for a frame whose MBAP length was 65 535; the own client drops the late
+reply, and reconnects on the bad frame.
+
+Both own clients have every client function of the library they replaced. S7: every snap7
+client service (see [the S7comm client](siemens-s7.md#the-s7comm-client)) but the
+asynchronous calls. Modbus: every libmodbus master function, which are functions 1 to 6, 15,
+16, 17, 22, 23 and 43/14 (read device identification, which libmodbus lacks) and raw requests,
+plus RTS switching for RS-485 and frame tracing. Coils and inputs are unpacked a byte at a
+time.
 
 ## Writing a connector kind
 

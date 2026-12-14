@@ -2,12 +2,12 @@
 # Chaos run against a sanitizer build of the server (see ci/sanitize.sh): the hub with MQTT, Sparkplug (host and
 # edge), Modbus, WebSocket and OPC UA client connectors, routes and bridges (ci/chaos/chaos.json), while
 #   - ci/chaos/http_ws_chaos.py sends malformed HTTP, slow and half-open connections, mutated JSON to every API
-#     route and WebSocket garbage,
+#     route and WebSocket garbage, and calls the s7 and modbus PLC services with hostile arguments,
 #   - ci/chaos/mqtt_garbage.py publishes malformed Sparkplug/JSON payloads to every subscribed topic,
 #   - ci/chaos/modbus_garbage.py plays a Modbus device that answers wrong, short, late or not at all,
 #   - ci/chaos/s7_chaos.py plays an S7comm PLC that answers wrong, short, late or not at all, and corrupts the
 #     replies of the S7CommPlus emulator (tests/fixtures/s7plus_emulator.py, when $S7PLUS_PYTHON can run it;
-#     restarted now and then), for the s7 (snap7, $OPCUA_SNAP7_LIB) and s7plus connectors and their bridges,
+#     restarted now and then), for the s7 and s7plus connectors and their bridges,
 #   - ci/chaos/fins_chaos.py corrupts what the FINS emulator (tests/fixtures/fins_emulator.py; its CPU mode changes
 #     and it is restarted now and then) answers over FINS/TCP, and plays an Omron PLC that answers garbage over
 #     FINS/TCP and FINS/UDP, for the fins connectors (TCP and UDP) and the fins-to-opcua bridge,

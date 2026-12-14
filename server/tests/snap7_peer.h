@@ -1,15 +1,13 @@
-/* snap7 (the S7 protocol library, LGPL-3.0) loaded at run time.
- *
- * The gateway does not link snap7: the "s7" connector kind loads libsnap7.so.1
- * with dlopen when it first starts a connection, so the binary runs without it
- * and the kind reports a clear error until it is installed. OPCUA_SNAP7_LIB
- * names the library file to load instead.
+/* snap7 (LGPL-3.0) loaded at run time, for the tests only: the e2e suite runs a
+ * snap7 server as an independent S7 PLC for the s7 connector, which has its own
+ * S7comm client (gw_s7comm.h) and does not use snap7. OPCUA_SNAP7_LIB names the
+ * library file to load.
  *
  * snap7.h cannot be included from C next to <stdbool.h> (it typedefs bool and
  * defines non-static constants), so the few declarations used here are
  * repeated; they match snap7 1.4. */
-#ifndef GW_SNAP7_H
-#define GW_SNAP7_H
+#ifndef SNAP7_PEER_H
+#define SNAP7_PEER_H
 
 #include <stdint.h>
 

@@ -8,6 +8,30 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Laptop lab** (`lab/`): `docker compose up -d --build` starts the gateway, Mosquitto, Node-RED
+  and simulated PLCs of every protocol: S7comm, S7CommPlus, ADS, FINS, EtherNet/IP, and Modbus TCP
+  and Sparkplug B served by Node-RED. Node-RED runs a bottling line that writes its values into the
+  PLCs and reads setpoints back, so writes from OPC UA change the process. The protocol emulators
+  in `server/tests/fixtures` listen on `$EMU_HOST` when it is set. See
+  `docs/deployment/laptop-lab.md`.
+
+- **S7 PLC services as methods**: the own S7comm client now has every client service of snap7,
+  and the `s7` connector offers them on `POST /connectors/{id}/call`: `get_clock`, `read_szl`,
+  `szl_list`, `list_blocks`, `block_info`, `upload_block`, `db_get`, `get_protection`,
+  `get_cp_info` and the session password always; `set_clock`, `plc_stop`, `plc_hot_start`,
+  `plc_cold_start`, `copy_ram_to_rom`, `compress`, `download_block`, `delete_block`, `db_fill` and
+  `exchange` (a raw PDU) only with the new setting `allow_plc_control`. Several items are written
+  in one request where the PDU allows. See `docs/siemens-s7.md`.
+
+- **Modbus**: the own client has every master function of libmodbus and more: report server id
+  (17), mask write register (22), read/write multiple registers (23), read device identification
+  (43/14) and raw requests, as `modbus` methods (`report_server_id`, `mask_write_register`,
+  `read_write_registers`, `read_device_identification`, `in_flight`, and `raw_request` with the
+  new `allow_raw_requests`). Register bits are addresses (`hr/40.3`) and are written with function
+  22 (`mask_write`; read, change, write for devices without it). `max_in_flight: "auto"` finds how
+  many requests in flight a device copes with and keeps the ceiling across restarts. `rts` and
+  `rts_delay_us` switch an RS-485 driver by RTS; `trace` logs every frame at debug level.
+
 - **Allen-Bradley EtherNet/IP**: the `cip` connector kind, an own C implementation of
   EtherNet/IP and CIP explicit messaging for ControlLogix, CompactLogix, Micro800 and other
   controllers with CIP symbolic tags. Addresses are tag names (`Motor1.Speed`,
@@ -143,6 +167,36 @@ Notable changes to opcua-server. The format follows
 - Community files: contributing guide, code of conduct, security policy, issue and pull request
   templates, this changelog.
 
+### Changed
+
+- **Modbus without libmodbus**: the `modbus` connector speaks Modbus TCP and RTU with its own
+  client instead of libmodbus (LGPL-2.1); the image no longer contains libmodbus. Configs,
+  addresses and the REST API are unchanged. New `max_in_flight` (TCP, default 1): that many
+  requests go out before the first reply, matched by transaction id, so polling many ranges
+  costs one round trip per `max_in_flight` requests (100 reads with 1 ms latency each way:
+  228 ms before, 16 ms with 16 in flight). Every reply is checked against its request
+  (function, counts, echoed address and value, transaction id; unit and CRC on RTU); a late
+  reply to a timed-out request is dropped instead of being taken for the next one; RTU keeps
+  the 3.5-character silence between frames and a broadcast no longer waits for a reply that
+  never comes. Unit tests on exact bytes, a `fuzz_modbus` target and a chaos run with
+  pipelined requests cover it.
+
+- **Smaller modules**: no source file of the S7 connectors has more than 500 lines. The S7comm
+  client, the S7CommPlus codec and transport, both kinds and the `s7plus-to-opcua` bridge are
+  split into files by concern, each group with an internal header (see the source files in
+  `docs/siemens-s7.md`). `ci/module_size.py` holds every C file under `server/src` to 500 lines;
+  the files that were already larger are listed in `ci/module_size.allow` and may only shrink.
+
+- **Siemens S7 without snap7**: the `s7` connector speaks S7comm with its own client instead of
+  snap7 (LGPL-3.0). Nothing changes in configs, addresses or the REST API; `OPCUA_SNAP7_LIB` is no
+  longer read, and the image no longer contains snap7. Reads are pipelined up to the parallel
+  jobs the CPU grants (the log names them when connecting), and so are the parts of a write
+  larger than one PDU (8 KB with 1 ms latency each way: 29.5 ms with snap7, 4.7 ms now); every
+  reply is checked against its request before use, and late replies are dropped by PDU
+  reference. The S7comm client has its own fuzz target (`fuzz_s7comm`). snap7 is still built for the tests, as an independent S7 PLC.
+- **Repository**: two files written by the test emulators at the repository root are removed and
+  ignored.
+
 ### Fixed
 
 - Array tags (`double[]`, `int32[]`, …) now get their OPC UA variable: the node was refused
@@ -155,13 +209,10 @@ Notable changes to opcua-server. The format follows
   product, zero-size nested structures), running out of memory. Dimensions are checked against
   the value's size and a decode creates at most a number of nodes proportional to it. Found by
   `fuzz_ads`.
-- **Docker builds** failed because the build context left out `ci/build-snap7.sh` and
-  `ci/snap7-bounds.patch`.
-- **S7 replies that claim more data than asked for**: snap7 copies as many bytes as a PLC's reply
-  claims. The snap7 built by `ci/build-snap7.sh` and the image is now patched
-  (`ci/snap7-bounds.patch`), and the `s7` connector guards its read buffers against any snap7
-  build. Such replies count as invalid answers and make the connector reconnect. A negotiated PDU
-  below 240 bytes is refused. Found by the new S7 chaos run (`ci/chaos/s7_chaos.py`).
+- **Docker builds** failed because the build context left out `ci/build-snap7.sh`.
+- **S7 replies that claim more data than asked for** count as invalid answers and make the `s7`
+  connector reconnect; nothing past the bytes asked for is used. A negotiated PDU below 240 bytes
+  is refused. Found by the new S7 chaos run (`ci/chaos/s7_chaos.py`).
 - **Out-of-range timestamps** (`"ts": 1e300`, Sparkplug timestamps above year 9999) no longer
   overflow on their way to OPC UA. Timestamps outside years 1 to 9999 are ignored.
 - A crash (use after free) when an HTTP connection closed while its response was queued.

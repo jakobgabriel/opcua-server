@@ -1,0 +1,56 @@
+# The laptop lab: the gateway, a broker, Node-RED playing a bottling line and the PLCs it drives.
+#   cd lab && docker compose up -d --build        then open http://localhost:1880 and http://localhost:8080/api/v1/docs
+# Every port is published on 127.0.0.1 only. See docs/deployment/laptop-lab.md.
+name: opcua-lab
+
+services:
+  opcua-server:
+    build: {context: .., dockerfile: docker/Dockerfile}
+    image: opcua-server:lab
+    environment:
+      OPCUA_CONFIG: /etc/opcua-server/config.json
+      OPCUA_CONFIG_DIR: /etc/opcua-server/conf.d
+      HUB_ADMIN_TOKEN: ${HUB_ADMIN_TOKEN:-lab-admin-token}
+    volumes:
+      - ../config/hub.json:/etc/opcua-server/config.json:ro
+      - ./config/gateway.json:/etc/opcua-server/conf.d/50-lab.json:ro
+    ports:
+      - "127.0.0.1:4840:4840"     # OPC UA
+      - "127.0.0.1:8080:8080"     # REST/WebSocket API, /api/v1/docs
+    depends_on: [mosquitto, plcsim, nodered]
+    restart: unless-stopped
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "127.0.0.1:1883:1883"
+    restart: unless-stopped
+
+  plcsim:
+    build: {context: .., dockerfile: lab/plcsim/Dockerfile}
+    image: opcua-lab-plcsim:latest
+    ports:
+      - "127.0.0.1:102:102"         # S7comm (filler)
+      - "127.0.0.1:1102:1102"       # S7CommPlus (oven)
+      - "127.0.0.1:48898:48898"     # ADS (packer)
+      - "127.0.0.1:9600:9600"       # FINS/TCP (palletizer)
+      - "127.0.0.1:9600:9600/udp"   # FINS/UDP
+      - "127.0.0.1:44818:44818"     # EtherNet/IP (conveyor)
+      - "127.0.0.1:8090:8090"       # plcsim API: /poke, /state
+    restart: unless-stopped
+
+  nodered:
+    build: {context: .., dockerfile: lab/nodered/Dockerfile}
+    image: opcua-lab-nodered:latest
+    volumes:
+      - nodered-data:/data
+    ports:
+      - "127.0.0.1:1880:1880"       # Node-RED editor
+      - "127.0.0.1:5020:5020"       # Modbus TCP (capper)
+    depends_on: [mosquitto, plcsim]
+    restart: unless-stopped
+
+volumes:
+  nodered-data:

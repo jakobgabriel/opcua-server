@@ -40,7 +40,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#include "gw_snap7.h"
+#include "snap7_peer.h"
 #include "gw_sp_codec.h"
 #include "gw_test.h"
 #include "gw_util.h"
@@ -916,7 +916,7 @@ static void test_modbus(void) {
         "{\"name\":\"MB/Run\",\"datatype\":\"bool\"},{\"name\":\"MB/Label\",\"datatype\":\"string\"},"
         "{\"name\":\"MB/Raw\",\"datatype\":\"int32\"},{\"name\":\"MB/Setpoint\",\"datatype\":\"double\"}],"
         "\"connectors\":[{\"id\":\"mb\",\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
-        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"reconnect_after_timeouts\":4,"
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"reconnect_after_timeouts\":4,\"max_in_flight\":8,"
         "\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}}],"
         "\"routes\":[{\"id\":\"speed\",\"source\":\"mb:1/hr/10:float32\",\"target\":\"tag:MB/Speed\",\"poll_interval_ms\":100},"
         "{\"id\":\"count\",\"source\":\"mb:hr/20:int32:cdab\",\"target\":\"tag:MB/Count\",\"poll_interval_ms\":100,\"source_loss\":\"bad\"},"
@@ -950,6 +950,23 @@ static void test_modbus(void) {
            "an exception in a batch fails only the bad address");
     CHECKM(read_item_is(res, 6, "bad", NULL), "illegal address -> bad quality");
     cJSON_Delete(res);
+    /* 20 addresses 2 apart: 20 requests, 8 in flight, each reply matched to its request */
+    for (int i = 60; i < 100; i += 2) mb_set_hr(&srv, i, (uint16_t)(i * 3));
+    gw_sb sb = {0};
+    gw_sb_add(&sb, "{\"addresses\":[");
+    for (int i = 60; i < 100; i += 2) gw_sb_addf(&sb, "%s\"1/hr/%d\"", i > 60 ? "," : "", i);
+    gw_sb_add(&sb, "]}");
+    char *many = gw_sb_take(&sb);
+    st = api("POST", "/connectors/mb/read", many, &res);
+    free(many);
+    bool all = st == 200;
+    for (int i = 60, k = 0; i < 100 && all; i += 2, k++) {
+        char want[16];
+        snprintf(want, sizeof want, "%d", i * 3);
+        all = read_item_is(res, k, "good", want);
+    }
+    CHECKM(all, "20 requests, 8 in flight: every value from its own reply (%ld)", st);
+    cJSON_Delete(res);
     st = api("POST", "/connectors/mb/read", "{\"addresses\":[\"1/hr/1:bool\"]}", NULL);
     CHECKM(st == 422, "invalid address refused (%ld)", st);
     st = api("POST", "/connectors/mb/read", "{\"addresses\":[\"250/hr/1\"]}", NULL);
@@ -957,6 +974,85 @@ static void test_modbus(void) {
     st = api("POST", "/connectors/mb/read", "{\"addresses\":[\"255/hr/0\"]}", &res);
     CHECKM(st == 200 && read_item_is(res, 0, "good", "1234"), "TCP unit 255 accepted (%ld)", st);
     cJSON_Delete(res);
+
+    /* the device's services as methods, register bits, auto in flight */
+    {
+        cJSON *r = NULL, *o;
+        st = api("POST", "/connectors/mb/call", "{\"method\":\"report_server_id\"}", &r);
+        o = cJSON_GetObjectItem(r, "outputs");
+        CHECKM(st == 200 && cJSON_IsTrue(cJSON_GetObjectItem(o, "run")) && cJSON_GetObjectItem(o, "data"),
+               "report_server_id (17): running (%ld)", st);
+        cJSON_Delete(r), r = NULL;
+        mb_set_hr(&srv, 70, 0x12);
+        st = api("POST", "/connectors/mb/call", "{\"method\":\"mask_write_register\",\"args\":[\"hr/70\",242,37]}", NULL);
+        CHECKM(st == 200 && mb_hr(&srv, 70) == 0x17, "mask_write_register (22): the example of the specification (%ld, %04x)",
+               st, mb_hr(&srv, 70));
+        st = api("POST", "/connectors/mb/call",
+                 "{\"method\":\"read_write_registers\",\"args\":{\"read\":\"hr/0\",\"count\":2,\"write\":\"hr/72\",\"values\":[5,6]}}",
+                 &r);
+        o = cJSON_GetObjectItem(cJSON_GetObjectItem(r, "outputs"), "values");
+        CHECKM(st == 200 && cJSON_GetArraySize(o) == 2 && cJSON_GetArrayItem(o, 0)->valueint == 1234 &&
+                   mb_hr(&srv, 72) == 5 && mb_hr(&srv, 73) == 6,
+               "read_write_registers (23) (%ld)", st);
+        cJSON_Delete(r), r = NULL;
+        st = api("POST", "/connectors/mb/call", "{\"method\":\"read_device_identification\"}", NULL);
+        CHECKM(st == 502, "read_device_identification: the libmodbus server has no function 43 -> 502 (%ld)", st);
+        st = api("POST", "/connectors/mb/call", "{\"method\":\"raw_request\",\"args\":{\"function\":8}}", NULL);
+        CHECKM(st == 403, "raw_request needs allow_raw_requests (%ld)", st);
+        st = api("POST", "/connectors/mb/call", "{\"method\":\"nope\"}", NULL);
+        CHECKM(st == 422, "unknown method (%ld)", st);
+        st = api("POST", "/connectors/mb/call", "{\"method\":\"mask_write_register\",\"args\":[\"ir/70\",1,2]}", NULL);
+        CHECKM(st == 422, "mask_write_register on an input register (%ld)", st);
+        mb_set_hr(&srv, 74, 0x8001);
+        st = api("POST", "/connectors/mb/write", "{\"address\":\"hr/74.3\",\"value\":true}", NULL);
+        CHECKM(st == 200 && mb_hr(&srv, 74) == 0x8009, "register bit write: function 22, the other bits kept (%04x)",
+               mb_hr(&srv, 74));
+        st = api("POST", "/connectors/mb/read", "{\"addresses\":[\"hr/74.3\",\"hr/74.1\",\"hr/74.15\"]}", &r);
+        CHECKM(st == 200 && read_item_is(r, 0, "good", "true") && read_item_is(r, 1, "good", "false") &&
+                   read_item_is(r, 2, "good", "true"),
+               "register bits read (%ld)", st);
+        cJSON_Delete(r), r = NULL;
+        st = api("POST", "/connectors/mb/write", "{\"address\":\"hr/74.0\",\"value\":false}", NULL);
+        CHECKM(st == 200 && mb_hr(&srv, 74) == 0x8008, "register bit cleared (%04x)", mb_hr(&srv, 74));
+        st = api("POST", "/connectors/mb/read", "{\"addresses\":[\"hr/74.16\"]}", NULL);
+        CHECKM(st == 422, "bit 16 refused (%ld)", st);
+        st = api("POST", "/connectors/mb/call", "{\"method\":\"in_flight\"}", &r);
+        o = cJSON_GetObjectItem(r, "outputs");
+        CHECKM(st == 200 && !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(o, "mode")), "fixed") &&
+                   cJSON_GetObjectItem(o, "level")->valueint == 8,
+               "in_flight: fixed at 8 (%ld)", st);
+        cJSON_Delete(r), r = NULL;
+
+        st = api("PATCH", "/connectors/mb", "{\"config\":{\"max_in_flight\":\"auto\",\"allow_raw_requests\":true}}", NULL);
+        CHECKM(st == 200, "max_in_flight auto (%ld)", st);
+        CHECKM(WAIT_FOR(connector_state_is("mb", "running"), 5000), "reconnected");
+        gw_sb q = {0};
+        gw_sb_add(&q, "{\"addresses\":[");
+        for (int i = 60; i < 100; i += 2) gw_sb_addf(&q, "%s\"1/hr/%d\"", i > 60 ? "," : "", i);
+        gw_sb_add(&q, "]}");
+        char *body20 = gw_sb_take(&q);
+        bool good = true;
+        for (int k = 0; k < 40 && good; k++) {
+            st = api("POST", "/connectors/mb/read", body20, &r);
+            good = st == 200 && read_item_is(r, 19, "good", "294");
+            cJSON_Delete(r), r = NULL;
+        }
+        free(body20);
+        st = api("POST", "/connectors/mb/call", "{\"method\":\"in_flight\"}", &r);
+        o = cJSON_GetObjectItem(r, "outputs");
+        CHECKM(good && st == 200 && !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(o, "mode")), "auto") &&
+                   cJSON_GetObjectItem(o, "level")->valueint >= 8,
+               "auto: up to %d in flight while every reply is good", cJSON_GetObjectItem(o, "level") ? cJSON_GetObjectItem(o, "level")->valueint : -1);
+        cJSON_Delete(r), r = NULL;
+        st = api("POST", "/connectors/mb/call", "{\"method\":\"raw_request\",\"args\":{\"function\":17}}", &r);
+        const char *rep = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(r, "outputs"), "reply"));
+        CHECKM(st == 200 && rep && *rep, "raw_request 17 (%ld)", st);
+        cJSON_Delete(r), r = NULL;
+        st = api("POST", "/connectors/mb/call", "{\"method\":\"raw_request\",\"args\":{\"function\":3,\"data\":\"AAAAAQ==\"}}", NULL);
+        CHECKM(st == 422, "raw_request: functions with their own fields refused (%ld)", st);
+        st = api("POST", "/connectors/mb/call", "{\"method\":\"raw_request\",\"args\":{\"function\":8,\"data\":\"AAASNA==\"}}", NULL);
+        CHECKM(st == 502, "raw_request 8: the libmodbus server answers exception 1 -> 502 (%ld)", st);
+    }
 
     put_value("MB/Setpoint", "12.5");
     CHECKM(WAIT_FOR(mb_hr(&srv, 40) == 0x0000 && mb_hr(&srv, 41) == 0x4148, 3000),
@@ -982,6 +1078,16 @@ static void test_modbus(void) {
     srv.mute = false;
     CHECKM(WAIT_FOR(connector_state_is("mb", "running"), 5000), "answers again -> running");
     CHECKM(WAIT_FOR(tag_field_is("MB/Speed", "quality", "good"), 3000), "values good again");
+    {
+        /* the timeouts came at a level above one: the ceiling went down and outlived the reconnect */
+        cJSON *r = NULL;
+        long cs = api("POST", "/connectors/mb/call", "{\"method\":\"in_flight\"}", &r);
+        cJSON *o = cJSON_GetObjectItem(r, "outputs");
+        int ceil = cJSON_GetObjectItem(o, "ceiling") ? cJSON_GetObjectItem(o, "ceiling")->valueint : -1;
+        CHECKM(cs == 200 && ceil >= 1 && ceil < 16, "auto: the ceiling learned from the timeouts survives the reconnect (%d)",
+               ceil);
+        cJSON_Delete(r);
+    }
 
     mb_server_stop(&srv);
     CHECKM(WAIT_FOR(!connector_state_is("mb", "running"), 4000), "server gone -> connector reconnects");
@@ -1499,7 +1605,10 @@ static void test_s7(void) {
         char *text = NULL;
         if (u2) {
             UA_UInt16 ns = ua_ns(u2, "urn:opcua-server:hub");
-            CHECKM(ua_read_string(u2, ns, "S7/plc/Motor2", &text) && text && strstr(text, "\"count\":2"),
+            /* the server writes OPC UA values in batches (write_batch_ms): wait for the node */
+            CHECKM(WAIT_FOR((free(text), text = NULL, ua_read_string(u2, ns, "S7/plc/Motor2", &text) && text &&
+                                                          strstr(text, "\"count\":2")),
+                            2000),
                    "OPC UA: the UDT is a String variable holding JSON (%s)", text ? text : "-");
             free(text);
             UA_Client_disconnect(u2);
@@ -1675,6 +1784,90 @@ static void test_s7(void) {
         CHECKM(WAIT_FOR(tag_num("S7/Temp") == 30, 2000), "value restored");
     }
     api("DELETE", "/bridges/pts", NULL, NULL);
+
+    /* the PLC services as methods: reading ones on any connector, the others with allow_plc_control */
+    {
+        cJSON *r = NULL;
+        st = api("POST", "/connectors/plc/call", "{\"method\":\"get_clock\"}", &r);
+        const char *tm = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(r, "outputs"), "time"));
+        CHECKM(st == 200 && tm && strlen(tm) == 23 && tm[4] == '-' && tm[10] == 'T', "get_clock (%ld) %s", st, tm ? tm : "");
+        cJSON_Delete(r), r = NULL;
+        st = api("POST", "/connectors/plc/call", "{\"method\":\"list_blocks\",\"args\":{\"type\":\"DB\"}}", &r);
+        cJSON *nums = cJSON_GetObjectItem(cJSON_GetObjectItem(r, "outputs"), "numbers");
+        CHECKM(st == 200 && cJSON_GetArraySize(nums) == 3 && cJSON_GetArrayItem(nums, 2)->valueint == 3,
+               "list_blocks DB: 1, 2, 3 (%ld)", st);
+        cJSON_Delete(r), r = NULL;
+        st = api("POST", "/connectors/plc/call", "{\"method\":\"list_blocks\"}", &r);
+        cJSON *counts = cJSON_GetObjectItem(cJSON_GetObjectItem(r, "outputs"), "counts");
+        CHECKM(st == 200 && cJSON_GetObjectItem(counts, "DB") && cJSON_GetObjectItem(counts, "DB")->valueint == 3,
+               "list_blocks: counts per type (%ld)", st);
+        cJSON_Delete(r), r = NULL;
+        st = api("POST", "/connectors/plc/call", "{\"method\":\"block_info\",\"args\":[\"DB\",3]}", &r);
+        cJSON *blk = cJSON_GetObjectItem(cJSON_GetObjectItem(r, "outputs"), "block");
+        CHECKM(st == 200 && cJSON_GetObjectItem(blk, "mc7_size") && cJSON_GetObjectItem(blk, "mc7_size")->valueint == 2048 &&
+                   !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(blk, "type")), "DB"),
+               "block_info DB3 by position: 2048 bytes (%ld)", st);
+        cJSON_Delete(r), r = NULL;
+        st = api("POST", "/connectors/plc/call", "{\"method\":\"db_get\",\"args\":{\"db\":1}}", &r);
+        cJSON *out = cJSON_GetObjectItem(r, "outputs");
+        CHECKM(st == 200 && cJSON_GetObjectItem(out, "size")->valueint == 64 &&
+                   !strncmp(cJSON_GetStringValue(cJSON_GetObjectItem(out, "data")), "QfAAAP/7", 8),
+               "db_get DB1: all 64 bytes (%ld)", st);
+        cJSON_Delete(r), r = NULL;
+        st = api("POST", "/connectors/plc/call", "{\"method\":\"szl_list\"}", &r);
+        CHECKM(st == 200 && cJSON_GetArraySize(cJSON_GetObjectItem(cJSON_GetObjectItem(r, "outputs"), "ids")) > 10,
+               "szl_list (%ld)", st);
+        cJSON_Delete(r), r = NULL;
+        st = api("POST", "/connectors/plc/call", "{\"method\":\"read_szl\",\"args\":{\"id\":17}}", &r);
+        CHECKM(st == 200, "read_szl 0x0011 (%ld)", st);
+        cJSON_Delete(r), r = NULL;
+        st = api("POST", "/connectors/plc/call", "{\"method\":\"upload_block\",\"args\":{\"type\":\"FC\",\"number\":1}}", NULL);
+        CHECKM(st == 502, "upload refused by the PLC: 502 (%ld)", st);
+        st = api("POST", "/connectors/plc/call", "{\"method\":\"get_protection\"}", NULL);
+        CHECKM(st == 502 || st == 200, "a list the PLC does not have: answered (%ld)", st);
+        CHECKM(connector_state_is("plc", "running"), "refusals keep the connection");
+        st = api("POST", "/connectors/plc/call", "{\"method\":\"plc_stop\"}", NULL);
+        CHECKM(st == 403, "plc_stop without allow_plc_control: 403 (%ld)", st);
+        st = api("POST", "/connectors/plc/call", "{\"method\":\"format_c\"}", NULL);
+        CHECKM(st == 422, "an unknown service: 422 (%ld)", st);
+        st = api("POST", "/connectors/plc/call", "{\"method\":\"block_info\",\"args\":{\"type\":\"XX\",\"number\":1}}", NULL);
+        CHECKM(st == 422, "a bad block type: 422 (%ld)", st);
+        char *ctl = gw_printf("{\"id\":\"plcctl\",\"kind\":\"s7\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+                              "\"slot\":2,\"timeout_ms\":500,\"allow_plc_control\":true,\"cpu_state_check_ms\":0}}",
+                              s7_port);
+        st = api("POST", "/connectors", ctl, NULL);
+        free(ctl);
+        CHECKM(st == 201 || st == 200, "a connector with allow_plc_control (%ld)", st);
+        CHECKM(WAIT_FOR(connector_state_is("plcctl", "running"), 3000), "it connects");
+        st = api("POST", "/connectors/plcctl/call", "{\"method\":\"plc_stop\"}", NULL);
+        CHECKM(st == 200, "plc_stop (%ld)", st);
+        st = api("POST", "/connectors/plcctl/call", "{\"method\":\"plc_hot_start\"}", NULL);
+        CHECKM(st == 200, "plc_hot_start (%ld)", st);
+        st = api("POST", "/connectors/plcctl/call", "{\"method\":\"plc_cold_start\"}", NULL);
+        CHECKM(st == 200, "plc_cold_start (%ld)", st);
+        st = api("POST", "/connectors/plcctl/call", "{\"method\":\"set_clock\",\"args\":{\"time\":\"now\"}}", NULL);
+        CHECKM(st == 200, "set_clock now (%ld)", st);
+        st = api("POST", "/connectors/plcctl/call", "{\"method\":\"set_clock\",\"args\":{\"time\":\"2026-02-30T10:00:00\"}}", NULL);
+        CHECKM(st == 422, "set_clock to a day that does not exist: 422 (%ld)", st);
+        st = api("POST", "/connectors/plcctl/call", "{\"method\":\"delete_block\",\"args\":{\"type\":\"FC\",\"number\":9}}", NULL);
+        CHECKM(st == 200, "delete_block (%ld)", st);
+        st = api("POST", "/connectors/plcctl/call", "{\"method\":\"copy_ram_to_rom\",\"args\":{\"timeout_ms\":2000}}", NULL);
+        CHECKM(st == 200, "copy_ram_to_rom (%ld)", st);
+        st = api("POST", "/connectors/plcctl/call", "{\"method\":\"compress\"}", NULL);
+        CHECKM(st == 200, "compress (%ld)", st);
+        st = api("POST", "/connectors/plcctl/call", "{\"method\":\"download_block\",\"args\":{\"data\":\"AAAA\"}}", NULL);
+        CHECKM(st == 422, "download of something that is no block: 422 (%ld)", st);
+        st = api("POST", "/connectors/plcctl/call", "{\"method\":\"db_fill\",\"args\":{\"db\":2,\"value\":171}}", NULL);
+        CHECKM(st == 200 && srv.m->db2[0] == 171 && srv.m->db2[15] == 171, "db_fill DB2 (%ld)", st);
+        /* a raw PDU: read DB1.DBB4, 2 bytes */
+        st = api("POST", "/connectors/plcctl/call",
+                 "{\"method\":\"exchange\",\"args\":{\"pdu\":\"MgEAAAABAA4AAAQBEgoQAgACAAGEAAAg\"}}", &r);
+        const char *rep = cJSON_GetStringValue(cJSON_GetObjectItem(cJSON_GetObjectItem(r, "outputs"), "reply"));
+        CHECKM(st == 200 && rep && strlen(rep) == 28 && !strncmp(rep, "MgMAAA", 6), "exchange: the read var reply (%ld) %s", st, rep ? rep : "");
+        cJSON_Delete(r), r = NULL;
+        CHECKM(connector_state_is("plcctl", "running"), "still connected");
+        api("DELETE", "/connectors/plcctl", NULL, NULL);
+    }
 
     srv.m->cpu = S7_CPU_STOP;
     CHECKM(WAIT_FOR(connector_state_is("plc", "degraded"), 3000), "CPU STOP -> degraded");

@@ -2,7 +2,7 @@
 """Misbehaving S7 peers for ci/chaos.sh (Python stdlib only).
 
 s7_chaos.py s7 PORT SECONDS
-    An S7comm "PLC" (ISO-on-TCP, what snap7 talks to): it accepts the connection and the PDU
+    An S7comm "PLC" (ISO-on-TCP, what the s7 connector talks to): it accepts the connection and the PDU
     negotiation, then answers reads and writes correctly about half the time and otherwise with
     error classes, wrong item counts and return codes, short or oversized data, wrong PDU
     references, broken TPKT lengths, garbage, late answers or a hang-up.
@@ -60,7 +60,8 @@ def s7_reply(rnd, req):
     err = b"\x00\x00"
     k = rnd.random()
     if fn == 0xF0:  # setup communication
-        p = bytes([0xF0, 0x00, 0x00, 0x01, 0x00, 0x01]) + struct.pack(">H", rnd.choice([240, 240, 480, 0, 18, 65535]))
+        jobs = rnd.choice([1, 1, 3, 8, 0, 255])  # parallel jobs: the connector pipelines up to 8 requests
+        p = bytes([0xF0, 0x00]) + struct.pack(">HHH", jobs, jobs, rnd.choice([240, 240, 480, 0, 18, 65535]))
         data = b""
     elif fn == 0x04 and len(par) >= 2:  # read var
         n = par[1]

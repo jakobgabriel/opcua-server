@@ -70,10 +70,15 @@ sequenceDiagram
 | `gw_tags.c`, `gw_ua.c`, `gw_routes.c` | Tags as nodes in `urn:opcua-server:hub`, batched writes, routes |
 | `gw_bridges.c`, `gw_bridge_*.c` | The bridge runtime and each bridge type |
 | `gw_conns.c`, `gw_kinds.c`, `gw_kind_*.c` | The connector runtime and each kind: `opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`, `fins`, `cip` |
-| `gw_mqtt.c`, `gw_sp_codec.c`, `gw_modbus.c`, `gw_s7*.c`, `gw_snap7.c`, `gw_ads.c` | Protocol code, each used only by its own kind and bridge |
+| `gw_mqtt.c`, `gw_sp_codec.c`, `gw_modbus.c` (with the Modbus client `gw_mbclient*.c`), `gw_s7*.c` (with the S7comm client `gw_s7comm.c`), `gw_ads.c` | Protocol code, each used only by its own kind and bridge |
 | `gw_fleet.c`, `gw_edge.c`, `gw_link.c`, `gw_sign.c` | Edge fleet: the central registry, edge mode, the MQTT link, Ed25519 signing |
 | `gw_fleet_deploy.c`, `gw_kube.c` | Deploy on click: Kubernetes objects and the API client |
 | `server/src/healthprobe.c` | `opcua-healthprobe`, the container's health check |
+
+New source files have at most 500 lines (`ci/module_size.py`, run by `build.yml`). A module that
+outgrows that is split into files by concern, with an internal header (`*_int.h`) for what they
+share; [Siemens S7](siemens-s7.md#source-files) shows how the S7 code is laid out. Files that were
+larger before the rule are listed in `ci/module_size.allow` and may only shrink.
 
 The container is `alpine` with `tini` as PID 1; `entrypoint.sh` can generate a certificate and then
 runs `opcua-server` as the non-root user `opcua`.

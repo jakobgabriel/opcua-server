@@ -42,6 +42,29 @@
     }
    },
    {
+    "id": "mbpipe",
+    "kind": "modbus",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 15020,
+     "max_in_flight": 4,
+     "timeout_ms": 300,
+     "max_gap": 4
+    }
+   },
+   {
+    "id": "mbauto",
+    "kind": "modbus",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 15020,
+     "max_in_flight": "auto",
+     "timeout_ms": 300,
+     "allow_raw_requests": true,
+     "trace": true
+    }
+   },
+   {
     "id": "wsin",
     "kind": "websocket",
     "config": {
@@ -103,7 +126,8 @@
         ]
        }
       }
-     }
+     },
+     "allow_plc_control": true
     }
    },
    {
@@ -349,6 +373,26 @@
    {
     "name": "CIP/Junk",
     "datatype": "json"
+   },
+   {
+    "name": "MB/Pipe",
+    "datatype": "double"
+   },
+   {
+    "name": "MB/PipeIr",
+    "datatype": "double"
+   },
+   {
+    "name": "MB/PipeCoil",
+    "datatype": "boolean"
+   },
+   {
+    "name": "MB/AutoBit",
+    "datatype": "boolean"
+   },
+   {
+    "name": "MB/AutoReg",
+    "datatype": "int32"
    }
   ],
   "routes": [
@@ -357,6 +401,41 @@
     "source": "mb:1/hr/10:float32",
     "target": "tag:MB/Speed",
     "poll_interval_ms": 100
+   },
+   {
+    "id": "pipe",
+    "source": "mbpipe:1/hr/20:float32",
+    "target": "tag:MB/Pipe",
+    "poll_interval_ms": 100
+   },
+   {
+    "id": "pipeir",
+    "source": "mbpipe:2/ir/5:uint32",
+    "target": "tag:MB/PipeIr",
+    "poll_interval_ms": 100
+   },
+   {
+    "id": "pipecoil",
+    "source": "mbpipe:1/coil/3",
+    "target": "tag:MB/PipeCoil",
+    "poll_interval_ms": 100
+   },
+   {
+    "id": "autobit",
+    "source": "mbauto:1/hr/30.2",
+    "target": "tag:MB/AutoBit",
+    "poll_interval_ms": 100
+   },
+   {
+    "id": "autoreg",
+    "source": "mbauto:1/hr/32:int32",
+    "target": "tag:MB/AutoReg",
+    "poll_interval_ms": 100
+   },
+   {
+    "id": "autobit-out",
+    "source": "tag:MB/AutoBit",
+    "target": "mbauto:1/hr/31.4"
    },
    {
     "id": "temp-out",

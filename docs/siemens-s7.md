@@ -9,7 +9,7 @@ The gateway talks to Siemens SIMATIC controllers directly. It has two connector 
 | Addressing | absolute: `DB1.DBD4:real`, `M10.3`, `QW2:int` | symbolic: `"Motor_DB".speed` |
 | Optimized data blocks | no: the data block must have optimized block access turned off | yes |
 | Security | none (S7comm has no encryption); optional protection-level password | TLS 1.3 when the CPU offers it; PLC access password |
-| Library | [snap7](https://snap7.sourceforge.net/) (LGPL-3.0), loaded at run time | own C implementation |
+| Implementation | own C implementation (no library) | own C implementation |
 
 **Which one?**
 
@@ -39,6 +39,7 @@ The gateway talks to Siemens SIMATIC controllers directly. It has two connector 
 | `local_tsap`, `remote_tsap` | — | Explicit TSAPs (`"01.00"`, hex) instead of rack and slot: LOGO!, S7-200, CPs. Both or neither. |
 | `connection_type` | `pg` | Connection resource the CPU assigns: `pg` (programming device), `op` (HMI) or `basic`. |
 | `password` | — | Protection-level password (S7-300/400), at most 8 characters. Masked in the API. |
+| `allow_plc_control` | false | Allow the [methods](#plc-services-as-methods) that change the PLC: start, stop, set the clock, download, delete and fill blocks, copy RAM to ROM, compress, raw PDUs. Without it they answer 403. |
 | `timeout_ms` | 2000 | Timeout for connect, send and reply. |
 | `pdu_size` | 960 | PDU size to request. The CPU may grant less: 240 for an S7-300, 480 for an S7-1200. |
 | `max_gap` | 16 | Unused bytes a batched read may span to join two addresses. |
@@ -227,16 +228,62 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: text/plain" \
 - **Reads are batched.** First, addresses in the same area and data block are joined into ranges.
   Two addresses join when they touch or are at most `max_gap` bytes apart. Then up to 20 ranges go
   into one request, as far as the negotiated PDU allows.
+  - **Requests are pipelined.** When connecting, the connector asks for up to 8 parallel jobs and
+    keeps as many requests in flight as the CPU grants. An S7-300 usually grants 1, newer CPUs
+    more. The log line `connected to … (PDU 480 bytes, 3 parallel jobs)` shows what was agreed.
+    Replies are matched to requests by their PDU reference.
   - A larger value, such as a long `wstring`, is read in several PDUs.
-  - A range the CPU refuses is read again address by address. One bad address does not fail
-    its neighbours.
-- **Writes** go to one address at a time.
+  - A range the CPU refuses is read again address by address, in one pipelined batch. One bad
+    address does not fail its neighbours.
+- **Writes** go to one address at a time. A value larger than one PDU goes out in parts, and
+  the parts are pipelined like reads.
   - A `bool` is written as a single bit, so the other bits of the byte are kept.
   - Inputs (`I`/`E`) cannot be written.
 - **Browse** lists the data blocks with their size, plus the I, Q and M areas. S7comm carries no
   symbols, so a data block has no children.
 - **Describe** (`GET /connectors/{id}/node?address=…`) shows how an address is read. It also
   returns the CPU: order code, firmware, module name, serial number, RUN/STOP and PDU size.
+
+### PLC services as methods
+
+`POST /connectors/{id}/call` runs a PLC service. Arguments go by name (`"args": {"db": 1}`) or by
+position (`"args": [1]`). The answer is `{outputs, output_list, status}` as for any method
+([REST API](rest-api.md#connectors)).
+
+```bash
+curl -X POST localhost:8080/api/v1/connectors/press1/call -H 'content-type: application/json' \
+  -d '{"method":"block_info","args":{"type":"DB","number":3}}'
+```
+
+Services that only read are always there:
+
+| Method | Arguments | Outputs |
+|---|---|---|
+| `get_clock` | — | `time`: the PLC's clock, `YYYY-MM-DDThh:mm:ss.mmm` |
+| `read_szl` | `id`, `index` (0) | `id`, `index`, `data`: the system status list, base64 |
+| `szl_list` | — | `ids`: the system status lists the CPU has |
+| `list_blocks` | `type` (optional: OB, DB, SDB, FC, SFC, FB, SFB) | without `type`: `counts` per block type; with it: `numbers` |
+| `block_info` | `type`, `number` | `block`: sizes, language, author, family, name, version, checksum, dates |
+| `upload_block` | `type`, `number`, `full` (false) | `data`: the MC7 code (or with `full`, the whole block image as `download_block` takes it), base64 |
+| `db_get` | `db` | `size`, `data`: the whole data block, base64 |
+| `get_protection` | — | `protection`: the protection level, key switch and mode settings |
+| `get_cp_info` | — | `cp`: PDU size, connections, MPI and bus rate |
+| `set_session_password`, `clear_session_password` | `password` / — | — |
+
+Services that change the PLC need `allow_plc_control` and are logged:
+
+| Method | Arguments | What it does |
+|---|---|---|
+| `set_clock` | `time`: `"now"` (the gateway's local time) or `YYYY-MM-DDThh:mm:ss[.mmm]`, 1990 to 2089 | Sets the PLC's clock |
+| `plc_stop`, `plc_hot_start`, `plc_cold_start` | — | Stop or start the CPU. A CPU already in that state answers with `already: true` |
+| `copy_ram_to_rom`, `compress` | `timeout_ms` (60000) | Copy the program to load memory; compress the memory |
+| `download_block` | `data` (a block image, base64), `number` (optional: under another number) | Downloads and inserts the block |
+| `delete_block` | `type`, `number` | Deletes the block |
+| `db_fill` | `db`, `value` (0) | Fills a data block with one byte value |
+| `exchange` | `pdu`: an S7 PDU (starting 0x32), base64 | Sends it as it is; `reply`: the answer, base64 |
+
+A bad argument answers 422 with `/args/<name>`, a service the PLC refuses 502 `method_failed`, a
+lost connection reconnects as for reads.
 
 ### Errors and quality
 
@@ -246,10 +293,13 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: text/plain" \
 | PUT/GET is disabled, or the data block is optimized | That value is `bad`: "enable Permit access with PUT/GET communication and turn off optimized block access…". |
 | The PLC holds a value the type cannot represent (bad BCD, an invalid date) | That value is `bad`. |
 | The CPU is in STOP | The connector is `degraded`. Values are `uncertain` (`UncertainLastUsableValue`): the process image is frozen. |
-| No reply within `timeout_ms`, connection reset | The connection is closed and opened again with backoff. Route targets become `uncertain`, or what the route's `source_loss` says. |
+| No reply within `timeout_ms`, connection reset, or a reply that does not match its request | The connection is closed and opened again with backoff. Route targets become `uncertain`, or what the route's `source_loss` says. |
 
-snap7 does not match replies to requests. A late reply could be taken for the answer to the
-next request, so after a timeout the connector always reconnects instead of carrying on.
+Every reply is checked against its request before a byte of it is used: PDU reference, function,
+item count, return codes, transport sizes, and lengths against what was asked and against what
+arrived. A late reply (one whose request was given up) is dropped, never taken for another. Still,
+after a timeout or a reply that fails a check, the connector reconnects instead of carrying on:
+a PLC that answers wrong is not trusted to be in step.
 
 ### PLC settings (TIA Portal, S7-1200/1500)
 
@@ -580,30 +630,66 @@ The end-to-end suite (`server/tests/test_e2e.c`) has two Siemens scenarios:
   self-signed certificate. Set `S7PLUS_PYTHON` to a Python that has the package.
 - `test_s7` runs a snap7 server as an emulated CPU, with data blocks, I/Q/M areas and the
   RUN/STOP state. It covers batching and per-address errors, bit, string and DTL encoding, CPU
-  STOP, and loss of the PLC with reconnection.
+  STOP, and loss of the PLC with reconnection. snap7 is an independent S7 implementation here:
+  the connector itself does not use it.
 
 Both scenarios also run the bridges. Without snap7 or the emulator, the scenario is skipped.
 
-To build snap7 for a local build: `ci/build-snap7.sh /opt/snap7`. The server finds it in
-`/opt/snap7/lib` or on the library path, or from `OPCUA_SNAP7_LIB`.
+To build snap7 for the tests: `ci/build-snap7.sh /opt/snap7`, then set
+`OPCUA_SNAP7_LIB=/opt/snap7/lib/libsnap7.so.1` for `test_e2e`.
 
-**The snap7 this project builds is patched.** Unpatched snap7 copies as many bytes as a reply
-claims, without checking them against the request or against what arrived. This happens in reads,
-multi-variable reads, SZL reads (CPU state, identification) and block lists. A broken or hostile
-device that answers on port 102 could write past a buffer. `ci/snap7-bounds.patch` makes snap7
-refuse such replies as an invalid PLC answer. The script and the container image apply it.
+### The S7comm client
 
-If you use another snap7 build:
+The `s7` connector speaks S7comm itself (`server/src/gw/gw_s7comm*.c`, no library): ISO-on-TCP
+(RFC 1006 and COTP class 0), setup communication, read and write var (also many items in one
+request), and every client service snap7 has: system status lists, CPU and CP information,
+protection, the clock, the session password, block lists and block info, upload, download and
+delete of blocks, whole data blocks, start, stop, copy RAM to ROM, compress and raw PDUs. Earlier
+versions used snap7 (LGPL-3.0), loaded at run time; `OPCUA_SNAP7_LIB` is no longer read by the
+server. What snap7 has and this client has not: the asynchronous calls (the connector runs each
+client on its own thread, so it needs none) and the server and partner roles (a gateway is a
+client; snap7's server stays as the test peer).
 
-- **Reads stay safe.** The connector reads into a buffer with 64 KiB to spare after each item. A
-  marker after each item's requested bytes catches longer replies, and the connector then
-  reconnects.
-- **One hole remains.** Only the patch protects snap7's own buffer in SZL reads. The connector
-  makes them for the RUN/STOP check and for describe, which returns the CPU's identification.
-  Without the patch, on networks you do not trust, set `cpu_state_check_ms` to `0` and do not
-  use describe.
-- **PDU size.** The connector refuses a PDU smaller than the protocol's 240 bytes. Unpatched
-  snap7 would loop forever on reads with one.
+- **Safe with any peer.** No length from the network is used before it is checked against the
+  request and the bytes received. The parsers have a libFuzzer target (`fuzz_s7comm`) that also
+  drives the whole client over a socket pair, and unit tests on exact bytes.
+- **Faster.** Reads and the parts of large writes are pipelined up to the parallel jobs the CPU
+  grants, where snap7 sent one request at a time and waited between them. Measured against a
+  snap7 server, CPU grants 8 jobs, median of each operation (both clients on one machine):
+
+  | Operation | Local: snap7 | Local: own | 1 ms each way: snap7 | 1 ms each way: own |
+  |---|---|---|---|---|
+  | Read 8 bytes | 1.11 ms | 0.037 ms | 3.30 ms | 2.39 ms |
+  | Read 200 ranges | 11.1 ms | 0.16 ms | 33.4 ms | 4.9 ms |
+  | Read 60 KB | 71 ms | 0.81 ms | 210 ms | 18.6 ms |
+  | Write 8 KB | 9.9 ms | 0.13 ms | 29.5 ms | 4.7 ms |
+
+  CPU time per operation was 2 to 10 times lower. How much a real CPU gains depends on the jobs
+  it grants; an S7-300 with 1 job gains only the lower overhead.
+- **Safer than snap7.** snap7 copies as many bytes as a reply claims into the caller's buffer
+  (read, multi-read, SZL, block list), so a faulty or hostile peer can write past it; earlier
+  versions of this project had to patch snap7 for that. The block services have more of the
+  same: an upload copies each slice without checking the room left, block info reads 70 bytes of
+  a reply after checking 40, word fields are read as double words, and a block image shorter than
+  its 56-byte footer is read before its start. This client checks each of them, and the fuzz
+  target drives every service with a valid request and a hostile reply.
+- **Leaner.** About 15 KB of machine code, no run-time loading, nothing extra in the image.
+
+### Source files
+
+Both kinds are split into modules of at most 500 lines (`ci/module_size.py`). Each group has an
+internal header (`*_int.h`) for what its files share; nothing outside the group includes it.
+
+| Files | What |
+|---|---|
+| `gw_s7.c`, `gw_s7_value.c`, `gw_s7_udt.c`, `gw_s7_scl.c` (`gw_s7.h`) | S7 addresses and types; decoding and encoding values; UDT layouts; the SCL source parser for `.udt` files |
+| `gw_s7comm.c`, `gw_s7comm_rw.c`, `gw_s7comm_ud.c`, `gw_s7comm_ctl.c`, `gw_s7comm_blocks.c` (`gw_s7comm.h`) | The S7comm client: connection and framing; read and write var, raw PDUs; user data (SZL, CPU, password); start, stop, clock, protection; block lists, info, upload, download, delete |
+| `gw_kind_s7.c`, `gw_kind_s7_info.c`, `gw_kind_s7_call.c`, `gw_kind_s7_udts.c` | The `s7` kind: config, connection, reads and writes; browse and describe; the PLC services as methods; UDTs over REST |
+| `gw_bridge_s7_in.c` | The `s7-to-opcua` bridge |
+| `gw_s7plus.c`, `gw_s7plus_req.c`, `gw_s7plus_resp.c`, `gw_s7plus_types.c`, `gw_s7plus_names.c`, `gw_s7plus_value.c` (`gw_s7plus.h`) | The S7CommPlus codec: encoding primitives and PValues; frames and requests; responses; program and type info; symbol names; values and legitimation |
+| `gw_s7plus_conn.c`, `gw_s7plus_session.c` (`gw_s7plus_conn.h`) | S7CommPlus transport (TCP, COTP, TLS, the frame stream) and the session |
+| `gw_kind_s7plus.c`, `gw_kind_s7plus_rw.c`, `gw_kind_s7plus_browse.c` | The `s7plus` kind: config, catalog and symbol resolution; reads and writes; structs as JSON, browse and describe |
+| `gw_bridge_s7plus_in.c`, `gw_bridge_s7plus_in_expand.c` | The `s7plus-to-opcua` bridge and its `expand` |
 
 The robustness run (`ci/chaos.sh`) runs both connectors against misbehaving peers: an S7comm
 device that answers wrong, short, oversized, late or not at all, and corrupted S7CommPlus replies.

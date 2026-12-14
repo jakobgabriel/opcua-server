@@ -95,14 +95,28 @@ bool mb_parse_address(const char *address, const mb_defaults *d, mb_addr *out, c
     }
     out->table = (mb_table)t;
     int base = d ? d->base : 0;
-    if (!parse_int(loc.v[k + 1], base, 65535 + base, &v)) {
-        fail(why, gw_printf("offset '%s' is not a number from %d to %d", loc.v[k + 1], base, 65535 + base));
+    char *off = loc.v[k + 1], *dot = strchr(off, '.');
+    bool bits = mb_is_bit_table(out->table);
+    if (dot) { /* a bit of a register */
+        *dot = 0;
+        if (bits) {
+            fail(why, gw_printf("%s holds single bits already; '.<bit>' is for ir and hr", TABLES[t]));
+            goto done;
+        }
+        if (!parse_int(dot + 1, 0, 15, &v)) {
+            fail(why, gw_printf("bit '%s' is not a number from 0 to 15", dot + 1));
+            goto done;
+        }
+        out->has_bit = true;
+        out->bit = (int)v;
+    }
+    if (!parse_int(off, base, 65535 + base, &v)) {
+        fail(why, gw_printf("offset '%s' is not a number from %d to %d", off, base, 65535 + base));
         goto done;
     }
     out->offset = (int)v - base;
 
-    bool bits = mb_is_bit_table(out->table);
-    out->type = bits ? MB_BOOL : MB_U16;
+    out->type = bits || out->has_bit ? MB_BOOL : MB_U16;
     if (parts.n >= 2 && *parts.v[1]) {
         const char *ty = parts.v[1];
         bool known = false;
@@ -131,12 +145,17 @@ bool mb_parse_address(const char *address, const mb_defaults *d, mb_addr *out, c
         fail(why, gw_printf("%s holds single bits; its type is bool", TABLES[t]));
         goto done;
     }
-    if (!bits && out->type == MB_BOOL) {
-        fail(why, gw_printf("%s holds 16-bit registers; use a numeric or string type", TABLES[t]));
+    if (!bits && !out->has_bit && out->type == MB_BOOL) {
+        fail(why, gw_printf("%s holds 16-bit registers; use a numeric or string type, or <offset>.<bit> for one bit",
+                            TABLES[t]));
+        goto done;
+    }
+    if (out->has_bit && out->type != MB_BOOL) {
+        fail(why, strdup("a register bit is of type bool"));
         goto done;
     }
     const char *order = parts.n == 3 ? parts.v[2] : d && d->order ? d->order : "abcd";
-    if (parts.n == 3 && bits) {
+    if (parts.n == 3 && (bits || out->has_bit)) {
         fail(why, strdup("a byte order applies to registers only"));
         goto done;
     }
@@ -185,6 +204,7 @@ static uint64_t be(const uint8_t *b, int n) {
 }
 
 cJSON *mb_decode(const mb_addr *a, const uint16_t *regs) {
+    if (a->has_bit) return cJSON_CreateBool(regs[0] >> a->bit & 1);
     if (a->type == MB_BOOL) return cJSON_CreateBool(regs[0] != 0);
     int n = mb_count(a);
     uint8_t b[256] = {0};

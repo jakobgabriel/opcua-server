@@ -1,1 +1,3 @@
-ci/snap7-bounds.patch -text
+# Check out text files with LF on every OS: on Windows, Git would otherwise give the shell scripts
+# and configs CRLF line endings, and the containers built from them fail to start.
+* text=auto eol=lf

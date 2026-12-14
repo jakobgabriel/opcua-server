@@ -4,6 +4,9 @@
 #include <cJSON.h>
 #include <math.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <pthread.h>
+#include <poll.h>
 
 #include <glob.h>
 #include <stdlib.h>
@@ -14,8 +17,10 @@
 #include "gw_err.h"
 #include "gw_conn.h"
 #include "gw_loop.h"
+#include "gw_mbclient.h"
 #include "gw_modbus.h"
 #include "gw_s7.h"
+#include "gw_s7comm.h"
 #include "gw_s7plus.h"
 #include "gw_ads.h"
 #include "gw_fins.h"
@@ -846,6 +851,852 @@ static cJSON *s7_dec(const char *address, const uint8_t *b) {
     return s7_ok(address, &a) ? s7_decode(&a, b) : NULL;
 }
 
+/* ---- S7comm client (gw_s7comm.h): parsers on exact bytes, the client against a peer thread */
+
+static size_t s7t_ack(uint8_t *b, uint16_t ref, uint8_t ec, uint8_t ecode, const uint8_t *par, size_t plen,
+                      const uint8_t *data, size_t dlen) {
+    b[0] = 0x32, b[1] = 3, b[2] = 0, b[3] = 0, b[4] = (uint8_t)(ref >> 8), b[5] = (uint8_t)ref;
+    b[6] = (uint8_t)(plen >> 8), b[7] = (uint8_t)plen, b[8] = (uint8_t)(dlen >> 8), b[9] = (uint8_t)dlen;
+    b[10] = ec, b[11] = ecode;
+    if (plen) memcpy(b + 12, par, plen);
+    if (dlen) memcpy(b + 12 + plen, data, dlen);
+    return 12 + plen + dlen;
+}
+
+/* A tiny S7 PLC on one end of a socket pair: DB1 of 4096 bytes where byte a holds a * 7; reads and
+ * writes. It gathers the requests that arrive together, sends one reply with a reference nobody
+ * waits for, then answers the gathered requests in reverse order. */
+typedef struct {
+    int fd;
+    uint8_t db1[4096];
+    int requests, max_batch;
+    const uint8_t *image; /* uploaded in slices of 100 bytes */
+    size_t image_len, up_at;
+    uint8_t down[4096]; /* what a download brought */
+    size_t down_len;
+    bool download, stopped;
+    char inserted[8], deleted[8];
+} s7t_peer;
+
+static bool s7t_recv(int fd, uint8_t *b, size_t n, int ms) {
+    for (size_t got = 0; got < n;) {
+        struct pollfd p = {.fd = fd, .events = POLLIN};
+        if (poll(&p, 1, ms) <= 0) return false;
+        ssize_t r = recv(fd, b + got, n - got, 0);
+        if (r <= 0) return false;
+        got += (size_t)r;
+    }
+    return true;
+}
+
+static void s7t_send(int fd, const uint8_t *s7, size_t n) {
+    uint8_t b[4096];
+    b[0] = 3, b[1] = 0, b[2] = (uint8_t)((n + 7) >> 8), b[3] = (uint8_t)(n + 7), b[4] = 2, b[5] = 0xF0, b[6] = 0x80;
+    memcpy(b + 7, s7, n);
+    if (send(fd, b, n + 7, MSG_NOSIGNAL) < 0) return;
+}
+
+static size_t s7t_answer(s7t_peer *p, const uint8_t *q, uint8_t *out) {
+    uint16_t ref = (uint16_t)(q[4] << 8 | q[5]);
+    const uint8_t *par = q + 10;
+    uint8_t d[2048], rp[2] = {par[0], par[1]};
+    size_t dl = 0;
+    if (par[0] == 0x04) {
+        for (int i = 0; i < par[1]; i++) {
+            const uint8_t *it = par + 2 + 12 * i;
+            int amount = it[4] << 8 | it[5], addr = (it[9] << 16 | it[10] << 8 | it[11]) / 8;
+            if (addr + amount > 4096) {
+                memcpy(d + dl, (uint8_t[]){0x05, 0, 0, 0}, 4), dl += 4;
+                continue;
+            }
+            d[dl] = 0xFF, d[dl + 1] = 0x04, d[dl + 2] = (uint8_t)((amount * 8) >> 8), d[dl + 3] = (uint8_t)(amount * 8);
+            memcpy(d + dl + 4, p->db1 + addr, (size_t)amount);
+            dl += 4 + (size_t)amount;
+            if (amount % 2 && i + 1 < par[1]) d[dl++] = 0;
+        }
+    } else if (par[0] == 0x05) { /* write var: byte, bit or octet items */
+        const uint8_t *data = par + 2 + 12 * par[1];
+        for (int i = 0; i < par[1]; i++) {
+            const uint8_t *it = par + 2 + 12 * i;
+            int addr = (it[9] << 16 | it[10] << 8 | it[11]) / 8;
+            int len = data[2] << 8 | data[3], bytes = data[1] == 0x04 ? len / 8 : len;
+            bool ok = addr + bytes <= 4096;
+            if (ok) memcpy(p->db1 + addr, data + 4, (size_t)bytes);
+            d[dl++] = ok ? 0xFF : 0x05;
+            data += 4 + bytes + (bytes % 2 && i + 1 < par[1]);
+        }
+    } else if (par[0] == 0x1D || par[0] == 0x1F) { /* start and end upload: id 7 */
+        uint8_t up[] = {par[0], 0, 0, 0, 0, 0, 0, 7};
+        p->up_at = 0;
+        return s7t_ack(out, ref, 0, 0, up, sizeof up, NULL, 0);
+    } else if (par[0] == 0x1E) {
+        size_t k = p->image_len - p->up_at < 100 ? p->image_len - p->up_at : 100;
+        d[0] = (uint8_t)((k + 4) >> 8), d[1] = (uint8_t)(k + 4), d[2] = 0, d[3] = 0xFB;
+        memcpy(d + 4, p->image + p->up_at, k);
+        p->up_at += k;
+        rp[1] = p->up_at < p->image_len;
+        return s7t_ack(out, ref, 0, 0, rp, 2, d, 4 + k);
+    } else if (par[0] == 0x1A) { /* request download: then the PLC asks for the image */
+        p->download = true;
+        return s7t_ack(out, ref, 0, 0, rp, 1, NULL, 0);
+    } else if (par[0] == 0x28 || par[0] == 0x29) { /* PLC services; insert and delete name a block */
+        size_t plen = (size_t)(q[6] << 8 | q[7]);
+        if (plen == 26) memcpy(par[19] == 0x50 ? p->inserted : p->deleted, par + 13, 6);
+        bool stop = par[0] == 0x29, run = stop || plen == 20 || plen == 22; /* stop, hot or cold start */
+        bool already = run && stop == p->stopped;
+        if (run && !already) p->stopped = stop;
+        rp[1] = already ? (stop ? 0x07 : 0x03) : 0;
+        return s7t_ack(out, ref, already ? 0x84 : 0, already ? 0x04 : 0, rp, 2, NULL, 0);
+    }
+    return s7t_ack(out, ref, 0, 0, rp, 2, d, dl);
+}
+
+/* The PLC side of a download: ask for the image (job 0x1B) until it is complete, then 0x1C. */
+static void s7t_download(s7t_peer *p) {
+    p->download = false;
+    p->down_len = 0;
+    for (int step = 0; step < 100; step++) {
+        uint8_t job[] = {0x32, 1, 0, 0, 0x55, (uint8_t)step, 0, 2, 0, 0, 0x1B, 0};
+        s7t_send(p->fd, job, sizeof job);
+        uint8_t h[4], b[2048];
+        if (!s7t_recv(p->fd, h, 4, 2000)) return;
+        size_t len = (size_t)(h[2] << 8 | h[3]) - 4;
+        if (len > sizeof b || !s7t_recv(p->fd, b, len, 1000)) return;
+        const uint8_t *a = b + 3; /* after COTP */
+        size_t k = (size_t)(a[12 + 2] << 8 | a[12 + 3]);
+        if (a[1] != 3 || a[5] != step || p->down_len + k > sizeof p->down) return;
+        memcpy(p->down + p->down_len, a + 12 + 6, k);
+        p->down_len += k;
+        if (!a[13]) break;
+    }
+    uint8_t end[] = {0x32, 1, 0, 0, 0x56, 0, 0, 1, 0, 0, 0x1C};
+    s7t_send(p->fd, end, sizeof end);
+    uint8_t h[4], b[64];
+    if (s7t_recv(p->fd, h, 4, 2000)) s7t_recv(p->fd, b, (size_t)(h[2] << 8 | h[3]) - 4, 1000);
+}
+
+static void *s7t_run(void *arg) {
+    s7t_peer *p = arg;
+    for (;;) {
+        uint8_t reqs[8][1100];
+        int n = 0;
+        while (n < 8) {
+            uint8_t h[4];
+            if (!s7t_recv(p->fd, h, 4, n ? 20 : 3000)) break;
+            size_t len = (size_t)(h[2] << 8 | h[3]) - 4;
+            if (len > sizeof reqs[0] || !s7t_recv(p->fd, reqs[n], len, 1000)) return NULL;
+            n++;
+        }
+        if (!n) return NULL;
+        p->requests += n;
+        if (n > p->max_batch) p->max_batch = n;
+        uint8_t out[2048];
+        s7t_send(p->fd, out, s7t_ack(out, 0xEEEE, 0, 0, (uint8_t[]){0x04, 0}, 2, NULL, 0)); /* nobody waits for it */
+        for (int i = n - 1; i >= 0; i--) s7t_send(p->fd, out, s7t_answer(p, reqs[i] + 3, out));
+        if (p->download) s7t_download(p);
+    }
+}
+
+/* ---- the own Modbus client (gw_mbclient.h) */
+
+#define CHECKM(cond, ...)                                              \
+    do {                                                               \
+        gw_t_checks++;                                                 \
+        if (!(cond)) {                                                 \
+            gw_t_failed++;                                             \
+            fprintf(stderr, "%s:%d: CHECK failed: ", __FILE__, __LINE__); \
+            fprintf(stderr, __VA_ARGS__);                              \
+            fputc('\n', stderr);                                       \
+        }                                                              \
+    } while (0)
+
+static void mbt_put16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)v;
+}
+
+/* A Modbus TCP server on a socket pair: holding register i holds 1000 + i. It reads what
+ * requests come within 30 ms and answers them in reverse order. A request for address 500 is
+ * not answered in time: its reply goes out just before the answer to a request for address 40
+ * (a late reply). Address 999 draws exception 2. */
+typedef struct {
+    int fd;
+    int served;
+} mbt_tcp_peer;
+
+static void *mbt_tcp_run(void *arg) {
+    mbt_tcp_peer *p = arg;
+    uint8_t late[16];
+    size_t nlate = 0;
+    for (;;) {
+        uint8_t q[MBCL_MAX_IN_FLIGHT][12];
+        size_t nq = 0;
+        while (nq < MBCL_MAX_IN_FLIGHT) {
+            struct pollfd pf = {p->fd, POLLIN, 0};
+            if (poll(&pf, 1, nq ? 30 : 2000) <= 0) break;
+            if (recv(p->fd, q[nq], 12, MSG_WAITALL) != 12) return NULL;
+            nq++;
+        }
+        if (!nq) return NULL;
+        if (nlate && q[0][9] == 40) { /* the next run: long after the client gave up on it */
+            send(p->fd, late, nlate, 0);
+            nlate = 0;
+        }
+        for (size_t k = nq; k-- > 0;) {
+            const uint8_t *r = q[k];
+            uint16_t addr = (uint16_t)(r[8] << 8 | r[9]), cnt = (uint16_t)(r[10] << 8 | r[11]);
+            uint8_t a[7 + 2 + 250];
+            memcpy(a, r, 4);
+            a[6] = r[6];
+            size_t n;
+            if (addr == 999) {
+                a[7] = 0x83;
+                a[8] = 2;
+                n = 2;
+            } else {
+                a[7] = 3;
+                a[8] = (uint8_t)(2 * cnt);
+                for (int i = 0; i < cnt; i++) mbt_put16(a + 9 + 2 * i, (uint16_t)(1000 + addr + i));
+                n = 2 + 2 * (size_t)cnt;
+            }
+            mbt_put16(a + 4, (uint16_t)(n + 1));
+            if (addr == 500) {
+                memcpy(late, a, 7 + n);
+                nlate = 7 + n;
+                continue;
+            }
+            send(p->fd, a, 7 + n, 0);
+            p->served++;
+        }
+    }
+}
+
+/* An RTU device on a socket pair, unit 1: register i holds 2000 + i. Address 1 answers with a
+ * bad CRC, 2 from unit 9, 3 with exception 2, 4 not at all. Unit 0 (broadcast) is not answered. */
+static void *mbt_rtu_run(void *arg) {
+    int fd = *(int *)arg;
+    uint8_t q[8];
+    while (recv(fd, q, 8, MSG_WAITALL) == 8) {
+        if (mbcl_crc16(q, 6) != (uint16_t)(q[6] | q[7] << 8) || q[0] == 0) continue;
+        uint16_t addr = (uint16_t)(q[2] << 8 | q[3]);
+        uint8_t a[8] = {1, 3, 2, 0, 0};
+        size_t n = 5;
+        mbt_put16(a + 3, (uint16_t)(2000 + addr));
+        if (addr == 3) {
+            a[1] = 0x83;
+            a[2] = 2;
+            n = 3;
+        }
+        if (addr == 2) a[0] = 9;
+        uint16_t crc = mbcl_crc16(a, n);
+        if (addr == 1) crc ^= 1;
+        a[n] = (uint8_t)crc;
+        a[n + 1] = (uint8_t)(crc >> 8);
+        if (addr != 4) send(fd, a, n + 2, 0);
+    }
+    return NULL;
+}
+
+static void test_mbclient(void) {
+    /* CRC: the specification's example frame 01 03 00 00 00 0A C5 CD */
+    CHECK(mbcl_crc16((uint8_t[]){1, 3, 0, 0, 0, 10}, 6) == 0xCDC5);
+
+    /* requests */
+    uint8_t pdu[MBCL_MAX_PDU];
+    uint16_t regs[200] = {0x1234, 0xABCD};
+    mbcl_req r = {.unit = 1, .fc = MBCL_FC_READ_HR, .addr = 0x10, .count = 2, .regs = regs};
+    CHECK(mbcl_pdu_build(&r, pdu) == 5 && !memcmp(pdu, (uint8_t[]){3, 0, 0x10, 0, 2}, 5));
+    r.fc = MBCL_FC_WRITE_REGS;
+    CHECK(mbcl_pdu_build(&r, pdu) == 10 && !memcmp(pdu, (uint8_t[]){16, 0, 0x10, 0, 2, 4, 0x12, 0x34, 0xAB, 0xCD}, 10));
+    uint16_t coils[10] = {1, 0, 1, 1, 0, 0, 0, 0, 1, 1};
+    mbcl_req w = {.unit = 1, .fc = MBCL_FC_WRITE_COILS, .addr = 19, .count = 10, .regs = coils};
+    CHECK(mbcl_pdu_build(&w, pdu) == 8 && !memcmp(pdu, (uint8_t[]){15, 0, 19, 0, 10, 2, 0x0D, 0x03}, 8));
+    w = (mbcl_req){.unit = 1, .fc = MBCL_FC_WRITE_COIL, .addr = 172, .count = 1, .regs = coils};
+    CHECK(mbcl_pdu_build(&w, pdu) == 5 && !memcmp(pdu, (uint8_t[]){5, 0, 172, 0xFF, 0}, 5));
+    r = (mbcl_req){.fc = MBCL_FC_READ_HR, .count = 126, .regs = regs};
+    CHECK(mbcl_pdu_build(&r, pdu) == 0); /* more than 125 registers */
+    r = (mbcl_req){.fc = MBCL_FC_READ_HR, .addr = 65535, .count = 2, .regs = regs};
+    CHECK(mbcl_pdu_build(&r, pdu) == 0); /* past the last address */
+    r = (mbcl_req){.fc = 7, .count = 1, .regs = regs};
+    CHECK(mbcl_pdu_build(&r, pdu) == 1 && pdu[0] == 7); /* any other function: raw, its data only */
+    r = (mbcl_req){.fc = MBCL_FC_WRITE_REGS, .count = 124, .regs = regs};
+    CHECK(mbcl_pdu_build(&r, pdu) == 0);
+
+    /* responses */
+    r = (mbcl_req){.fc = MBCL_FC_READ_HR, .addr = 0, .count = 2, .regs = regs};
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){3, 4, 0, 1, 0xFF, 0xFE}, 6) == 0 && regs[0] == 1 && regs[1] == 0xFFFE);
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){3, 6, 0, 1, 0xFF, 0xFE}, 6) == MBCL_E_BADDATA); /* byte count lies */
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){3, 4, 0, 1, 0xFF}, 5) == MBCL_E_BADDATA);       /* short */
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){3, 2, 0, 1}, 4) == MBCL_E_BADDATA);             /* fewer registers */
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){4, 4, 0, 1, 0, 2}, 6) == MBCL_E_BADDATA);       /* another function */
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){0x83, 2}, 2) == MBCL_E_EXCEPTION(2));
+    CHECK(MBCL_IS_EXCEPTION(MBCL_E_EXCEPTION(2)) && !MBCL_IS_EXCEPTION(MBCL_E_TIMEOUT));
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){0x83, 0}, 2) == MBCL_E_BADDATA);
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){0x83, 2, 0}, 3) == MBCL_E_BADDATA);
+    CHECK(mbcl_pdu_parse(&r, NULL, 0) == MBCL_E_BADDATA);
+    r = (mbcl_req){.fc = MBCL_FC_READ_COILS, .count = 10, .regs = regs};
+    CHECK(mbcl_pdu_parse(&r, (uint8_t[]){1, 2, 0x0D, 0x03}, 4) == 0 && regs[0] == 1 && regs[1] == 0 && regs[2] == 1 &&
+          regs[3] == 1 && regs[4] == 0 && regs[8] == 1 && regs[9] == 1);
+    w = (mbcl_req){.fc = MBCL_FC_WRITE_COIL, .addr = 172, .count = 1, .regs = coils};
+    CHECK(mbcl_pdu_parse(&w, (uint8_t[]){5, 0, 172, 0xFF, 0}, 5) == 0);
+    CHECK(mbcl_pdu_parse(&w, (uint8_t[]){5, 0, 172, 0, 0}, 5) == MBCL_E_BADDATA); /* not the value written */
+    w = (mbcl_req){.fc = MBCL_FC_WRITE_COILS, .addr = 19, .count = 10, .regs = coils};
+    CHECK(mbcl_pdu_parse(&w, (uint8_t[]){15, 0, 19, 0, 10}, 5) == 0);
+    CHECK(mbcl_pdu_parse(&w, (uint8_t[]){15, 0, 19, 0, 9}, 5) == MBCL_E_BADDATA);
+    CHECK(mbcl_pdu_parse(&w, (uint8_t[]){15, 0, 20, 0, 10}, 5) == MBCL_E_BADDATA);
+
+    /* framing */
+    CHECK(mbcl_rtu_frame_len(3, (uint8_t[]){1}, 1) == 0);
+    CHECK(mbcl_rtu_frame_len(3, (uint8_t[]){1, 3}, 2) == 0);
+    CHECK(mbcl_rtu_frame_len(3, (uint8_t[]){1, 3, 4}, 3) == 9);
+    CHECK(mbcl_rtu_frame_len(3, (uint8_t[]){1, 0x83}, 2) == 5);
+    CHECK(mbcl_rtu_frame_len(3, (uint8_t[]){1, 4}, 2) == -1);
+    CHECK(mbcl_rtu_frame_len(3, (uint8_t[]){1, 3, 252}, 3) == -1);
+    CHECK(mbcl_rtu_frame_len(16, (uint8_t[]){1, 16}, 2) == 8);
+    uint16_t tid;
+    uint8_t unit;
+    CHECK(mbcl_mbap_parse((uint8_t[]){0, 7, 0, 0, 0, 6, 1}, &tid, &unit) == 5 && tid == 7 && unit == 1);
+    CHECK(mbcl_mbap_parse((uint8_t[]){0, 7, 0, 1, 0, 6, 1}, &tid, &unit) == -1); /* protocol id */
+    CHECK(mbcl_mbap_parse((uint8_t[]){0, 7, 0, 0, 0, 1, 1}, &tid, &unit) == -1); /* no function code */
+    CHECK(mbcl_mbap_parse((uint8_t[]){0, 7, 0, 0, 0, 255, 1}, &tid, &unit) == -1);
+    CHECK(mbcl_mbap_parse((uint8_t[]){0, 7, 0, 0, 0xFF, 0xFF, 1}, &tid, &unit) == -1);
+    char eb[128];
+    CHECK(strstr(mbcl_strerror(MBCL_E_EXCEPTION(2), eb, sizeof eb), "illegal data address") != NULL);
+    CHECK(mbcl_baud_supported(19200) && mbcl_baud_supported(115200) && !mbcl_baud_supported(12345));
+
+    /* TCP: pipelined, replies out of order, an exception, a timeout and its late reply */
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    mbt_tcp_peer peer = {.fd = sv[1]};
+    pthread_t th;
+    pthread_create(&th, NULL, mbt_tcp_run, &peer);
+    mbcli *c = mbcl_on_fd(sv[0], &(mbcl_opts){.max_in_flight = 4, .timeout_ms = 200});
+    uint16_t out[6][4];
+    int addrs[6] = {0, 10, 20, 500, 999, 30};
+    mbcl_req rq[6];
+    for (int i = 0; i < 6; i++)
+        rq[i] = (mbcl_req){.unit = 1, .fc = MBCL_FC_READ_HR, .addr = (uint16_t)addrs[i], .count = 3, .regs = out[i]};
+    CHECK(mbcl_run(c, rq, 6) == 0);
+    CHECK(!rq[0].result && out[0][0] == 1000 && out[0][2] == 1002);
+    CHECK(!rq[1].result && out[1][0] == 1010 && !rq[2].result && out[2][1] == 1021);
+    CHECKM(rq[3].result == MBCL_E_TIMEOUT, "unanswered request times out (%d)", rq[3].result);
+    CHECK(rq[4].result == MBCL_E_EXCEPTION(2));
+    CHECK(!rq[5].result && out[5][0] == 1030);
+    mbcl_req one = {.unit = 1, .fc = MBCL_FC_READ_HR, .addr = 40, .count = 1, .regs = out[0]};
+    CHECKM(mbcl_run(c, &one, 1) == 0 && !one.result && out[0][0] == 1040, "the late reply is dropped (%d, %u)",
+           one.result, out[0][0]);
+    mbcl_close(c);
+    pthread_join(th, NULL);
+    close(sv[1]);
+
+    /* RTU: CRC, unit, exception, timeout, broadcast */
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    pthread_create(&th, NULL, mbt_rtu_run, &sv[1]);
+    c = mbcl_on_fd(sv[0], &(mbcl_opts){.rtu = true, .baud = 115200, .timeout_ms = 150, .byte_timeout_ms = 20,
+                                       .broadcast_delay_ms = 5});
+    int want[6] = {0, MBCL_E_CRC, MBCL_E_BADDATA, MBCL_E_EXCEPTION(2), MBCL_E_TIMEOUT, 0};
+    uint16_t at[6] = {0, 1, 2, 3, 4, 5};
+    for (int i = 0; i < 6; i++) {
+        uint16_t v = 0;
+        mbcl_req q = {.unit = 1, .fc = MBCL_FC_READ_HR, .addr = at[i], .count = 1, .regs = &v};
+        int rc = mbcl_run(c, &q, 1);
+        CHECKM(rc == 0 && q.result == want[i] && (want[i] || v == 2000 + at[i]), "RTU address %u: %d (%u)", at[i],
+               q.result, v);
+    }
+    uint16_t val = 42;
+    mbcl_req bc = {.unit = 0, .fc = MBCL_FC_WRITE_REG, .addr = 5, .count = 1, .regs = &val};
+    CHECK(mbcl_run(c, &bc, 1) == 0 && bc.result == 0);
+    mbcl_req bcr = {.unit = 0, .fc = MBCL_FC_READ_HR, .addr = 5, .count = 1, .regs = &val};
+    CHECK(mbcl_run(c, &bcr, 1) == 0 && bcr.result == MBCL_E_REQUEST); /* nobody answers a broadcast read */
+    mbcl_close(c);
+    pthread_join(th, NULL);
+    close(sv[1]);
+
+    /* a lost connection fails the requests not answered */
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    close(sv[1]);
+    c = mbcl_on_fd(sv[0], &(mbcl_opts){.timeout_ms = 100});
+    mbcl_req lost = {.unit = 1, .fc = MBCL_FC_READ_HR, .count = 1, .regs = &val};
+    int rc = mbcl_run(c, &lost, 1);
+    CHECKM(rc < 0 && lost.result == rc, "lost connection: %d", rc);
+    mbcl_close(c);
+}
+
+/* A model device for the functions beyond reads and writes: holding registers 0..99, a server
+ * id, and device identification objects 0..6 of which a reply carries three at most. */
+typedef struct {
+    uint16_t hr[100];
+} mbt_dev;
+
+static size_t mbt_model(mbt_dev *d, const uint8_t *q, size_t n, uint8_t *a) {
+    a[0] = q[0];
+    uint16_t addr = n >= 3 ? (uint16_t)(q[1] << 8 | q[2]) : 0, cnt = n >= 5 ? (uint16_t)(q[3] << 8 | q[4]) : 0;
+    switch (q[0]) {
+    case 3:
+        if (addr + cnt > 100) break;
+        a[1] = (uint8_t)(2 * cnt);
+        for (int i = 0; i < cnt; i++) mbt_put16(a + 2 + 2 * i, d->hr[addr + i]);
+        return 2 + 2 * (size_t)cnt;
+    case 22: {
+        if (addr >= 100) break;
+        uint16_t and_ = cnt, or_ = (uint16_t)(q[5] << 8 | q[6]);
+        d->hr[addr] = (uint16_t)((d->hr[addr] & and_) | (or_ & ~and_));
+        memcpy(a, q, 7);
+        return 7;
+    }
+    case 23: {
+        uint16_t wa = (uint16_t)(q[5] << 8 | q[6]), wc = (uint16_t)(q[7] << 8 | q[8]);
+        if (addr + cnt > 100 || wa + wc > 100) break;
+        for (int i = 0; i < wc; i++) d->hr[wa + i] = (uint16_t)(q[10 + 2 * i] << 8 | q[11 + 2 * i]);
+        a[1] = (uint8_t)(2 * cnt);
+        for (int i = 0; i < cnt; i++) mbt_put16(a + 2 + 2 * i, d->hr[addr + i]);
+        return 2 + 2 * (size_t)cnt;
+    }
+    case 17:
+        memcpy(a + 1, "\x05" "OWN\xFF\x01", 6);
+        return 7;
+    case 8: /* diagnostics: echo */
+        memcpy(a, q, n);
+        return n;
+    case 43: {
+        static const char *obj[7] = {"Vendor", "Product", "1.0", "https://example.invalid", "Model", "User app", "x"};
+        if (n != 4 || q[1] != 0x0E || q[2] < 1 || q[2] > 3) break;
+        int first = q[3], last = q[2] == 1 ? 2 : q[2] == 2 ? 6 : 6, k = 0;
+        size_t at = 7;
+        for (int i = first; i <= last && k < 3; i++, k++) {
+            a[at] = (uint8_t)i;
+            a[at + 1] = (uint8_t)strlen(obj[i]);
+            memcpy(a + at + 2, obj[i], strlen(obj[i]));
+            at += 2 + strlen(obj[i]);
+        }
+        bool more = first + k <= last;
+        memcpy(a + 1, (uint8_t[]){0x0E, q[2], 0x82, more ? 0xFF : 0, more ? (uint8_t)(first + k) : 0, (uint8_t)k}, 6);
+        return at;
+    }
+    }
+    a[0] = q[0] | 0x80;
+    a[1] = q[0] == 3 || q[0] == 22 || q[0] == 23 ? 2 : 1;
+    return 2;
+}
+
+/* TCP: answers each request as it comes. flaky: a request that arrives while another is still
+ * being answered is lost (a device that takes one request at a time). */
+typedef struct {
+    int fd;
+    bool flaky;
+    mbt_dev dev;
+} mbt_model_peer;
+
+static void *mbt_model_tcp(void *arg) {
+    mbt_model_peer *p = arg;
+    uint8_t h[7], q[260], a[7 + 260];
+    while (recv(p->fd, h, 7, MSG_WAITALL) == 7) {
+        size_t n = (size_t)(h[4] << 8 | h[5]) - 1;
+        if (n > 253 || recv(p->fd, q, n, MSG_WAITALL) != (ssize_t)n) return NULL;
+        if (p->flaky) { /* busy for 3 ms; whatever arrives meanwhile is lost */
+            struct pollfd pf = {p->fd, POLLIN, 0};
+            uint8_t junk[1024];
+            while (poll(&pf, 1, 3) > 0)
+                if (recv(p->fd, junk, sizeof junk, 0) <= 0) return NULL;
+        }
+        size_t m = mbt_model(&p->dev, q, n, a + 7);
+        memcpy(a, h, 4);
+        mbt_put16(a + 4, (uint16_t)(m + 1));
+        a[6] = h[6];
+        send(p->fd, a, 7 + m, 0);
+    }
+    return NULL;
+}
+
+/* RTU: requests end with 10 ms of silence (the client waits that long between frames at most) */
+static void *mbt_model_rtu(void *arg) {
+    mbt_model_peer *p = arg;
+    uint8_t q[260], a[260];
+    for (;;) {
+        size_t n = 0;
+        struct pollfd pf = {p->fd, POLLIN, 0};
+        if (poll(&pf, 1, 2000) <= 0) return NULL;
+        while (n < sizeof q && poll(&pf, 1, 10) > 0) {
+            ssize_t got = recv(p->fd, q + n, sizeof q - n, 0);
+            if (got <= 0) return NULL;
+            n += (size_t)got;
+        }
+        if (n < 4 || mbcl_crc16(q, n - 2) != (uint16_t)(q[n - 2] | q[n - 1] << 8) || q[0] != 1) continue;
+        a[0] = 1;
+        size_t m = 1 + mbt_model(&p->dev, q + 1, n - 3, a + 1);
+        uint16_t crc = mbcl_crc16(a, m);
+        a[m] = (uint8_t)crc;
+        a[m + 1] = (uint8_t)(crc >> 8);
+        for (size_t i = 0; i < m + 2; i += 5) /* in pieces, as a serial line delivers them */
+            send(p->fd, a + i, m + 2 - i < 5 ? m + 2 - i : 5, 0);
+    }
+}
+
+static int mbt_traced;
+static void mbt_trace(void *ctx, bool sent, const uint8_t *f, size_t n) {
+    (void)ctx;
+    (void)sent;
+    if (n) mbt_traced++;
+    (void)f;
+}
+
+static void test_mbclient_functions(void) {
+    uint8_t pdu[MBCL_MAX_PDU];
+    uint16_t regs[8] = {0x00F2, 0x0025}, wr[3] = {1, 2, 3};
+    /* 22: the example of the specification */
+    mbcl_req m = {.unit = 1, .fc = MBCL_FC_MASK_WRITE, .addr = 4, .count = 1, .regs = regs};
+    CHECK(mbcl_pdu_build(&m, pdu) == 7 && !memcmp(pdu, (uint8_t[]){22, 0, 4, 0, 0xF2, 0, 0x25}, 7));
+    CHECK(mbcl_pdu_parse(&m, (uint8_t[]){22, 0, 4, 0, 0xF2, 0, 0x25}, 7) == 0);
+    CHECK(mbcl_pdu_parse(&m, (uint8_t[]){22, 0, 4, 0, 0xF2, 0, 0x24}, 7) == MBCL_E_BADDATA);
+    /* 23 */
+    mbcl_req rw = {.fc = MBCL_FC_READ_WRITE, .addr = 3, .count = 2, .regs = regs, .waddr = 14, .wcount = 3, .wregs = wr};
+    CHECK(mbcl_pdu_build(&rw, pdu) == 16 && !memcmp(pdu, (uint8_t[]){23, 0, 3, 0, 2, 0, 14, 0, 3, 6, 0, 1, 0, 2, 0, 3}, 16));
+    CHECK(mbcl_pdu_parse(&rw, (uint8_t[]){23, 4, 0, 9, 0xAB, 0xCD}, 6) == 0 && regs[0] == 9 && regs[1] == 0xABCD);
+    CHECK(mbcl_pdu_parse(&rw, (uint8_t[]){23, 2, 0, 9}, 4) == MBCL_E_BADDATA);
+    rw.wcount = 122;
+    CHECK(mbcl_pdu_build(&rw, pdu) == 0); /* more than 121 written */
+    rw.wcount = 0;
+    CHECK(mbcl_pdu_build(&rw, pdu) == 0);
+    /* 17 and raw */
+    uint8_t out[8];
+    mbcl_req id = {.fc = MBCL_FC_REPORT_ID, .out = out, .out_cap = sizeof out};
+    CHECK(mbcl_pdu_build(&id, pdu) == 1 && pdu[0] == 17);
+    CHECK(mbcl_pdu_parse(&id, (uint8_t[]){17, 3, 'A', 'B', 0xFF}, 5) == 0 && id.out_len == 4 && out[1] == 'A');
+    CHECK(mbcl_pdu_parse(&id, (uint8_t[]){17, 4, 'A', 'B', 0xFF}, 5) == MBCL_E_BADDATA); /* count lies */
+    id.out_cap = 2;
+    CHECK(mbcl_pdu_parse(&id, (uint8_t[]){17, 3, 'A', 'B', 0xFF}, 5) == MBCL_E_BADDATA); /* no room */
+    mbcl_req raw = {.fc = 8, .data = (uint8_t[]){0, 0, 0x12, 0x34}, .data_len = 4, .out = out, .out_cap = sizeof out};
+    CHECK(mbcl_pdu_build(&raw, pdu) == 5 && !memcmp(pdu, (uint8_t[]){8, 0, 0, 0x12, 0x34}, 5));
+    CHECK(mbcl_pdu_parse(&raw, (uint8_t[]){0x88, 1}, 2) == MBCL_E_EXCEPTION(1));
+    raw.fc = 0x88;
+    CHECK(mbcl_pdu_build(&raw, pdu) == 0); /* not a function code */
+    raw = (mbcl_req){.fc = 8, .data_len = 1};
+    CHECK(mbcl_pdu_build(&raw, pdu) == 0); /* a length without data */
+    /* RTU reply lengths */
+    CHECK(mbcl_rtu_frame_len(22, (uint8_t[]){1, 22}, 2) == 10 && mbcl_rtu_frame_len(7, (uint8_t[]){1, 7}, 2) == 5);
+    CHECK(mbcl_rtu_frame_len(8, (uint8_t[]){1, 8}, 2) == 8 && mbcl_rtu_frame_len(17, (uint8_t[]){1, 17, 6}, 3) == 11);
+    CHECK(mbcl_rtu_frame_len(24, (uint8_t[]){1, 24, 0}, 3) == 0 && mbcl_rtu_frame_len(24, (uint8_t[]){1, 24, 0, 6}, 4) == 12);
+    CHECK(mbcl_rtu_frame_len(24, (uint8_t[]){1, 24, 1, 0}, 4) == -1);
+    uint8_t mei[] = {1, 43, 14, 1, 0x81, 0, 0, 2, 0, 1, 'V', 1, 2, 'P', 'Q'};
+    CHECK(mbcl_rtu_frame_len(43, mei, 10) == 0 && mbcl_rtu_frame_len(43, mei, sizeof mei) == (int)sizeof mei + 2);
+    mei[2] = 13;
+    CHECK(mbcl_rtu_frame_len(43, mei, sizeof mei) == -1);
+    CHECK(mbcl_rtu_frame_len(99, (uint8_t[]){1, 99}, 2) == -1 && mbcl_rtu_len_known(8) && !mbcl_rtu_len_known(99) &&
+          mbcl_rtu_len_known(43) && !mbcl_rtu_len_known(0x83));
+    /* device identification */
+    static mbcl_device_id dev;
+    bool more;
+    uint8_t next;
+    uint8_t one[] = {14, 1, 0x81, 0xFF, 2, 2, 0, 1, 'V', 1, 2, 'P', 'Q'};
+    CHECK(mbcl_parse_device_id(one, sizeof one, &dev, &more, &next) == 0 && dev.n == 2 && more && next == 2 &&
+          !strcmp(dev.obj[1].value, "PQ") && dev.conformity == 0x81);
+    CHECK(mbcl_parse_device_id(one, sizeof one - 1, &dev, &more, &next) == MBCL_E_BADDATA); /* an object cut off */
+    one[3] = 7;
+    CHECK(mbcl_parse_device_id(one, sizeof one, &dev, &more, &next) == MBCL_E_BADDATA); /* more follows: 0 or FF */
+
+    /* over TCP: the functions against the model device, traced */
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    static mbt_model_peer peer;
+    memset(&peer, 0, sizeof peer);
+    peer.fd = sv[1];
+    for (int i = 0; i < 100; i++) peer.dev.hr[i] = (uint16_t)i;
+    pthread_t th;
+    pthread_create(&th, NULL, mbt_model_tcp, &peer);
+    mbt_traced = 0;
+    mbcli *c = mbcl_on_fd(sv[0], &(mbcl_opts){.max_in_flight = 4, .timeout_ms = 300, .trace = mbt_trace});
+    regs[0] = 0xFF00;
+    regs[1] = 0x0005;
+    peer.dev.hr[4] = 0x1234;
+    m = (mbcl_req){.unit = 1, .fc = MBCL_FC_MASK_WRITE, .addr = 4, .count = 1, .regs = regs};
+    CHECK(mbcl_run(c, &m, 1) == 0 && !m.result && peer.dev.hr[4] == 0x1205);
+    rw = (mbcl_req){.unit = 1, .fc = MBCL_FC_READ_WRITE, .addr = 10, .count = 3, .regs = regs, .waddr = 11, .wcount = 1, .wregs = wr};
+    CHECK(mbcl_run(c, &rw, 1) == 0 && !rw.result && regs[0] == 10 && regs[1] == 1 && regs[2] == 12);
+    uint8_t big[MBCL_MAX_PDU];
+    id = (mbcl_req){.unit = 1, .fc = MBCL_FC_REPORT_ID, .out = big, .out_cap = sizeof big};
+    CHECK(mbcl_run(c, &id, 1) == 0 && !id.result && id.out_len == 6 && !memcmp(big + 1, "OWN", 3));
+    CHECK(mbcl_read_device_id(c, 1, 2, &dev) == 0 && dev.n == 7 && !strcmp(dev.obj[0].value, "Vendor") &&
+          !strcmp(dev.obj[6].value, "x") && dev.obj[3].id == 3);
+    CHECK(mbcl_read_device_id(c, 1, 1, &dev) == 0 && dev.n == 3);
+    CHECK(mbcl_read_device_id(c, 1, 4, &dev) == MBCL_E_REQUEST);
+    raw = (mbcl_req){.unit = 1, .fc = 8, .data = (uint8_t[]){0, 0, 0xAB, 0xCD}, .data_len = 4, .out = big, .out_cap = sizeof big};
+    CHECK(mbcl_run(c, &raw, 1) == 0 && !raw.result && raw.out_len == 4 && big[2] == 0xAB);
+    raw.fc = 65;
+    CHECK(mbcl_run(c, &raw, 1) == 0 && raw.result == MBCL_E_EXCEPTION(1));
+    CHECKM(mbt_traced >= 2 * 9, "every frame traced (%d)", mbt_traced);
+    mbcl_close(c);
+    pthread_join(th, NULL);
+    close(sv[1]);
+
+    /* RTU: the same functions, the replies in pieces */
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    peer.fd = sv[1];
+    pthread_create(&th, NULL, mbt_model_rtu, &peer);
+    c = mbcl_on_fd(sv[0], &(mbcl_opts){.rtu = true, .baud = 115200, .timeout_ms = 300, .byte_timeout_ms = 50});
+    CHECK(mbcl_read_device_id(c, 1, 3, &dev) == 0 && dev.n == 7 && !strcmp(dev.obj[4].value, "Model"));
+    m.unit = 1;
+    regs[0] = 0;
+    regs[1] = 0x00FF;
+    CHECK(mbcl_run(c, &m, 1) == 0 && !m.result && peer.dev.hr[4] == 0x00FF);
+    raw.fc = 8;
+    CHECK(mbcl_run(c, &raw, 1) == 0 && !raw.result && raw.out_len == 4);
+    raw.fc = 99; /* no reply length known on RTU: not sent */
+    CHECK(mbcl_run(c, &raw, 1) == 0 && raw.result == MBCL_E_REQUEST);
+    id.unit = 0; /* nobody answers a broadcast */
+    CHECK(mbcl_run(c, &id, 1) == 0 && id.result == MBCL_E_REQUEST);
+    mbcl_close(c);
+    pthread_join(th, NULL);
+    close(sv[1]);
+}
+
+/* Auto in flight: up while the device copes, back to one with a lower ceiling when it does not */
+static void test_mbclient_auto(void) {
+    for (int flaky = 0; flaky < 2; flaky++) {
+        int sv[2];
+        CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+        static mbt_model_peer peer;
+        memset(&peer, 0, sizeof peer);
+        peer.fd = sv[1];
+        peer.flaky = flaky;
+        pthread_t th;
+        pthread_create(&th, NULL, mbt_model_tcp, &peer);
+        mbcli *c = mbcl_on_fd(sv[0], &(mbcl_opts){.max_in_flight = 8, .auto_in_flight = true, .timeout_ms = 60});
+        int level = 0, ceiling = 0, top = 1, bad = 0;
+        uint16_t v[16];
+        for (int b = 0; b < 40; b++) {
+            mbcl_req q[16];
+            for (int i = 0; i < 16; i++) q[i] = (mbcl_req){.unit = 1, .fc = 3, .addr = (uint16_t)i, .count = 1, .regs = &v[i]};
+            if (mbcl_run(c, q, 16) < 0) break;
+            for (int i = 0; i < 16; i++) bad += q[i].result != 0;
+            mbcl_in_flight(c, &level, &ceiling);
+            if (level > top) top = level;
+        }
+        if (!flaky)
+            CHECKM(level == 8 && ceiling == 8 && !bad, "auto climbs to the top (%d/%d, %d bad)", level, ceiling, bad);
+        else
+            CHECKM(level == 1 && ceiling == 1 && top == 2 && bad > 0, "auto falls back to one and stays (%d/%d, top %d)",
+                   level, ceiling, top);
+        mbcl_close(c);
+        pthread_join(th, NULL);
+        close(sv[1]);
+    }
+    /* a ceiling learned before holds */
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    mbcli *c = mbcl_on_fd(sv[0], &(mbcl_opts){.max_in_flight = 8, .auto_in_flight = true, .auto_ceiling = 2});
+    int level, ceiling;
+    mbcl_in_flight(c, &level, &ceiling);
+    CHECK(level == 1 && ceiling == 2);
+    mbcl_close(c);
+    close(sv[1]);
+}
+
+static void test_s7comm(void) {
+    CHECK(s7c_tsap(S7C_CONN_PG, 0, 1) == 0x0101 && s7c_tsap(S7C_CONN_OP, 0, 2) == 0x0202 &&
+          s7c_tsap(S7C_CONN_BASIC, 1, 3) == 0x0323);
+
+    /* COTP data units */
+    const uint8_t *s7;
+    size_t n;
+    bool eot;
+    CHECK(s7c_parse_cotp_dt((uint8_t[]){2, 0xF0, 0x80, 0x32}, 4, &s7, &n, &eot) == 0 && eot && n == 1 && s7[0] == 0x32);
+    CHECK(s7c_parse_cotp_dt((uint8_t[]){2, 0xF0, 0x00, 0x32}, 4, &s7, &n, &eot) == 0 && !eot);
+    CHECK(s7c_parse_cotp_dt((uint8_t[]){9, 0xF0, 0x80, 0x32}, 4, &s7, &n, &eot) == S7C_E_PROTO); /* LI past the end */
+    CHECK(s7c_parse_cotp_dt((uint8_t[]){2, 0x80, 0x80, 0x32}, 4, &s7, &n, &eot) == S7C_E_PROTO); /* a disconnect */
+
+    /* setup communication */
+    uint8_t b[1024];
+    int pdu, jobs;
+    size_t len = s7t_ack(b, 1, 0, 0, (uint8_t[]){0xF0, 0, 0, 3, 0, 3, 0x01, 0xE0}, 8, NULL, 0);
+    CHECK(s7c_parse_setup(b, len, 1, &pdu, &jobs) == 0 && pdu == 480 && jobs == 3);
+    len = s7t_ack(b, 1, 0, 0, (uint8_t[]){0xF0, 0, 0, 0, 0xFF, 0xFF, 0x00, 0xF0}, 8, NULL, 0);
+    CHECK(s7c_parse_setup(b, len, 1, &pdu, &jobs) == 0 && pdu == 240 && jobs == 1);
+    CHECK(s7c_parse_setup(b, len, 2, &pdu, &jobs) == S7C_E_PROTO); /* another reference */
+    len = s7t_ack(b, 1, 0x81, 0x04, NULL, 0, NULL, 0);
+    CHECK(s7c_parse_setup(b, len, 1, &pdu, &jobs) == S7C_E_PROTO);
+
+    /* read var: 3 bytes (with a fill byte after them), 2 bytes of a timer, a refused item, a bit */
+    uint8_t d1[3], d2[2], d3[4], d4[1];
+    s7c_part parts[4] = {{.data = d1, .bytes = 3}, {.data = d2, .bytes = 2}, {.data = d3, .bytes = 4},
+                         {.data = d4, .bytes = 1, .bit = true}};
+    uint8_t data[] = {0xFF, 0x04, 0, 24, 1, 2, 3, 0, 0xFF, 0x09, 0, 2, 9, 8, 0x05, 0, 0, 0, 0xFF, 0x03, 0, 1, 1};
+    len = s7t_ack(b, 7, 0, 0, (uint8_t[]){0x04, 4}, 2, data, sizeof data);
+    CHECK(s7c_parse_read(b, len, 7, parts, 4) == 0 && d1[0] == 1 && d1[2] == 3 && d2[0] == 9 && d2[1] == 8 &&
+          !parts[0].result && !parts[1].result && parts[2].result == S7C_R_RANGE && !parts[3].result && d4[0] == 1);
+    CHECK(s7c_parse_read(b, len, 7, parts, 3) == S7C_E_PROTO); /* the item count differs */
+    CHECK(s7c_parse_read(b, len - 1, 7, parts, 4) == S7C_E_PROTO); /* the bytes the header claims are missing */
+    uint8_t longer[] = {0xFF, 0x04, 0, 32, 1, 2, 3, 4}; /* 4 bytes for 3 asked */
+    len = s7t_ack(b, 7, 0, 0, (uint8_t[]){0x04, 1}, 2, longer, sizeof longer);
+    CHECK(s7c_parse_read(b, len, 7, parts, 1) == S7C_E_PROTO);
+    uint8_t past[] = {0xFF, 0x09, 0xFF, 0xFF, 1, 2, 3}; /* 65535 bytes claimed */
+    len = s7t_ack(b, 7, 0, 0, (uint8_t[]){0x04, 1}, 2, past, sizeof past);
+    parts[0].bytes = 65535;
+    CHECK(s7c_parse_read(b, len, 7, parts, 1) == S7C_E_PROTO);
+    parts[0].bytes = 3;
+    uint8_t odd[] = {0xFF, 0x04, 0, 13, 1, 2}; /* a length in bits that is no whole byte */
+    len = s7t_ack(b, 7, 0, 0, (uint8_t[]){0x04, 1}, 2, odd, sizeof odd);
+    CHECK(s7c_parse_read(b, len, 7, parts, 1) == S7C_E_PROTO);
+    len = s7t_ack(b, 7, 0xD2, 0x41, NULL, 0, NULL, 0); /* a header error: every part refused */
+    CHECK(s7c_parse_read(b, len, 7, parts, 2) == 0 && parts[0].result == (S7C_HDR | 0xD241) &&
+          parts[1].result == parts[0].result);
+
+    /* write var */
+    len = s7t_ack(b, 3, 0, 0, (uint8_t[]){0x05, 1}, 2, (uint8_t[]){0xFF}, 1);
+    CHECK(s7c_parse_write(b, len, 3, 1) == 0);
+    len = s7t_ack(b, 3, 0, 0, (uint8_t[]){0x05, 1}, 2, (uint8_t[]){0x03}, 1);
+    CHECK(s7c_parse_write(b, len, 3, 1) == S7C_R_ACCESS);
+    len = s7t_ack(b, 3, 0, 0, (uint8_t[]){0x05, 1}, 2, NULL, 0);
+    CHECK(s7c_parse_write(b, len, 3, 1) == S7C_E_PROTO);
+
+    /* user data: a system status list in two parts */
+    uint8_t ud[] = {0x32, 7, 0, 0, 0, 9, 0, 12, 0, 8, 0, 1, 0x12, 8, 0x12, 0x84, 1, 5, 0, 1, 0, 0,
+                    0xFF, 0x09, 0, 4, 0x04, 0x24, 0, 0};
+    const uint8_t *pl;
+    size_t pn;
+    bool more;
+    uint8_t seq;
+    CHECK(s7c_parse_userdata(ud, sizeof ud, 9, 4, 1, &pl, &pn, &more, &seq) == 0 && pn == 4 && more && seq == 5 &&
+          pl[0] == 0x04);
+    CHECK(s7c_parse_userdata(ud, sizeof ud, 9, 3, 1, &pl, &pn, &more, &seq) == S7C_E_PROTO); /* another group */
+    ud[25] = 40; /* a payload longer than the data */
+    CHECK(s7c_parse_userdata(ud, sizeof ud, 9, 4, 1, &pl, &pn, &more, &seq) == S7C_E_PROTO);
+    ud[25] = 4, ud[20] = 0xD6, ud[21] = 0x02; /* an error code */
+    CHECK(s7c_parse_userdata(ud, sizeof ud, 9, 4, 1, &pl, &pn, &more, &seq) == (S7C_HDR | 0xD602));
+
+    /* CPU state (SZL 0x0424) and identity (0x001C, 0x0011) */
+    uint8_t st[] = {0x04, 0x24, 0, 0, 0, 20, 0, 1, 0x51, 0x44, 0xFF, 0x08};
+    CHECK(s7c_parse_cpu_state(st, sizeof st) == S7C_CPU_RUN);
+    st[11] = 0x03;
+    CHECK(s7c_parse_cpu_state(st, sizeof st) == S7C_CPU_STOP);
+    CHECK(s7c_parse_cpu_state(st, 9) == S7C_CPU_UNKNOWN);
+    uint8_t s1c[8 + 2 * 34] = {0, 0x1C, 0, 0, 0, 34, 0, 2};
+    s1c[9] = 2, memcpy(s1c + 10, "CPU 1516-3 PN/DP", 16);
+    s1c[8 + 34 + 1] = 7, memcpy(s1c + 8 + 34 + 2, "CPU 1516\xff", 9);
+    uint8_t s11[8 + 2 * 28] = {0, 0x11, 0, 0, 0, 28, 0, 2};
+    memcpy(s11 + 10, "6ES7 516-3AN01-0AB0 ", 20);
+    s11[sizeof s11 - 3] = 2, s11[sizeof s11 - 2] = 9, s11[sizeof s11 - 1] = 4;
+    s7c_cpu_info ci;
+    s7c_parse_cpu_info(s1c, sizeof s1c, s11, sizeof s11, &ci);
+    CHECK(!strcmp(ci.module_name, "CPU 1516-3 PN/DP") && !strcmp(ci.module_type, "CPU 1516 ") &&
+          !strncmp(ci.order_code, "6ES7 516-3AN01-0AB0", 19) && ci.fw[0] == 2 && ci.fw[1] == 9 && ci.fw[2] == 4);
+    s7c_parse_cpu_info(s1c, 20, NULL, 0, &ci); /* records cut short: nothing past the end */
+    CHECK(!ci.module_type[0] && ci.fw[0] == -1);
+
+    /* the parsers of the services snap7 had: block lists, block info, clock, PLC services, images */
+    uint8_t cnt[28] = {0x30, 0x38, 0, 3, 0x30, 0x41, 0, 12, 0x30, 0x43, 0, 5, 0x30, 0x45, 0, 2,
+                       0x30, 0x42, 0, 1, 0x30, 0x44, 0, 9, 0x30, 0x46, 0, 4};
+    s7c_block_counts bc;
+    CHECK(s7c_parse_block_counts(cnt, sizeof cnt, &bc) == 0 && bc.ob == 3 && bc.db == 12 && bc.fc == 5 && bc.fb == 2 &&
+          bc.sdb == 1 && bc.sfc == 9 && bc.sfb == 4);
+    CHECK(s7c_parse_block_counts(cnt, 27, &bc) == S7C_E_PROTO);
+    uint8_t binfo[78] = {0x30, 0x41};
+    binfo[10] = 5, binfo[11] = 0x0A, binfo[12] = 0, binfo[13] = 7, binfo[17] = 200; /* DB7, 200 bytes load memory */
+    binfo[26] = 0x0F, binfo[27] = 0x00;                                                /* day 3840: 1994-07-07 */
+    binfo[41] = 100, memcpy(binfo + 42, "ME\0\0\0\0\0\0FAMILY  BLOCKNAM", 24), binfo[68] = 0xAB, binfo[69] = 0xCD;
+    s7c_block_info bi;
+    CHECK(s7c_parse_block_info(binfo, sizeof binfo, &bi) == 0 && bi.type == S7C_BLK_DB && bi.number == 7 &&
+          bi.load_size == 200 && bi.mc7_size == 100 && bi.lang == 5 && !strcmp(bi.author, "ME") &&
+          !strcmp(bi.family, "FAMILY") && !strcmp(bi.name, "BLOCKNAM") && bi.checksum == 0xABCD &&
+          bi.code_time == (441763200LL + 3840 * 86400LL) * 1000);
+    CHECK(s7c_parse_block_info(binfo, 42, &bi) == 0 && bi.mc7_size == 100 && !bi.author[0]); /* sizes only */
+    CHECK(s7c_parse_block_info(binfo, 41, &bi) == S7C_E_PROTO);
+    uint8_t clk[10] = {0, 0x19, 0x24, 0x12, 0x13, 0x09, 0x30, 0x15, 0x12, 0x35};
+    s7c_time tm;
+    CHECK(s7c_parse_clock(clk, sizeof clk, &tm) == 0 && tm.year == 2024 && tm.month == 12 && tm.day == 13 &&
+          tm.hour == 9 && tm.minute == 30 && tm.second == 15 && tm.ms == 123 && tm.weekday == 5);
+    clk[2] = 0x95;
+    CHECK(s7c_parse_clock(clk, sizeof clk, &tm) == 0 && tm.year == 1995);
+    clk[3] = 0x1A; /* no BCD */
+    CHECK(s7c_parse_clock(clk, sizeof clk, &tm) == S7C_E_PROTO);
+    CHECK(s7c_parse_clock(clk, 9, &tm) == S7C_E_PROTO);
+    len = s7t_ack(b, 4, 0, 0, (uint8_t[]){0x29, 0}, 2, NULL, 0);
+    CHECK(s7c_parse_control(b, len, 4, 0x29) == 0);
+    CHECK(s7c_parse_control(b, len, 4, 0x28) == S7C_E_PROTO); /* another service answered */
+    len = s7t_ack(b, 4, 0x84, 0x04, (uint8_t[]){0x29, 0x07}, 2, NULL, 0);
+    CHECK(s7c_parse_control(b, len, 4, 0x29) == S7C_ALREADY);
+    len = s7t_ack(b, 4, 0xD2, 0x41, (uint8_t[]){0x28, 0x02}, 2, NULL, 0);
+    CHECK(s7c_parse_control(b, len, 4, 0x28) == (S7C_HDR | 0xD241));
+    int wres[3];
+    len = s7t_ack(b, 5, 0, 0, (uint8_t[]){0x05, 3}, 2, (uint8_t[]){0xFF, 0x05, 0xFF}, 3);
+    CHECK(s7c_parse_write_items(b, len, 5, wres, 3) == 0 && !wres[0] && wres[1] == S7C_R_RANGE && !wres[2]);
+    CHECK(s7c_parse_write_items(b, len - 1, 5, wres, 3) == S7C_E_PROTO);
+    /* a block image: header, 250 bytes of MC7 code, footer */
+    uint8_t img[36 + 250 + 56] = {0x70, 0x70, 1, 0, 5, 0x0A, 0, 5, 0, 0, 1, 0x56};
+    img[35] = 250;
+    for (int i = 0; i < 250; i++) img[36 + i] = (uint8_t)(i ^ 0x5A);
+    memcpy(img + 36 + 250 + 20, "AUTHOR  FAMILY  NAME    ", 24);
+    img[sizeof img - 10] = 0x12, img[sizeof img - 9] = 0x34;
+    CHECK(s7c_parse_block(img, sizeof img, &bi) == 0 && bi.type == S7C_BLK_DB && bi.number == 5 && bi.mc7_size == 250 &&
+          !strcmp(bi.author, "AUTHOR") && !strcmp(bi.name, "NAME") && bi.checksum == 0x1234);
+    CHECK(s7c_parse_block(img, sizeof img - 1, &bi) == S7C_E_BLOCK); /* not the size the header says */
+    CHECK(s7c_parse_block(img, 60, &bi) == S7C_E_BLOCK);             /* no room for the footer */
+
+    /* the client: a read larger than one reply, split and pipelined; a write, pipelined too */
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    s7t_peer *peer = calloc(1, sizeof *peer);
+    peer->fd = sv[1];
+    for (int i = 0; i < 4096; i++) peer->db1[i] = (uint8_t)(i * 7);
+    pthread_t th;
+    pthread_create(&th, NULL, s7t_run, peer);
+    s7cli *c = s7c_on_fd(sv[0], 240, 4, 2000);
+    uint8_t big[3000], small[5];
+    s7c_item items[3] = {
+        {.area = S7C_AREA_DB, .wordlen = S7C_WL_BYTE, .db = 1, .start = 100, .amount = 3000, .data = big},
+        {.area = S7C_AREA_DB, .wordlen = S7C_WL_BYTE, .db = 1, .start = 7, .amount = 5, .data = small},
+        {.area = S7C_AREA_DB, .wordlen = S7C_WL_BYTE, .db = 1, .start = 4094, .amount = 5, .data = small}};
+    int rc = s7c_read(c, items, 3);
+    bool same = true;
+    for (int i = 0; i < 3000; i++) same = same && big[i] == (uint8_t)((100 + i) * 7);
+    CHECK(rc == 0 && same && !items[0].result && !items[1].result && items[2].result == S7C_R_RANGE);
+    CHECK(peer->requests >= 14 && peer->max_batch > 1); /* 3000 bytes at PDU 240: 14 parts, several in flight */
+    uint8_t w[600];
+    for (int i = 0; i < 600; i++) w[i] = (uint8_t)(255 - i);
+    s7c_item wi = {.area = S7C_AREA_DB, .wordlen = S7C_WL_BYTE, .db = 1, .start = 1000, .amount = 600, .data = w};
+    peer->max_batch = 0;
+    CHECK(s7c_write(c, &wi) == 0 && !memcmp(peer->db1 + 1000, w, 600)); /* in parts of PDU size */
+    CHECK(peer->max_batch > 1); /* the parts pipelined, answered in reverse order */
+    wi.start = 4000;
+    CHECK(s7c_write(c, &wi) == S7C_R_RANGE);
+    /* several items in one request: two small ones, one out of range, one larger than a request */
+    uint8_t m1[3] = {1, 2, 3}, m2[2] = {9, 8}, m3[2] = {7, 7}, m4[500];
+    memset(m4, 0x44, sizeof m4);
+    s7c_item mi[4] = {{.area = S7C_AREA_DB, .wordlen = S7C_WL_BYTE, .db = 1, .start = 10, .amount = 3, .data = m1},
+                      {.area = S7C_AREA_DB, .wordlen = S7C_WL_BYTE, .db = 1, .start = 20, .amount = 2, .data = m2},
+                      {.area = S7C_AREA_DB, .wordlen = S7C_WL_BYTE, .db = 1, .start = 4095, .amount = 2, .data = m3},
+                      {.area = S7C_AREA_DB, .wordlen = S7C_WL_BYTE, .db = 1, .start = 2000, .amount = 500, .data = m4}};
+    CHECK(s7c_write_multi(c, mi, 4) == 0 && !mi[0].result && !mi[1].result && mi[2].result == S7C_R_RANGE &&
+          !mi[3].result && !memcmp(peer->db1 + 10, m1, 3) && !memcmp(peer->db1 + 20, m2, 2) &&
+          !memcmp(peer->db1 + 2000, m4, 500));
+    /* any PDU, its reference replaced */
+    uint8_t raw[] = {0x32, 1, 0, 0, 0xAA, 0xAA, 0, 14, 0, 0, 0x04, 1, 0x12, 0x0A, 0x10, 2, 0, 3, 0, 1, 0x84, 0, 0, 80};
+    uint8_t rr[256];
+    size_t rn;
+    CHECK(s7c_exchange(c, raw, sizeof raw, rr, sizeof rr, &rn) == 0 && rn == 12 + 2 + 4 + 3 && rr[18] == 1 &&
+          rr[19] == 2 && rr[20] == 3);
+    CHECK(s7c_exchange(c, raw, sizeof raw, rr, 10, &rn) == S7C_E_ROOM);
+    /* upload in slices: the MC7 code, or the whole image */
+    peer->image = img, peer->image_len = sizeof img;
+    uint8_t up[400];
+    size_t un;
+    CHECK(s7c_upload(c, S7C_BLK_DB, 5, false, up, sizeof up, &un) == 0 && un == 250 && !memcmp(up, img + 36, 250));
+    CHECK(s7c_upload(c, S7C_BLK_DB, 5, true, up, sizeof up, &un) == 0 && un == sizeof img && !memcmp(up, img, un));
+    CHECK(s7c_upload(c, S7C_BLK_DB, 5, true, up, 100, &un) == S7C_E_ROOM && un == 0);
+    CHECK(s7c_upload(c, 0x99, 5, true, up, sizeof up, &un) == S7C_R_RANGE);
+    /* download: the PLC asks for the image in parts, then the block is inserted under the new number */
+    CHECK(s7c_download(c, 7, img, sizeof img) == 0 && peer->down_len == sizeof img && peer->down[7] == 7 &&
+          !memcmp(peer->down + 8, img + 8, 250) && !peer->down[sizeof img - 10] && !strcmp(peer->inserted, "A00007"));
+    CHECK(s7c_download(c, 7, img, sizeof img - 1) == S7C_E_BLOCK);
+    CHECK(s7c_delete_block(c, S7C_BLK_FC, 9) == 0 && !strcmp(peer->deleted, "C00009"));
+    /* PLC services */
+    CHECK(s7c_plc_hot_start(c) == S7C_ALREADY && s7c_plc_stop(c) == 0 && peer->stopped && s7c_plc_stop(c) == S7C_ALREADY);
+    CHECK(s7c_plc_cold_start(c) == 0 && !peer->stopped && s7c_copy_ram_to_rom(c, 5000) == 0 && s7c_compress(c, 5000) == 0);
+    s7c_close(c);
+    pthread_join(th, NULL);
+    close(sv[1]);
+    free(peer);
+}
+
 static void test_s7(void) {
     s7_addr a;
     CHECK(s7_ok("DB1.DBX0.3", &a) && a.area == S7_DB && a.db == 1 && a.start == 0 && a.bit == 3 && a.type == S7_BOOL);
@@ -963,6 +1814,21 @@ static void test_modbus(void) {
     CHECK(mb_ok("1/hr/100:float32:cdab", NULL, &a) && a.type == MB_F32 && a.word_swap && !a.byte_swap && mb_count(&a) == 2);
     CHECK(mb_ok("ir/0:float64:dcba", NULL, &a) && a.unit == 1 && a.word_swap && a.byte_swap && mb_count(&a) == 4);
     CHECK(mb_ok("hr/5:string5", NULL, &a) && a.type == MB_STRING && a.strlen == 5 && mb_count(&a) == 3);
+    /* a bit of a register */
+    CHECK(mb_ok("hr/40.3", NULL, &a) && a.has_bit && a.bit == 3 && a.type == MB_BOOL && a.offset == 40 && mb_count(&a) == 1);
+    CHECK(mb_ok("2/ir/7.15:bool", NULL, &a) && a.has_bit && a.bit == 15 && a.unit == 2);
+    CHECK(mb_ok("hr/1.0", &(mb_defaults){.unit = 1, .base = 1}, &a) && a.offset == 0 && a.bit == 0);
+    CHECK(!mb_ok("hr/40.16", NULL, &a) && !mb_ok("hr/40.", NULL, &a) && !mb_ok("hr/40.3:int16", NULL, &a) &&
+          !mb_ok("coil/4.1", NULL, &a) && !mb_ok("hr/40.3:bool:abcd", NULL, &a) && !mb_ok("hr/40.x", NULL, &a));
+    {
+        mb_ok("hr/40.3", NULL, &a);
+        cJSON *v = mb_decode(&a, (uint16_t[]){0x0008});
+        CHECK(cJSON_IsTrue(v));
+        cJSON_Delete(v);
+        v = mb_decode(&a, (uint16_t[]){0xFFF7});
+        CHECK(cJSON_IsFalse(v));
+        cJSON_Delete(v);
+    }
     CHECK(mb_ok("1/hr/65535", NULL, &a) && a.offset == 65535);
     mb_defaults d = {.unit = 7, .base = 1, .order = "badc"};
     CHECK(mb_ok("hr/1:int32", &d, &a) && a.unit == 7 && a.offset == 0 && a.byte_swap && !a.word_swap);
@@ -1051,12 +1917,24 @@ static void test_modbus(void) {
     cJSON_Delete(rtu);
     cJSON_Delete(cfg);
     const cJSON *doc = gw_connector_kind_doc("modbus");
-    CHECK(doc && cJSON_GetArraySize(cJSON_GetObjectItem(doc, "capabilities")) == 2);
+    CHECK(doc && cJSON_GetArraySize(cJSON_GetObjectItem(doc, "capabilities")) == 3); /* read, write, call */
     /* the schema refuses unknown settings */
     cJSON *full = gw_conn_full_schema("modbus");
     cJSON *bad = cJSON_Parse("{\"mode\":\"tcp\",\"host\":\"h\",\"bogus\":1}");
     cJSON *verrs = gw_schema_validate(full, full, bad, "");
     CHECK(cJSON_GetArraySize(verrs) == 1);
+    {
+        cJSON *au = cJSON_Parse("{\"mode\":\"tcp\",\"host\":\"h\",\"max_in_flight\":\"auto\",\"rts\":\"high\"}");
+        cJSON *ae = gw_schema_validate(full, full, au, "");
+        CHECK(cJSON_GetArraySize(ae) == 0);
+        cJSON_Delete(ae);
+        cJSON_Delete(au);
+        au = cJSON_Parse("{\"mode\":\"tcp\",\"host\":\"h\",\"max_in_flight\":\"fast\"}");
+        ae = gw_schema_validate(full, full, au, "");
+        CHECK(cJSON_GetArraySize(ae) >= 1);
+        cJSON_Delete(ae);
+        cJSON_Delete(au);
+    }
     cJSON_Delete(verrs);
     cJSON_Delete(bad);
     bad = cJSON_Parse("{\"mode\":\"rtu\",\"baud\":9600}"); /* rtu needs a device, tcp a host */
@@ -2842,6 +3720,10 @@ int main(void) {
     RUN(test_sparkplug_codec);
     RUN(test_modbus);
     RUN(test_s7);
+    RUN(test_s7comm);
+    RUN(test_mbclient);
+    RUN(test_mbclient_functions);
+    RUN(test_mbclient_auto);
     RUN(test_s7_udt);
     RUN(test_s7plus);
     RUN(test_ads);

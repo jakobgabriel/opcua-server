@@ -95,6 +95,10 @@ curl -s -X POST $HUB/api/v1/bridges -H "$AUTH" -H "$J" -d @examples/bridges/opcu
 The [Getting started](https://jakobgabriel.github.io/opcua-server/docs/) guide walks through it
 step by step.
 
+**4. Or try every protocol at once.** The [laptop lab](docs/deployment/laptop-lab.md) runs a
+bottling line in Node-RED against simulated S7, S7CommPlus, ADS, FINS, EtherNet/IP, Modbus and
+Sparkplug B devices: `cd lab && docker compose up -d --build`.
+
 ## OPC UA Studio
 
 [OPC UA Studio](https://github.com/jakobgabriel/opcua-studio) is the graphical client for
@@ -175,6 +179,7 @@ values are written into the address space in batches on the server thread. Detai
 |---|---|---|
 | Docker | `docker run -p 4840:4840 ghcr.io/jakobgabriel/opcua-server:main` | [Docker](docs/deployment/docker.md) |
 | Docker Compose | `docker compose -f compose/docker-compose.yml up -d`, plus `compose.hub.yml`, `compose.secure.yml`, `compose.pubsub-mqtt.yml` | [Compose](docs/deployment/docker-compose.md) |
+| Laptop lab | `cd lab && docker compose up -d --build`: the gateway, Node-RED and simulated PLCs of every protocol | [Laptop lab](docs/deployment/laptop-lab.md) |
 | Kubernetes | `kubectl apply -n opcua -k deploy/kubernetes/overlays/demo` (or `gateway`, `secure`) | [Kubernetes](docs/deployment/kubernetes.md) |
 | Helm | `helm install opcua deploy/helm/opcua-server -n opcua --create-namespace` | [Helm](docs/deployment/helm.md) |
 
@@ -227,7 +232,7 @@ All of it is published at **<https://jakobgabriel.github.io/opcua-server/>**.
 ## Building from source
 
 Dependencies: a C11 compiler, CMake ≥ 3.16 and open62541 1.4, plus libcurl, libmosquitto,
-libwebsockets, protobuf-c, libmodbus, mbedTLS and libxml2. The full recipe is in
+libwebsockets, protobuf-c, mbedTLS and libxml2 (libmodbus only for the tests). The full recipe is in
 [Development](docs/development.md#build).
 
 ```bash
@@ -272,6 +277,6 @@ Notable changes are listed in the [changelog](CHANGELOG.md).
 opcua-server is licensed under the [Apache License 2.0](LICENSE).
 
 It builds on [open62541](https://github.com/open62541/open62541) (MPL-2.0), cJSON (MIT), mbedTLS
-(Apache-2.0), Mosquitto (EPL/EDL), libcurl (curl), libmodbus (LGPL-2.1+, linked dynamically), snap7 (LGPL-3.0, loaded at run time) and
+(Apache-2.0), Mosquitto (EPL/EDL), libcurl (curl) and
 tini (MIT); see [LICENSE-THIRD-PARTY](LICENSE-THIRD-PARTY). OPC UA is a trademark of the
 OPC Foundation; this project is not affiliated with or certified by the OPC Foundation.

@@ -18,6 +18,5 @@ website
 !docs/**/*.md
 !deploy/kubernetes
 !compose/conf.d
-# snap7 is built in the image from these (docker/Dockerfile)
+# the test stage builds snap7 (an independent S7 PLC for the e2e suite) with this
 !ci/build-snap7.sh
-!ci/snap7-bounds.patch
