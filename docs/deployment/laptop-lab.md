@@ -59,9 +59,40 @@ Then open:
 | OPC UA | `opc.tcp://localhost:4840`, anonymous, or `operator` / `operator` |
 | MQTT | `localhost:1883`, e.g. in MQTT Explorer: `uns/#`, `spBv1.0/#`, `factory/#` |
 | plcsim API | <http://localhost:8090/state/s7> (also `s7plus`, `ads`, `fins`, `cip`) |
+| OPC UA Studio (optional) | <http://localhost:8088>, see [With OPC UA Studio](#with-opc-ua-studio) |
+
+## With OPC UA Studio
+
+[OPC UA Studio](../studio.md) is the graphical client for both of the gateway's interfaces. Its web
+app joins the lab as an optional service. No Studio image is published, so it is built from a
+checkout of [opcua-studio](https://github.com/jakobgabriel/opcua-studio) next to this repository:
+
+```bash
+cd ..                                     # the folder that holds opcua-server
+git clone https://github.com/jakobgabriel/opcua-studio.git
+cd opcua-studio && git checkout claude/web-ui-remove-engel && cd ..   # the web app is on this branch until it is merged
+cd opcua-server/lab
+docker compose --profile studio up -d --build     # the first Studio build takes a few minutes
+```
+
+Studio is then at <http://localhost:8088>. It is already set up for the lab:
+
+- **OPC UA**: the endpoint is `opc.tcp://opcua-server:4840`. Click **Connect**, then open
+  `Objects/Hub/Lab`. Click **+** next to a variable to monitor it live, or select it to read and
+  write it.
+- **Hub**: click **Connect hub** and leave the token empty. Studio then uses the lab token on the
+  server side. You get the gateway's tags, connectors, routes, bridges, live values and a request
+  console.
+
+Studio may connect only to this gateway (`AllowedEndpoints`, `Hub:AllowedUrls`). Is the checkout
+somewhere else? Run `STUDIO_DIR=/path/to/opcua-studio docker compose --profile studio up -d --build`.
+Without `--profile studio`, the lab neither needs nor builds Studio.
+
+## Stop and reset
 
 Set your own API token with `HUB_ADMIN_TOKEN=… docker compose up -d`. Stop with
-`docker compose down`. `docker compose down -v` also resets your Node-RED edits.
+`docker compose down`, adding `--profile studio` if Studio runs. `docker compose down -v` also
+resets your Node-RED edits and Studio's data.
 
 ## What you see
 
@@ -84,7 +115,7 @@ The `lab-to-uns` bridge republishes everything under `Lab/` to MQTT as `uns/Lab/
 
 ## Things to try
 
-**Change a setpoint.** Write it from any OPC UA client (UaExpert, [OPC UA Studio](../studio.md)),
+**Change a setpoint.** Write it from any OPC UA client (UaExpert, [OPC UA Studio](#with-opc-ua-studio)),
 or with the API:
 
 ```bash
@@ -159,6 +190,7 @@ are not complete PLCs: no PLC program runs, and S7 has DB1 and DB2 of 256 bytes.
 | 9600 tcp/udp | FINS (plcsim) |
 | 44818 | EtherNet/IP (plcsim) |
 | 8090 | plcsim API |
+| 8088 | OPC UA Studio (with `--profile studio`) |
 
 A port that is taken on your machine stops that service from starting. Change the left side of
 its mapping in `docker-compose.yml`, e.g. `"127.0.0.1:11883:1883"`. The services reach each other

@@ -12,7 +12,8 @@ Notable changes to opcua-server. The format follows
   and simulated PLCs of every protocol: S7comm, S7CommPlus, ADS, FINS, EtherNet/IP, and Modbus TCP
   and Sparkplug B served by Node-RED. Node-RED runs a bottling line that writes its values into the
   PLCs and reads setpoints back, so writes from OPC UA change the process. The protocol emulators
-  in `server/tests/fixtures` listen on `$EMU_HOST` when it is set. See
+  in `server/tests/fixtures` listen on `$EMU_HOST` when it is set. `--profile studio` adds the OPC UA
+  Studio web app, built from an opcua-studio checkout. See
   `docs/deployment/laptop-lab.md`.
 
 - **S7 PLC services as methods**: the own S7comm client now has every client service of snap7,

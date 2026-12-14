@@ -1,5 +1,7 @@
 # The laptop lab: the gateway, a broker, Node-RED playing a bottling line and the PLCs it drives.
 #   cd lab && docker compose up -d --build        then open http://localhost:1880 and http://localhost:8080/api/v1/docs
+# With OPC UA Studio (built from a checkout of opcua-studio next to this repository, or $STUDIO_DIR):
+#   cd lab && docker compose --profile studio up -d --build        then open http://localhost:8088
 # Every port is published on 127.0.0.1 only. See docs/deployment/laptop-lab.md.
 name: opcua-lab
 
@@ -52,5 +54,26 @@ services:
     depends_on: [mosquitto, plcsim]
     restart: unless-stopped
 
+  studio:
+    profiles: [studio]
+    build:
+      context: ${STUDIO_DIR:-../../opcua-studio}/src/OpcUaStudio
+      dockerfile: src/OpcUaStudio.Web/Dockerfile
+    image: opcua-studio-web:latest
+    environment:
+      OpcUaStudioWeb__DefaultEndpointUrl: opc.tcp://opcua-server:4840
+      OpcUaStudioWeb__AllowedEndpoints__0: opc.tcp://opcua-server:4840
+      OpcUaStudioWeb__Hub__DefaultUrl: http://opcua-server:8080
+      OpcUaStudioWeb__Hub__AllowedUrls__0: http://opcua-server:8080
+      # used when the token field is left empty; stays in the container
+      OpcUaStudioWeb__Hub__DefaultToken: ${HUB_ADMIN_TOKEN:-lab-admin-token}
+    volumes:
+      - studio-data:/data
+    ports:
+      - "127.0.0.1:8088:8080"       # OPC UA Studio (web)
+    depends_on: [opcua-server]
+    restart: unless-stopped
+
 volumes:
   nodered-data:
+  studio-data:

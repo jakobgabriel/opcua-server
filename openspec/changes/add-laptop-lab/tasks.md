@@ -10,5 +10,8 @@
   command in the docs page (the gateway ran from the native build in an Ubuntu image)
 - [ ] 1.7 The lab with the gateway image built from `docker/Dockerfile` (needs the Alpine mirror)
 
+- [x] 1.8 OPC UA Studio (web) as the optional `studio` profile, built from an opcua-studio checkout;
+  verified in a browser: browse and monitor over OPC UA, Hub view with the server-side token
+
 ## 2. Docs
 - [x] 2.1 `docs/deployment/laptop-lab.md`, sidebar, CHANGELOG

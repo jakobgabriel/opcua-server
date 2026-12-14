@@ -19,6 +19,8 @@ has to assemble that themselves.
   start/stop/fault/reset commands.
 - The gateway config connects to every device, bridges all of them into OPC UA under `Lab/`,
   `Sparkplug/` and `UNS/`, and republishes `Lab/` to MQTT under `uns/`.
+- Optional OPC UA Studio web app (`--profile studio`), built from a checkout of opcua-studio and
+  limited to the lab's gateway.
 - Docs page `deployment/laptop-lab.md`.
 
 ## Impact
