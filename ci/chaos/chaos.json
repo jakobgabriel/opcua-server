@@ -53,6 +53,18 @@
     }
    },
    {
+    "id": "mbauto",
+    "kind": "modbus",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 15020,
+     "max_in_flight": "auto",
+     "timeout_ms": 300,
+     "allow_raw_requests": true,
+     "trace": true
+    }
+   },
+   {
     "id": "wsin",
     "kind": "websocket",
     "config": {
@@ -114,7 +126,8 @@
         ]
        }
       }
-     }
+     },
+     "allow_plc_control": true
     }
    },
    {
@@ -372,6 +385,14 @@
    {
     "name": "MB/PipeCoil",
     "datatype": "boolean"
+   },
+   {
+    "name": "MB/AutoBit",
+    "datatype": "boolean"
+   },
+   {
+    "name": "MB/AutoReg",
+    "datatype": "int32"
    }
   ],
   "routes": [
@@ -398,6 +419,23 @@
     "source": "mbpipe:1/coil/3",
     "target": "tag:MB/PipeCoil",
     "poll_interval_ms": 100
+   },
+   {
+    "id": "autobit",
+    "source": "mbauto:1/hr/30.2",
+    "target": "tag:MB/AutoBit",
+    "poll_interval_ms": 100
+   },
+   {
+    "id": "autoreg",
+    "source": "mbauto:1/hr/32:int32",
+    "target": "tag:MB/AutoReg",
+    "poll_interval_ms": 100
+   },
+   {
+    "id": "autobit-out",
+    "source": "tag:MB/AutoBit",
+    "target": "mbauto:1/hr/31.4"
    },
    {
     "id": "temp-out",

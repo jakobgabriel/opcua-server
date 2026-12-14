@@ -2,7 +2,7 @@
 # Chaos run against a sanitizer build of the server (see ci/sanitize.sh): the hub with MQTT, Sparkplug (host and
 # edge), Modbus, WebSocket and OPC UA client connectors, routes and bridges (ci/chaos/chaos.json), while
 #   - ci/chaos/http_ws_chaos.py sends malformed HTTP, slow and half-open connections, mutated JSON to every API
-#     route and WebSocket garbage,
+#     route and WebSocket garbage, and calls the s7 and modbus PLC services with hostile arguments,
 #   - ci/chaos/mqtt_garbage.py publishes malformed Sparkplug/JSON payloads to every subscribed topic,
 #   - ci/chaos/modbus_garbage.py plays a Modbus device that answers wrong, short, late or not at all,
 #   - ci/chaos/s7_chaos.py plays an S7comm PLC that answers wrong, short, late or not at all, and corrupts the

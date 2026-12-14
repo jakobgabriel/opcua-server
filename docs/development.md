@@ -85,6 +85,7 @@ Scripts in `ci/`:
 | `sanitize.sh` | open62541 in `$OPEN62541_PREFIX`, Mosquitto | builds with AddressSanitizer + UBSan into `server/build-asan`, runs `test_gw_core` and the whole `test_e2e` suite; any sanitizer report from a test or a server the suite started fails the run |
 | `fuzz.sh [target...]` | clang, open62541 | builds the libFuzzer targets and runs each for `$FUZZ_SECONDS` (default 60) |
 | `chaos.sh [server] [seconds]` | Mosquitto, Python 3, a `sanitize.sh` build | the server under attack and outage, see below |
+| `modbus_interop.py <server> <workdir>` | Python 3 with pymodbus and pyserial (not in CI) | the `modbus` connector against pymodbus, an independent Modbus device, over TCP and RTU |
 | `load-fleet.sh [build dir] [out dir]` | Mosquitto, a release build with `fleet_load` | how many edges and tags one central server handles (memory, CPU, delivered rate, latency, browse), see [Edge fleet](edge-fleet.md#sizing) |
 
 ## Robustness testing
@@ -128,11 +129,14 @@ S7, S7CommPlus, ADS, FINS, EtherNet/IP, WebSocket and OPC UA client connectors, 
 same time:
 
 - sends malformed HTTP, oversized headers and bodies, hundreds of idle and half-sent connections,
-  mutated JSON to every API route and WebSocket garbage (`ci/chaos/http_ws_chaos.py`);
+  mutated JSON to every API route and WebSocket garbage, and calls the PLC services of the `s7`
+  and `modbus` connectors with plausible and hostile arguments against the misbehaving devices
+  below (`ci/chaos/http_ws_chaos.py`);
 - publishes malformed Sparkplug and JSON payloads to every subscribed topic and kills and restarts
   the broker (`ci/chaos/mqtt_garbage.py`);
-- plays a Modbus device that answers with exceptions, short, oversized or late frames, or hangs up
-  (`ci/chaos/modbus_garbage.py`);
+- plays a Modbus device that answers with exceptions, short, oversized or late frames, or hangs up,
+  for connectors with one, four and `auto` requests in flight and with register-bit sources and
+  targets (`ci/chaos/modbus_garbage.py`);
 - plays an S7comm PLC that answers reads and writes with error classes, wrong item counts, short
   or oversized data, broken TPKT frames, late or not at all. It also sits between the `s7plus`
   connector and the S7CommPlus emulator, corrupting, truncating, splitting and stalling the

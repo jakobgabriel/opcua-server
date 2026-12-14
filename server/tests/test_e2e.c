@@ -1078,6 +1078,16 @@ static void test_modbus(void) {
     srv.mute = false;
     CHECKM(WAIT_FOR(connector_state_is("mb", "running"), 5000), "answers again -> running");
     CHECKM(WAIT_FOR(tag_field_is("MB/Speed", "quality", "good"), 3000), "values good again");
+    {
+        /* the timeouts came at a level above one: the ceiling went down and outlived the reconnect */
+        cJSON *r = NULL;
+        long cs = api("POST", "/connectors/mb/call", "{\"method\":\"in_flight\"}", &r);
+        cJSON *o = cJSON_GetObjectItem(r, "outputs");
+        int ceil = cJSON_GetObjectItem(o, "ceiling") ? cJSON_GetObjectItem(o, "ceiling")->valueint : -1;
+        CHECKM(cs == 200 && ceil >= 1 && ceil < 16, "auto: the ceiling learned from the timeouts survives the reconnect (%d)",
+               ceil);
+        cJSON_Delete(r);
+    }
 
     mb_server_stop(&srv);
     CHECKM(WAIT_FOR(!connector_state_is("mb", "running"), 4000), "server gone -> connector reconnects");

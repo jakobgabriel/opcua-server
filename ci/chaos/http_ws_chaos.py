@@ -132,6 +132,30 @@ def deep(n):
 
 
 # ---------------------------------------------------------------- phases
+
+# The PLC services of the s7 and modbus kinds (methods), with plausible and hostile arguments: the
+# devices behind these connectors answer wrong, so every service meets a broken reply.
+PLC_CONNECTORS = ["s7bad", "mb", "mbpipe", "mbauto"]
+PLC_METHODS = ["get_clock", "read_szl", "szl_list", "list_blocks", "block_info", "upload_block", "db_get",
+               "get_protection", "get_cp_info", "set_session_password", "clear_session_password", "set_clock",
+               "plc_stop", "plc_hot_start", "plc_cold_start", "copy_ram_to_rom", "compress", "download_block",
+               "delete_block", "db_fill", "exchange", "read_device_identification", "report_server_id",
+               "mask_write_register", "read_write_registers", "in_flight", "raw_request", "nope"]
+PLC_ARGS = [{}, [], {"type": "DB", "number": 1}, {"type": "OB", "number": 65535, "full": True}, {"db": 1},
+            {"db": 70000}, {"id": 0x11, "index": 0}, {"id": -1}, {"time": "now"}, {"time": "2089-12-31T23:59:59.999"},
+            {"time": "1989-02-30T00:00:00"}, {"timeout_ms": 100}, {"data": "AAAA"}, {"data": "/w==" * 200},
+            {"pdu": "MgEAAAAAAA4AAAQBEgoQAgABAAGEAAAA"}, {"pdu": "not base64"}, {"password": "x" * 9},
+            {"category": "extended"}, {"category": 7}, ["hr/1", 65535, 0], ["ir/1", 1, 1], ["hr/1.3", 1, 1],
+            {"read": "hr/0", "count": 125, "write": "hr/1", "values": [1] * 121},
+            {"read": "hr/0", "count": 126, "write": "hr/1", "values": []},
+            {"function": 8, "data": "AAASNA=="}, {"function": 43, "data": "DgEA"}, {"function": 3}, {"function": 128},
+            {"function": 17, "unit": 0}, {"unit": 300}]
+
+
+def plc_call():
+    return {"method": rnd.choice(PLC_METHODS), "args": rnd.choice(PLC_ARGS)}
+
+
 def phase_http_garbage(until):
     cases = [
         b"\x00\x01\x02\x03" * 100, b"GET\r\n\r\n", b"GET / HTTP/1.1\r\n", b" / HTTP/1.1\r\n\r\n",
@@ -223,6 +247,7 @@ def phase_api(until):
             ("POST", f"/api/v1/connectors/{cid}/read", lambda: mutate({"nodes": ["ns=2;s=Demo.Sine"], "address": "x"})),
             ("POST", f"/api/v1/connectors/{cid}/write", lambda: mutate({"node": "ns=2;s=Demo.Setpoint", "value": 1, "datatype": "double"})),
             ("POST", f"/api/v1/connectors/{cid}/call", lambda: mutate({"object": "ns=2;s=Demo", "method": "ns=2;s=Demo.Add", "args": [1, 2]})),
+            ("POST", f"/api/v1/connectors/{rnd.choice(PLC_CONNECTORS)}/call", lambda: mutate(plc_call())),
             ("GET", f"/api/v1/connectors/{cid}/browse?node={rnd.choice(NASTY_STR[:12])}", None),
             ("GET", f"/api/v1/connectors/{cid}/node?node={rnd.choice(NASTY_STR[:12])}", None),
             ("GET", f"/api/v1/connectors/{cid}/history?node=x&start={rnd.choice(['', '-1', '1e400', 'now'])}&max={rnd.choice(['-1', '0', '99999999999'])}", None),

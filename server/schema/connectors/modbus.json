@@ -46,7 +46,7 @@
           }
         ],
         "default": 1,
-        "description": "mode tcp: requests sent before the first reply comes back; replies are matched by transaction id. Raise it for devices and gateways that accept several (most Modbus TCP gateways do): a poll of many ranges then costs about one round trip per this many requests. \"auto\" starts at 1 and doubles (up to 16) while the device answers every request well; on a timeout or a reply out of step it goes back to 1 and remembers half the level that failed as its ceiling (kept across restarts)"
+        "description": "mode tcp: requests sent before the first reply comes back; replies are matched by transaction id. Raise it for devices and gateways that accept several (most Modbus TCP gateways do): a poll of many ranges then costs about one round trip per this many requests. \"auto\" starts at 1 and doubles (up to 16) while the device answers every request well; on a timeout or a reply out of step it goes back to 1 and remembers half the level that failed as its ceiling (kept across restarts). On RTU and with request_delay_ms, requests go one at a time"
       },
       "device": {
         "type": "string",

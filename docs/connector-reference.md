@@ -227,7 +227,7 @@ Settings that every kind shares:
 | `mode` | `tcp` \| `rtu` | `tcp` | tcp: Modbus TCP to host; rtu: Modbus RTU on the serial port device |
 | `host` | string |  | mode tcp: the device or gateway |
 | `port` | integer (1–65535) | `502` | mode tcp: TCP port of the device or gateway |
-| `max_in_flight` |  | `1` | mode tcp: requests sent before the first reply comes back; replies are matched by transaction id. Raise it for devices and gateways that accept several (most Modbus TCP gateways do): a poll of many ranges then costs about one round trip per this many requests. "auto" starts at 1 and doubles (up to 16) while the device answers every request well; on a timeout or a reply out of step it goes back to 1 and remembers half the level that failed as its ceiling (kept across restarts) |
+| `max_in_flight` |  | `1` | mode tcp: requests sent before the first reply comes back; replies are matched by transaction id. Raise it for devices and gateways that accept several (most Modbus TCP gateways do): a poll of many ranges then costs about one round trip per this many requests. "auto" starts at 1 and doubles (up to 16) while the device answers every request well; on a timeout or a reply out of step it goes back to 1 and remembers half the level that failed as its ceiling (kept across restarts). On RTU and with request_delay_ms, requests go one at a time |
 | `device` | string |  | mode rtu: the serial port |
 | `baud` | integer (≥ 300) | `19200` | mode rtu: baud rate |
 | `parity` | `none` \| `even` \| `odd` | `none` | mode rtu: parity |

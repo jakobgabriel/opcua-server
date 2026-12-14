@@ -109,7 +109,9 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     m->mask_write = gw_json_bool(config, "mask_write", true);
     m->allow_raw = gw_json_bool(config, "allow_raw_requests", false);
     const cJSON *mif = cJSON_GetObjectItem(config, "max_in_flight");
-    m->auto_in_flight = cJSON_IsString(mif) && !strcmp(mif->valuestring, "auto");
+    /* auto only where requests can be in flight: TCP without a delay before each request */
+    m->auto_in_flight = cJSON_IsString(mif) && !strcmp(mif->valuestring, "auto") &&
+                        strcmp(gw_json_str(config, "mode", "tcp"), "rtu") && gw_json_num(config, "request_delay_ms", 0) <= 0;
     m->ceiling = (int)gw_json_num(gw_conn_store(x), "in_flight_ceiling", 0);
     const char *mode = gw_json_str(config, "mode", "tcp");
     const char *parity = gw_json_str(config, "parity", "none");
@@ -147,6 +149,7 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
         stop(m);
         return NULL;
     }
+    if (m->auto_in_flight) mbcl_in_flight(m->cli, NULL, &m->ceiling); /* what it starts from: nothing learned yet */
     if (o.rtu) gw_conn_log(x, GW_LOG_INFO, "opened %s (%d baud)", where, o.baud);
     else if (m->auto_in_flight && o.request_delay_ms <= 0)
         gw_conn_log(x, GW_LOG_INFO, "connected to %s (requests in flight: auto, up to %d)", where,

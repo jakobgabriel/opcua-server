@@ -255,7 +255,8 @@ Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them
   timeout, a reply cut off or a stream out of step it goes back to 1, and half the
   level that failed becomes its ceiling. The ceiling is kept in the connector's
   store, so a restart does not learn it again the hard way; after 1024 good polls
-  at the ceiling it tries one step higher. The `in_flight` method shows the level
+  at the ceiling it tries one step higher. On RTU, and with `request_delay_ms`,
+  requests go one at a time whatever `max_in_flight` says. The `in_flight` method shows the level
   and ceiling. The default stays 1 because a broken gateway that answers under the
   wrong transaction id with the right byte count would give wrong values without
   any error, at any level above 1.
