@@ -106,7 +106,10 @@ COPY --from=builder /opt/bin/opcua-healthprobe /usr/local/bin/opcua-healthprobe
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY docker/healthcheck.sh /usr/local/bin/healthcheck.sh
 COPY docker/generate-cert.sh /usr/local/bin/generate-cert.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/healthcheck.sh /usr/local/bin/generate-cert.sh \
+# A checkout on Windows can give the scripts CRLF line endings ("exec … entrypoint.sh failed: No such
+# file or directory"): strip them, whatever the checkout did.
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh /usr/local/bin/healthcheck.sh /usr/local/bin/generate-cert.sh \
+ && chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/healthcheck.sh /usr/local/bin/generate-cert.sh \
  && ldconfig /usr/local/lib 2>/dev/null || true
 
 COPY config/default.json /etc/opcua-server/config.json

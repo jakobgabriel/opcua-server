@@ -200,6 +200,9 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- **The image starts from a Windows checkout**: the container scripts are stripped of CRLF line
+  endings when the image is built (before, `exec /usr/local/bin/entrypoint.sh failed: No such file
+  or directory`), and `.gitattributes` checks text files out with LF on every OS.
 - Array tags (`double[]`, `int32[]`, …) now get their OPC UA variable: the node was refused
   before because a value rank of 1 needs one array dimension.
 - **A connector could stay `running` on a dead connection** when the connection broke while the
