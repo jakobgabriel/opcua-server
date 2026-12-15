@@ -93,6 +93,69 @@
 }
 
 .directions {
-  max-width: 760px;
+  max-width: 960px;
   margin: 0 auto 3rem;
+  padding: 0 1rem;
+}
+
+.directions .table-scroll {
+  overflow-x: auto;
+}
+
+.directions table {
+  display: table;
+  width: 100%;
+}
+
+.directions tbody th {
+  background: var(--ifm-color-emphasis-100);
+  text-align: left;
+}
+
+.directions td code {
+  white-space: nowrap;
+}
+
+/* Phones: each kind as a small card instead of four narrow columns. */
+@media (max-width: 700px) {
+  .directions thead {
+    display: none;
+  }
+  .directions table,
+  .directions tbody,
+  .directions tbody th {
+    display: block;
+  }
+  .directions tbody tr {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 0.75rem;
+    padding: 0.6rem 0.75rem;
+    border-bottom: 1px solid var(--ifm-table-border-color);
+  }
+  .directions tbody tr:first-child {
+    display: block;
+    padding: 0;
+  }
+  .directions tbody tr:first-child th {
+    border: none;
+    padding: 0.6rem 0.75rem;
+  }
+  .directions tbody td {
+    border: none;
+    padding: 0.1rem 0;
+  }
+  .directions td.what {
+    align-self: center;
+  }
+  .directions td.into,
+  .directions td.out {
+    grid-column: 1 / -1;
+    font-size: 0.9rem;
+  }
+  .directions td.into::before,
+  .directions td.out::before {
+    content: attr(data-label) ': ';
+    color: var(--ifm-color-emphasis-700);
+  }
 }

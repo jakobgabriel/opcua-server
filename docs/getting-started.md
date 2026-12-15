@@ -6,8 +6,9 @@ sidebar_position: 1
 # Getting started
 
 opcua-server is an OPC UA server built on [open62541](https://github.com/open62541/open62541)
-with a built-in **gateway**: it connects the server's address space to MQTT, Sparkplug B,
-WebSocket, HTTP APIs and other OPC UA servers, in both directions. It is one C binary,
+with a built-in **gateway**: it connects the server's address space to PLCs (Siemens S7, Beckhoff
+TwinCAT, Allen-Bradley, Omron, Modbus), MQTT, Sparkplug B, WebSocket, HTTP APIs and other OPC UA
+servers, in both directions. It is one C binary,
 configured with one JSON file, shipped as a small Alpine image.
 
 ```mermaid
@@ -24,6 +25,28 @@ flowchart LR
 ```
 
 The [architecture](architecture.md) page shows what is inside.
+
+## Connector types
+
+A connector talks to one system. A bridge mirrors what it reads into the OPC UA address space,
+and writes back the points marked writable.
+
+| Kind | For | Bridge into OPC UA |
+|---|---|---|
+| [`s7`](siemens-s7.md#the-s7-connector) | Siemens S7-300/400/1200/1500, LOGO! (S7comm, PUT/GET) | `s7-to-opcua` |
+| [`s7plus`](siemens-s7.md#the-s7plus-connector) | Siemens S7-1200/1500, optimized data blocks (S7CommPlus) | `s7plus-to-opcua` |
+| [`ads`](beckhoff-ads.md) | Beckhoff TwinCAT 2/3 | `ads-to-opcua` |
+| [`cip`](allen-bradley-cip.md) | Allen-Bradley ControlLogix, CompactLogix, Micro800 (EtherNet/IP) | `cip-to-opcua` |
+| [`fins`](omron-fins.md) | Omron CS/CJ/CP, NJ/NX | `fins-to-opcua` |
+| [`modbus`](connectors.md#modbus) | Modbus TCP and RTU devices | `modbus-to-opcua` |
+| [`opcua`](connectors.md#opcua) | Other OPC UA servers: methods, events, history | routes |
+| [`mqtt`](connectors.md#mqtt) | MQTT 3.1.1 and 5 brokers, a UNS | `mqtt-to-opcua`, out: `opcua-to-mqtt` |
+| [`sparkplug`](sparkplug.md) | Sparkplug B 3.0, host and edge roles | `sparkplug-to-opcua`, out: `opcua-to-sparkplug` |
+| [`websocket`](connectors.md#websocket) | WebSocket peers, client or server | `websocket-to-opcua`, out: `opcua-to-websocket` |
+| [`rest`](connectors.md#rest) | HTTP/JSON APIs: polling, webhooks, push | routes |
+
+Every setting of every kind is in the [connector reference](connector-reference.md); which
+protocol pairs they cover is in [protocols](protocols.md).
 
 ## 1. Start a server
 

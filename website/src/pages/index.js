@@ -10,9 +10,9 @@ const FEATURES = [
     text: 'open62541 v1.4.6: subscriptions, methods, events, history, all security policies, username/password and X.509, NodeSet2 loading, PubSub, simulators.',
   },
   {
-    title: 'Every protocol in and out',
+    title: 'PLCs and every protocol',
     to: '/docs/protocols',
-    text: 'Bridges mirror whole trees between OPC UA and MQTT, Sparkplug B and WebSocket, in both directions, with write-back.',
+    text: 'Own clients for Siemens S7, Beckhoff ADS, Allen-Bradley, Omron and Modbus PLCs. Bridges mirror whole trees between OPC UA and MQTT, Sparkplug B and WebSocket, with write-back.',
   },
   {
     title: 'Methods across protocols',
@@ -36,25 +36,48 @@ const FEATURES = [
   },
 ];
 
-const DIRECTIONS = [
-  ['MQTT / UNS', 'mqtt-to-opcua', 'opcua-to-mqtt'],
-  ['Sparkplug B', 'sparkplug-to-opcua', 'opcua-to-sparkplug'],
-  ['WebSocket', 'websocket-to-opcua', 'opcua-to-websocket'],
-  ['Modbus TCP / RTU', 'modbus-to-opcua', 'write-back of writable points'],
+// The connector kinds (docs/connectors.md#built-in-kinds) and the bridges of each.
+const CONNECTORS = [
+  {
+    group: 'PLCs and fieldbus',
+    kinds: [
+      ['s7', 'Siemens S7-300/400/1200/1500, LOGO! (S7comm, PUT/GET)', '/docs/siemens-s7#the-s7-connector', 's7-to-opcua'],
+      ['s7plus', 'Siemens S7-1200/1500, optimized data blocks (S7CommPlus)', '/docs/siemens-s7#the-s7plus-connector', 's7plus-to-opcua'],
+      ['ads', 'Beckhoff TwinCAT 2/3 (ADS)', '/docs/beckhoff-ads', 'ads-to-opcua'],
+      ['cip', 'Allen-Bradley ControlLogix, CompactLogix, Micro800 (EtherNet/IP)', '/docs/allen-bradley-cip', 'cip-to-opcua'],
+      ['fins', 'Omron CS/CJ/CP, NJ/NX (FINS)', '/docs/omron-fins', 'fins-to-opcua'],
+      ['modbus', 'Modbus TCP and RTU devices', '/docs/connectors#modbus', 'modbus-to-opcua'],
+    ],
+    out: 'write-back of writable points',
+  },
+  {
+    group: 'OPC UA',
+    kinds: [['opcua', 'Other OPC UA servers: methods, events, history', '/docs/connectors#opcua', 'routes', 'routes; any bridge reads a remote server']],
+  },
+  {
+    group: 'IT and messaging',
+    kinds: [
+      ['mqtt', 'MQTT 3.1.1 and 5 brokers, a UNS', '/docs/connectors#mqtt', 'mqtt-to-opcua', 'opcua-to-mqtt'],
+      ['sparkplug', 'Sparkplug B 3.0, host and edge roles', '/docs/sparkplug', 'sparkplug-to-opcua', 'opcua-to-sparkplug'],
+      ['websocket', 'WebSocket peers, client or server', '/docs/connectors#websocket', 'websocket-to-opcua', 'opcua-to-websocket'],
+      ['rest', 'HTTP/JSON APIs: polling, webhooks, push', '/docs/connectors#rest', 'routes', 'routes'],
+    ],
+  },
 ];
 
 export default function Home() {
   return (
     <Layout
       title="OPC UA server and gateway"
-      description="OPC UA server (open62541) with a built-in gateway to MQTT, Sparkplug B, WebSocket and REST">
+      description="OPC UA server (open62541) with a built-in gateway to Siemens S7, Beckhoff ADS, Allen-Bradley, Omron and Modbus PLCs, MQTT, Sparkplug B, WebSocket and REST">
       <header className="hero hero--opcua">
         <div className="container">
           <Heading as="h1" className="hero__title">
             opcua-server
           </Heading>
           <p className="hero__subtitle">
-            An OPC UA server with a built-in gateway to MQTT, Sparkplug B, WebSocket and REST.
+            An OPC UA server with a built-in gateway to PLCs (Siemens, Beckhoff, Allen-Bradley,
+            Omron, Modbus), MQTT, Sparkplug B, WebSocket and REST.
             <br />
             One C binary, one config file, every direction.
           </p>
@@ -88,30 +111,47 @@ export default function Home() {
         </section>
         <section className="directions">
           <Heading as="h2" className="text--center">
-            Six bridge directions
+            Connector types
           </Heading>
-          <table>
-            <thead>
-              <tr>
-                <th>Protocol</th>
-                <th>Into OPC UA</th>
-                <th>Out of OPC UA</th>
-              </tr>
-            </thead>
-            <tbody>
-              {DIRECTIONS.map(([name, into, out]) => (
-                <tr key={name}>
-                  <td>{name}</td>
-                  <td>
-                    <code>{into}</code>
-                  </td>
-                  <td>
-                    <code>{out}</code>
-                  </td>
+          <p className="text--center">
+            A connector talks to one system; a bridge mirrors it into the OPC UA address space and
+            back. <Link to="/docs/connectors">All settings of every kind</Link>
+          </p>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Kind</th>
+                  <th>For</th>
+                  <th>Into OPC UA</th>
+                  <th>Out of OPC UA</th>
                 </tr>
+              </thead>
+              {CONNECTORS.map((g) => (
+                <tbody key={g.group}>
+                  <tr>
+                    <th colSpan={4}>{g.group}</th>
+                  </tr>
+                  {g.kinds.map(([kind, what, to, into, out]) => (
+                    <tr key={kind}>
+                      <td className="kind">
+                        <Link to={to}>
+                          <code>{kind}</code>
+                        </Link>
+                      </td>
+                      <td className="what">{what}</td>
+                      <td className="into" data-label="Into OPC UA">
+                        <code>{into}</code>
+                      </td>
+                      <td className="out" data-label="Out of OPC UA">
+                        {/-to-/.test(out || '') ? <code>{out}</code> : out || g.out}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
               ))}
-            </tbody>
-          </table>
+            </table>
+          </div>
         </section>
       </main>
     </Layout>
