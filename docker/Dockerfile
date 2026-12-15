@@ -9,7 +9,7 @@ RUN apk add --no-cache \
     build-base cmake ninja git python3 \
     mbedtls-dev mbedtls-static openssl-dev \
     avahi-dev mosquitto-dev libxml2-dev \
-    libwebsockets-dev protobuf-c-dev curl-dev \
+    libwebsockets-dev curl-dev \
     linux-headers bash
 
 WORKDIR /src
@@ -92,7 +92,7 @@ FROM alpine:${ALPINE_VERSION} AS runtime
 
 RUN apk add --no-cache \
     mbedtls openssl avahi-libs mosquitto-libs libxml2 \
-    libwebsockets protobuf-c libcurl libstdc++ \
+    libwebsockets libcurl libstdc++ \
     netcat-openbsd ca-certificates tini bash
 
 # Fixed numeric ids so Kubernetes can enforce runAsNonRoot (USER must be numeric).

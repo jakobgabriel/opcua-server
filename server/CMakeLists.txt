@@ -56,7 +56,6 @@ find_package(Threads REQUIRED)
 find_package(OpenSSL 1.1.1 REQUIRED)
 pkg_check_modules(LWS REQUIRED IMPORTED_TARGET libwebsockets)
 pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)
-pkg_check_modules(PROTOBUFC REQUIRED IMPORTED_TARGET libprotobuf-c)
 pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
 
 # The gateway (tags, connectors, routes, bridges, REST/WebSocket API) runs in the
@@ -130,7 +129,10 @@ set(GW_SRC
     src/gw/gw_api_ws.c
     src/gw/gw_sp_codec.c
     src/gw/gw_kind_sparkplug.c
-    src/gw/sparkplug/sparkplug_b.pb-c.c
+    src/gw/gw_sp_pb.c
+    src/gw/gw_sp_msg.c
+    src/gw/gw_sp_value.c
+    src/gw/gw_sp_array.c
     src/gw/gw_api_connectors.c
     src/gw/gw_routes.c
     src/gw/gw_bridges.c
@@ -183,7 +185,7 @@ endforeach()
 add_library(gw_core STATIC ${GW_SRC})
 target_include_directories(gw_core PUBLIC src/gw ${CJSON_DIR})
 target_link_libraries(gw_core PUBLIC open62541::open62541 cjson_local
-    PkgConfig::LWS PkgConfig::MOSQ PkgConfig::PROTOBUFC PkgConfig::CURL OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS} m)
+    PkgConfig::LWS PkgConfig::MOSQ PkgConfig::CURL OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS} m)
 
 # Certificate generation (srv_cert.c) uses mbedTLS directly; open62541 is built on it.
 find_path(MBEDTLS_INCLUDE_DIR mbedtls/x509_crt.h)

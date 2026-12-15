@@ -195,6 +195,15 @@ Notable changes to opcua-server. The format follows
 
 ### Changed
 
+- **Sparkplug B without protobuf-c and the Tahu `.proto`**: Sparkplug payloads are encoded and
+  decoded by the server's own protobuf code, written from the Sparkplug B 3.0 specification. The
+  EPL-2.0 `.proto`, the code generated from it and protobuf-c are gone from the source tree, the
+  image and `LICENSE-THIRD-PARTY`. Payloads are byte-for-byte the same, and coding them is faster
+  (a 200-metric NDATA: encode about 3x, decode about 2x faster). Decoding now follows
+  Google's protobuf: a known field sent with the wrong wire type is skipped instead of failing the
+  payload, and keys longer than 32 bits are refused. An integer metric value that does not fit 64
+  bits is refused with "out of range" instead of being cast (undefined behaviour before).
+
 - **Modbus without libmodbus**: the `modbus` connector speaks Modbus TCP and RTU with its own
   client instead of libmodbus (LGPL-2.1); the image no longer contains libmodbus. Configs,
   addresses and the REST API are unchanged. New `max_in_flight` (TCP, default 1): that many

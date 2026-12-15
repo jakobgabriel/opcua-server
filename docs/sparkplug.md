@@ -177,5 +177,8 @@ Notes:
   changed per bridge.
 - **Unsupported:** `File`, `PropertySet` and `PropertySetList` metrics are ignored with a
   warning. Sparkplug B 2.2 hosts (STATE as a plain `ONLINE`/`OFFLINE` string) are not supported.
-- **Licence:** the protobuf definition is vendored from Eclipse Tahu (EPL-2.0); see
-  `LICENSE-THIRD-PARTY`.
+- **Payload encoding:** the server encodes and decodes Sparkplug B payloads with its own protobuf
+  code, written from the field numbers of the Sparkplug B 3.0 specification. No `.proto` file,
+  generated code or protobuf library is used. As in Google's protobuf, unknown fields and known
+  fields with the wrong wire type are skipped. Nesting deeper than 32 levels, truncated fields
+  and keys longer than 32 bits are refused.

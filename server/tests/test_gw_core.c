@@ -757,6 +757,86 @@ static void test_sparkplug_codec(void) {
     cJSON_Delete(doc);
 }
 
+/* The protobuf wire rules of the own Sparkplug codec (gw_sp_pb.c, gw_sp_msg.c). */
+static bool sp_dec(const char *bytes, size_t len, gw_sp_payload *p) {
+    return gw_sp_decode(bytes, len, NULL, NULL, p);
+}
+
+static void test_sparkplug_wire(void) {
+    gw_sp_payload p;
+    /* metric {name "a", datatype Int32, int_value 7}: 12 09 0a 01 61 20 03 50 07 + seq 3 */
+    CHECK(sp_dec("\x12\x07\x0a\x01" "a" "\x20\x03\x50\x07\x18\x03", 11, &p) && p.n == 1 && p.seq == 3 &&
+          p.m[0].value->valuedouble == 7);
+    gw_sp_payload_clear(&p);
+    /* a known field with the wrong wire type is skipped, as in Google's protobuf: is_null (7) as fixed32 */
+    CHECK(sp_dec("\x12\x0c\x0a\x01" "a" "\x20\x03\x3d\x01\x00\x00\x00\x50\x07", 14, &p) && p.n == 1 && !p.m[0].is_null &&
+          p.m[0].value->valuedouble == 7);
+    gw_sp_payload_clear(&p);
+    /* the value oneof sent with the wrong wire type is skipped too: int_value (10) as length-delimited */
+    CHECK(sp_dec("\x12\x07\x0a\x01" "a" "\x20\x03\x52\x00", 9, &p) && p.n == 1 && cJSON_IsNull(p.m[0].value));
+    gw_sp_payload_clear(&p);
+    /* unknown fields of every wire type are skipped */
+    CHECK(sp_dec("\xa8\x1f\x05\xb1\x1f\x01\x02\x03\x04\x05\x06\x07\x08\xba\x1f\x01\x00\xc5\x1f\x01\x02\x03\x04\x18\x09", 25, &p) &&
+          p.seq == 9 && p.n == 0);
+    gw_sp_payload_clear(&p);
+    /* a 10-byte varint drops bits past 64 (as protobuf); 11 bytes are refused */
+    CHECK(sp_dec("\x08\xff\xff\xff\xff\xff\xff\xff\xff\xff\x7f", 11, &p));
+    gw_sp_payload_clear(&p);
+    CHECK(!sp_dec("\x08\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01", 12, &p));
+    /* keys: field 0, group wire types and keys longer than 5 bytes or 32 bits are refused */
+    CHECK(!sp_dec("\x00\x01", 2, &p));
+    CHECK(!sp_dec("\x0b\x0c", 2, &p));
+    CHECK(!sp_dec("\x88\x80\x80\x80\x80\x00\x01", 7, &p));
+    CHECK(!sp_dec("\xf8\xff\xff\xff\x7f\x01", 6, &p));
+    CHECK(sp_dec("\xf8\xff\xff\xff\x0f\x01", 6, &p)); /* field 2^29-1 */
+    gw_sp_payload_clear(&p);
+    /* lengths never run past the input */
+    CHECK(!sp_dec("\x12\x05\x0a\x01" "a", 5, &p));
+    CHECK(!sp_dec("\x12\xff\xff\xff\xff\x0f", 6, &p));
+    CHECK(!sp_dec("\x19\x01\x02\x03", 4, &p)); /* fixed64 cut short */
+    /* DataSet types packed or not; rows of DataSetValues */
+    static const char ds[] = "\x12\x1e\x0a\x01" "d" "\x20\x10\x8a\x01\x16\x08\x02\x12\x01" "x" "\x12\x01" "y"
+                             "\x1a\x02\x03\x0c\x22\x08\x0a\x02\x08\x05\x0a\x02\x32\x00";
+    CHECK(sp_dec(ds, sizeof ds - 1, &p) && p.n == 1);
+    if (p.n == 1) {
+        char *js = cJSON_PrintUnformatted(p.m[0].value);
+        CHECK_STR(js, "{\"columns\":[\"x\",\"y\"],\"types\":[\"Int32\",\"String\"],\"rows\":[[5,\"\"]]}");
+        free(js);
+    }
+    gw_sp_payload_clear(&p);
+    /* nesting is limited: templates 40 deep are refused, 10 deep are fine */
+    for (int depth = 10; depth <= 40; depth += 30) {
+        uint8_t buf[512];
+        size_t n = 0;
+        uint8_t body[512];
+        size_t bn = 0; /* innermost metric: name "x", Int32, 1 */
+        memcpy(body, "\x0a\x01x\x20\x03\x50\x01", 7);
+        bn = 7;
+        for (int i = 0; i < depth; i++) { /* metric { datatype Template, template_value { metrics [body] } } */
+            uint8_t t[512];
+            size_t tn = 0;
+            t[tn++] = 0x12, t[tn++] = (uint8_t)bn;
+            memcpy(t + tn, body, bn), tn += bn;
+            bn = 0;
+            body[bn++] = 0x20, body[bn++] = 0x13, body[bn++] = 0x92, body[bn++] = 0x01, body[bn++] = (uint8_t)tn;
+            memcpy(body + bn, t, tn), bn += tn;
+        }
+        buf[n++] = 0x12, buf[n++] = (uint8_t)bn;
+        memcpy(buf + n, body, bn), n += bn;
+        bool ok = gw_sp_decode(buf, n, NULL, NULL, &p);
+        CHECK(depth == 10 ? ok && p.n == 1 && cJSON_IsObject(p.m[0].value) : !ok);
+        gw_sp_payload_clear(&p);
+    }
+    /* encoding refuses integers that do not fit 64 bits instead of casting them */
+    cJSON *big = cJSON_CreateNumber(1e30);
+    gw_sp_out o = {.name = "a", .datatype = GW_SP_INT8, .value = big};
+    size_t len;
+    char *why = NULL;
+    CHECK(!gw_sp_encode(&o, 1, -1, 0, &len, &why) && why && strstr(why, "out of range"));
+    free(why);
+    cJSON_Delete(big);
+}
+
 /* Modbus addresses, byte orders and value ranges (the kind's pure parts). */
 static bool mb_ok(const char *address, const mb_defaults *d, mb_addr *a) {
     char *why = NULL;
@@ -3718,6 +3798,7 @@ int main(void) {
     RUN(test_schema);
     RUN(test_loop);
     RUN(test_sparkplug_codec);
+    RUN(test_sparkplug_wire);
     RUN(test_modbus);
     RUN(test_s7);
     RUN(test_s7comm);

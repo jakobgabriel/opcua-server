@@ -5,22 +5,18 @@
     python3 ci/module_size.py --update  rewrite ci/module_size.allow to the files' sizes now
 
 Files that were larger before the limit came in are listed in ci/module_size.allow with their
-size then: they may shrink but not grow, and leave the list once they are split. Generated
-code (sparkplug/*.pb-c.*) is not counted."""
+size then: they may shrink but not grow, and leave the list once they are split."""
 import pathlib
 import sys
 
 LIMIT = 500
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ALLOW = ROOT / "ci" / "module_size.allow"
-GENERATED = (".pb-c.c", ".pb-c.h")
 
 
 def sizes():
     out = {}
     for p in sorted((ROOT / "server" / "src").rglob("*.[ch]")):
-        if p.name.endswith(GENERATED):
-            continue
         with open(p, "rb") as f:
             out[p.relative_to(ROOT).as_posix()] = sum(1 for _ in f)
     return out

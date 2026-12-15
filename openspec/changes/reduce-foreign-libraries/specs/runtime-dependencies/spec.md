@@ -35,7 +35,7 @@ Every parser added by this change SHALL check every length from the network agai
 - **THEN** the read fails as an invalid PLC answer and no byte past the buffer is read or written
 
 ### Requirement: Small modules
-No C source or header under `server/src`, other than generated code, SHALL have more than 500 lines, except the files listed in `ci/module_size.allow`, which SHALL NOT grow beyond their listed size. Own protocol code written for this change SHALL meet the limit, split into files by concern with an internal header for what they share. CI SHALL check the limit on every pull request.
+No C source or header under `server/src` SHALL have more than 500 lines, except the files listed in `ci/module_size.allow`, which SHALL NOT grow beyond their listed size. Own protocol code written for this change SHALL meet the limit, split into files by concern with an internal header for what they share. CI SHALL check the limit on every pull request.
 
 #### Scenario: A module grows past the limit
 - **WHEN** a change makes a source file under `server/src` longer than 500 lines, or a listed file longer than its entry
@@ -66,3 +66,17 @@ With `max_in_flight: "auto"` the `modbus` kind SHALL start at one request in fli
 - **WHEN** a device loses requests that arrive while it is answering another, and `max_in_flight` is `"auto"`
 - **THEN** the level goes back to one after the first loss, and the ceiling stays at one
 
+### Requirement: Sparkplug B payloads in own code
+The Sparkplug codec SHALL encode and decode Sparkplug B 3.0 payloads with its own protobuf code. Decoding SHALL skip unknown fields and known fields sent with the wrong wire type, SHALL fail a payload with a truncated field, a key longer than 5 bytes or 32 bits, field number 0, a group wire type or nesting deeper than 32 messages, and SHALL keep memory bounded by the payload size. Encoding SHALL write fields in field-number order and SHALL refuse an integer value that does not fit 64 bits.
+
+#### Scenario: A known field with the wrong wire type
+- **WHEN** a DDATA metric carries `is_null` (field 7) as a fixed32 and an `int_value`
+- **THEN** `is_null` is skipped and the metric's value is the `int_value`
+
+#### Scenario: Templates nested too deep
+- **WHEN** a payload holds a Template metric nested 40 levels deep
+- **THEN** the payload is refused as undecodable and nothing past the buffer is read
+
+#### Scenario: An integer metric out of range
+- **WHEN** a bridge writes 1e30 to an Int8 metric
+- **THEN** the encode fails with "out of range" and no payload is published

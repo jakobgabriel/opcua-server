@@ -28,7 +28,7 @@ list of dependencies and the exact open62541 build options are in
 ```bash
 sudo apt-get install build-essential cmake ninja-build pkg-config git \
   libmbedtls-dev libxml2-dev libavahi-client-dev libwebsockets-dev libmosquitto-dev \
-  libprotobuf-c-dev libcurl4-openssl-dev libmodbus-dev mosquitto
+  libcurl4-openssl-dev libmodbus-dev mosquitto
 # build and install open62541 v1.4.6 as described in docs/development.md, then:
 cmake -S server -B server/build -G Ninja -DCMAKE_PREFIX_PATH=/opt/open62541
 cmake --build server/build

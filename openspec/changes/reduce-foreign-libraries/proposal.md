@@ -28,6 +28,11 @@ change: they are the platform the server is built on.
 
 Two files written by test emulators (`mem.json`, `stats.json`) are committed at the repository root.
 
+libcurl carries much more than its own license. The server uses it for one blocking request at a
+time (the `rest` kind and the Kubernetes API), yet on Debian it links about 30 more shared
+libraries: GnuTLS, nettle, GMP, libssh, librtmp, Kerberos, OpenLDAP, libidn2, libpsl and others,
+several of them LGPL.
+
 ## What Changes
 
 In order of license weight; each phase complete (tests, fuzzing, sanitizers, chaos, docs) before
@@ -42,8 +47,12 @@ the next:
    OpenSSL), and **own Sparkplug B payload codec** written from the Sparkplug specification
    (protobuf wire format, no vendored `.proto`, no generated code). libmosquitto, protobuf-c and
    the EPL files go away.
-4. Optional, permissive licenses: own HTTP client (libcurl) and own HTTP/WebSocket server and
-   client (libwebsockets).
+4. Optional, permissive licenses: own HTTP client (libcurl, and with it its transitive libraries)
+   and own HTTP/WebSocket server and client (libwebsockets).
+
+After phase 3 the server links, apart from the C library: open62541, mbedTLS and OpenSSL (the
+platform), libxml2 (nodeset import, MIT), libcap, libmosquitto until phase 3 ends, and libcurl
+and libwebsockets until phase 4.
 
 Tests keep talking to independent implementations (python-snap7 or snap7 server, libmodbus or
 Python peers, the Mosquitto broker); a library used only by tests is not shipped.

@@ -23,7 +23,7 @@ sidebar_position: 90
 ## Build
 
 Dependencies: a C compiler, CMake ≥ 3.16, pkg-config, open62541 v1.4 (installed with its CMake
-package), libwebsockets, libmosquitto, protobuf-c, libcurl, mbedTLS, OpenSSL, libxml2. For the tests: Mosquitto (the
+package), libwebsockets, libmosquitto, libcurl, mbedTLS, OpenSSL, libxml2. For the tests: Mosquitto (the
 broker) and libmodbus, whose server plays an independent Modbus device (the server has its own Modbus client). Optional for the Siemens tests: snap7 as an independent S7 PLC
 (`ci/build-snap7.sh /opt/snap7`, then `OPCUA_SNAP7_LIB=/opt/snap7/lib/libsnap7.so.1`; the server itself
 does not use it) and the `s7commplus` Python package as the S7CommPlus emulator
@@ -35,7 +35,7 @@ On Debian/Ubuntu:
 ```bash
 sudo apt-get install build-essential cmake ninja-build pkg-config git python3 \
   libmbedtls-dev libssl-dev libxml2-dev libavahi-client-dev \
-  libwebsockets-dev libmosquitto-dev libprotobuf-c-dev libcurl4-openssl-dev libmodbus-dev mosquitto
+  libwebsockets-dev libmosquitto-dev libcurl4-openssl-dev libmodbus-dev mosquitto
 
 # open62541 (the Dockerfile's builder stage uses the same options)
 git clone --depth 1 --branch v1.4.6 https://github.com/open62541/open62541.git
