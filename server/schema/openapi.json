@@ -5209,7 +5209,8 @@
        "s7plus-to-opcua",
        "ads-to-opcua",
        "fins-to-opcua",
-       "cip-to-opcua"
+       "cip-to-opcua",
+       "melsec-to-opcua"
       ]
      },
      "enabled": {
@@ -6884,6 +6885,137 @@
         }
        }
       }
+     },
+     {
+      "if": {
+       "properties": {
+        "type": {
+         "const": "melsec-to-opcua"
+        }
+       }
+      },
+      "then": {
+       "properties": {
+        "source": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "connector",
+          "points"
+         ],
+         "properties": {
+          "connector": {
+           "type": "string",
+           "description": "A melsec connector"
+          },
+          "poll_interval_ms": {
+           "type": "integer",
+           "minimum": 50,
+           "description": "Default: the connector's poll_interval_ms, else 1000"
+          },
+          "points": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+             "name",
+             "address"
+            ],
+            "properties": {
+             "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Tag path below the bridge's folder, '/'-separated"
+             },
+             "address": {
+              "type": "string",
+              "description": "A MELSEC address: <device><number>[.<bit>][:<type>[:<order>]], e.g. D100, D200:float32, M10, X1F"
+             },
+             "datatype": {
+              "type": "string",
+              "description": "Tag datatype; default from the address type (double when scaled)"
+             },
+             "unit": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string"
+             },
+             "eu_range": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+               "low",
+               "high"
+              ],
+              "properties": {
+               "low": {
+                "type": "number"
+               },
+               "high": {
+                "type": "number"
+               }
+              }
+             },
+             "scale": {
+              "type": "number",
+              "description": "value = raw * scale + offset"
+             },
+             "offset": {
+              "type": "number"
+             },
+             "writable": {
+              "type": "boolean",
+              "default": false,
+              "description": "OPC UA clients may write it (not timer and counter contacts and coils, nor bits of word devices)"
+             }
+            }
+           }
+          }
+         }
+        },
+        "target": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "root": {
+           "type": "string",
+           "default": "MELSEC"
+          },
+          "name_template": {
+           "type": "string",
+           "default": "{root}/{connector}/{name}"
+          }
+         }
+        },
+        "options": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "remove_grace_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 60
+          },
+          "max_items": {
+           "type": "integer",
+           "minimum": 1,
+           "default": 10000
+          },
+          "deadband": {
+           "$ref": "#/components/schemas/bridge_deadband"
+          },
+          "min_interval_ms": {
+           "type": "integer",
+           "minimum": 0,
+           "default": 0
+          }
+         }
+        }
+       }
+      }
      }
     ]
    },
@@ -7569,6 +7701,7 @@
        "ads",
        "cip",
        "fins",
+       "melsec",
        "modbus",
        "s7",
        "s7plus"

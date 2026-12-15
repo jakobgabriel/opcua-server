@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shop-floor faults against the PLC connectors: s7, s7plus, ads, fins, cip and modbus.
+"""Shop-floor faults against the PLC connectors: s7, s7plus, ads, fins, melsec, cip and modbus.
 
 Starts the server with one connector and one bridge per PLC kind, each PLC behind a TCP proxy this
 script controls, and a counter in every PLC that changes every 100 ms. Then, PLC by PLC, it
@@ -10,7 +10,7 @@ injects faults and measures from the gateway's REST API:
     off       connections reset and new ones refused (PLC powered off)
     slow      200 ms more latency each way (a congested or radio link)
     restart   the PLC process is restarted, its memory and sessions lost
-    mode      the PLC leaves RUN (ads STOP, fins PROGRAM, cip PROGRAM, s7 STOP), where the emulator can
+    mode      the PLC leaves RUN (ads STOP, fins PROGRAM, melsec STOP, cip PROGRAM, s7 STOP), where the emulator can
     fault     a major controller fault (cip)
 
 For every fault it checks:
@@ -33,7 +33,7 @@ API, TOKEN = 15580, "faults-token"
 DETECT_S, RECOVER_S, WRITE_S, API_S, FAULT_S = 6.0, 12.0, 6.0, 1.0, 6.0
 PLCS = {  # name: (emulator port, proxy port)
     "s7": (15502, 15512), "s7plus": (15503, 15513), "ads": (15504, 15514),
-    "fins": (15505, 15515), "cip": (15506, 15516), "modbus": (15507, 15517),
+    "fins": (15505, 15515), "cip": (15506, 15516), "modbus": (15507, 15517), "melsec": (15508, 15518),
 }
 FAILS, ROWS = [], []
 
@@ -97,7 +97,7 @@ class Plcs:
 
     def __init__(self):
         self.procs, self.count, self.s7 = {}, 0, None
-        for name in ("s7plus", "ads", "fins", "cip"):
+        for name in ("s7plus", "ads", "fins", "cip", "melsec"):
             self.start(name)
         self.start_s7(); self.start_modbus()
         threading.Thread(target=self.tick, daemon=True).start()
@@ -189,13 +189,14 @@ class Plcs:
             self.poke("s7plus", f"1 4 {struct.pack('>h', n % 32000).hex()}")
             self.poke("ads", f"MAIN.counter {struct.pack('<i', n).hex()}")
             self.poke("fins", f"D0 {struct.pack('>H', n & 0xFFFF).hex()}")
+            self.poke("melsec", f"D0 {struct.pack('<H', n & 0xFFFF).hex()}")
             self.poke("cip", f"Count {n}")
             time.sleep(0.1)
 
     def set_mode(self, name, on):
         """The PLC leaves RUN (on) or goes back to RUN; False when the emulator cannot."""
         d = self.sdir(name)
-        files = {"ads": ("state", "6"), "fins": ("mode", "0"), "cip": ("mode", "program")}
+        files = {"ads": ("state", "6"), "fins": ("mode", "0"), "cip": ("mode", "program"), "melsec": ("mode", "2")}
         if name == "s7" and self.s7:
             self.s7.set_cpu_status(4 if on else 8); return True
         if name not in files: return False
@@ -224,12 +225,14 @@ def config():
          "ads": conn("ads", PLCS["ads"][1], ams_net_id="127.0.0.1.1.1", state_check_ms=1000),
          "fins": conn("fins", PLCS["fins"][1], status_interval_ms=1000),
          "cip": conn("cip", PLCS["cip"][1], status_interval_ms=1000),
+         "melsec": conn("melsec", PLCS["melsec"][1], status_interval_ms=1000),
          "modbus": conn("modbus", PLCS["modbus"][1])}
     points = {"s7": [("Counter", "DB1.DBD0:dint", "int32"), ("Set", "DB1.DBD4:dint", "int32")],
               "s7plus": [("Counter", "Data.count", "int16"), ("Set", "Data.setpoint", "double")],
               "ads": [("Counter", "MAIN.counter", "int32"), ("Set", "GVL.setpoint", "double")],
               "fins": [("Counter", "D0", "uint16"), ("Set", "D200:int16", "int16")],
               "cip": [("Counter", "Count:DINT", "int32"), ("Set", "Setpoint:DINT", "int32")],
+              "melsec": [("Counter", "D0:uint16", "uint16"), ("Set", "D200", "int16")],
               "modbus": [("Counter", "hr/0", "uint16"), ("Set", "hr/10", "uint16")]}
     bridges = []
     for k, pts in points.items():

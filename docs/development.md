@@ -114,6 +114,7 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 | `fuzz_s7plus` | S7CommPlus replies from a PLC (frames, PValues, Get/SetMulti, CreateObject, explore, protection), symbols, values |
 | `fuzz_ads` | ADS replies from a PLC (AMS/TCP frames, symbol and datatype uploads, sum replies, notifications, route replies), symbol paths, values |
 | `fuzz_fins` | FINS replies from a PLC (FINS/TCP stream, FINS/UDP datagrams, end codes, controller data and status), FINS addresses, values decoded and encoded |
+| `fuzz_melsec` | MC protocol replies from a PLC (3E and 4E TCP streams, UDP datagrams, end codes and error information, CPU model), MELSEC addresses for every series, values decoded at any offset into a read and encoded |
 | `fuzz_cip` | EtherNet/IP and CIP replies from a controller (encapsulation stream, SendRRData items, CIP replies, Multiple Service Packets, identity, tag lists, templates), structures decoded with templates, tag addresses, route paths, values encoded and decoded |
 | `fuzz_kube` | Kubernetes API responses of the deploy controller (Deployment and Pod lists, Status objects) and registry entries rendered into an edge's objects |
 
@@ -128,7 +129,7 @@ server/build-fuzz/fuzz_sp_decode crash-<hash>   # reproduce a finding
 Every input a fuzzer found becomes a case in `test_fuzz_regressions` (`test_gw_core`).
 
 **Chaos** (`ci/chaos.sh`) starts the sanitizer build with MQTT, Sparkplug host and edge, Modbus,
-S7, S7CommPlus, ADS, FINS, EtherNet/IP, WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
+S7, S7CommPlus, ADS, FINS, MELSEC, EtherNet/IP, WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
 same time:
 
 - sends malformed HTTP, oversized headers and bodies, hundreds of idle and half-sent connections,
@@ -161,6 +162,12 @@ same time:
   PROGRAM mode, hangs, refuses reads and restarts; two more `fins` connectors talk to a PLC that
   answers garbage over FINS/TCP and FINS/UDP (`ci/chaos/fins_chaos.py`). They run routes and
   `fins-to-opcua` bridges;
+- sits between two `melsec` connectors (3E and 4E frames) and the MELSEC emulator, corrupting
+  the PLC's answers (data lengths, subheaders and ASCII answers, foreign serial numbers, end
+  codes, data of the wrong length, truncated, split and duplicated frames, stalls, resets), while
+  the emulator goes to STOP and PAUSE, hangs, refuses reads, closes its connections and restarts;
+  two more `melsec` connectors talk to a PLC that answers garbage over TCP and UDP
+  (`ci/chaos/melsec_chaos.py`). They run routes and `melsec-to-opcua` bridges;
 - sits between a `cip` connector and the Logix emulator, corrupting the controller's EtherNet/IP
   answers (encapsulation lengths, commands, sessions and status, sender contexts, item counts,
   CIP status, Multiple Service Packet offsets, type codes and handles, data of the wrong length,
@@ -189,7 +196,7 @@ connectors behave as a shop floor needs, when a PLC fails the ways real ones do?
 
 **Setup.**
 - It starts one PLC of each kind: s7, a python-snap7 server; modbus, a small in-process server;
-  s7plus, ads, fins and cip, the emulators.
+  s7plus, ads, fins, cip and melsec, the emulators.
 - Each PLC sits behind a proxy that can pass traffic, drop it (a pulled cable), slow it, or refuse
   connections.
 - The gateway runs one connector and one bridge per PLC, reconnecting with 1 s to 60 s backoff.
@@ -204,7 +211,7 @@ connectors behave as a shop floor needs, when a PLC fails the ways real ones do?
 | `off` | connections are reset and new ones refused (6 s) |
 | `slow` | 200 ms more latency in each direction (6 s) |
 | `restart` | the PLC process is stopped and started again, its memory and sessions lost |
-| `mode` | the PLC leaves RUN (ADS state, FINS mode, CIP program mode, S7 CPU stop) |
+| `mode` | the PLC leaves RUN (ADS state, FINS mode, CIP program mode, MELSEC STOP, S7 CPU stop) |
 | `fault` | a CIP major fault |
 
 **Checks**, for each fault:

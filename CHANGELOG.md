@@ -8,6 +8,18 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Mitsubishi MELSEC**: the `melsec` connector kind, an own C implementation of the MC protocol
+  (SLMP) with binary 3E and 4E frames over TCP and UDP, for the Q/L, iQ-R and iQ-F (FX5) series.
+  - Addresses are devices: `D100`, `D100:float32`, `M10`, `X1F`, `W1A:int32`, `ZR1000`, `D10.A`,
+    `D300:string20`. Words are int16 by default and in `cdab` order (low word first, as the CPU stores them).
+  - Reads are batched into Batch Read requests of up to 960 words; writes use Batch Write.
+  - The CPU model is logged at start. SD203 reports the run state: STOP and PAUSE make the
+    connector degraded and values uncertain.
+  - Late answers never reach the values: 4E matches the serial number, a 3E TCP connection is
+    reopened after a timeout, and late UDP datagrams are dropped.
+  - Also the `melsec-to-opcua` bridge, `melsec` as an edge PLC kind, a stdlib MC emulator for the
+    tests, `fuzz_melsec`, a MELSEC chaos run (`ci/chaos/melsec_chaos.py`) and melsec in
+    `ci/plc_faults.py`. See `docs/mitsubishi-melsec.md`.
 - **Laptop lab** (`lab/`): `docker compose up -d --build` starts an extrusion line.
   - **PLCs**: a Beckhoff head PLC (ADS) and eight machine PLCs over S7comm, S7CommPlus, FINS,
     Modbus TCP and EtherNet/IP (two extruders, vacuum tank, cooling bath, puller, online lamination,

@@ -298,6 +298,70 @@
       "max_ms": 500
      }
     }
+   },
+   {
+    "id": "melsecbad",
+    "kind": "melsec",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11118,
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "max_gap": 20,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "melsec4e",
+    "kind": "melsec",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11118,
+     "frame": "4e",
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "melsecjunk",
+    "kind": "melsec",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11119,
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 200,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "melsecudp",
+    "kind": "melsec",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11119,
+     "transport": "udp",
+     "frame": "4e",
+     "series": "iqr",
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
    }
   ],
   "tags": [
@@ -437,6 +501,30 @@
    {
     "name": "MB/AutoReg",
     "datatype": "int32"
+   },
+   {
+    "name": "MC/Temp",
+    "datatype": "double"
+   },
+   {
+    "name": "MC/Label",
+    "datatype": "string"
+   },
+   {
+    "name": "MC/Out",
+    "datatype": "int16"
+   },
+   {
+    "name": "MC/Junk",
+    "datatype": "double"
+   },
+   {
+    "name": "MC/Udp",
+    "datatype": "double"
+   },
+   {
+    "name": "MC/Four",
+    "datatype": "double"
    }
   ],
   "routes": [
@@ -617,6 +705,36 @@
     "id": "cip-junk",
     "source": "cipjunk:Motors[1].Drive",
     "target": "tag:CIP/Junk"
+   },
+   {
+    "id": "mc-temp",
+    "source": "melsecbad:D100:float32",
+    "target": "tag:MC/Temp"
+   },
+   {
+    "id": "mc-label",
+    "source": "melsecbad:D302:string6",
+    "target": "tag:MC/Label"
+   },
+   {
+    "id": "mc-out",
+    "source": "tag:MC/Out",
+    "target": "melsecbad:D200"
+   },
+   {
+    "id": "mc-four",
+    "source": "melsec4e:D0:int64",
+    "target": "tag:MC/Four"
+   },
+   {
+    "id": "mc-junk",
+    "source": "melsecjunk:D100:float64",
+    "target": "tag:MC/Junk"
+   },
+   {
+    "id": "mc-udp",
+    "source": "melsecudp:D0:bcd32",
+    "target": "tag:MC/Udp"
    }
   ],
   "bridges": [
@@ -1087,6 +1205,122 @@
     },
     "target": {
      "root": "ChaosMQTT3"
+    }
+   },
+   {
+    "id": "melsec-points",
+    "type": "melsec-to-opcua",
+    "source": {
+     "connector": "melsecbad",
+     "poll_interval_ms": 100,
+     "points": [
+      {
+       "name": "Temp",
+       "address": "D100:float32",
+       "writable": true
+      },
+      {
+       "name": "Words",
+       "address": "D0:uint64"
+      },
+      {
+       "name": "Relay",
+       "address": "M5",
+       "writable": true
+      },
+      {
+       "name": "Lamp",
+       "address": "Y10",
+       "writable": true
+      },
+      {
+       "name": "Input",
+       "address": "X1F"
+      },
+      {
+       "name": "T",
+       "address": "TN0:bcd16"
+      },
+      {
+       "name": "Done",
+       "address": "TS0"
+      },
+      {
+       "name": "Count",
+       "address": "CC2"
+      },
+      {
+       "name": "Zr",
+       "address": "ZR100",
+       "scale": 0.5
+      },
+      {
+       "name": "Bit",
+       "address": "D10.A"
+      },
+      {
+       "name": "Far",
+       "address": "D40000"
+      }
+     ]
+    }
+   },
+   {
+    "id": "melsec-junk-points",
+    "type": "melsec-to-opcua",
+    "source": {
+     "connector": "melsecjunk",
+     "poll_interval_ms": 100,
+     "points": [
+      {
+       "name": "Temp",
+       "address": "D100:float32",
+       "writable": true
+      },
+      {
+       "name": "Words",
+       "address": "D0:uint64"
+      },
+      {
+       "name": "Relay",
+       "address": "M5",
+       "writable": true
+      },
+      {
+       "name": "Lamp",
+       "address": "Y10",
+       "writable": true
+      },
+      {
+       "name": "Input",
+       "address": "X1F"
+      },
+      {
+       "name": "T",
+       "address": "TN0:bcd16"
+      },
+      {
+       "name": "Done",
+       "address": "TS0"
+      },
+      {
+       "name": "Count",
+       "address": "CC2"
+      },
+      {
+       "name": "Zr",
+       "address": "ZR100",
+       "scale": 0.5
+      },
+      {
+       "name": "Bit",
+       "address": "D10.A"
+      },
+      {
+       "name": "Far",
+       "address": "D40000"
+      }
+     ]
     }
    }
   ],

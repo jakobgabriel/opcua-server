@@ -184,6 +184,23 @@ values uncertain. See [Omron FINS](omron-fins.md).
 
 All settings: [connector reference](connector-reference.md#fins).
 
+## melsec
+
+```json
+{"id": "press2", "kind": "melsec", "config": {"host": "192.168.3.39", "port": 5000, "series": "fx5"}}
+```
+
+Mitsubishi iQ-R, iQ-F (FX5), Q and L controllers over the MC protocol (SLMP), binary 3E or 4E
+frames over TCP (default) or UDP, with an own C implementation. Addresses are devices:
+`D100:float32`, `M10`, `X1F`, `W1A:int32`, `ZR100`, `D10.A`, timers and counters (`TN0`, `TS0`,
+`CN2`). `series` picks the request format (`ql`, `iqr`, or `fx5` with octal X and Y). 32-bit
+values default to MELSEC's word order, low word first. Reads are batched into Batch Reads per
+device, bits of bit devices in words of 16 points; a refused batch is read address by address.
+STOP and PAUSE make the connector degraded and values uncertain. See
+[Mitsubishi MELSEC](mitsubishi-melsec.md).
+
+All settings: [connector reference](connector-reference.md#melsec).
+
 ### `cip`
 
 ```json
