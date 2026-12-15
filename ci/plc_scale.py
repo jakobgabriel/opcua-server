@@ -98,14 +98,15 @@ class Plcs:
         self.o, self.work, self.procs, self.s7 = o, work, [], {}
         n, t = o.plcs, o.tags
         self.names = {k: [f"{k}-{i + 1}" for i in range(n)] for k in o.kinds}
+        # written once, before any emulator reads them
+        sym, tf = os.path.join(work, "ads_symbols.json"), os.path.join(work, "cip_tags.json")
+        with open(sym, "w") as f: json.dump([["Bench.clock", "DINT"]], f)
+        with open(tf, "w") as f: json.dump([[f"V{j}", "REAL", 0.0] for j in range(t)] + [["Clock", "DINT", 0]], f)
         for i, name in enumerate(self.names.get("ads", [])):
-            sym = os.path.join(work, "ads_symbols.json"); json.dump([["Bench.clock", "DINT"]], open(sym, "w"))
             self.spawn("ads", name, BASE["ads"] + i, ["--bulk", "Bulk", str(t), "--symbols", sym, "--max-notes", "10"])
         for i, name in enumerate(self.names.get("fins", [])):
             self.spawn("fins", name, BASE["fins"] + i, [])
         for i, name in enumerate(self.names.get("cip", [])):
-            tf = os.path.join(work, "cip_tags.json")
-            json.dump([[f"V{j}", "REAL", 0.0] for j in range(t)] + [["Clock", "DINT", 0]], open(tf, "w"))
             self.spawn("cip", name, BASE["cip"] + i, ["--tags", tf])
         for i, name in enumerate(self.names.get("s7plus", [])):
             self.spawn("s7plus", name, BASE["s7plus"] + i, [])
@@ -128,6 +129,11 @@ class Plcs:
         log = open(os.path.join(self.work, name + ".log"), "w")
         self.procs.append(subprocess.Popen([sys.executable, os.path.join(FIX, f"{kind}_emulator.py"), str(port), self.sdir(name)] + extra,
                                            stdout=subprocess.DEVNULL, stderr=log))
+        self.procs[-1].plc = name
+
+    def dead(self):
+        """PLCs whose process has exited: the run would measure a missing PLC."""
+        return [getattr(p, "plc", "modbus") for p in self.procs if p.poll() is not None]
 
     def poke(self, name, lines):
         p = os.path.join(self.sdir(name), "poke")
@@ -302,6 +308,7 @@ def main():
             r, _ = reads(probe)
             if len(r) == len(probe) and all(x.get("quality") == "good" for x in r.values()): break
             if srv.poll() is not None: sys.exit(f"the server exited ({srv.returncode}), see {o.work}/server.log")
+            if plcs.dead(): sys.exit(f"PLC processes exited: {plcs.dead()}, see {o.work}/<plc>.log")
             time.sleep(0.37)  # not a divisor of the poll interval: no phase lock
         else:
             bad = [n for n in probe if (r.get(n) or {}).get("quality") != "good"]
@@ -320,6 +327,7 @@ def main():
             _, rss, thr = proc_stat(srv.pid); rss_max = max(rss_max, rss)
             time.sleep(0.37)  # not a divisor of the poll interval: no phase lock
         cpu1, wall1 = proc_stat(srv.pid)[0], time.monotonic()
+        rep["plc_processes_exited"] = plcs.dead()
         rep["cpu_percent"] = round(100 * (cpu1 - cpu0) / (wall1 - wall0), 1)
         rep["rss_mb_max"], rep["threads"] = rss_max, thr
         rep["clock_age_ms"] = {k: summary(v) for k, v in ages.items()}
