@@ -76,7 +76,7 @@ static void schedule(gw_link *l) {
 
 /* network thread */
 static void on_message(void *ctx, const char *topic, const void *payload, int len, bool retain,
-                       const mosquitto_property *props) {
+                       const gw_mqtt_props *props) {
     (void)props;
     gw_link *l = ctx;
     if (len < 0) return;

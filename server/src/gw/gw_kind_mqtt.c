@@ -84,45 +84,35 @@ static bool has_wildcards(const cJSON *config, const char *address) { return gw_
 
 /* ---------------------------------------------------------------- messages */
 
-static cJSON *message_json(const void *payload, int len, bool retain, const mosquitto_property *props) {
+static cJSON *message_json(const void *payload, int len, bool retain, const gw_mqtt_props *props) {
     cJSON *o = cJSON_CreateObject();
     char *b = gw_base64_encode(payload, (size_t)len, false);
     cJSON_AddStringToObject(o, "payload", b);
     free(b);
     cJSON_AddBoolToObject(o, "retain", retain);
-    char *rt = NULL;
-    if (props && mosquitto_property_read_string(props, MQTT_PROP_RESPONSE_TOPIC, &rt, false)) {
-        cJSON_AddStringToObject(o, "response_topic", rt);
-        free(rt);
-    } else {
-        cJSON_AddNullToObject(o, "response_topic");
-    }
-    void *cd = NULL;
-    uint16_t cdlen = 0;
-    if (props && mosquitto_property_read_binary(props, MQTT_PROP_CORRELATION_DATA, &cd, &cdlen, false)) {
-        char *e = gw_base64_encode(cd, cdlen, false);
+    const gw_mqtt_prop *rt = gw_mqtt_props_get(props, GW_MQTT_PROP_RESPONSE_TOPIC);
+    if (rt) cJSON_AddStringToObject(o, "response_topic", rt->str);
+    else cJSON_AddNullToObject(o, "response_topic");
+    const gw_mqtt_prop *cd = gw_mqtt_props_get(props, GW_MQTT_PROP_CORRELATION_DATA);
+    if (cd) {
+        char *e = gw_base64_encode(cd->bin, cd->len, false);
         cJSON_AddStringToObject(o, "correlation_data", e);
         free(e);
-        free(cd);
     } else {
         cJSON_AddNullToObject(o, "correlation_data");
     }
     cJSON *up = cJSON_AddObjectToObject(o, "user_properties");
-    const mosquitto_property *p = props;
-    bool skip = false;
-    char *k = NULL, *v = NULL;
-    while (p && (p = mosquitto_property_read_string_pair(p, MQTT_PROP_USER_PROPERTY, &k, &v, skip))) {
-        cJSON_DeleteItemFromObject(up, k);
-        cJSON_AddStringToObject(up, k, v);
-        free(k);
-        free(v);
-        skip = true;
+    for (size_t i = 0; props && i < props->n; i++) {
+        const gw_mqtt_prop *p = &props->v[i];
+        if (p->id != GW_MQTT_PROP_USER_PROPERTY) continue;
+        cJSON_DeleteItemFromObject(up, p->str);
+        cJSON_AddStringToObject(up, p->str, p->val);
     }
     return o;
 }
 
 static void on_message(void *ctx, const char *topic, const void *payload, int len, bool retain,
-                       const mosquitto_property *props) {
+                       const gw_mqtt_props *props) {
     mq *q = ctx;
     pthread_mutex_lock(&q->mu);
     for (size_t i = 0; i < q->nsubs; i++) {
@@ -269,26 +259,26 @@ static bool write_value(void *d, const char *address, const gw_value *v, const c
         payload = gw_mqtt_encode(v, !strcmp(fmt, "raw") ? "raw" : "json", &len);
     }
     int qos = (int)gw_json_num(options, "qos", q->default_qos);
-    mosquitto_property *props = NULL;
+    gw_mqtt_props props = {0};
     if (gw_mqtt_v5(q->cl)) {
         const cJSON *extra = cJSON_GetObjectItem(options, "properties");
         const char *ct = gw_json_str(extra, "content_type", !strcmp(fmt, "json") ? "application/json" : NULL);
-        if (ct) mosquitto_property_add_string(&props, MQTT_PROP_CONTENT_TYPE, ct);
+        if (ct) gw_mqtt_props_add_str(&props, GW_MQTT_PROP_CONTENT_TYPE, ct);
         const char *rt = gw_json_str(extra, "response_topic", NULL);
-        if (rt && *rt) mosquitto_property_add_string(&props, MQTT_PROP_RESPONSE_TOPIC, rt);
+        if (rt && *rt) gw_mqtt_props_add_str(&props, GW_MQTT_PROP_RESPONSE_TOPIC, rt);
         const char *cd = gw_json_str(extra, "correlation_data", NULL);
         if (cd) {
             size_t n = 0;
             uint8_t *raw = gw_base64_decode(cd, &n, false);
-            if (raw) mosquitto_property_add_binary(&props, MQTT_PROP_CORRELATION_DATA, raw, (uint16_t)n);
-            else mosquitto_property_add_binary(&props, MQTT_PROP_CORRELATION_DATA, cd, (uint16_t)strlen(cd));
+            if (raw) gw_mqtt_props_add_bin(&props, GW_MQTT_PROP_CORRELATION_DATA, raw, n);
+            else gw_mqtt_props_add_bin(&props, GW_MQTT_PROP_CORRELATION_DATA, cd, strlen(cd));
             free(raw);
         }
         const cJSON *it;
         cJSON_ArrayForEach(it, cJSON_GetObjectItem(extra, "user_properties")) if (cJSON_IsString(it))
-            mosquitto_property_add_string_pair(&props, MQTT_PROP_USER_PROPERTY, it->string, it->valuestring);
+            gw_mqtt_props_add_pair(&props, GW_MQTT_PROP_USER_PROPERTY, it->string, it->valuestring);
     }
-    bool ok = gw_mqtt_publish(q->cl, address, payload, len, qos, gw_json_bool(options, "retain", false), props, err);
+    bool ok = gw_mqtt_publish(q->cl, address, payload, len, qos, gw_json_bool(options, "retain", false), &props, err);
     free(payload);
     return ok;
 }

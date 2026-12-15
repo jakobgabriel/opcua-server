@@ -7,6 +7,7 @@ TCP as TwinCAT does), the symbol version, and route registration over UDP.
 
 usage: ads_emulator.py <tcp port> <state dir> [--udp <port>] [--require-route]
                        [--bulk <namespace> <count>] [--max-notes <n>] [--break-at-start]
+                       [--symbols <file>]
 It listens on 127.0.0.1, or on $EMU_HOST (the laptop lab, lab/plcsim, sets 0.0.0.0).
 
 Symbols (index group 0x4020, %M memory):
@@ -15,7 +16,8 @@ Symbols (index group 0x4020, %M memory):
     MAIN.wname WSTRING(20), MAIN.big LINT, MAIN.t TIME, MAIN.stamp DT,
     MAIN.mode E_Mode (an enum of INT), GVL.motor ST_Motor, GVL.levels ARRAY [1..3] OF INT,
     GVL.grid ARRAY [0..1,0..2] OF REAL, GVL.setpoint LREAL, GVL.motors ARRAY [1..2] OF ST_Motor
-    and, with --bulk NS N, NS.v0 .. NS.v<N-1> as REAL.
+    and, with --bulk NS N, NS.v0 .. NS.v<N-1> as REAL, and with --symbols FILE the symbols of
+    FILE, a JSON list of ["<name>", "<type>"] (plain types, STRING(n)), after the others.
 
     ST_Motor: speed REAL @0, running BOOL @4, count DINT @8, name STRING(20) @12 (36 bytes)
 
@@ -128,7 +130,7 @@ def dt_entry(name, tname, size, offs, adst, dims=(), subs=(), comment=""):
 
 
 class Plc:
-    def __init__(self, bulk=None, max_notes=1000):
+    def __init__(self, bulk=None, max_notes=1000, extra=()):
         self.lock = threading.RLock()
         self.types = Types()
         self.mem = bytearray(1 << 20)
@@ -150,6 +152,7 @@ class Plc:
         if bulk:
             ns, count = bulk
             decl += [(f"{ns}.v{i}", "REAL") for i in range(count)]
+        decl += [(str(n), str(t)) for n, t in extra]
         for name, t in decl:
             size = self.types.size(t)
             self.symbols[name.lower()] = (name, at, t, "the temperature in degC" if name == "MAIN.temp" else "")
@@ -518,7 +521,11 @@ def main():
         max_notes = int(sys.argv[sys.argv.index("--max-notes") + 1])
     if "--udp" in sys.argv:
         udp = int(sys.argv[sys.argv.index("--udp") + 1])
-    plc = Plc(bulk, max_notes)
+    extra = []
+    if "--symbols" in sys.argv:
+        with open(sys.argv[sys.argv.index("--symbols") + 1]) as f:
+            extra = json.load(f)
+    plc = Plc(bulk, max_notes, extra)
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((os.environ.get("EMU_HOST", "127.0.0.1"), port))
@@ -537,7 +544,7 @@ def main():
     threading.Thread(target=accept, daemon=True).start()
     print("listening", flush=True)
     poke, st, sv = (os.path.join(state, f) for f in ("poke", "state", "symver"))
-    plain = [n for n, _, t, _ in plc.symbols.values() if not t.startswith("ARRAY") and t != "ST_Motor"][:64]
+    plain = [n for n, _, t, _ in plc.symbols.values() if not t.startswith("ARRAY") and t != "ST_Motor"][:64 + len(extra)]
     while True:
         if os.path.exists(poke):
             with open(poke) as f:

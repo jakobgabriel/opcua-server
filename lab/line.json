@@ -1,0 +1,162 @@
+{
+  "$comment": "The extrusion line of the laptop lab: one PLC per machine plus the head PLC. plcsim serves the PLCs (except the Modbus ones, which Node-RED serves), tools/gen_lab.py turns this file into config/gateway.json and the Node-RED flows. Every variable becomes the UNS tag <uns>/<machine>/<name>.",
+  "uns": "acme/Werk1/Extrusion/Line3",
+  "plcs": {
+    "Head": {
+      "title": "Head PLC (line controller)",
+      "vendor": "Beckhoff CX5140, TwinCAT 3",
+      "kind": "ads", "host": "plcsim", "port": 48898, "ams_net_id": "10.10.3.10.1.1",
+      "vars": {
+        "Cmd/Start":            {"address": "GVL_Line.cmdStart", "type": "BOOL", "writable": true},
+        "Cmd/Stop":             {"address": "GVL_Line.cmdStop", "type": "BOOL", "writable": true},
+        "Cmd/Reset":            {"address": "GVL_Line.cmdReset", "type": "BOOL", "writable": true},
+        "Set/LineSpeed":        {"address": "GVL_Line.spLineSpeed", "type": "REAL", "unit": "m/min", "writable": true, "init": 8.0},
+        "Set/MeltTemp":         {"address": "GVL_Line.spMeltTemp", "type": "REAL", "unit": "°C", "writable": true, "init": 200.0},
+        "Set/CutLength":        {"address": "GVL_Line.spCutLength", "type": "REAL", "unit": "mm", "writable": true, "init": 1500.0},
+        "Set/CoexRatio":        {"address": "GVL_Line.spCoexRatio", "type": "REAL", "unit": "%", "writable": true, "init": 8.0},
+        "Set/PiecesPerBundle":  {"address": "GVL_Line.spPiecesPerBundle", "type": "INT", "writable": true, "init": 10},
+        "Order/Number":         {"address": "GVL_Line.orderNo", "type": "DINT", "writable": true, "init": 4711},
+        "Order/Quantity":       {"address": "GVL_Line.orderQty", "type": "DINT", "unit": "pcs", "writable": true, "init": 200},
+        "Order/Done":           {"address": "GVL_Line.orderDone", "type": "DINT", "unit": "pcs"},
+        "State/Code":           {"address": "GVL_Line.state", "type": "INT"},
+        "State/Text":           {"address": "GVL_Line.stateText", "type": "STRING(80)"},
+        "Act/LineSpeed":        {"address": "GVL_Line.actLineSpeed", "type": "REAL", "unit": "m/min"},
+        "Act/Output":           {"address": "GVL_Line.actOutput", "type": "REAL", "unit": "kg/h"},
+        "Act/MeterWeight":      {"address": "GVL_Line.actMeterWeight", "type": "REAL", "unit": "g/m"},
+        "Act/Power":            {"address": "GVL_Line.actPower", "type": "REAL", "unit": "kW"},
+        "Count/Good":           {"address": "GVL_Line.piecesGood", "type": "DINT", "unit": "pcs"},
+        "Count/Scrap":          {"address": "GVL_Line.piecesScrap", "type": "DINT", "unit": "pcs"},
+        "Alarm/Code":           {"address": "GVL_Line.alarmCode", "type": "DINT"},
+        "Alarm/Text":           {"address": "GVL_Line.alarmText", "type": "STRING(80)"},
+        "Heartbeat":            {"address": "GVL_Line.heartbeat", "type": "DINT"}
+      }
+    },
+    "Extruder1": {
+      "title": "Main extruder",
+      "vendor": "Siemens S7-1500 (S7comm, PUT/GET)",
+      "kind": "s7", "host": "plcsim", "port": 102, "rack": 0, "slot": 1,
+      "vars": {
+        "Cmd/Run":           {"address": "DB1.DBX0.0", "writable": true},
+        "Set/ScrewSpeed":    {"address": "DB1.DBD2:real", "unit": "rpm", "writable": true},
+        "Set/MeltTemp":      {"address": "DB1.DBD6:real", "unit": "°C", "writable": true},
+        "State":             {"address": "DB1.DBW10:int"},
+        "Act/ScrewSpeed":    {"address": "DB1.DBD12:real", "unit": "rpm"},
+        "Act/MeltTemp":      {"address": "DB1.DBD16:real", "unit": "°C"},
+        "Act/MeltPressure":  {"address": "DB1.DBD20:real", "unit": "bar"},
+        "Barrel/Zone1":      {"address": "DB1.DBD24:real", "unit": "°C"},
+        "Barrel/Zone2":      {"address": "DB1.DBD28:real", "unit": "°C"},
+        "Barrel/Zone3":      {"address": "DB1.DBD32:real", "unit": "°C"},
+        "Barrel/Zone4":      {"address": "DB1.DBD36:real", "unit": "°C"},
+        "Act/MotorLoad":     {"address": "DB1.DBD40:real", "unit": "%"},
+        "Act/Throughput":    {"address": "DB1.DBD44:real", "unit": "kg/h"},
+        "Act/Power":         {"address": "DB1.DBD48:real", "unit": "kW"},
+        "AlarmCode":         {"address": "DB1.DBW52:int"}
+      }
+    },
+    "Extruder2": {
+      "title": "Co-extruder",
+      "vendor": "Siemens S7-1200 G2 (S7CommPlus, optimized DB)",
+      "kind": "s7plus", "host": "plcsim", "port": 1102,
+      "vars": {
+        "Cmd/Run":           {"address": "Motor_DB.enabled", "type": "Bool", "writable": true},
+        "Set/ScrewSpeed":    {"address": "Data.setpoint", "type": "Real", "unit": "rpm", "writable": true},
+        "Running":           {"address": "Data.running", "type": "Bool", "init": false},
+        "Act/ScrewSpeed":    {"address": "Motor_DB.speed", "type": "Real", "unit": "rpm", "init": 0},
+        "Act/MeltTemp":      {"address": "Data.temperature", "type": "Real", "unit": "°C"},
+        "Act/Throughput":    {"address": "Data.big", "type": "DInt", "unit": "g/h"},
+        "AlarmCode":         {"address": "Data.count", "type": "Int", "init": 0}
+      }
+    },
+    "VacuumTank": {
+      "title": "Vacuum calibration tank",
+      "vendor": "Omron NX1P2 (FINS/TCP)",
+      "kind": "fins", "host": "plcsim", "port": 9600,
+      "vars": {
+        "Cmd/Run":           {"address": "CIO0.00", "writable": true},
+        "Set/Vacuum":        {"address": "D100:float32", "unit": "mbar", "writable": true, "init": 0},
+        "State":             {"address": "D0:int16"},
+        "AlarmCode":         {"address": "D1:int16", "init": 0},
+        "Act/Vacuum":        {"address": "D102:float32", "unit": "mbar"},
+        "Act/WaterTemp":     {"address": "D104:float32", "unit": "°C"},
+        "Act/PumpLoad":      {"address": "D106:float32", "unit": "%"},
+        "Act/WaterLevel":    {"address": "D108:float32", "unit": "%"}
+      }
+    },
+    "CoolingBath": {
+      "title": "Spray cooling bath",
+      "vendor": "WAGO PFC200 (Modbus TCP)",
+      "kind": "modbus", "host": "nodered", "port": 5020,
+      "vars": {
+        "Cmd/Run":           {"address": "coil/0", "writable": true},
+        "Set/WaterTemp":     {"address": "hr/0", "scale": 0.1, "unit": "°C", "writable": true},
+        "State":             {"address": "hr/10"},
+        "Act/WaterTemp":     {"address": "hr/11", "scale": 0.1, "unit": "°C"},
+        "Act/Flow":          {"address": "hr/12", "scale": 0.1, "unit": "m³/h"},
+        "Act/ProfileTemp":   {"address": "hr/13", "scale": 0.1, "unit": "°C"},
+        "Act/PumpPower":     {"address": "hr/14", "scale": 0.1, "unit": "kW"},
+        "AlarmCode":         {"address": "hr/15"}
+      }
+    },
+    "Puller": {
+      "title": "Caterpillar puller",
+      "vendor": "Allen-Bradley CompactLogix 5380 (EtherNet/IP)",
+      "kind": "cip", "host": "plcsim", "port": 44818,
+      "vars": {
+        "Cmd/Run":           {"address": "Cmd_Run:BOOL", "writable": true},
+        "Set/Speed":         {"address": "Set_Speed:REAL", "unit": "m/min", "writable": true},
+        "State":             {"address": "Sts_State:DINT"},
+        "Act/Speed":         {"address": "Act_Speed:REAL", "unit": "m/min"},
+        "Act/Force":         {"address": "Act_Force:REAL", "unit": "kN"},
+        "Act/Length":        {"address": "Act_Length:LREAL", "unit": "m"},
+        "AlarmCode":         {"address": "Sts_Alarm:DINT"}
+      }
+    },
+    "Lamination": {
+      "title": "Online lamination",
+      "vendor": "Schneider Modicon M241 (Modbus TCP)",
+      "kind": "modbus", "host": "nodered", "port": 5021,
+      "vars": {
+        "Cmd/Run":           {"address": "coil/0", "writable": true},
+        "Set/Tension":       {"address": "hr/0", "scale": 0.1, "unit": "N", "writable": true},
+        "Set/WebSpeed":      {"address": "hr/1", "scale": 0.01, "unit": "m/min", "writable": true},
+        "State":             {"address": "hr/10"},
+        "Act/WebSpeed":      {"address": "hr/11", "scale": 0.01, "unit": "m/min"},
+        "Act/Tension":       {"address": "hr/12", "scale": 0.1, "unit": "N"},
+        "Act/RollerTemp":    {"address": "hr/13", "scale": 0.1, "unit": "°C"},
+        "Act/FoilLeft":      {"address": "hr/14", "unit": "m"},
+        "AlarmCode":         {"address": "hr/15"}
+      }
+    },
+    "Cutter": {
+      "title": "Flying saw",
+      "vendor": "Allen-Bradley Micro850 (EtherNet/IP)",
+      "kind": "cip", "host": "plcsim", "port": 44819, "path": "",
+      "vars": {
+        "Cmd/Run":           {"address": "Cmd_Run:BOOL", "writable": true},
+        "Set/CutLength":     {"address": "Set_CutLength:REAL", "unit": "mm", "writable": true},
+        "Set/LineSpeed":     {"address": "Set_LineSpeed:REAL", "unit": "m/min", "writable": true},
+        "State":             {"address": "Sts_State:DINT"},
+        "Count/Cuts":        {"address": "Cnt_Cuts:DINT", "unit": "pcs"},
+        "Count/OutOfTol":    {"address": "Cnt_OutOfTol:DINT", "unit": "pcs"},
+        "Act/LastLength":    {"address": "Act_LastLength:REAL", "unit": "mm"},
+        "Act/BladeWear":     {"address": "Act_BladeWear:REAL", "unit": "%"},
+        "AlarmCode":         {"address": "Sts_Alarm:DINT"}
+      }
+    },
+    "Packaging": {
+      "title": "Bundling and packaging",
+      "vendor": "Siemens S7-1200 (S7comm, PUT/GET)",
+      "kind": "s7", "host": "plcsim", "port": 1020, "rack": 0, "slot": 1,
+      "vars": {
+        "Cmd/Run":           {"address": "DB1.DBX0.0", "writable": true},
+        "Set/PiecesPerBundle": {"address": "DB1.DBW2:int", "writable": true},
+        "State":             {"address": "DB1.DBW10:int"},
+        "Count/Bundles":     {"address": "DB1.DBD12:dint", "unit": "bundles"},
+        "Count/InBundle":    {"address": "DB1.DBW16:int", "unit": "pcs"},
+        "Count/Pieces":      {"address": "DB1.DBD18:dint", "unit": "pcs"},
+        "Count/Rejects":     {"address": "DB1.DBD22:dint", "unit": "pcs"},
+        "AlarmCode":         {"address": "DB1.DBW26:int"}
+      }
+    }
+  }
+}

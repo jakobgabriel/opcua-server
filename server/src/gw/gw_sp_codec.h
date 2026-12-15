@@ -1,5 +1,5 @@
 /* Sparkplug B 3.0 encoding: topics, datatypes, metric values, properties,
- * quality and payloads (protobuf-c, sparkplug/sparkplug_b.pb-c.c).
+ * quality and payloads (own protobuf encoding: gw_sp_msg.c, gw_sp_pb.c).
  *
  * Values are tag values (cJSON): integers as numbers, Float/Double as float
  * numbers, DateTime as RFC 3339 strings, Bytes as base64, arrays as JSON
@@ -18,7 +18,7 @@
 #define GW_SP_REBIRTH "Node Control/Rebirth"
 #define GW_SP_BDSEQ "bdSeq"
 
-/* Datatype codes are those of the DataType enum of sparkplug_b.proto. */
+/* Datatype codes are those of the DataType enum of the Sparkplug B 3.0 specification. */
 enum {
     GW_SP_UNKNOWN = 0, GW_SP_INT8, GW_SP_INT16, GW_SP_INT32, GW_SP_INT64, GW_SP_UINT8, GW_SP_UINT16, GW_SP_UINT32,
     GW_SP_UINT64, GW_SP_FLOAT, GW_SP_DOUBLE, GW_SP_BOOLEAN, GW_SP_STRING, GW_SP_DATETIME, GW_SP_TEXT, GW_SP_UUID,

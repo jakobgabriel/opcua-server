@@ -8,12 +8,38 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
-- **Laptop lab** (`lab/`): `docker compose up -d --build` starts the gateway, Mosquitto, Node-RED
-  and simulated PLCs of every protocol: S7comm, S7CommPlus, ADS, FINS, EtherNet/IP, and Modbus TCP
-  and Sparkplug B served by Node-RED. Node-RED runs a bottling line that writes its values into the
-  PLCs and reads setpoints back, so writes from OPC UA change the process. The protocol emulators
-  in `server/tests/fixtures` listen on `$EMU_HOST` when it is set. See
-  `docs/deployment/laptop-lab.md`.
+- **Laptop lab** (`lab/`): `docker compose up -d --build` starts an extrusion line.
+  - **PLCs**: a Beckhoff head PLC (ADS) and eight machine PLCs over S7comm, S7CommPlus, FINS,
+    Modbus TCP and EtherNet/IP (two extruders, vacuum tank, cooling bath, puller, online lamination,
+    cutter, packaging).
+  - **UNS**: the gateway puts every PLC variable into the UNS `acme/Werk1/Extrusion/Line3` in OPC UA
+    and on MQTT.
+  - **Node-RED 5** simulates each machine in its own flow and runs the head PLC's program, which
+    commands the machines through the UNS.
+  - **Leitstand**: a second Node-RED (Dashboard 2.0, port 1881) is the Leitstand. It starts, stops
+    and resets the line and sends setpoints and orders, all through the head PLC only. A line
+    dashboard shows KPIs and OEE, and a simulation page injects faults and switches PLCs off.
+  - **One source**: the line is one file, `lab/line.json`. `lab/tools/gen_lab.py` generates the
+    gateway config and the flows from it.
+  - **Studio**: `--profile studio` adds the OPC UA Studio web app, built from an opcua-studio
+    checkout.
+  - **Emulators**: the protocol emulators in `server/tests/fixtures` listen on `$EMU_HOST` when it
+    is set. The ADS emulator takes extra symbols (`--symbols`), the CIP emulator extra tags
+    (`--tags`).
+  - See `docs/deployment/laptop-lab.md`.
+
+- **PLC fault harness** (`ci/plc_faults.py`): puts every PLC kind (s7, s7plus, ads, fins, cip,
+  modbus) behind a fault proxy and checks how the gateway copes with each fault.
+  - **Faults**: a pulled cable, a connection reset, a PLC switched off, a slow network, a PLC
+    restart, a PLC out of RUN and a CIP fault.
+  - **Checks**:
+    - the connector notices within seconds;
+    - the other PLCs keep updating;
+    - a write during the fault ends applied or failed, never stale or lost;
+    - the connector recovers;
+    - the API stays fast.
+
+  See `docs/development.md`.
 
 - **S7 PLC services as methods**: the own S7comm client now has every client service of snap7,
   and the `s7` connector offers them on `POST /connectors/{id}/call`: `get_clock`, `read_szl`,
@@ -169,6 +195,28 @@ Notable changes to opcua-server. The format follows
 
 ### Changed
 
+- **MQTT without libmosquitto**: the `mqtt` and `sparkplug` connectors, the MQTT bridges and the
+  edge link use the server's own MQTT 3.1.1/5 client, written from the OASIS specifications, with
+  TLS through OpenSSL. The image no longer contains libmosquitto (EPL-2.0); configs are unchanged.
+  It honours what an MQTT 5 broker announces (Receive Maximum, Maximum QoS, Retain Available,
+  Maximum Packet Size, Server Keep Alive) and refuses packets over 64 MiB, malformed lengths,
+  topics with wildcards or invalid UTF-8 and topic aliases, dropping the connection with the
+  reason in the connector's status. Against Mosquitto on the same host it publishes about 1.5x and
+  receives about 1.2x as many QoS 0 messages per second as libmosquitto did, and about twice as
+  many QoS 1 messages. Unit tests against a scripted broker, a `fuzz_mqtt` target, an e2e scenario
+  over TLS (MQTT 5 and 3.1.1, a certificate from the wrong CA) and a chaos peer that corrupts what
+  the broker sends cover it. libmosquitto stays a test dependency: its client checks that ours
+  interoperates.
+
+- **Sparkplug B without protobuf-c and the Tahu `.proto`**: Sparkplug payloads are encoded and
+  decoded by the server's own protobuf code, written from the Sparkplug B 3.0 specification. The
+  EPL-2.0 `.proto`, the code generated from it and protobuf-c are gone from the source tree, the
+  image and `LICENSE-THIRD-PARTY`. Payloads are byte-for-byte the same, and coding them is faster
+  (a 200-metric NDATA: encode about 3x, decode about 2x faster). Decoding now follows
+  Google's protobuf: a known field sent with the wrong wire type is skipped instead of failing the
+  payload, and keys longer than 32 bits are refused. An integer metric value that does not fit 64
+  bits is refused with "out of range" instead of being cast (undefined behaviour before).
+
 - **Modbus without libmodbus**: the `modbus` connector speaks Modbus TCP and RTU with its own
   client instead of libmodbus (LGPL-2.1); the image no longer contains libmodbus. Configs,
   addresses and the REST API are unchanged. New `max_in_flight` (TCP, default 1): that many
@@ -199,6 +247,15 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- **MQTT 5 confirmed publishes** (Sparkplug and edge-link writes that wait for the broker's
+  acknowledgement) no longer fail when the broker answers "no matching subscribers" (reason
+  0x10): reason codes below 0x80 are success.
+- **Docs site on phones and tablets**: 28 of 31 pages were wider than a phone screen (up to 1061
+  px on 390 px) because tables were forced to the page width. Wide tables, diagrams and commands
+  now scroll inside their own box. Checked on iPhone SE, iPhone 13, Galaxy S9+ and iPad Mini.
+- **The image starts from a Windows checkout**: the container scripts are stripped of CRLF line
+  endings when the image is built (before, `exec /usr/local/bin/entrypoint.sh failed: No such file
+  or directory`), and `.gitattributes` checks text files out with LF on every OS.
 - Array tags (`double[]`, `int32[]`, …) now get their OPC UA variable: the node was refused
   before because a value rank of 1 needs one array dimension.
 - **A connector could stay `running` on a dead connection** when the connection broke while the

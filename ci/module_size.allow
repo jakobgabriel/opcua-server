@@ -14,7 +14,6 @@
  1002 server/src/gw/gw_ua.c
   924 server/src/gw/gw_nodesets.c
   855 server/src/gw/gw_bridge_topic_in.c
-  841 server/src/gw/gw_sp_codec.c
   806 server/src/gw/gw_http.c
   804 server/src/gw/gw_util.c
   790 server/src/gw/gw_bridge_sp_in.c

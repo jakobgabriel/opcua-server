@@ -4,6 +4,8 @@
 #   - ci/chaos/http_ws_chaos.py sends malformed HTTP, slow and half-open connections, mutated JSON to every API
 #     route and WebSocket garbage, and calls the s7 and modbus PLC services with hostile arguments,
 #   - ci/chaos/mqtt_garbage.py publishes malformed Sparkplug/JSON payloads to every subscribed topic,
+#   - ci/chaos/mqtt_broker_chaos.py corrupts what Mosquitto sends the server's MQTT client (MQTT 5, for an mqtt and a
+#     sparkplug connector and their bridges) and plays a broker that answers garbage (MQTT 3.1.1),
 #   - ci/chaos/modbus_garbage.py plays a Modbus device that answers wrong, short, late or not at all,
 #   - ci/chaos/s7_chaos.py plays an S7comm PLC that answers wrong, short, late or not at all, and corrupts the
 #     replies of the S7CommPlus emulator (tests/fixtures/s7plus_emulator.py, when $S7PLUS_PYTHON can run it;
@@ -24,7 +26,8 @@
 #   ci/chaos.sh [path/to/opcua-server] [seconds]      (default: server/build-asan/opcua-server, 120 s)
 # Fixed ports: 18830 (MQTT), 15020 (Modbus), 11102 (S7), 11103/11104 (S7CommPlus emulator/proxy),
 # 11105/11106/11107 (ADS emulator/proxy/garbage), 11108 (Kubernetes API), 11109/11110/11111 (FINS
-# emulator/proxy/garbage, TCP and UDP), 11112/11113/11114 (EtherNet/IP emulator/proxy/garbage), 18510 (OPC UA),
+# emulator/proxy/garbage, TCP and UDP), 11112/11113/11114 (EtherNet/IP emulator/proxy/garbage), 11115/11116
+# (MQTT proxy/garbage broker), 18510 (OPC UA),
 # 18180 (hub API).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -83,6 +86,8 @@ curl -sf -H "Authorization: Bearer chaos-token" 127.0.0.1:18180/api/v1/edges/cha
 ) & PIDS+=($!)
 
 python3 "$ROOT/ci/chaos/modbus_garbage.py" 15020 "$DURATION" & PIDS+=($!)
+python3 "$ROOT/ci/chaos/mqtt_broker_chaos.py" proxy 11115 18830 "$DURATION" >>"$WORK/mqtt_broker_chaos.log" 2>&1 & PIDS+=($!)
+python3 "$ROOT/ci/chaos/mqtt_broker_chaos.py" garbage 11116 "$DURATION" >>"$WORK/mqtt_broker_chaos.log" 2>&1 & PIDS+=($!)
 python3 "$ROOT/ci/chaos/s7_chaos.py" s7 11102 "$DURATION" >>"$WORK/s7_chaos.log" 2>&1 & PIDS+=($!)
 python3 "$ROOT/ci/chaos/s7_chaos.py" proxy 11104 11103 "$DURATION" >>"$WORK/s7_chaos.log" 2>&1 & PIDS+=($!)
 if [ -n "${S7PLUS_PYTHON:-}" ] && "$S7PLUS_PYTHON" -c "import s7commplus.server" 2>/dev/null; then

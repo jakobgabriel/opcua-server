@@ -23,8 +23,9 @@ sidebar_position: 90
 ## Build
 
 Dependencies: a C compiler, CMake ≥ 3.16, pkg-config, open62541 v1.4 (installed with its CMake
-package), libwebsockets, libmosquitto, protobuf-c, libcurl, mbedTLS, OpenSSL, libxml2. For the tests: Mosquitto (the
-broker) and libmodbus, whose server plays an independent Modbus device (the server has its own Modbus client). Optional for the Siemens tests: snap7 as an independent S7 PLC
+package), libwebsockets, libcurl, mbedTLS, OpenSSL, libxml2. For the tests: Mosquitto (the
+broker), libmosquitto, whose client checks that the server's own MQTT client interoperates, and libmodbus,
+whose server plays an independent Modbus device (the server has its own MQTT and Modbus clients). Optional for the Siemens tests: snap7 as an independent S7 PLC
 (`ci/build-snap7.sh /opt/snap7`, then `OPCUA_SNAP7_LIB=/opt/snap7/lib/libsnap7.so.1`; the server itself
 does not use it) and the `s7commplus` Python package as the S7CommPlus emulator
 (`python3 -m venv ~/s7 && ~/s7/bin/pip install s7commplus==0.9.0`, then `S7PLUS_PYTHON=~/s7/bin/python`).
@@ -35,7 +36,7 @@ On Debian/Ubuntu:
 ```bash
 sudo apt-get install build-essential cmake ninja-build pkg-config git python3 \
   libmbedtls-dev libssl-dev libxml2-dev libavahi-client-dev \
-  libwebsockets-dev libmosquitto-dev libprotobuf-c-dev libcurl4-openssl-dev libmodbus-dev mosquitto
+  libwebsockets-dev libmosquitto-dev libcurl4-openssl-dev libmodbus-dev mosquitto
 
 # open62541 (the Dockerfile's builder stage uses the same options)
 git clone --depth 1 --branch v1.4.6 https://github.com/open62541/open62541.git
@@ -85,6 +86,7 @@ Scripts in `ci/`:
 | `sanitize.sh` | open62541 in `$OPEN62541_PREFIX`, Mosquitto | builds with AddressSanitizer + UBSan into `server/build-asan`, runs `test_gw_core` and the whole `test_e2e` suite; any sanitizer report from a test or a server the suite started fails the run |
 | `fuzz.sh [target...]` | clang, open62541 | builds the libFuzzer targets and runs each for `$FUZZ_SECONDS` (default 60) |
 | `chaos.sh [server] [seconds]` | Mosquitto, Python 3, a `sanitize.sh` build | the server under attack and outage, see below |
+| `plc_faults.py <server> <workdir> [plc...]` | Python 3 with python-snap7 and s7commplus (not in CI) | every PLC kind through a fault proxy: cable, reset, power, slow network, restart, mode, see below |
 | `modbus_interop.py <server> <workdir>` | Python 3 with pymodbus and pyserial (not in CI) | the `modbus` connector against pymodbus, an independent Modbus device, over TCP and RTU |
 | `load-fleet.sh [build dir] [out dir]` | Mosquitto, a release build with `fleet_load` | how many edges and tags one central server handles (memory, CPU, delivered rate, latency, browse), see [Edge fleet](edge-fleet.md#sizing) |
 
@@ -100,6 +102,7 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 |---|---|
 | `fuzz_sp_decode` | Sparkplug B payloads from the broker (protobuf decode, metric records, sequence numbers) |
 | `fuzz_sp_topic` | Sparkplug topics and ids |
+| `fuzz_mqtt` | What an MQTT broker sends the client: a stream of MQTT 3.1.1 or 5 packets (remaining lengths, CONNACK, PUBLISH, acknowledgements, SUBACK, DISCONNECT, property lists); every PUBLISH that parses is built again and must parse the same |
 | `fuzz_nodeset_scan` | NodeSet2 XML uploaded through `/api/v1/nodesets` |
 | `fuzz_value` | JSON values coerced to every datatype, envelopes, JSON pointers, Modbus encode/decode at a parsed address |
 | `fuzz_parsers` | Modbus addresses and word orders, NodeIds, MQTT topic filters, datatypes, qualities, `--set` paths and values |
@@ -134,6 +137,10 @@ same time:
   below (`ci/chaos/http_ws_chaos.py`);
 - publishes malformed Sparkplug and JSON payloads to every subscribed topic and kills and restarts
   the broker (`ci/chaos/mqtt_garbage.py`);
+- corrupts what Mosquitto sends the server's MQTT client (lengths that lie, other packet types,
+  QoS 3, bad topics and property lists, flipped, duplicated, truncated and split packets, stalls
+  and resets) for an `mqtt` and a `sparkplug` connector, and plays a broker that answers garbage
+  to an MQTT 3.1.1 connector (`ci/chaos/mqtt_broker_chaos.py`);
 - plays a Modbus device that answers with exceptions, short, oversized or late frames, or hangs up,
   for connectors with one, four and `auto` requests in flight and with register-bit sources and
   targets (`ci/chaos/modbus_garbage.py`);
@@ -175,11 +182,54 @@ including leaks at shutdown. A connector that loses its peer reports `reconnecti
 `uncertain` or `bad` quality with a `status_detail` (routes: `source_loss`, see
 [REST API](rest-api.md#routes)), and it never takes the process down.
 
+### PLC faults
+
+Chaos attacks the gateway with garbage. `ci/plc_faults.py` asks something else: do the PLC
+connectors behave as a shop floor needs, when a PLC fails the ways real ones do?
+
+**Setup.**
+- It starts one PLC of each kind: s7, a python-snap7 server; modbus, a small in-process server;
+  s7plus, ads, fins and cip, the emulators.
+- Each PLC sits behind a proxy that can pass traffic, drop it (a pulled cable), slow it, or refuse
+  connections.
+- The gateway runs one connector and one bridge per PLC, reconnecting with 1 s to 60 s backoff.
+- A counter in every PLC ticks every 100 ms.
+
+**Faults**, one PLC at a time:
+
+| Fault | What happens |
+|---|---|
+| `cable` | traffic stops, connections stay open (6 s) |
+| `reset` | every connection is reset |
+| `off` | connections are reset and new ones refused (6 s) |
+| `slow` | 200 ms more latency in each direction (6 s) |
+| `restart` | the PLC process is stopped and started again, its memory and sessions lost |
+| `mode` | the PLC leaves RUN (ADS state, FINS mode, CIP program mode, S7 CPU stop) |
+| `fault` | a CIP major fault |
+
+**Checks**, for each fault:
+
+- The connector notices within 6 s: its tags are no longer `good`, never a stale good value. Under
+  `slow` and `reset` it may stay up, but values must keep coming under `slow`.
+- The other PLCs' counters keep moving.
+- A write issued during the fault ends `applied` or `failed` (a `write_failed` warning on the
+  bridge), never stale or lost.
+- The tags are `good` again within 12 s after the fault ends.
+- The REST API answers within 1 s throughout.
+
+```bash
+ci/plc_faults.py server/build/opcua-server /tmp/faults            # every PLC
+ci/plc_faults.py server/build/opcua-server /tmp/faults ads cip    # some
+```
+
+It needs python-snap7 3.8 and s7commplus 0.9 and uses ports 15500–15599. It is not part of CI because it runs for several minutes
+and needs those packages.
+
 ## Continuous integration
 
 | Workflow | Runs | Does |
 |---|---|---|
-| `build.yml` | pushes to `main`, pull requests | `ci/module_size.py` (no source file over 500 lines), builds the image |
+| `build.yml` | pushes to `main`, pull requests | `ci/module_size.py` (no source file over 500 lines), `lab/tools/gen_lab.py --check` (the lab's generated files match `lab/line.json`), builds the image |
 | `e2e.yml` | pushes to `main`, pull requests | `ci/e2e.sh` (30 s throughput), `ci/pod-smoke.sh`, `ci/k8s-check.sh`, `ci/kind-e2e.sh` |
 | `release.yml` | pushes to `main`, tags `v*.*.*` | pushes the image to GHCR; on tags also the Helm chart |
 | `robustness.yml` | pushes to `main`, pull requests that change `server/`, `config/` or `ci/`, weekly | `ci/sanitize.sh`, `ci/chaos.sh` (120 s; 15 min weekly), `ci/fuzz.sh` (60 s per target; 30 min weekly) |

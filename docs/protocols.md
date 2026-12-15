@@ -1,7 +1,8 @@
 # Protocols and directions
 
 opcua-server is one C binary: an OPC UA server (open62541) with a gateway in the same process.
-The gateway speaks **OPC UA, MQTT, Sparkplug B, WebSocket, HTTP and Modbus**, and moves data in both
+The gateway speaks **OPC UA, MQTT, Sparkplug B, WebSocket, HTTP, Modbus, Siemens S7 (S7comm and
+S7CommPlus), Beckhoff ADS, EtherNet/IP and Omron FINS**, and moves data in both
 directions between each of them and the OPC UA address space.
 
 *Inbound* means into OPC UA: values, writes and calls that arrive over another protocol show up
@@ -23,7 +24,7 @@ server) appear in the other protocol.
 | **Omron FINS** | `fins-to-opcua` bridge (point list, one batched poll); `fins` connector + routes | write-back of `writable` points; routes (tag → DM, CIO, W, H, A, EM word or bit) |
 | **HTTP / REST** | REST API (`PUT /tags/{name}/value`, batch writes); `rest` connector polling and webhooks + routes | REST API (read, history), SSE `/api/v1/stream`; `rest` connector push + routes |
 
-All six bridge directions and the throughput path (1000 changes/s, nothing lost) are covered by
+Every bridge direction and the throughput path (1000 changes/s, nothing lost) are covered by
 `server/tests/test_e2e.c` against a real Mosquitto broker.
 
 ## What crosses each direction

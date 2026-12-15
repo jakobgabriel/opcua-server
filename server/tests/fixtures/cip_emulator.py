@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """An Allen-Bradley Logix controller behind an EtherNet/IP module, for the cip connector tests.
 
-usage: cip_emulator.py <port> <state dir> [--path <port,link>] [--reply-limit <bytes>]
+usage: cip_emulator.py <port> <state dir> [--path <port,link>] [--reply-limit <bytes>] [--tags <file>]
 It listens on 127.0.0.1, or on $EMU_HOST (the laptop lab, lab/plcsim, sets 0.0.0.0).
 
 Standard library only. EtherNet/IP encapsulation over TCP (RegisterSession,
@@ -18,6 +18,8 @@ Tags (controller scope):
     UWord UINT 65000, UD UDINT 4000000000, Big LINT 1234567890123, Ratio LREAL 3.25,
     Setpoint DINT 1000, Speeds DINT[10] = 0, 10, ... 90, Grid INT[3,4] = 10*i + j,
     Trend REAL[200] = i / 2, Name STRING "Line 1", Motor1 Motor, Motors Motor[2]
+    and, with --tags FILE, the tags of FILE, a JSON list of ["<name>", "<BOOL|SINT|INT|DINT|LINT|
+    USINT|UINT|UDINT|ULINT|REAL|LREAL>", <initial value>].
     Motor: Speed REAL, Running BOOL, Name STRING, Temps REAL[3], Drive Drive (Amps REAL, Fault BOOL)
     and a program Main with Count DINT 7 and Temp REAL 21.0. A system tag and a module tag are
     in the list too, for the connector to leave out.
@@ -46,6 +48,8 @@ BOOL, SINT, INT, DINT, LINT, USINT, UINT, UDINT, ULINT, REAL, LREAL = (
     0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xCB)
 FMT = {BOOL: "<B", SINT: "<b", INT: "<h", DINT: "<i", LINT: "<q", USINT: "<B", UINT: "<H", UDINT: "<I",
        ULINT: "<Q", REAL: "<f", LREAL: "<d"}
+TYPES = {"BOOL": BOOL, "SINT": SINT, "INT": INT, "DINT": DINT, "LINT": LINT, "USINT": USINT, "UINT": UINT,
+         "UDINT": UDINT, "ULINT": ULINT, "REAL": REAL, "LREAL": LREAL}
 STRUCT = 0x02A0
 
 
@@ -118,7 +122,7 @@ def atomic_tag(name, t, values, dims=()):
 
 
 class Plc:
-    def __init__(self):
+    def __init__(self, extra=()):
         self.lock = threading.Lock()
         self.program = False
         self.fault = False
@@ -145,7 +149,7 @@ class Plc:
             Tag("Program:Main", DINT, [], bytearray(4)),
             atomic_tag("__SystemTag", DINT, [0]),
             atomic_tag("Local:1:I", DINT, [0]),
-        ]
+        ] + [atomic_tag(n, TYPES[t], [v]) for n, t, v in extra]
         self.tags = {}
         for i, t in enumerate(tags):
             t.instance = 0x10 + 7 * i
@@ -584,7 +588,7 @@ def write_json(path, obj):
 
 def main():
     port, sdir = int(sys.argv[1]), sys.argv[2]
-    args = {"path": "1,0", "limit": 500}
+    args = {"path": "1,0", "limit": 500, "tags": []}
     rest = sys.argv[3:]
     while rest:
         flag = rest.pop(0)
@@ -592,7 +596,10 @@ def main():
             args["path"] = rest.pop(0)
         elif flag == "--reply-limit":
             args["limit"] = int(rest.pop(0))
-    plc = Plc()
+        elif flag == "--tags":
+            with open(rest.pop(0)) as f:
+                args["tags"] = json.load(f)
+    plc = Plc(args["tags"])
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((os.environ.get("EMU_HOST", "127.0.0.1"), port))

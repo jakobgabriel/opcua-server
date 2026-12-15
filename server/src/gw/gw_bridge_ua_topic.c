@@ -40,7 +40,7 @@ typedef struct {
 } status_sess;
 
 static void ss_noop(void *ctx, const char *topic, const void *payload, int len, bool retain,
-                    const mosquitto_property *props) {
+                    const gw_mqtt_props *props) {
     (void)ctx, (void)topic, (void)payload, (void)len, (void)retain, (void)props;
 }
 

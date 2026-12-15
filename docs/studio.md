@@ -28,6 +28,9 @@ loaded at runtime, one of its methods bound to tags, and that method called over
 
 ## Quick start
 
+The quickest way to try Studio is the [laptop lab](deployment/laptop-lab.md#with-opc-ua-studio). It
+starts Studio with the gateway and simulated PLCs of every protocol.
+
 ### Next to a running opcua-server
 
 Start opcua-server with the gateway ([Getting started](getting-started.md), step 3):

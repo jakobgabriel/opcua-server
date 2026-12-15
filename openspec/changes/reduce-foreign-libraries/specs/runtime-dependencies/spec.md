@@ -35,7 +35,7 @@ Every parser added by this change SHALL check every length from the network agai
 - **THEN** the read fails as an invalid PLC answer and no byte past the buffer is read or written
 
 ### Requirement: Small modules
-No C source or header under `server/src`, other than generated code, SHALL have more than 500 lines, except the files listed in `ci/module_size.allow`, which SHALL NOT grow beyond their listed size. Own protocol code written for this change SHALL meet the limit, split into files by concern with an internal header for what they share. CI SHALL check the limit on every pull request.
+No C source or header under `server/src` SHALL have more than 500 lines, except the files listed in `ci/module_size.allow`, which SHALL NOT grow beyond their listed size. Own protocol code written for this change SHALL meet the limit, split into files by concern with an internal header for what they share. CI SHALL check the limit on every pull request.
 
 #### Scenario: A module grows past the limit
 - **WHEN** a change makes a source file under `server/src` longer than 500 lines, or a listed file longer than its entry
@@ -66,3 +66,39 @@ With `max_in_flight: "auto"` the `modbus` kind SHALL start at one request in fli
 - **WHEN** a device loses requests that arrive while it is answering another, and `max_in_flight` is `"auto"`
 - **THEN** the level goes back to one after the first loss, and the ceiling stays at one
 
+### Requirement: Sparkplug B payloads in own code
+The Sparkplug codec SHALL encode and decode Sparkplug B 3.0 payloads with its own protobuf code. Decoding SHALL skip unknown fields and known fields sent with the wrong wire type, SHALL fail a payload with a truncated field, a key longer than 5 bytes or 32 bits, field number 0, a group wire type or nesting deeper than 32 messages, and SHALL keep memory bounded by the payload size. Encoding SHALL write fields in field-number order and SHALL refuse an integer value that does not fit 64 bits.
+
+#### Scenario: A known field with the wrong wire type
+- **WHEN** a DDATA metric carries `is_null` (field 7) as a fixed32 and an `int_value`
+- **THEN** `is_null` is skipped and the metric's value is the `int_value`
+
+#### Scenario: Templates nested too deep
+- **WHEN** a payload holds a Template metric nested 40 levels deep
+- **THEN** the payload is refused as undecodable and nothing past the buffer is read
+
+#### Scenario: An integer metric out of range
+- **WHEN** a bridge writes 1e30 to an Int8 metric
+- **THEN** the encode fails with "out of range" and no payload is published
+
+### Requirement: MQTT client in own code
+The MQTT client SHALL speak MQTT 3.1.1 and 5 over TCP and TLS with its own code. It SHALL refuse a malformed packet from the broker (over 64 MiB, a remaining length over 4 bytes, reserved flags, QoS 3, an invalid topic name, a topic alias, a bad property list, a type a broker may not send), close the connection and report the reason.
+
+#### Scenario: A remaining length of five bytes
+- **WHEN** the broker sends a packet whose remaining length takes five bytes
+- **THEN** the connection is closed, the connector reports "malformed or oversized packet" and reconnects, and nothing past the bytes received is read
+
+#### Scenario: A certificate from another CA
+- **WHEN** an `mqtt` connector with `mqtts://` and a `ca_file` connects to a broker whose certificate that CA did not issue
+- **THEN** the connection fails with a certificate error, as a permanent error
+
+### Requirement: MQTT flow control
+The MQTT client SHALL keep no more QoS 1/2 messages in flight than the broker's Receive Maximum (20 for MQTT 3.1.1), SHALL fail a publish above the broker's Maximum QoS or Maximum Packet Size at once, and SHALL count an MQTT 5 acknowledgement with a reason code below 0x80 as success.
+
+#### Scenario: Receive Maximum
+- **WHEN** a broker announces a Receive Maximum of 2 and the client publishes four QoS 1 messages
+- **THEN** two are sent, the third goes out after the first PUBACK, and the fourth waits for the next
+
+#### Scenario: Confirmed publish without subscribers
+- **WHEN** a QoS 1 message published with `publish_wait` over MQTT 5 has no subscriber and the broker answers PUBACK reason 0x10
+- **THEN** the publish succeeds

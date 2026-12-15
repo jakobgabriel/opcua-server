@@ -27,6 +27,46 @@
   width: 100%;
 }
 
+/* Phones and tablets: a wide table, diagram or command scrolls inside its own box, never the page. */
+@media (max-width: 996px) {
+  .markdown table {
+    display: block;
+    width: auto;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    font-size: 0.875rem;
+  }
+  .markdown th,
+  .markdown td {
+    padding: 0.4rem 0.6rem;
+  }
+  /* keep identifiers whole and columns readable: a wide table scrolls sideways instead */
+  .markdown td {
+    min-width: 7rem;
+  }
+  .markdown td code {
+    white-space: nowrap;
+  }
+  .markdown img,
+  .markdown svg,
+  .markdown video {
+    max-width: 100%;
+    height: auto;
+  }
+  .markdown .docusaurus-mermaid-container {
+    overflow-x: auto;
+  }
+  .hero--opcua {
+    padding: 2.5rem 0 2rem;
+  }
+  .hero--opcua pre {
+    max-width: 100%;
+    overflow-x: auto;
+    text-align: left;
+  }
+}
+
 .hero--opcua {
   padding: 4rem 0 3rem;
   text-align: center;
@@ -53,6 +93,69 @@
 }
 
 .directions {
-  max-width: 760px;
+  max-width: 960px;
   margin: 0 auto 3rem;
+  padding: 0 1rem;
+}
+
+.directions .table-scroll {
+  overflow-x: auto;
+}
+
+.directions table {
+  display: table;
+  width: 100%;
+}
+
+.directions tbody th {
+  background: var(--ifm-color-emphasis-100);
+  text-align: left;
+}
+
+.directions td code {
+  white-space: nowrap;
+}
+
+/* Phones: each kind as a small card instead of four narrow columns. */
+@media (max-width: 700px) {
+  .directions thead {
+    display: none;
+  }
+  .directions table,
+  .directions tbody,
+  .directions tbody th {
+    display: block;
+  }
+  .directions tbody tr {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 0.75rem;
+    padding: 0.6rem 0.75rem;
+    border-bottom: 1px solid var(--ifm-table-border-color);
+  }
+  .directions tbody tr:first-child {
+    display: block;
+    padding: 0;
+  }
+  .directions tbody tr:first-child th {
+    border: none;
+    padding: 0.6rem 0.75rem;
+  }
+  .directions tbody td {
+    border: none;
+    padding: 0.1rem 0;
+  }
+  .directions td.what {
+    align-self: center;
+  }
+  .directions td.into,
+  .directions td.out {
+    grid-column: 1 / -1;
+    font-size: 0.9rem;
+  }
+  .directions td.into::before,
+  .directions td.out::before {
+    content: attr(data-label) ': ';
+    color: var(--ifm-color-emphasis-700);
+  }
 }

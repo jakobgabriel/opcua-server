@@ -367,7 +367,13 @@ All settings: [connector reference](connector-reference.md#opcua).
   "default_qos": 1, "max_queue": 10000}}
 ```
 
-An MQTT 3.1.1 or 5 client on libmosquitto, with TLS (`mqtts://`, CA, client certificates).
+An MQTT 3.1.1 or 5 client of the server's own, with TLS (`mqtts://`, CA, client certificates)
+through OpenSSL. The same client serves the `sparkplug` kind, the MQTT bridges and the edge link.
+It keeps to what an MQTT 5 broker announces in its CONNACK (Receive Maximum: QoS 1/2 messages
+beyond it wait in the client; Maximum QoS, Retain Available and Maximum Packet Size: a publish
+that exceeds them fails at once; Server Keep Alive). An MQTT 3.1.1 broker gets at most 20 QoS 1/2
+messages in flight. Packets from the broker over 64 MiB, with a malformed length or a topic
+alias end the connection; it reconnects with the connector's `reconnect` backoff.
 
 - **Sources** are topics. `+` and `#` may stand for whole levels; a wildcard route creates one
   tag per topic that matches, so `plant/+/temp` gives a tag for every machine that publishes.

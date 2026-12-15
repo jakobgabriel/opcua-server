@@ -151,7 +151,7 @@ typedef struct {
     char id[64], uns[160];
     int points;
     gw_mqtt *mq;
-    bool owns_mq; /* edges share a session past 300 (libmosquitto's select() ends at fd 1024) */
+    bool owns_mq; /* edges share a session past 300, keeping the broker's connection count down */
     int seq;
     double *vals;
     int next; /* next alias - 1 */
@@ -185,7 +185,7 @@ static bool register_edge(const sim_edge *e, const char *connector) {
     return code > 0 && code < 300;
 }
 
-static void on_msg(void *ctx, const char *topic, const void *payload, int len, bool retain, const mosquitto_property *props) {
+static void on_msg(void *ctx, const char *topic, const void *payload, int len, bool retain, const gw_mqtt_props *props) {
     (void)ctx, (void)topic, (void)payload, (void)len, (void)retain, (void)props;
 }
 
@@ -632,7 +632,6 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     curl_global_init(CURL_GLOBAL_DEFAULT);
     curl = curl_easy_init();
-    mosquitto_lib_init();
     srand(1);
 
     cJSON *rep = cJSON_CreateObject();
@@ -865,6 +864,5 @@ int main(int argc, char **argv) {
     free(lat);
     curl_easy_cleanup(curl);
     curl_global_cleanup();
-    mosquitto_lib_cleanup();
     return 0;
 }
