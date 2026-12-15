@@ -254,6 +254,50 @@
       "max_ms": 500
      }
     }
+   },
+   {
+    "id": "mqttbad",
+    "kind": "mqtt",
+    "config": {
+     "broker_url": "mqtt://127.0.0.1:11115",
+     "keepalive_s": 5,
+     "connect_timeout_s": 3,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "mqtt3bad",
+    "kind": "mqtt",
+    "config": {
+     "broker_url": "mqtt://127.0.0.1:11116",
+     "protocol_version": "3.1.1",
+     "keepalive_s": 5,
+     "connect_timeout_s": 3,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "spbad",
+    "kind": "sparkplug",
+    "config": {
+     "broker_url": "mqtt://127.0.0.1:11115",
+     "role": "host",
+     "host_id": "H2",
+     "groups": [
+      "G1"
+     ],
+     "connect_timeout_s": 3,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
    }
   ],
   "tags": [
@@ -991,6 +1035,58 @@
        "address": "Speeds[99]"
       }
      ]
+    }
+   },
+   {
+    "id": "mqttbad-in",
+    "type": "mqtt-to-opcua",
+    "source": {
+     "connector": "mqttbad",
+     "topics": [
+      "#"
+     ],
+     "format": "auto"
+    },
+    "target": {
+     "root": "ChaosMQTT"
+    },
+    "options": {
+     "write_back": {
+      "enabled": true,
+      "allow": [
+       "*"
+      ],
+      "topic_suffix": "/set"
+     }
+    }
+   },
+   {
+    "id": "mqttbad-out",
+    "type": "opcua-to-mqtt",
+    "source": {
+     "connector": "local",
+     "roots": [
+      "nsu=urn:opcua-server:hub;s=folder:Line1"
+     ]
+    },
+    "target": {
+     "connector": "mqttbad",
+     "prefix": "chaos-out",
+     "format": "json",
+     "qos": 2
+    }
+   },
+   {
+    "id": "mqtt3bad-in",
+    "type": "mqtt-to-opcua",
+    "source": {
+     "connector": "mqtt3bad",
+     "topics": [
+      "#"
+     ]
+    },
+    "target": {
+     "root": "ChaosMQTT3"
     }
    }
   ],

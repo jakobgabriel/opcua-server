@@ -28,7 +28,7 @@ see [Development](development.md#diagrams).
 | OPC UA server (main) | open62541's network loop: sessions, subscriptions, reads, client writes and method calls |
 | Gateway loop | One thread owns all gateway state: tags, routes, bridges, the fleet registry and the state file. Other threads never touch it; they post work to it |
 | HTTP | The REST, SSE and WebSocket API; a request runs its handler on the gateway loop |
-| One per connector | The connector's network I/O, with reconnect backoff, re-subscription and an offline queue (libmosquitto adds its own thread per MQTT session) |
+| One per connector | The connector's network I/O, with reconnect backoff, re-subscription and an offline queue (the MQTT client adds a network thread per broker session) |
 | Fleet link, Kubernetes client | The registry's MQTT session and the deploy controller's API requests, each on its own thread |
 
 A slow PLC or broker therefore holds up only its own connector, and every route and bridge has its

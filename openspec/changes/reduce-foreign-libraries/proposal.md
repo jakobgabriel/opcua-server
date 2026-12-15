@@ -51,8 +51,7 @@ the next:
    and own HTTP/WebSocket server and client (libwebsockets).
 
 After phase 3 the server links, apart from the C library: open62541, mbedTLS and OpenSSL (the
-platform), libxml2 (nodeset import, MIT), libcap, libmosquitto until phase 3 ends, and libcurl
-and libwebsockets until phase 4.
+platform), libxml2 (nodeset import, MIT), libcap, and libcurl and libwebsockets until phase 4.
 
 Tests keep talking to independent implementations (python-snap7 or snap7 server, libmodbus or
 Python peers, the Mosquitto broker); a library used only by tests is not shipped.

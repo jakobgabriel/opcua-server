@@ -1069,7 +1069,7 @@ static void run_msg(void *arg) {
 }
 
 static void on_message(void *ctx, const char *topic, const void *payload, int len, bool retain,
-                       const mosquitto_property *props) {
+                       const gw_mqtt_props *props) {
     sp_cbctx *c = ctx;
     sp_msg *m = calloc(1, sizeof *m);
     m->s = c->s;

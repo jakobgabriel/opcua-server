@@ -195,6 +195,19 @@ Notable changes to opcua-server. The format follows
 
 ### Changed
 
+- **MQTT without libmosquitto**: the `mqtt` and `sparkplug` connectors, the MQTT bridges and the
+  edge link use the server's own MQTT 3.1.1/5 client, written from the OASIS specifications, with
+  TLS through OpenSSL. The image no longer contains libmosquitto (EPL-2.0); configs are unchanged.
+  It honours what an MQTT 5 broker announces (Receive Maximum, Maximum QoS, Retain Available,
+  Maximum Packet Size, Server Keep Alive) and refuses packets over 64 MiB, malformed lengths,
+  topics with wildcards or invalid UTF-8 and topic aliases, dropping the connection with the
+  reason in the connector's status. Against Mosquitto on the same host it publishes about 1.5x and
+  receives about 1.2x as many QoS 0 messages per second as libmosquitto did, and about twice as
+  many QoS 1 messages. Unit tests against a scripted broker, a `fuzz_mqtt` target, an e2e scenario
+  over TLS (MQTT 5 and 3.1.1, a certificate from the wrong CA) and a chaos peer that corrupts what
+  the broker sends cover it. libmosquitto stays a test dependency: its client checks that ours
+  interoperates.
+
 - **Sparkplug B without protobuf-c and the Tahu `.proto`**: Sparkplug payloads are encoded and
   decoded by the server's own protobuf code, written from the Sparkplug B 3.0 specification. The
   EPL-2.0 `.proto`, the code generated from it and protobuf-c are gone from the source tree, the
@@ -234,6 +247,9 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- **MQTT 5 confirmed publishes** (Sparkplug and edge-link writes that wait for the broker's
+  acknowledgement) no longer fail when the broker answers "no matching subscribers" (reason
+  0x10): reason codes below 0x80 are success.
 - **Docs site on phones and tablets**: 28 of 31 pages were wider than a phone screen (up to 1061
   px on 390 px) because tables were forced to the page width. Wide tables, diagrams and commands
   now scroll inside their own box. Checked on iPhone SE, iPhone 13, Galaxy S9+ and iPad Mini.

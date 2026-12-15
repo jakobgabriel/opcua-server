@@ -7,6 +7,8 @@
 #include <sys/socket.h>
 #include <pthread.h>
 #include <poll.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 
 #include <glob.h>
 #include <stdlib.h>
@@ -31,6 +33,7 @@
 #include "gw_fleet_deploy.h"
 #include "gw_schema.h"
 #include "gw_sp_codec.h"
+#include "gw_mqtt_pkt.h"
 #include "gw_util.h"
 #include "gw_value.h"
 #include "gw_test.h"
@@ -3784,6 +3787,381 @@ static void test_fins(void) {
     CHECK_STR(gw_edge_bridge_type("fins"), "fins-to-opcua");
 }
 
+/* ---------------------------------------------------------------- MQTT client */
+
+/* Parses one packet the test built in sb (as if a broker had sent it). */
+static bool mq_parse(const gw_sb *sb, bool v5, gw_mqtt_pkt *p, const char **why) {
+    size_t off = 1;
+    uint32_t rem = 0;
+    if (sb->len < 2 || !gw_mqtt_varint_read((const uint8_t *)sb->buf, sb->len, &off, &rem) || off + rem != sb->len) {
+        *why = "framing";
+        return false;
+    }
+    return gw_mqtt_pkt_parse((uint8_t)sb->buf[0], (const uint8_t *)sb->buf + off, rem, v5, p, why);
+}
+
+static bool mq_raw(const char *bytes, size_t n, bool v5, const char **why) {
+    gw_sb sb = {0};
+    gw_sb_addn(&sb, bytes, n);
+    gw_mqtt_pkt p;
+    bool ok = mq_parse(&sb, v5, &p, why);
+    gw_mqtt_pkt_clear(&p);
+    gw_sb_free(&sb);
+    return ok;
+}
+
+static void test_mqtt_wire(void) {
+    /* variable byte integers: 1 to 4 bytes */
+    size_t off = 0;
+    uint32_t v = 0;
+    CHECK(gw_mqtt_varint_read((const uint8_t *)"\xff\xff\xff\x7f", 4, &off, &v) && v == 268435455 && off == 4);
+    off = 0;
+    CHECK(!gw_mqtt_varint_read((const uint8_t *)"\xff\xff\xff\xff\x01", 5, &off, &v));
+    off = 0;
+    CHECK(!gw_mqtt_varint_read((const uint8_t *)"\x80", 1, &off, &v));
+    gw_sb sb = {0};
+    gw_mqtt_varint_write(&sb, 16384);
+    CHECK(sb.len == 3 && !memcmp(sb.buf, "\x80\x80\x01", 3) && gw_mqtt_varint_size(16384) == 3);
+    gw_sb_free(&sb);
+
+    /* properties round trip */
+    gw_mqtt_props pr = {0};
+    gw_mqtt_props_add_str(&pr, GW_MQTT_PROP_CONTENT_TYPE, "application/json");
+    gw_mqtt_props_add_bin(&pr, GW_MQTT_PROP_CORRELATION_DATA, "\x00\x01", 2);
+    gw_mqtt_props_add_pair(&pr, GW_MQTT_PROP_USER_PROPERTY, "k", "v");
+    gw_mqtt_props_add_int(&pr, GW_MQTT_PROP_MESSAGE_EXPIRY, 70000);
+    gw_mqtt_props_add_int(&pr, GW_MQTT_PROP_SUBSCRIPTION_ID, 300);
+    gw_mqtt_props_write(&sb, &pr);
+    gw_mqtt_props back = {0};
+    const char *why = NULL;
+    off = 0;
+    CHECK(gw_mqtt_props_read((const uint8_t *)sb.buf, sb.len, &off, &back, &why) && off == sb.len && back.n == 5);
+    const gw_mqtt_prop *e = gw_mqtt_props_get(&back, GW_MQTT_PROP_CORRELATION_DATA);
+    CHECK(e && e->len == 2 && !memcmp(e->bin, "\x00\x01", 2));
+    e = gw_mqtt_props_get(&back, GW_MQTT_PROP_USER_PROPERTY);
+    CHECK(e && gw_str_eq(e->str, "k") && gw_str_eq(e->val, "v"));
+    CHECK((e = gw_mqtt_props_get(&back, GW_MQTT_PROP_MESSAGE_EXPIRY)) && e->num == 70000);
+    CHECK((e = gw_mqtt_props_get(&back, GW_MQTT_PROP_SUBSCRIPTION_ID)) && e->num == 300);
+    gw_mqtt_props_free(&back);
+    /* every cut short of the whole list is refused */
+    for (size_t n = 1; n < sb.len; n++) {
+        off = 0;
+        if (gw_mqtt_props_read((const uint8_t *)sb.buf, n, &off, &back, &why)) CHECK(!"truncated properties accepted");
+        gw_mqtt_props_free(&back);
+    }
+    gw_sb_free(&sb);
+    gw_mqtt_props_free(&pr);
+    const struct { const char *b; size_t n; } bad[] = {
+        {"\x02\x7f\x00", 3},              /* unknown identifier */
+        {"\x05\x03\x00\x05" "ab", 6},     /* string runs past the list */
+        {"\x04\x03\x00\x01\xff", 5},      /* invalid UTF-8 */
+        {"\x04\x03\x00\x01\x00", 5},      /* NUL in a string */
+        {"\x03\x02\x00\x01", 4},          /* four-byte integer cut short */
+        {"\x05\x00", 2},                  /* list length past the input */
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        off = 0;
+        CHECK(!gw_mqtt_props_read((const uint8_t *)bad[i].b, bad[i].n, &off, &back, &why));
+        gw_mqtt_props_free(&back);
+    }
+    gw_mqtt_props big = {0};
+    char *huge = calloc(70000, 1);
+    memset(huge, 'a', 69999);
+    gw_mqtt_props_add_str(&big, GW_MQTT_PROP_RESPONSE_TOPIC, huge);
+    CHECK(gw_mqtt_props_check(&big) != NULL);
+    gw_mqtt_props_free(&big);
+    free(huge);
+
+    /* CONNECT, as the 3.1.1 specification lays it out */
+    gw_mqtt_connect_opts co = {false, true, "c", NULL, NULL, 30, NULL};
+    gw_mqtt_build_connect(&sb, &co);
+    CHECK(sb.len == 15 && !memcmp(sb.buf, "\x10\x0d\x00\x04MQTT\x04\x02\x00\x1e\x00\x01" "c", 15));
+    gw_sb_free(&sb);
+    gw_mqtt_will w = {"t", "x", 1, 1, true};
+    gw_mqtt_connect_opts c5 = {true, false, "c", "u", "p", 10, &w};
+    gw_mqtt_build_connect(&sb, &c5);
+    CHECK(sb.len > 10 && (uint8_t)sb.buf[8] == 5 && (uint8_t)sb.buf[9] == (0x80 | 0x40 | 0x20 | 0x08 | 0x04));
+    gw_sb_free(&sb);
+
+    /* PUBLISH round trip, MQTT 5 with properties and 3.1.1 */
+    gw_mqtt_props_add_str(&pr, GW_MQTT_PROP_RESPONSE_TOPIC, "r/1");
+    size_t n = gw_mqtt_build_publish(&sb, true, "a/b", "hello", 5, 2, true, false, 77, &pr);
+    gw_mqtt_pkt p;
+    CHECK(n == sb.len && mq_parse(&sb, true, &p, &why) && p.type == GW_MQTT_PUBLISH && p.qos == 2 && p.retain &&
+          p.id == 77 && gw_str_eq(p.topic, "a/b") && p.len == 5 && !memcmp(p.payload, "hello", 5) &&
+          (e = gw_mqtt_props_get(&p.props, GW_MQTT_PROP_RESPONSE_TOPIC)) && gw_str_eq(e->str, "r/1"));
+    gw_mqtt_pkt_clear(&p);
+    gw_mqtt_props_free(&pr);
+    gw_sb_free(&sb);
+    gw_mqtt_build_publish(&sb, false, "a", "", 0, 0, false, false, 0, NULL);
+    CHECK(mq_parse(&sb, false, &p, &why) && p.qos == 0 && p.len == 0 && gw_str_eq(p.topic, "a"));
+    gw_mqtt_pkt_clear(&p);
+    gw_sb_free(&sb);
+
+    /* what a broker may not send, or sends malformed */
+    CHECK(!mq_raw("\x36\x03\x00\x01" "a", 5, false, &why));          /* QoS 3 */
+    CHECK(!mq_raw("\x38\x03\x00\x01" "a", 5, false, &why));          /* DUP with QoS 0 */
+    CHECK(!mq_raw("\x30\x02\x00\x00", 4, false, &why));              /* empty topic */
+    CHECK(!mq_raw("\x30\x03\x00\x01+", 5, false, &why));             /* wildcard in a topic name */
+    CHECK(!mq_raw("\x30\x03\x00\x01\x00", 5, false, &why));          /* NUL in a topic name */
+    CHECK(!mq_raw("\x30\x03\x00\x05" "a", 5, false, &why));          /* topic runs past the packet */
+    CHECK(!mq_raw("\x32\x05\x00\x01" "a\x00\x00", 7, false, &why));  /* packet identifier 0 */
+    CHECK(!mq_raw("\x30\x07\x00\x01" "a\x03\x23\x00\x01", 9, true, &why)); /* topic alias */
+    CHECK(!mq_raw("\x41\x02\x00\x01", 4, false, &why));              /* reserved flags on PUBACK */
+    CHECK(mq_raw("\x62\x02\x00\x01", 4, false, &why));               /* PUBREL has flags 2 */
+    CHECK(!mq_raw("\x60\x02\x00\x01", 4, false, &why));
+    CHECK(!mq_raw("\x10\x00", 2, false, &why));                      /* CONNECT */
+    CHECK(!mq_raw("\x80\x00", 2, false, &why));                      /* SUBSCRIBE */
+    CHECK(!mq_raw("\xf0\x00", 2, true, &why));                       /* AUTH */
+    CHECK(!mq_raw("\xe0\x00", 2, false, &why));                      /* DISCONNECT in 3.1.1 */
+    CHECK(mq_raw("\xe0\x01\x8e", 3, true, &why));                    /* DISCONNECT with a reason in 5 */
+    CHECK(!mq_raw("\xd0\x01\x00", 3, false, &why));                  /* PINGRESP with a body */
+    CHECK(!mq_raw("\x20\x03\x00\x00\x00", 5, false, &why));          /* CONNACK too long in 3.1.1 */
+    CHECK(!mq_raw("\x20\x02\x02\x00", 4, false, &why));              /* CONNACK reserved flags */
+    CHECK(!mq_raw("\x90\x02\x00\x01", 4, false, &why));              /* SUBACK without codes */
+    CHECK(mq_raw("\x90\x03\x00\x01\x80", 5, false, &why));
+    CHECK(!mq_raw("\x40\x03\x00\x01\x00", 5, false, &why));          /* 3.1.1 PUBACK too long */
+    CHECK(mq_raw("\x40\x03\x00\x01\x10", 5, true, &why));            /* 5: with a reason code */
+}
+
+/* A scripted broker on a loopback socket for the client session tests. */
+typedef struct {
+    int lfd, fd;
+    uint8_t buf[4096];
+    size_t len;
+} mq_broker;
+
+static int mq_listen(mq_broker *b) {
+    memset(b, 0, sizeof *b);
+    b->fd = -1;
+    b->lfd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t al = sizeof a;
+    if (bind(b->lfd, (struct sockaddr *)&a, sizeof a) || listen(b->lfd, 4) || getsockname(b->lfd, (struct sockaddr *)&a, &al))
+        return -1;
+    return ntohs(a.sin_port);
+}
+
+static bool mq_accept(mq_broker *b) {
+    struct pollfd p = {b->lfd, POLLIN, 0};
+    if (poll(&p, 1, 3000) != 1) return false;
+    b->fd = accept(b->lfd, NULL, NULL);
+    return b->fd >= 0;
+}
+
+/* The next packet from the client within ms: its type, -1 when none. */
+static int mq_next(mq_broker *b, int ms, gw_sb *body) {
+    int64_t end = gw_mono_ms() + ms;
+    for (;;) {
+        if (b->len >= 2) {
+            size_t off = 1;
+            uint32_t rem;
+            if (gw_mqtt_varint_read(b->buf, b->len, &off, &rem) && off + rem <= b->len) {
+                int t = b->buf[0] >> 4;
+                if (body) {
+                    body->len = 0;
+                    gw_sb_addn(body, (const char *)b->buf + off, rem);
+                }
+                memmove(b->buf, b->buf + off + rem, b->len - off - rem);
+                b->len -= off + rem;
+                return t;
+            }
+        }
+        int left = (int)(end - gw_mono_ms());
+        struct pollfd p = {b->fd, POLLIN, 0};
+        if (left <= 0 || poll(&p, 1, left) != 1) return -1;
+        ssize_t r = recv(b->fd, b->buf + b->len, sizeof b->buf - b->len, 0);
+        if (r <= 0) return -1;
+        b->len += (size_t)r;
+    }
+}
+
+static void mq_send(mq_broker *b, const void *data, size_t n) { (void)!send(b->fd, data, n, MSG_NOSIGNAL); }
+
+static void mq_close(mq_broker *b) {
+    if (b->fd >= 0) close(b->fd);
+    close(b->lfd);
+}
+
+typedef struct {
+    pthread_mutex_t mu;
+    int msgs, lost;
+    char last[64], why[200];
+} mq_seen;
+
+static void mq_on_msg(void *ctx, const char *topic, const void *payload, int len, bool retain, const gw_mqtt_props *props) {
+    mq_seen *s = ctx;
+    pthread_mutex_lock(&s->mu);
+    s->msgs++;
+    snprintf(s->last, sizeof s->last, "%s=%.*s", topic, len, (const char *)payload);
+    pthread_mutex_unlock(&s->mu);
+}
+
+static void mq_on_lost(void *ctx, const char *why) {
+    mq_seen *s = ctx;
+    pthread_mutex_lock(&s->mu);
+    s->lost++;
+    snprintf(s->why, sizeof s->why, "%s", why);
+    pthread_mutex_unlock(&s->mu);
+}
+
+static int mq_count(mq_seen *s, bool lost) {
+    pthread_mutex_lock(&s->mu);
+    int n = lost ? s->lost : s->msgs;
+    pthread_mutex_unlock(&s->mu);
+    return n;
+}
+
+typedef struct {
+    mq_broker *b;
+    const char *connack;
+    size_t n;
+    int connect_type;
+} mq_accept_job;
+
+static void *mq_accept_thread(void *arg) {
+    mq_accept_job *j = arg;
+    if (mq_accept(j->b)) {
+        j->connect_type = mq_next(j->b, 3000, NULL);
+        mq_send(j->b, j->connack, j->n);
+    }
+    return NULL;
+}
+
+/* Opens a client against the scripted broker, which answers the CONNECT with `connack`. */
+static gw_mqtt *mq_open(mq_broker *b, int port, bool v5, const char *connack, size_t n, int keepalive, mq_seen *s, gw_err *err) {
+    char url[160];
+    snprintf(url, sizeof url, "{\"broker_url\":\"mqtt://127.0.0.1:%d\",\"keepalive_s\":%d,\"connect_timeout_s\":3}", port,
+             keepalive);
+    cJSON *cfg = cJSON_Parse(url);
+    mq_accept_job j = {b, connack, n, -1};
+    pthread_t th;
+    pthread_create(&th, NULL, mq_accept_thread, &j);
+    gw_mqtt *c = gw_mqtt_open(cfg, "t1", v5, true, NULL, mq_on_msg, mq_on_lost, s, err);
+    pthread_join(th, NULL);
+    cJSON_Delete(cfg);
+    CHECK(j.connect_type == GW_MQTT_CONNECT);
+    return c;
+}
+
+typedef struct {
+    gw_mqtt *c;
+    bool ok;
+} mq_wait_job;
+
+static void *mq_wait_thread(void *arg) {
+    mq_wait_job *j = arg;
+    gw_err e = {0};
+    j->ok = gw_mqtt_publish_wait(j->c, "w/1", "v", 1, 1, false, 3000, &e);
+    gw_err_clear(&e);
+    return NULL;
+}
+
+static void test_mqtt_session(void) {
+    mq_seen s = {.mu = PTHREAD_MUTEX_INITIALIZER};
+    gw_err err = {0};
+    mq_broker b;
+    gw_sb body = {0};
+
+    /* MQTT 5: Receive Maximum 2 holds the third and fourth QoS 1 message back until acknowledgements */
+    int port = mq_listen(&b);
+    gw_mqtt *c = mq_open(&b, port, true, "\x20\x06\x00\x00\x03\x21\x00\x02", 8, 30, &s, &err);
+    CHECK(c != NULL);
+    if (c) {
+        for (int i = 0; i < 4; i++) CHECK(gw_mqtt_publish(c, "q/1", "m", 1, 1, false, NULL, &err));
+        uint16_t ids[4] = {0};
+        for (int i = 0; i < 2; i++) {
+            CHECK(mq_next(&b, 2000, &body) == GW_MQTT_PUBLISH);
+            ids[i] = (uint16_t)((uint8_t)body.buf[5] << 8 | (uint8_t)body.buf[6]);
+        }
+        CHECK(mq_next(&b, 300, NULL) == -1); /* the window is full */
+        char ack[4] = {0x40, 2, (char)(ids[0] >> 8), (char)ids[0]};
+        mq_send(&b, ack, 4);
+        CHECK(mq_next(&b, 2000, &body) == GW_MQTT_PUBLISH);
+        ids[2] = (uint16_t)((uint8_t)body.buf[5] << 8 | (uint8_t)body.buf[6]);
+        CHECK(mq_next(&b, 300, NULL) == -1);
+
+        /* inbound QoS 2, sent twice: delivered once, PUBREC each time, PUBCOMP on PUBREL */
+        const char q2[] = "\x34\x07\x00\x01" "a\x00\x09\x00" "z";
+        mq_send(&b, q2, 9);
+        CHECK(mq_next(&b, 2000, NULL) == GW_MQTT_PUBREC);
+        mq_send(&b, "\x3c\x07\x00\x01" "a\x00\x09\x00" "z", 9); /* DUP */
+        CHECK(mq_next(&b, 2000, NULL) == GW_MQTT_PUBREC);
+        mq_send(&b, "\x62\x02\x00\x09", 4);
+        CHECK(mq_next(&b, 2000, NULL) == GW_MQTT_PUBCOMP);
+        CHECK(mq_count(&s, false) == 1 && gw_str_eq(s.last, "a=z"));
+
+        /* MQTT 5: PUBACK "no matching subscribers" (0x10) confirms a publish_wait; 0x87 refuses it */
+        for (int i = 1; i <= 2; i++) { /* free the window: the fourth message goes out */
+            char a2[4] = {0x40, 2, (char)(ids[i] >> 8), (char)ids[i]};
+            mq_send(&b, a2, 4);
+        }
+        for (int k = 0; k < 2; k++) {
+            /* the two messages still in flight go first; PUBACK them as they come */
+            mq_wait_job j = {c, false};
+            pthread_t th;
+            pthread_create(&th, NULL, mq_wait_thread, &j);
+            int t;
+            uint16_t id = 0;
+            while ((t = mq_next(&b, 2000, &body)) == GW_MQTT_PUBLISH) {
+                id = (uint16_t)((uint8_t)body.buf[2 + (uint8_t)body.buf[1]] << 8 | (uint8_t)body.buf[3 + (uint8_t)body.buf[1]]);
+                bool mine = body.buf[1] == 3 && !memcmp(body.buf + 2, "w/1", 3);
+                char a[5] = {0x40, 3, (char)(id >> 8), (char)id, (char)(mine ? (k ? 0x87 : 0x10) : 0)};
+                mq_send(&b, a, 5);
+                if (mine) break;
+            }
+            pthread_join(th, NULL);
+            CHECK(t == GW_MQTT_PUBLISH && j.ok == (k == 0));
+        }
+
+        /* subscribe frees its identifier on SUBACK; a bad filter is refused locally */
+        CHECK(gw_mqtt_subscribe(c, "x/+", 1, &err));
+        CHECK(mq_next(&b, 2000, &body) == GW_MQTT_SUBSCRIBE);
+        CHECK(!gw_mqtt_subscribe(c, "x/a+", 1, &err));
+        gw_err_clear(&err);
+
+        /* a remaining length of 5 bytes ends the connection with a reason */
+        mq_send(&b, "\x30\xff\xff\xff\xff\x01", 6);
+        for (int i = 0; i < 100 && !mq_count(&s, true); i++) usleep(20000);
+        CHECK(mq_count(&s, true) == 1 && strstr(s.why, "malformed"));
+        CHECK(!gw_mqtt_publish(c, "q/1", "m", 1, 0, false, NULL, &err));
+        gw_err_clear(&err);
+        gw_mqtt_close(c);
+    }
+    mq_close(&b);
+
+    /* MQTT 3.1.1: not authorized is permanent */
+    port = mq_listen(&b);
+    c = mq_open(&b, port, false, "\x20\x02\x00\x05", 4, 30, &s, &err);
+    CHECK(!c && gw_str_eq(err.code, GW_E_PERMANENT) && strstr(err.message, "not authorized"));
+    gw_err_clear(&err);
+    mq_close(&b);
+
+    /* keepalive: an unanswered PINGREQ ends the connection */
+    s.lost = 0;
+    port = mq_listen(&b);
+    c = mq_open(&b, port, false, "\x20\x02\x00\x00", 4, 1, &s, &err);
+    CHECK(c != NULL);
+    if (c) {
+        CHECK(mq_next(&b, 2500, NULL) == GW_MQTT_PINGREQ);
+        for (int i = 0; i < 150 && !mq_count(&s, true); i++) usleep(20000);
+        CHECK(mq_count(&s, true) == 1 && strstr(s.why, "keepalive timeout"));
+        gw_mqtt_close(c);
+    }
+    mq_close(&b);
+
+    /* close sends DISCONNECT */
+    port = mq_listen(&b);
+    c = mq_open(&b, port, false, "\x20\x02\x00\x00", 4, 30, &s, &err);
+    CHECK(c != NULL);
+    if (c) {
+        gw_mqtt_close(c);
+        CHECK(mq_next(&b, 2000, NULL) == GW_MQTT_DISCONNECT);
+    }
+    mq_close(&b);
+    gw_sb_free(&body);
+}
+
 int main(void) {
     RUN(test_repo_configs_validate);
     RUN(test_docs_examples_validate);
@@ -3799,6 +4177,8 @@ int main(void) {
     RUN(test_loop);
     RUN(test_sparkplug_codec);
     RUN(test_sparkplug_wire);
+    RUN(test_mqtt_wire);
+    RUN(test_mqtt_session);
     RUN(test_modbus);
     RUN(test_s7);
     RUN(test_s7comm);

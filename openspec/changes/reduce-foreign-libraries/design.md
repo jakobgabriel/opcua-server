@@ -79,18 +79,41 @@ One client behind the unchanged `gw_mqtt.h` (shared by the `mqtt` and `sparkplug
 |---|---|
 | `gw_mqtt_pkt.c` | packet codec: CONNECT/CONNACK, PUBLISH, PUBACK/PUBREC/PUBREL/PUBCOMP, SUBSCRIBE/SUBACK, UNSUBSCRIBE/UNSUBACK, PINGREQ/PINGRESP, DISCONNECT; remaining length, v5 properties |
 | `gw_mqtt_props.c` | own property list (`gw_mqtt_props`) replacing `mosquitto_property`: add/read string, string pair, binary, integers |
-| `gw_mqtt_io.c` | TCP and TLS (OpenSSL: CA file or path, client certificate and key, verification on/off, TLS version and ciphers), bind address |
-| `gw_mqtt.c` | session: network thread, keepalive, QoS 1/2 in-flight tracking with retransmit on reconnect, reconnect with backoff and resubscribe, will, `gw_mqtt_publish_wait` on the broker's acknowledgement |
+| `gw_mqtt_io.c` | non-blocking TCP connect with a deadline, TLS through OpenSSL (TLS 1.2+, CA file or the system's certificates, client certificate and key, host name or IP verification, SNI, verification off with `insecure_skip_verify`); a socket BIO that writes with `MSG_NOSIGNAL` |
+| `gw_mqtt.c` | connect (CONNECT/CONNACK on the caller's thread within `connect_timeout_s`), the network thread (framing, inbound QoS 1/2, keepalive), close |
+| `gw_mqtt_out.c` | publish and subscribe: packet identifiers, QoS 1/2 in flight within the broker's Receive Maximum (20 for 3.1.1), messages beyond it queued, `gw_mqtt_publish_wait` on the acknowledgement |
+| `gw_mqtt_topic.c` | topic checks and matching, broker settings, the `json`/`raw` payload formats (moved from `gw_mqtt.c`) |
 
-What the server uses of libmosquitto today, and so what the client must do: MQTT 3.1.1 and 5,
-connect with a bind address, will with v5 properties, username/password, TLS options and
-"insecure", reconnect delay, publish with v5 properties and the acknowledgement callback,
-subscribe/unsubscribe, message properties (user properties, content type, correlation data,
-response topic), disconnect and CONNACK reason strings.
+What the server used of libmosquitto, and so what the client does: MQTT 3.1.1 and 5, will,
+username/password, TLS options and "insecure", publish with v5 properties and the
+acknowledgement, subscribe/unsubscribe, message properties (user properties, content type,
+correlation data, response topic), disconnect and CONNACK reason strings. libmosquitto's own
+reconnect was switched off (the runtime reconnects with the connector's backoff and resubscribes)
+and no bind address was set, so the client has neither: on a lost connection it reports
+`on_lost` once and the runtime opens a new one.
+
+One network thread per session owns the socket; other threads append packets to an output
+buffer under the session's mutex and wake it through a pipe (one wake-up until the thread has
+run). It reads once per wake-up and, while messages stream in, pauses 20 µs after a large read
+with nothing to send: the broker's writes then fill large segments instead of one per few
+messages. Against Mosquitto on the same host (100-byte messages, separate publisher and
+subscriber processes) that gives, compared with libmosquitto: QoS 0 publish 0.6–1.05 M/s
+(libmosquitto 0.42–0.55 M/s), QoS 0 receive 0.34–0.41 M/s (0.18–0.37 M/s), QoS 1 pipelined
+59–78 k/s (26–37 k/s), and a QoS 1 `publish_wait` round trip of 79–84 µs (85–94 µs; with MQTT 5
+libmosquitto's path failed it whenever the broker answered "no matching subscribers").
+
+Packets from the broker are refused when they are larger than 64 MiB (announced as Maximum
+Packet Size), have a remaining length over 4 bytes, reserved flags, QoS 3, a topic with
+wildcards, NUL or invalid UTF-8, a topic alias (not enabled), or are packets a broker may not
+send; a property list must use known identifiers with the right types. Publishing fails at once
+above the broker's Maximum QoS, Maximum Packet Size, without Retain Available, or with more than
+128 MiB waiting to be sent.
 
 Every packet read from the broker is checked against the remaining length and the maximum
-packet size; the packet codec gets a fuzz target (`fuzz_mqtt`) and the chaos run's MQTT garbage
-peer covers the session. End-to-end tests keep the Mosquitto broker as the independent peer.
+packet size; the packet codec has a fuzz target (`fuzz_mqtt`), unit tests drive the session
+against a scripted broker (flow control, QoS 2, keepalive, malformed lengths, refused CONNACK),
+and the chaos run corrupts what Mosquitto sends (`ci/chaos/mqtt_broker_chaos.py`). End-to-end
+tests keep the Mosquitto broker and libmosquitto's client as independent peers, plain and TLS.
 
 ## HTTP client (phase 4)
 

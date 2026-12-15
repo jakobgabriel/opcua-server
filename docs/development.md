@@ -23,8 +23,9 @@ sidebar_position: 90
 ## Build
 
 Dependencies: a C compiler, CMake ≥ 3.16, pkg-config, open62541 v1.4 (installed with its CMake
-package), libwebsockets, libmosquitto, libcurl, mbedTLS, OpenSSL, libxml2. For the tests: Mosquitto (the
-broker) and libmodbus, whose server plays an independent Modbus device (the server has its own Modbus client). Optional for the Siemens tests: snap7 as an independent S7 PLC
+package), libwebsockets, libcurl, mbedTLS, OpenSSL, libxml2. For the tests: Mosquitto (the
+broker), libmosquitto, whose client checks that the server's own MQTT client interoperates, and libmodbus,
+whose server plays an independent Modbus device (the server has its own MQTT and Modbus clients). Optional for the Siemens tests: snap7 as an independent S7 PLC
 (`ci/build-snap7.sh /opt/snap7`, then `OPCUA_SNAP7_LIB=/opt/snap7/lib/libsnap7.so.1`; the server itself
 does not use it) and the `s7commplus` Python package as the S7CommPlus emulator
 (`python3 -m venv ~/s7 && ~/s7/bin/pip install s7commplus==0.9.0`, then `S7PLUS_PYTHON=~/s7/bin/python`).
@@ -101,6 +102,7 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 |---|---|
 | `fuzz_sp_decode` | Sparkplug B payloads from the broker (protobuf decode, metric records, sequence numbers) |
 | `fuzz_sp_topic` | Sparkplug topics and ids |
+| `fuzz_mqtt` | What an MQTT broker sends the client: a stream of MQTT 3.1.1 or 5 packets (remaining lengths, CONNACK, PUBLISH, acknowledgements, SUBACK, DISCONNECT, property lists); every PUBLISH that parses is built again and must parse the same |
 | `fuzz_nodeset_scan` | NodeSet2 XML uploaded through `/api/v1/nodesets` |
 | `fuzz_value` | JSON values coerced to every datatype, envelopes, JSON pointers, Modbus encode/decode at a parsed address |
 | `fuzz_parsers` | Modbus addresses and word orders, NodeIds, MQTT topic filters, datatypes, qualities, `--set` paths and values |
@@ -135,6 +137,10 @@ same time:
   below (`ci/chaos/http_ws_chaos.py`);
 - publishes malformed Sparkplug and JSON payloads to every subscribed topic and kills and restarts
   the broker (`ci/chaos/mqtt_garbage.py`);
+- corrupts what Mosquitto sends the server's MQTT client (lengths that lie, other packet types,
+  QoS 3, bad topics and property lists, flipped, duplicated, truncated and split packets, stalls
+  and resets) for an `mqtt` and a `sparkplug` connector, and plays a broker that answers garbage
+  to an MQTT 3.1.1 connector (`ci/chaos/mqtt_broker_chaos.py`);
 - plays a Modbus device that answers with exceptions, short, oversized or late frames, or hangs up,
   for connectors with one, four and `auto` requests in flight and with register-bit sources and
   targets (`ci/chaos/modbus_garbage.py`);

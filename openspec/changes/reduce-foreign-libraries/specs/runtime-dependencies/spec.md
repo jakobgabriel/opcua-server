@@ -80,3 +80,25 @@ The Sparkplug codec SHALL encode and decode Sparkplug B 3.0 payloads with its ow
 #### Scenario: An integer metric out of range
 - **WHEN** a bridge writes 1e30 to an Int8 metric
 - **THEN** the encode fails with "out of range" and no payload is published
+
+### Requirement: MQTT client in own code
+The MQTT client SHALL speak MQTT 3.1.1 and 5 over TCP and TLS with its own code. It SHALL refuse a malformed packet from the broker (over 64 MiB, a remaining length over 4 bytes, reserved flags, QoS 3, an invalid topic name, a topic alias, a bad property list, a type a broker may not send), close the connection and report the reason.
+
+#### Scenario: A remaining length of five bytes
+- **WHEN** the broker sends a packet whose remaining length takes five bytes
+- **THEN** the connection is closed, the connector reports "malformed or oversized packet" and reconnects, and nothing past the bytes received is read
+
+#### Scenario: A certificate from another CA
+- **WHEN** an `mqtt` connector with `mqtts://` and a `ca_file` connects to a broker whose certificate that CA did not issue
+- **THEN** the connection fails with a certificate error, as a permanent error
+
+### Requirement: MQTT flow control
+The MQTT client SHALL keep no more QoS 1/2 messages in flight than the broker's Receive Maximum (20 for MQTT 3.1.1), SHALL fail a publish above the broker's Maximum QoS or Maximum Packet Size at once, and SHALL count an MQTT 5 acknowledgement with a reason code below 0x80 as success.
+
+#### Scenario: Receive Maximum
+- **WHEN** a broker announces a Receive Maximum of 2 and the client publishes four QoS 1 messages
+- **THEN** two are sent, the third goes out after the first PUBACK, and the fourth waits for the next
+
+#### Scenario: Confirmed publish without subscribers
+- **WHEN** a QoS 1 message published with `publish_wait` over MQTT 5 has no subscriber and the broker answers PUBACK reason 0x10
+- **THEN** the publish succeeds

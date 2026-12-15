@@ -233,8 +233,8 @@ All of it is published at **<https://jakobgabriel.github.io/opcua-server/>**.
 
 ## Building from source
 
-Dependencies: a C11 compiler, CMake ≥ 3.16 and open62541 1.4, plus libcurl, libmosquitto,
-libwebsockets, mbedTLS and libxml2 (libmodbus only for the tests). The full recipe is in
+Dependencies: a C11 compiler, CMake ≥ 3.16 and open62541 1.4, plus libcurl,
+libwebsockets, mbedTLS and libxml2 (libmodbus and libmosquitto only for the tests). The full recipe is in
 [Development](docs/development.md#build).
 
 ```bash

@@ -55,7 +55,6 @@ find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 find_package(OpenSSL 1.1.1 REQUIRED)
 pkg_check_modules(LWS REQUIRED IMPORTED_TARGET libwebsockets)
-pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)
 pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
 
 # The gateway (tags, connectors, routes, bridges, REST/WebSocket API) runs in the
@@ -86,6 +85,11 @@ set(GW_SRC
     src/gw/gw_conns.c
     src/gw/gw_kinds.c
     src/gw/gw_mqtt.c
+    src/gw/gw_mqtt_io.c
+    src/gw/gw_mqtt_out.c
+    src/gw/gw_mqtt_pkt.c
+    src/gw/gw_mqtt_props.c
+    src/gw/gw_mqtt_topic.c
     src/gw/gw_kind_mqtt.c
     src/gw/gw_kind_rest.c
     src/gw/gw_modbus.c
@@ -185,7 +189,7 @@ endforeach()
 add_library(gw_core STATIC ${GW_SRC})
 target_include_directories(gw_core PUBLIC src/gw ${CJSON_DIR})
 target_link_libraries(gw_core PUBLIC open62541::open62541 cjson_local
-    PkgConfig::LWS PkgConfig::MOSQ PkgConfig::CURL OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS} m)
+    PkgConfig::LWS PkgConfig::CURL OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS} m)
 
 # Certificate generation (srv_cert.c) uses mbedTLS directly; open62541 is built on it.
 find_path(MBEDTLS_INCLUDE_DIR mbedtls/x509_crt.h)
@@ -226,10 +230,12 @@ if(OPCUA_SERVER_TESTS)
     target_compile_definitions(test_gw_core PRIVATE SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     add_test(NAME gw_core COMMAND test_gw_core)
 
+    # libmosquitto is a test peer only too: an independent MQTT client that checks ours interoperates.
+    pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)
     # End-to-end: the binary against Mosquitto and scripted peers (needs mosquitto).
     add_executable(test_e2e tests/test_e2e.c tests/snap7_peer.c)
     target_include_directories(test_e2e PRIVATE tests)
-    target_link_libraries(test_e2e PRIVATE gw_core PkgConfig::MODBUS)
+    target_link_libraries(test_e2e PRIVATE gw_core PkgConfig::MODBUS PkgConfig::MOSQ)
     target_compile_definitions(test_e2e PRIVATE OPCUA_SERVER_BIN="$<TARGET_FILE:opcua-server>"
         FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     add_dependencies(test_e2e opcua-server)
@@ -251,7 +257,7 @@ if(OPCUA_SERVER_FUZZ)
     target_compile_options(cjson_local PRIVATE ${FUZZ_FLAGS})
     # gw_core is instrumented for the fuzzer here: the server binaries are not built in this tree
     set_target_properties(opcua-server PROPERTIES EXCLUDE_FROM_ALL ON)
-    foreach(t sp_decode sp_topic nodeset_scan value parsers config s7 s7comm s7plus modbus ads fins cip edge kube)
+    foreach(t sp_decode sp_topic mqtt nodeset_scan value parsers config s7 s7comm s7plus modbus ads fins cip edge kube)
         add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.c)
         target_compile_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
         target_link_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined)

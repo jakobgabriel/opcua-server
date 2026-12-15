@@ -8,7 +8,7 @@ ARG OPEN62541_TAG
 RUN apk add --no-cache \
     build-base cmake ninja git python3 \
     mbedtls-dev mbedtls-static openssl-dev \
-    avahi-dev mosquitto-dev libxml2-dev \
+    avahi-dev libxml2-dev \
     libwebsockets-dev curl-dev \
     linux-headers bash
 
@@ -62,8 +62,9 @@ FROM builder AS test
 # snap7 (LGPL-3.0): the e2e suite runs a snap7 server as an independent S7 PLC; only this stage has it
 COPY ci/build-snap7.sh /src/ci/
 RUN bash /src/ci/build-snap7.sh /opt/snap7
-# libmodbus (LGPL-2.1): the e2e suite runs its server as an independent Modbus device
-RUN apk add --no-cache mosquitto openssl py3-pip libmodbus-dev \
+# libmodbus (LGPL-2.1) and libmosquitto (EPL-2.0): the e2e suite runs a Modbus server and an MQTT client
+# of theirs as independent peers; mosquitto is the broker
+RUN apk add --no-cache mosquitto mosquitto-dev openssl py3-pip libmodbus-dev \
  && python3 -m venv /opt/s7plus-venv \
  && /opt/s7plus-venv/bin/pip install --no-cache-dir s7commplus==0.9.0
 COPY examples/client /src/examples/client
@@ -91,7 +92,7 @@ CMD ["ctest", "--output-on-failure"]
 FROM alpine:${ALPINE_VERSION} AS runtime
 
 RUN apk add --no-cache \
-    mbedtls openssl avahi-libs mosquitto-libs libxml2 \
+    mbedtls openssl avahi-libs libxml2 \
     libwebsockets libcurl libstdc++ \
     netcat-openbsd ca-certificates tini bash
 

@@ -54,6 +54,8 @@
 
 static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
+static int mq_tls_port;
+static bool have_tls_broker;
 static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port;
 static pid_t broker_pid, server_pid;
 static bool have_broker;
@@ -133,10 +135,27 @@ static bool start_broker(void) {
     snprintf(log, sizeof log, "%s/mosquitto.log", workdir);
     FILE *f = fopen(conf, "w");
     fprintf(f, "listener %d 127.0.0.1\nallow_anonymous true\npersistence false\n", mq_port);
+    /* a TLS listener with a test CA, and a second CA the broker's certificate is not from */
+    char cmd[2048];
+    snprintf(cmd, sizeof cmd,
+             "cd %s && for ca in ca other; do openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=$ca-e2e "
+             "-keyout $ca.key -out $ca.crt; done && openssl req -newkey rsa:2048 -nodes -subj /CN=127.0.0.1 -keyout "
+             "broker.key -out broker.csr && printf 'subjectAltName=IP:127.0.0.1\\n' > san.ext && openssl x509 -req -in "
+             "broker.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile san.ext -out broker.crt "
+             /* Mosquitto started as root reads them as the mosquitto user */
+             "&& chmod 644 ca.crt other.crt broker.crt broker.key && chmod 711 %s",
+             workdir, workdir);
+    char *quiet = gw_printf("(%s) >/dev/null 2>&1", cmd);
+    if (system(quiet) == 0) {
+        fprintf(f, "listener %d 127.0.0.1\ncafile %s/ca.crt\ncertfile %s/broker.crt\nkeyfile %s/broker.key\n", mq_tls_port,
+                workdir, workdir, workdir);
+        have_tls_broker = true;
+    }
+    free(quiet);
     fclose(f);
     char *argv[] = {(char *)bin, "-c", conf, NULL};
     broker_pid = spawn(argv, log);
-    return WAIT_FOR(port_open(mq_port), 5000);
+    return WAIT_FOR(port_open(mq_port) && (!have_tls_broker || port_open(mq_tls_port)), 5000);
 }
 
 /* Writes the configuration (printf-style; %1$d UA port, %2$d HTTP port, %3$d broker port) and starts the server. */
@@ -4739,6 +4758,65 @@ static void on_signal(int sig) {
     _exit(2);
 }
 
+/* ---- MQTT over TLS: the own client against Mosquitto's TLS listener, MQTT 5 and 3.1.1 */
+
+static void test_mqtt_tls(void) {
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s\"connectors\":["
+        "{\"id\":\"tls5\",\"kind\":\"mqtt\",\"config\":{\"broker_url\":\"mqtts://127.0.0.1:%d\",\"tls\":{\"ca_file\":\"%s/ca.crt\"},"
+        "\"reconnect\":{\"initial_ms\":200}}},"
+        "{\"id\":\"tls3\",\"kind\":\"mqtt\",\"config\":{\"broker_url\":\"mqtts://127.0.0.1:%d\",\"tls\":{\"ca_file\":\"%s/ca.crt\"},"
+        "\"protocol_version\":\"3.1.1\",\"reconnect\":{\"initial_ms\":200}}},"
+        "{\"id\":\"badca\",\"kind\":\"mqtt\",\"config\":{\"broker_url\":\"mqtts://127.0.0.1:%d\",\"tls\":{\"ca_file\":\"%s/other.crt\"},"
+        "\"reconnect\":{\"initial_ms\":200}}}],"
+        "\"bridges\":[{\"id\":\"t5\",\"type\":\"mqtt-to-opcua\",\"source\":{\"connector\":\"tls5\",\"topics\":[\"tls/#\"]},"
+        "\"target\":{\"root\":\"TLS5\"},\"options\":{\"write_back\":{\"enabled\":true,\"allow\":[\"tls/*\"],\"topic_suffix\":\"/set\"}}},"
+        "{\"id\":\"t3\",\"type\":\"mqtt-to-opcua\",\"source\":{\"connector\":\"tls3\",\"topics\":[\"tls3/#\"]},"
+        "\"target\":{\"root\":\"TLS3\"},\"options\":{\"write_back\":{\"enabled\":true,\"allow\":[\"tls3/*\"],\"topic_suffix\":\"/set\"}}}]}}",
+        HUB_AUTH, mq_tls_port, workdir, mq_tls_port, workdir, mq_tls_port, workdir);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) return;
+    CHECKM(WAIT_FOR(connector_state_is("tls5", "running") && connector_state_is("tls3", "running"), 6000),
+           "MQTT 5 and 3.1.1 connect over TLS");
+    CHECKM(WAIT_FOR(connector_error_has("badca", "certificate"), 6000) && !connector_state_is("badca", "running"),
+           "a broker certificate from another CA is refused");
+    const char *subs[] = {"tls/#", "tls3/#", NULL};
+    peer *p = peer_new("e2e-tls", NULL, subs);
+    pubs(p, "tls/a", "1.5");
+    pubs(p, "tls3/a", "2.5");
+    CHECKM(WAIT_FOR(tag_num("TLS5/tls/a") == 1.5, 4000), "MQTT 5 over TLS -> tag");
+    CHECKM(WAIT_FOR(tag_num("TLS3/tls3/a") == 2.5, 4000), "MQTT 3.1.1 over TLS -> tag");
+    /* a 200 kB message crosses several TLS records */
+    size_t n = 200000;
+    char *big = malloc(n + 3);
+    big[0] = '"';
+    memset(big + 1, 'x', n);
+    big[n + 1] = '"';
+    big[n + 2] = 0;
+    pub(p, "tls/big", big, (int)n + 2, false);
+    free(big);
+    CHECKM(WAIT_FOR(tag_field_is("TLS5/tls/big", "datatype", "string"), 4000), "a 200 kB message over TLS");
+    UA_Client *ua = ua_connect();
+    if (ua) {
+        UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:hub");
+        int64_t t = now_ms();
+        CHECKM(ua_write_double(ua, ns, "TLS5/tls/a", 4.25) == UA_STATUSCODE_GOOD &&
+                   wait_msg(p, "tls/a/set", t, payload_is, "4.25", 3000, NULL),
+               "write-back published over TLS (MQTT 5)");
+        t = now_ms();
+        CHECKM(ua_write_double(ua, ns, "TLS3/tls3/a", 5.5) == UA_STATUSCODE_GOOD &&
+                   wait_msg(p, "tls3/a/set", t, payload_is, "5.5", 3000, NULL),
+               "write-back published over TLS (MQTT 3.1.1)");
+        UA_Client_delete(ua);
+    }
+    peer_free(p);
+    stop(&server_pid);
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) server_bin = argv[1];
     if (access(server_bin, X_OK)) {
@@ -4758,6 +4836,7 @@ int main(int argc, char **argv) {
     ua_port = base_port;
     http_port = base_port + 1;
     mq_port = base_port + 2;
+    mq_tls_port = 30000 + (int)(getpid() % 1000) * 2;
     mb_port = base_port + 3;
     s7_port = base_port + 5;
     s7plus_port = base_port + 6;
@@ -4795,6 +4874,8 @@ int main(int argc, char **argv) {
         SCENARIO(test_edge_fleet);
         SCENARIO(test_edge_deploy);
         SCENARIO(test_throughput);
+        if (have_tls_broker) SCENARIO(test_mqtt_tls);
+        else fprintf(stderr, "SKIP MQTT over TLS: openssl could not make the test certificates\n");
     } else {
         fprintf(stderr, "SKIP MQTT and Sparkplug scenarios: no mosquitto (set $MOSQUITTO)\n");
     }
