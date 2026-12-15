@@ -144,7 +144,9 @@ class Plcs:
     def tick(self):
         """Clock every 100 ms, CHANGE of the values every second."""
         t, k, last = self.o.tags, max(1, int(self.o.tags * self.o.change)), 0.0
+        self.tick_gaps, prev = [], time.monotonic()
         while True:
+            m = time.monotonic(); self.tick_gaps.append(m - prev); prev = m  # the rig's own lag
             c, full = now_ms(), time.time() - last >= 1.0
             if full: last = time.time()
             for name, (_, db) in self.s7.items():
@@ -228,6 +230,12 @@ def proc_stat(pid):
             if line.startswith("VmRSS:"): rss = int(line.split()[1]) // 1024
             if line.startswith("Threads:"): threads = int(line.split()[1])
     return (int(s[11]) + int(s[12])) / os.sysconf("SC_CLK_TCK"), rss, threads
+
+
+def machine_busy():
+    """(busy, total) jiffies of all CPUs: is the machine, not the server, the limit?"""
+    with open("/proc/stat") as f: v = [int(x) for x in f.readline().split()[1:]]
+    return sum(v) - v[3] - v[4], sum(v)
 
 
 def pct(v, q):
@@ -316,6 +324,7 @@ def main():
         rep["startup_s"] = round(time.monotonic() - t0, 1)
         time.sleep(5)  # settle
         ages, lat_one, lat_batch, cpu0, wall0 = {k: [] for k in o.kinds}, [], [], proc_stat(srv.pid)[0], time.monotonic()
+        mb0 = machine_busy(); plcs.tick_gaps.clear()
         bad_samples, rss_max, thr = 0, 0, 0
         while time.monotonic() - wall0 < o.seconds:
             r, dt = reads(clocks); lat_batch.append(dt); now = now_ms()
@@ -327,6 +336,10 @@ def main():
             _, rss, thr = proc_stat(srv.pid); rss_max = max(rss_max, rss)
             time.sleep(0.37)  # not a divisor of the poll interval: no phase lock
         cpu1, wall1 = proc_stat(srv.pid)[0], time.monotonic()
+        mb1 = machine_busy()
+        rep["machine_busy_percent"] = round(100 * (mb1[0] - mb0[0]) / max(1, mb1[1] - mb0[1]), 1)
+        rep["machine_cpus"] = os.cpu_count()
+        rep["clock_update_gap_ms"] = summary([round(1000 * g) for g in plcs.tick_gaps])
         rep["plc_processes_exited"] = plcs.dead()
         rep["cpu_percent"] = round(100 * (cpu1 - cpu0) / (wall1 - wall0), 1)
         rep["rss_mb_max"], rep["threads"] = rss_max, thr
