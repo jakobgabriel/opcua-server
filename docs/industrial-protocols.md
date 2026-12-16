@@ -20,10 +20,10 @@ Facts about libraries and licences were checked in December 2026; links are list
 | 1 | **Modbus TCP / RTU** | **Done:** the [`modbus` connector kind](connectors.md#modbus) | own client (earlier libmodbus, LGPL-2.1+) | S |
 | 2 | **EUROMAP 77 / 83 / 84** (OPC 400xx) | No new protocol; support and test the companion nodesets | — (OPC UA) | S |
 | 3 | **EtherNet/IP (CIP)**: Rockwell, Omron NX/NJ | **Done:** the [`cip` connector kind](allen-bradley-cip.md) and the `cip-to-opcua` bridge, an own C implementation; PCCC (PLC-5, SLC, MicroLogix) not yet | own (C) | M |
-| 4 | **Siemens S7** | **Done:** the [`s7` and `s7plus` connector kinds](siemens-s7.md) and their bridges; the CPU's own OPC UA server stays the first choice | snap7 (LGPL-3.0), own S7CommPlus | L |
+| 4 | **Siemens S7** | **Done:** the [`s7` and `s7plus` connector kinds](siemens-s7.md) and their bridges; the CPU's own OPC UA server stays the first choice | own S7comm (earlier snap7, LGPL-3.0), own S7CommPlus | L |
 | 5 | **MTConnect** | No new kind; document a recipe for the `rest` and `mqtt` connectors | — | XS |
 | 6 | **Beckhoff ADS** | **Done:** the [`ads` connector kind](beckhoff-ads.md) and the `ads-to-opcua` bridge, an own C implementation | own (C) | M |
-| 7 | **BACnet/IP** | Only for facility and energy data | bacnet-stack (GPL-2.0+ with linking exception) | M |
+| 7 | **BACnet/IP** | **Done:** the [`bacnet` connector kind](bacnet.md) and the `bacnet-to-opcua` bridge, an own C implementation; for facility and energy data | own (C) | M |
 | 8 | **Mitsubishi SLMP / MC**, **Omron FINS** | **Done:** the [`melsec`](mitsubishi-melsec.md) and [`fins`](omron-fins.md) connector kinds and their bridges, own C implementations | own (C) | M |
 | 9 | Kafka, AMQP | Not in the server; bridge at the broker | librdkafka | — |
 | — | DNP3, IEC 60870-5-104, IEC 61850 | Out of scope (utility protocols; licences don't fit) | — | — |
@@ -241,17 +241,24 @@ Revisit when a plant needs it.
 ## 7. BACnet/IP
 
 This is for building automation: HVAC, compressed air and energy metering in the facility, not
-on the machines. [bacnet-stack](https://github.com/bacnet-stack/bacnet-stack) is C,
-GPL-2.0-or-later **with the GCC linking exception**, so linking it does not make our code GPL.
-It is maintained; 1.4.2 was released in November 2025.
+on the machines.
 
-The mapping is good:
+**Done:** the [`bacnet` connector kind](bacnet.md) and the `bacnet-to-opcua` bridge, an own C
+implementation of BACnet/IP (BVLC, NPDU with routing to other networks, ReadProperty,
+ReadPropertyMultiple, WriteProperty with priority and relinquish, Who-Is / I-Am). The planned
+library, [bacnet-stack](https://github.com/bacnet-stack/bacnet-stack) (GPL-2.0-or-later with the
+GCC linking exception), is not used: the client side needs only a small part of it, and our own
+code keeps the module self-contained and fuzzed like the other kinds. It is tested against an
+emulator, not yet against a plant's device.
 
-- objects and properties form the address, for example `1234/analog-input/3/present-value`;
-- COV subscriptions map to `subscribe`;
-- Who-Is plus the object list gives a `browse`.
+The mapping:
 
-Worth it if energy dashboards per line become a use case. Otherwise, low priority.
+- objects and properties form the address, for example `analog-input:3.present-value`;
+- Who-Is plus the device's object-list gives a `browse`;
+- the status flags of an object give the quality of its value.
+
+Not yet: COV subscriptions (values are polled), segmented answers, BBMD registration as a
+foreign device, and BACnet/SC.
 
 ## 8. Mitsubishi SLMP / MC and Omron FINS
 
@@ -299,7 +306,9 @@ keeps the UNS the single integration point.
    publishing a line to MQTT and Sparkplug; a docs page.
 3. **MTConnect recipe:** docs only.
 4. **`cip` kind (done):** an own C implementation, tested against a stdlib Logix emulator.
-5. **`s7` kind** on snap7, only on demand, with the PUT/GET caveats documented.
+5. **`s7` kind (done):** an own S7comm client (earlier snap7), with the PUT/GET caveats documented.
+6. **`melsec`, `fins` and `bacnet` kinds (done):** own C implementations, each tested against a
+   stdlib emulator.
 
 Each step is a separate OpenSpec change (`openspec/changes/add-<kind>-connector`) with its own
 requirements and tests. Each new library also goes into `LICENSE-THIRD-PARTY`.

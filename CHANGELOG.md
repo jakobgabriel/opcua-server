@@ -8,6 +8,18 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **BACnet/IP**: the `bacnet` connector kind, an own C implementation of BACnet/IP for building
+  automation devices (HVAC controllers, chillers, meters), directly or behind a BACnet router.
+  - Addresses are objects and properties: `analog-input:3`, `av:12`, `bo:1`,
+    `msv:2.state-text[1]`, `device:1234.object-name`; present-value by default.
+  - Reads are batched into ReadPropertyMultiple per object, with fallbacks for small APDUs and
+    devices without it. Status flags and the device's system-status set the quality.
+  - Writes use WriteProperty at a priority (`write_priority`, `options.priority`); `null`
+    relinquishes.
+  - Who-Is finds the device instance; browse lists the object-list with names.
+  - Also the `bacnet-to-opcua` bridge, `bacnet` as an edge PLC kind, a stdlib BACnet emulator
+    for the tests, `fuzz_bacnet`, a BACnet chaos run (`ci/chaos/bacnet_chaos.py`) and bacnet in
+    `ci/plc_faults.py`, with a UDP proxy. See `docs/bacnet.md`.
 - **Mitsubishi MELSEC**: the `melsec` connector kind, an own C implementation of the MC protocol
   (SLMP) with binary 3E and 4E frames over TCP and UDP, for the Q/L, iQ-R and iQ-F (FX5) series.
   - Addresses are devices: `D100`, `D100:float32`, `M10`, `X1F`, `W1A:int32`, `ZR1000`, `D10.A`,

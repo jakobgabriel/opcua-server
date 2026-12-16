@@ -19,7 +19,7 @@ flowchart LR
   srv <--> mqtt[("MQTT broker / UNS")]
   srv <--> sp[("Sparkplug B hosts")]
   srv <--> ws[("WebSocket peers")]
-  srv <--> plc[("PLCs<br/>Modbus · S7 · TwinCAT ADS · Omron FINS · MELSEC · EtherNet/IP")]
+  srv <--> plc[("PLCs<br/>Modbus · S7 · TwinCAT ADS · Omron FINS · MELSEC · EtherNet/IP · BACnet")]
   srv <--> other[("Other OPC UA servers,<br/>HTTP APIs")]
   srv -. "edge fleet:<br/>one container per PLC" .-> edges[("Edge containers<br/>in Kubernetes or Compose")]
 ```
@@ -39,6 +39,7 @@ and writes back the points marked writable.
 | [`cip`](allen-bradley-cip.md) | Allen-Bradley ControlLogix, CompactLogix, Micro800 (EtherNet/IP) | `cip-to-opcua` |
 | [`fins`](omron-fins.md) | Omron CS/CJ/CP, NJ/NX | `fins-to-opcua` |
 | [`melsec`](mitsubishi-melsec.md) | Mitsubishi iQ-R, iQ-F (FX5), Q, L (MC protocol / SLMP) | `melsec-to-opcua` |
+| [`bacnet`](bacnet.md) | BACnet/IP building automation devices, also behind a router (MS/TP) | `bacnet-to-opcua` |
 | [`modbus`](connectors.md#modbus) | Modbus TCP and RTU devices | `modbus-to-opcua` |
 | [`opcua`](connectors.md#opcua) | Other OPC UA servers: methods, events, history | routes |
 | [`mqtt`](connectors.md#mqtt) | MQTT 3.1.1 and 5 brokers, a UNS | `mqtt-to-opcua`, out: `opcua-to-mqtt` |

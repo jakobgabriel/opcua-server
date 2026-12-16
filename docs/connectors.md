@@ -201,6 +201,23 @@ STOP and PAUSE make the connector degraded and values uncertain. See
 
 All settings: [connector reference](connector-reference.md#melsec).
 
+## bacnet
+
+```json
+{"id": "ahu1", "kind": "bacnet", "config": {"host": "192.168.10.50", "device_instance": 1234}}
+```
+
+BACnet/IP building automation devices (HVAC controllers, chillers, meters), directly or behind a
+BACnet router (`network`, `mac`), with an own C implementation of ReadProperty,
+ReadPropertyMultiple, WriteProperty and Who-Is. Addresses are objects and properties:
+`analog-input:3`, `av:12`, `bo:1`, `msv:2.state-text[1]`, `device:1234.object-name`; without a
+property the present-value. Reads are batched into ReadPropertyMultiple per object, with the
+status flags: objects in fault or out of service are uncertain. Writes to present-value carry a
+priority (`write_priority`, or `options.priority`), and `null` relinquishes it. Browse lists the
+device's object-list with the object names. See [BACnet/IP](bacnet.md).
+
+All settings: [connector reference](connector-reference.md#bacnet).
+
 ### `cip`
 
 ```json

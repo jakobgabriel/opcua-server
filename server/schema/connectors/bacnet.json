@@ -1,0 +1,139 @@
+{
+  "id": "bacnet",
+  "title": "BACnet/IP (ReadProperty, ReadPropertyMultiple, WriteProperty)",
+  "version": "1.0.0",
+  "capabilities": [
+    "read",
+    "write",
+    "browse"
+  ],
+  "address_syntax": "<object>:<instance>[.<property>][[<index>]]  object analog-input|analog-output|analog-value|binary-input|binary-output|binary-value|multi-state-input|multi-state-output|multi-state-value|device|... or ai ao av bi bo bv msi mso msv or a number; property present-value (default)|object-name|status-flags|units|... or a number  e.g. analog-input:3, av:12, bo:1, device:1234.object-name, msv:2.state-text[1]",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "host"
+    ],
+    "properties": {
+      "host": {
+        "type": "string",
+        "description": "The device's IP address, or the BACnet router's for a device on another network (e.g. MS/TP)",
+        "examples": [
+          "192.168.10.50"
+        ]
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "default": 47808,
+        "description": "The device's BACnet/IP UDP port (47808 = 0xBAC0)"
+      },
+      "device_instance": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4194302,
+        "description": "The instance of the device object; found with Who-Is when not set"
+      },
+      "network": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65534,
+        "description": "For a device behind a BACnet router: its network number (DNET); needs mac"
+      },
+      "mac": {
+        "type": "string",
+        "pattern": "^([0-9A-Fa-f]{2}){1,8}$",
+        "description": "For a device behind a BACnet router: its address on that network in hex (DADR), e.g. \"0a\" for MS/TP MAC 10"
+      },
+      "local_port": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 65535,
+        "default": 0,
+        "description": "Local UDP port (0: any). Set 47808 for devices that answer to that port only"
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 2000,
+        "description": "How long to wait for each answer (the device's APDU timeout); a request that times out makes its values bad"
+      },
+      "reconnect_after_timeouts": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 3,
+        "description": "Reconnect after this many timeouts in a row; 0 never"
+      },
+      "max_per_request": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 200,
+        "default": 16,
+        "description": "Properties per ReadPropertyMultiple request; halved on its own when an answer is too long for one unsegmented APDU"
+      },
+      "status_flags": {
+        "type": "boolean",
+        "default": true,
+        "description": "Read status-flags with each present-value: an object in fault or out of service gives uncertain values"
+      },
+      "write_priority": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 16,
+        "default": 16,
+        "description": "Priority of present-value writes (1 highest, 16 lowest; 6 is reserved); a write's options.priority overrides it"
+      },
+      "status_interval_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 10000,
+        "description": "How often the device object's system-status is read (0: never); non-operational, download-required and download-in-progress make values uncertain"
+      },
+      "poll_interval_ms": {
+        "type": "integer",
+        "minimum": 50,
+        "default": 1000,
+        "description": "Poll interval of routes and bridges from this connector that set none"
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Writes held while reconnecting (0: they fail with 503)"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000,
+            "description": "First delay before reconnecting"
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2,
+            "description": "Each further delay is the previous one times this factor"
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000,
+            "description": "Longest delay between two attempts"
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2,
+            "description": "Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step"
+          }
+        },
+        "description": "Back-off between connection attempts after a failure or a lost connection"
+      }
+    }
+  }
+}

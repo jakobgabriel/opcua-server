@@ -47,6 +47,7 @@ const CONNECTORS = [
       ['cip', 'Allen-Bradley ControlLogix, CompactLogix, Micro800 (EtherNet/IP)', '/docs/allen-bradley-cip', 'cip-to-opcua'],
       ['fins', 'Omron CS/CJ/CP, NJ/NX (FINS)', '/docs/omron-fins', 'fins-to-opcua'],
       ['melsec', 'Mitsubishi iQ-R, iQ-F, Q, L (MC protocol)', '/docs/mitsubishi-melsec', 'melsec-to-opcua'],
+      ['bacnet', 'BACnet/IP building automation, also via routers', '/docs/bacnet', 'bacnet-to-opcua'],
       ['modbus', 'Modbus TCP and RTU devices', '/docs/connectors#modbus', 'modbus-to-opcua'],
     ],
     out: 'write-back of writable points',

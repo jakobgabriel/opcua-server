@@ -115,6 +115,7 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 | `fuzz_ads` | ADS replies from a PLC (AMS/TCP frames, symbol and datatype uploads, sum replies, notifications, route replies), symbol paths, values |
 | `fuzz_fins` | FINS replies from a PLC (FINS/TCP stream, FINS/UDP datagrams, end codes, controller data and status), FINS addresses, values decoded and encoded |
 | `fuzz_melsec` | MC protocol replies from a PLC (3E and 4E TCP streams, UDP datagrams, end codes and error information, CPU model), MELSEC addresses for every series, values decoded at any offset into a read and encoded |
+| `fuzz_bacnet` | BACnet/IP datagrams from a device (BVLC, NPDU with routing, APDUs, ReadProperty and ReadPropertyMultiple answers, errors, rejects, aborts, I-Am), BACnet addresses, values decoded (nested, every tag type) and encoded and decoded again |
 | `fuzz_cip` | EtherNet/IP and CIP replies from a controller (encapsulation stream, SendRRData items, CIP replies, Multiple Service Packets, identity, tag lists, templates), structures decoded with templates, tag addresses, route paths, values encoded and decoded |
 | `fuzz_kube` | Kubernetes API responses of the deploy controller (Deployment and Pod lists, Status objects) and registry entries rendered into an edge's objects |
 
@@ -129,7 +130,7 @@ server/build-fuzz/fuzz_sp_decode crash-<hash>   # reproduce a finding
 Every input a fuzzer found becomes a case in `test_fuzz_regressions` (`test_gw_core`).
 
 **Chaos** (`ci/chaos.sh`) starts the sanitizer build with MQTT, Sparkplug host and edge, Modbus,
-S7, S7CommPlus, ADS, FINS, MELSEC, EtherNet/IP, WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
+S7, S7CommPlus, ADS, FINS, MELSEC, EtherNet/IP, BACnet, WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
 same time:
 
 - sends malformed HTTP, oversized headers and bodies, hundreds of idle and half-sent connections,
@@ -168,6 +169,12 @@ same time:
   the emulator goes to STOP and PAUSE, hangs, refuses reads, closes its connections and restarts;
   two more `melsec` connectors talk to a PLC that answers garbage over TCP and UDP
   (`ci/chaos/melsec_chaos.py`). They run routes and `melsec-to-opcua` bridges;
+- sits between two `bacnet` connectors and the BACnet emulator, corrupting the device's UDP
+  answers (BVLC and NPDU headers, network messages, tags and lengths that lie, foreign invoke
+  IDs, other PDU types, segmented answers, truncated and duplicated datagrams, silence), while
+  the emulator goes non-operational, reports faults, stops answering and restarts; two more
+  `bacnet` connectors, one routed to another network, talk to a device that answers garbage
+  (`ci/chaos/bacnet_chaos.py`). They run routes and `bacnet-to-opcua` bridges;
 - sits between a `cip` connector and the Logix emulator, corrupting the controller's EtherNet/IP
   answers (encapsulation lengths, commands, sessions and status, sender contexts, item counts,
   CIP status, Multiple Service Packet offsets, type codes and handles, data of the wrong length,
@@ -196,8 +203,8 @@ connectors behave as a shop floor needs, when a PLC fails the ways real ones do?
 
 **Setup.**
 - It starts one PLC of each kind: s7, a python-snap7 server; modbus, a small in-process server;
-  s7plus, ads, fins, cip and melsec, the emulators.
-- Each PLC sits behind a proxy that can pass traffic, drop it (a pulled cable), slow it, or refuse
+  s7plus, ads, fins, cip, melsec and bacnet, the emulators.
+- Each PLC sits behind a proxy (for BACnet, a UDP one) that can pass traffic, drop it (a pulled cable), slow it, or refuse
   connections.
 - The gateway runs one connector and one bridge per PLC, reconnecting with 1 s to 60 s backoff.
 - A counter in every PLC ticks every 100 ms.
@@ -211,8 +218,11 @@ connectors behave as a shop floor needs, when a PLC fails the ways real ones do?
 | `off` | connections are reset and new ones refused (6 s) |
 | `slow` | 200 ms more latency in each direction (6 s) |
 | `restart` | the PLC process is stopped and started again, its memory and sessions lost |
-| `mode` | the PLC leaves RUN (ADS state, FINS mode, CIP program mode, MELSEC STOP, S7 CPU stop) |
+| `mode` | the PLC leaves RUN (ADS state, FINS mode, CIP program mode, MELSEC STOP, S7 CPU stop, BACnet non-operational) |
 | `fault` | a CIP major fault |
+
+BACnet/IP runs over UDP: under `cable` and `off` its proxy drops datagrams, and `reset` has no
+connection to reset.
 
 **Checks**, for each fault:
 
