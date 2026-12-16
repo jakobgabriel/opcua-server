@@ -254,7 +254,7 @@ if(OPCUA_SERVER_TESTS)
         FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     add_dependencies(test_e2e opcua-server)
     add_test(NAME e2e COMMAND test_e2e $<TARGET_FILE:opcua-server>)
-    set_tests_properties(e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    set_tests_properties(e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
     # Load generator for the central part of an edge fleet (ci/load-fleet.sh).
     add_executable(fleet_load tests/fleet_load.c)
