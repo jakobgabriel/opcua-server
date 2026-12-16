@@ -18,7 +18,7 @@ Kubernetes.
 module or FactoryTalk Linx Gateway. EtherNet/IP needs nothing on the controller: every Logix
 CPU and every 1756-EN2T/EN3T/EN4TR or built-in port answers it. For PLC-5, SLC 500 and
 MicroLogix (PCCC, file addresses like `N7:0`) this kind is not the right one: it addresses
-tags by name.
+tags by name. SLC 500 and MicroLogix have the [`pccc` kind](allen-bradley-pccc.md).
 
 ## The `cip` connector
 

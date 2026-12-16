@@ -57,7 +57,7 @@ static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
 static int mq_tls_port;
 static bool have_tls_broker;
-static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port, melsec_port, bacnet_port;
+static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port, melsec_port, bacnet_port, pccc_port;
 static pid_t broker_pid, server_pid;
 static bool have_broker;
 static int scenario_no;
@@ -4400,6 +4400,232 @@ out:
     stop(&r.pid);
 }
 
+/* ---- pccc: the SLC 500 / MicroLogix emulator (tests/fixtures/pccc_emulator.py, Python stdlib
+ * only) in a child process: PCCC over EtherNet/IP, over a CIP connection or unconnected.
+ * Driven through files ("poke", "mode", "fault", "mute", "drop"); it writes "mem.json" (the
+ * data files, T/C/R elements as [control, PRE, ACC]) and "stats.json". */
+
+static bool pccc_emu_start(ads_emu *e, int port, char *const *extra) {
+    char ps[16], log[340];
+    snprintf(ps, sizeof ps, "%d", port);
+    snprintf(log, sizeof log, "%s/emulator.log", e->dir);
+    char *script = gw_printf("%s/pccc_emulator.py", FIXTURES_DIR);
+    char *argv[16] = {"/usr/bin/python3", "-I", script, ps, e->dir};
+    int n = 5;
+    for (; extra && *extra && n < 15; extra++) argv[n++] = *extra;
+    argv[n] = NULL;
+    e->pid = spawn(argv, log);
+    free(script);
+    if (e->pid <= 0) return false;
+    bool up = WAIT_FOR(port_open(port) || waitpid(e->pid, NULL, WNOHANG) != 0, 15000) && port_open(port);
+    if (!up) stop(&e->pid);
+    return up;
+}
+
+/* An element of a data file in mem.json; for T/C/R, member 1 is PRE and 2 is ACC */
+static const cJSON *pccc_item(cJSON *m, const char *file, int element, int member) {
+    const cJSON *it = cJSON_GetArrayItem(cJSON_GetObjectItem(m, file), element);
+    return member >= 0 ? cJSON_GetArrayItem(it, member) : it;
+}
+
+static double pccc_mem(ads_emu *e, const char *file, int element, int member) {
+    cJSON *m = ads_json(e, "mem.json");
+    const cJSON *it = pccc_item(m, file, element, member);
+    double d = cJSON_IsNumber(it) ? it->valuedouble : -1e9;
+    cJSON_Delete(m);
+    return d;
+}
+
+static bool pccc_mem_str(ads_emu *e, const char *file, int element, const char *want) {
+    cJSON *m = ads_json(e, "mem.json");
+    const cJSON *it = pccc_item(m, file, element, -1);
+    bool ok = cJSON_IsString(it) && !strcmp(it->valuestring, want);
+    cJSON_Delete(m);
+    return ok;
+}
+
+static void test_pccc(void) {
+    if (access("/usr/bin/python3", X_OK)) {
+        fprintf(stderr, "SKIP test_pccc: no /usr/bin/python3\n");
+        return;
+    }
+    ads_emu e = {0}, u = {0};
+    snprintf(e.dir, sizeof e.dir, "%s/pccc", workdir);
+    snprintf(u.dir, sizeof u.dir, "%s/pccc-unconnected", workdir);
+    mkdir(e.dir, 0755);
+    mkdir(u.dir, 0755);
+    char *small[] = {"--no-connected", "--max-bytes", "40", NULL};
+    bool listening = pccc_emu_start(&e, pccc_port, NULL) && pccc_emu_start(&u, pccc_port + 1, small);
+    CHECKM(listening, "pccc emulators listen on %d and %d", pccc_port, pccc_port + 1);
+    if (!listening) goto out;
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"PC/Count\",\"datatype\":\"double\"},{\"name\":\"PC/Bit\",\"datatype\":\"bool\"},"
+        "{\"name\":\"PC/Temp\",\"datatype\":\"double\"},{\"name\":\"PC/Acc\",\"datatype\":\"double\"},"
+        "{\"name\":\"PC/Far\",\"datatype\":\"double\"},{\"name\":\"PC/Out\",\"datatype\":\"double\"}],"
+        "\"connectors\":[{\"id\":\"pc\",\"kind\":\"pccc\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"status_interval_ms\":200,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}},"
+        "{\"id\":\"pu\",\"kind\":\"pccc\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"connected\":false,"
+        "\"max_gap\":40,\"timeout_ms\":300,\"poll_interval_ms\":100}},"
+        "{\"id\":\"pbad\",\"kind\":\"pccc\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"timeout_ms\":300,"
+        "\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}}],"
+        "\"routes\":[{\"id\":\"count\",\"source\":\"pc:N7:0\",\"target\":\"tag:PC/Count\"},"
+        "{\"id\":\"bit\",\"source\":\"pc:B3/28\",\"target\":\"tag:PC/Bit\"},"
+        "{\"id\":\"temp\",\"source\":\"pc:F8:0\",\"target\":\"tag:PC/Temp\"},"
+        "{\"id\":\"acc\",\"source\":\"pc:T4:0.ACC\",\"target\":\"tag:PC/Acc\"},"
+        "{\"id\":\"far\",\"source\":\"pu:N12:299\",\"target\":\"tag:PC/Far\"},"
+        "{\"id\":\"out\",\"source\":\"tag:PC/Out\",\"target\":\"pc:N7:10\"}],"
+        "\"bridges\":[{\"id\":\"line\",\"type\":\"pccc-to-opcua\",\"source\":{\"connector\":\"pc\",\"poll_interval_ms\":100,"
+        "\"points\":[{\"name\":\"Count\",\"address\":\"N7:0\",\"unit\":\"pcs\"},"
+        "{\"name\":\"Speed\",\"address\":\"F8:1\",\"writable\":true},"
+        "{\"name\":\"Done\",\"address\":\"T4:0/DN\"},{\"name\":\"Name\",\"address\":\"ST10:0\"},"
+        "{\"name\":\"Total\",\"address\":\"L9:0\"},"
+        "{\"name\":\"Level\",\"address\":\"N7:2\",\"scale\":0.1}]}}]}}",
+        HUB_AUTH, pccc_port, pccc_port + 1, pccc_port + 1);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("pc", "running") && connector_state_is("pu", "running"), 10000),
+           "pccc connectors connect: over a CIP connection, and unconnected");
+    CHECKM(ads_stat(&e, "forward_open") >= 1 && ads_stat(&u, "forward_open") == 0 && ads_stat(&u, "sessions") >= 1,
+           "Forward Open for the connected one only");
+    CHECKM(WAIT_FOR(connector_error_has("pbad", "set connected to false"), 4000),
+           "a processor without CIP connections: the error says to set connected to false");
+    CHECKM(WAIT_FOR(tag_num("PC/Count") == 123 && tag_value_json("PC/Bit", "true") && tag_num("PC/Temp") == 21.5 &&
+                        tag_num("PC/Acc") == 25,
+                    4000),
+           "integer, bit, float and timer accumulator -> tags (%g)", tag_num("PC/Count"));
+    CHECKM(WAIT_FOR(tag_num("PC/Far") == 777, 4000), "an element above 254, unconnected (%g)", tag_num("PC/Far"));
+    CHECKM(WAIT_FOR(ads_stat(&e, "unit") > 0 && ads_stat(&u, "rr") > 0 && ads_stat(&e, "rr") > 0, 2000),
+           "connected data for the reads, unconnected for the unconnected one");
+    CHECKM(WAIT_FOR(tag_num("PCCC/pc/Count") == 123 && tag_value_json("PCCC/pc/Name", "\"Line 1\"") &&
+                        tag_value_json("PCCC/pc/Done", "false") && tag_num("PCCC/pc/Total") == 100000,
+                    3000),
+           "bridge points -> tags");
+    CHECKM(WAIT_FOR(fabs(tag_num("PCCC/pc/Level") - 4.0) < 1e-9, 3000), "a scaled point (%g)", tag_num("PCCC/pc/Level"));
+    CHECKM(tag_field_is("PCCC/pc/Count", "datatype", "int16") && tag_field_is("PCCC/pc/Count", "unit", "pcs") &&
+               tag_field_is("PCCC/pc/Speed", "datatype", "float") && tag_field_is("PCCC/pc/Done", "datatype", "bool") &&
+               tag_field_is("PCCC/pc/Name", "datatype", "string") && tag_field_is("PCCC/pc/Total", "datatype", "int32") &&
+               tag_field_is("PCCC/pc/Level", "datatype", "double"),
+           "point datatypes from the file type");
+    CHECKM(tag_field_is("PCCC/pc/Speed", "access", "readwrite") && tag_field_is("PCCC/pc/Count", "access", "read"),
+           "writable points readwrite, the rest read-only");
+
+    ads_file(&e, "poke", "N7:0 456\nB3:1 0\n");
+    CHECKM(WAIT_FOR(tag_num("PC/Count") == 456 && tag_value_json("PC/Bit", "false"), 3000), "processor changes are polled");
+
+    cJSON *res = NULL;
+    long st = api("POST", "/connectors/pc/read",
+                  "{\"addresses\":[\"N7:1\",\"N7:200\",\"N7:2/3\",\"L9:0\",\"ST10:0\",\"A11:0\",\"C5:0.PRE\",\"C5:0/CU\","
+                  "\"R6:0.LEN\",\"R6:0/DN\",\"S:1\",\"O:0/2\",\"I:0\",\"F8:1\",\"N20:0\"]}",
+                  &res);
+    CHECKM(st == 200, "batched read (%ld)", st);
+    CHECKM(read_item_is(res, 0, "good", "-5") && read_item_is(res, 1, "bad", NULL) && read_item_is(res, 14, "bad", NULL),
+           "an element past the end and a missing file are bad, the rest of the batch good");
+    CHECKM(read_item_is(res, 2, "good", "true") && read_item_is(res, 3, "good", "100000") &&
+               read_item_is(res, 4, "good", "\"Line 1\"") && read_item_is(res, 5, "good", "\"OK\""),
+           "bits, long, string and ASCII");
+    CHECKM(read_item_is(res, 6, "good", "10") && read_item_is(res, 7, "good", "true") && read_item_is(res, 8, "good", "8") &&
+               read_item_is(res, 9, "good", "true"),
+           "counter and control members and bits");
+    CHECKM(read_item_is(res, 10, "good", "30") && read_item_is(res, 11, "good", "true") &&
+               read_item_is(res, 12, "good", "3") && read_item_is(res, 13, "good", "-1.25"),
+           "status, output and input files");
+    cJSON_Delete(res);
+    CHECKM(ads_stat(&e, "max_read") > 2, "contiguous elements are read in one request (%g bytes)", ads_stat(&e, "max_read"));
+    double refused = ads_stat(&u, "refused");
+    st = api("POST", "/connectors/pu/read", "{\"addresses\":[\"N7:0\",\"N7:30\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "123") && read_item_is(res, 1, "good", "0"),
+           "a batch the processor refuses (62 bytes, it takes 40) is read element by element (%ld)", st);
+    cJSON_Delete(res);
+    CHECKM(WAIT_FOR(ads_stat(&u, "refused") > refused, 2000) && ads_stat(&u, "max_read") <= 40, "... after the refusal");
+    st = api("POST", "/connectors/pc/read", "{\"addresses\":[\"N7:0\",\"Q7:1\"]}", NULL);
+    CHECKM(st == 422, "a malformed address is refused (%ld)", st);
+
+    /* writes: values, masked bits, members, refusals */
+    st = api("POST", "/connectors/pc/write", "{\"address\":\"N7:5\",\"value\":-1234}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(pccc_mem(&e, "N7", 5, -1) == -1234, 2000), "an integer write (%ld)", st);
+    double masked = ads_stat(&e, "masked");
+    st = api("POST", "/connectors/pc/write", "{\"address\":\"N7:2/0\",\"value\":true}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(pccc_mem(&e, "N7", 2, -1) == 41 && ads_stat(&e, "masked") > masked, 2000),
+           "a bit is a masked write and leaves the others (%ld)", st);
+    st = api("POST", "/connectors/pc/write", "{\"address\":\"F8:3\",\"value\":2.5}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(pccc_mem(&e, "F8", 3, -1) == 2.5, 2000), "a float write (%ld)", st);
+    st = api("POST", "/connectors/pc/write", "{\"address\":\"L9:1\",\"value\":-70000}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(pccc_mem(&e, "L9", 1, -1) == -70000, 2000), "a long write (%ld)", st);
+    st = api("POST", "/connectors/pc/write", "{\"address\":\"ST10:1\",\"value\":\"Hello\"}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(pccc_mem_str(&e, "ST10", 1, "Hello"), 2000), "a string write (%ld)", st);
+    st = api("POST", "/connectors/pc/write", "{\"address\":\"T4:0.PRE\",\"value\":200}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(pccc_mem(&e, "T4", 0, 1) == 200 && pccc_mem(&e, "T4", 0, 2) == 25, 2000),
+           "a timer preset, the accumulator untouched (%ld)", st);
+    st = api("POST", "/connectors/pc/write", "{\"address\":\"I:0\",\"value\":1}", NULL);
+    CHECKM(st == 422, "the input file is read-only (%ld)", st);
+    st = api("POST", "/connectors/pc/write", "{\"address\":\"T4:0/DN\",\"value\":true}", NULL);
+    CHECKM(st == 422, "a timer status bit is read-only (%ld)", st);
+    st = api("POST", "/connectors/pc/write", "{\"address\":\"N7:0\",\"value\":40000}", NULL);
+    CHECKM(st == 422, "a value out of the INT range is refused (%ld)", st);
+    st = api("POST", "/connectors/pc/write", "{\"address\":\"N7:500\",\"value\":1}", NULL);
+    CHECKM(st == 502, "the processor refuses an element past the end (%ld)", st);
+    put_value("PC/Out", "42");
+    CHECKM(WAIT_FOR(pccc_mem(&e, "N7", 10, -1) == 42, 3000), "tag write -> N7:10");
+    UA_Client *ua = ua_connect();
+    CHECKM(ua != NULL, "OPC UA client connects");
+    if (ua) {
+        UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:hub");
+        UA_Float sp = 3.5f;
+        UA_Variant v;
+        UA_Variant_setScalar(&v, &sp, &UA_TYPES[UA_TYPES_FLOAT]);
+        CHECKM(UA_Client_writeValueAttribute(ua, UA_NODEID_STRING(ns, "PCCC/pc/Speed"), &v) == UA_STATUSCODE_GOOD,
+               "OPC UA write (Float) to a point");
+        CHECKM(WAIT_FOR(pccc_mem(&e, "F8", 1, -1) == 3.5, 3000), "written to F8:1");
+        CHECKM(ua_write_double(ua, ns, "PCCC/pc/Count", 1) != UA_STATUSCODE_GOOD, "a read-only point refuses writes");
+        UA_Client_disconnect(ua);
+        UA_Client_delete(ua);
+    }
+    st = api("POST", "/connectors", "{\"id\":\"nohost\",\"kind\":\"pccc\",\"config\":{\"port\":44818}}", NULL);
+    CHECKM(st == 422, "a connector without a host is refused (%ld)", st);
+    st = api("POST", "/connectors", "{\"id\":\"big\",\"kind\":\"pccc\",\"config\":{\"host\":\"127.0.0.1\",\"max_bytes\":500}}", NULL);
+    CHECKM(st == 422, "max_bytes above 236 is refused (%ld)", st);
+
+    /* the processor's mode and faults */
+    ads_file(&e, "mode", "program");
+    CHECKM(WAIT_FOR(connector_state_is("pc", "degraded"), 3000), "program mode degrades the connector");
+    CHECKM(WAIT_FOR(tag_field_is("PC/Count", "quality", "uncertain"), 3000), "... and values are uncertain");
+    unlink_in(e.dir, "mode");
+    CHECKM(WAIT_FOR(connector_state_is("pc", "running") && tag_field_is("PC/Count", "quality", "good"), 3000),
+           "run mode: running and good again");
+    ads_file(&e, "fault", "");
+    CHECKM(WAIT_FOR(connector_state_is("pc", "degraded") && connector_error_has("pc", "major error"), 3000),
+           "a major fault degrades the connector");
+    unlink_in(e.dir, "fault");
+    CHECKM(WAIT_FOR(connector_state_is("pc", "running"), 3000), "fault cleared: running");
+
+    /* a broken connection is reopened and the request repeated */
+    double opens = ads_stat(&e, "forward_open");
+    ads_file(&e, "drop", "");
+    CHECKM(WAIT_FOR(ads_stat(&e, "forward_open") > opens, 4000), "a dropped connection is opened again");
+    ads_file(&e, "poke", "N7:0 789\n");
+    CHECKM(WAIT_FOR(tag_num("PC/Count") == 789 && tag_field_is("PC/Count", "quality", "good"), 4000),
+           "... and polling goes on");
+
+    /* a processor that hangs: timeouts degrade, then the connector gives up and reconnects */
+    ads_file(&e, "mute", "");
+    CHECKM(WAIT_FOR(!connector_state_is("pc", "running"), 3000), "timeouts degrade the connector");
+    CHECKM(WAIT_FOR(connector_error_has("pc", "timed out") || connector_state_is("pc", "reconnecting"), 6000),
+           "after 3 timeouts it gives up and reconnects");
+    unlink_in(e.dir, "mute");
+    CHECKM(WAIT_FOR(connector_state_is("pc", "running") && tag_field_is("PC/Count", "quality", "good"), 6000),
+           "the processor answers again: running and good");
+    CHECKM(connector_state_is("pu", "running"), "the unconnected connector stays up");
+    stop(&server_pid);
+out:
+    stop(&e.pid);
+    stop(&u.pid);
+}
+
 /* ---- cip: the Logix emulator (tests/fixtures/cip_emulator.py, Python stdlib only) in a child
  * process: EtherNet/IP behind a route path "1,0". Driven through files ("poke", "mode",
  * "fault", "mute", "nomsp", "drop"); it writes "tags.json" and "stats.json". */
@@ -5263,6 +5489,7 @@ int main(int argc, char **argv) {
     /* two MELSEC emulators (Q and iQ-R), above the TLS broker's ports and below the ephemeral range */
     melsec_port = 32000 + (int)(getpid() % 384) * 2;
     bacnet_port = 19000 + (int)(getpid() % 384) * 2;
+    pccc_port = 18000 + (int)(getpid() % 384) * 2;
     curl_global_init(CURL_GLOBAL_DEFAULT);
     mosquitto_lib_init();
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
@@ -5285,6 +5512,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_fins);
     SCENARIO(test_melsec);
     SCENARIO(test_bacnet);
+    SCENARIO(test_pccc);
     SCENARIO(test_cip);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);

@@ -136,6 +136,10 @@ set(GW_SRC
     src/gw/gw_melsec_frame.c
     src/gw/gw_kind_melsec.c
     src/gw/gw_kind_melsec_io.c
+    src/gw/gw_pccc.c
+    src/gw/gw_pccc_frame.c
+    src/gw/gw_kind_pccc.c
+    src/gw/gw_kind_pccc_io.c
     src/gw/gw_cip.c
     src/gw/gw_kind_cip.c
     src/gw/gw_kind_opcua.c
@@ -163,6 +167,7 @@ set(GW_SRC
     src/gw/gw_bridge_fins_in.c
     src/gw/gw_bridge_cip_in.c
     src/gw/gw_bridge_melsec_in.c
+    src/gw/gw_bridge_pccc_in.c
     src/gw/gw_bridge_bacnet_in.c
     src/gw/gw_cfgsrc.c
     src/gw/gw_nodesets.c
@@ -176,6 +181,7 @@ set(GW_RESOURCES
     "kind_ads|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/ads.json"
     "kind_fins|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/fins.json"
     "kind_melsec|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/melsec.json"
+    "kind_pccc|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/pccc.json"
     "kind_bacnet|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/bacnet.json"
     "kind_cip|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/cip.json"
     "kind_opcua|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/opcua.json"
@@ -271,7 +277,7 @@ if(OPCUA_SERVER_FUZZ)
     target_compile_options(cjson_local PRIVATE ${FUZZ_FLAGS})
     # gw_core is instrumented for the fuzzer here: the server binaries are not built in this tree
     set_target_properties(opcua-server PROPERTIES EXCLUDE_FROM_ALL ON)
-    foreach(t sp_decode sp_topic mqtt nodeset_scan value parsers config s7 s7comm s7plus modbus ads fins cip melsec bacnet edge kube)
+    foreach(t sp_decode sp_topic mqtt nodeset_scan value parsers config s7 s7comm s7plus modbus ads fins cip melsec bacnet pccc edge kube)
         add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.c)
         target_compile_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
         target_link_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined)

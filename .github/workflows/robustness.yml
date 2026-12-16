@@ -58,7 +58,7 @@ jobs:
           echo "S7PLUS_PYTHON=$HOME/s7plus-venv/bin/python" >> "$GITHUB_ENV"
       - name: unit + end-to-end tests under ASan/UBSan
         run: E2E_THROUGHPUT_S=5 ci/sanitize.sh
-      - name: chaos (malformed HTTP/WebSocket/MQTT/Modbus/S7/ADS/FINS/EtherNet/IP/MELSEC/BACnet, broker and PLC restarts) against the sanitizer build
+      - name: chaos (malformed HTTP/WebSocket/MQTT/Modbus/S7/ADS/FINS/EtherNet/IP/MELSEC/BACnet/PCCC, broker and PLC restarts) against the sanitizer build
         run: ci/chaos.sh server/build-asan/opcua-server ${{ github.event_name == 'schedule' && 900 || 120 }}
 
   fuzz:

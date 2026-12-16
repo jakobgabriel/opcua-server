@@ -8,6 +8,20 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Allen-Bradley SLC 500 / MicroLogix (PCCC)**: the `pccc` connector kind, an own C
+  implementation of PCCC sent with Execute PCCC on EtherNet/IP, over a CIP connection (Forward
+  Open, the default) or as unconnected messages (`connected: false`). For SLC 5/05, MicroLogix
+  1100/1400, and older processors behind a 1761-NET-ENI.
+  - Addresses are data files as in RSLogix 500: `N7:0`, `N7:0/3`, `B3/28`, `F8:2`, `L9:0`,
+    `ST10:1`, `A11:0`, `S:1`, `O:0/2`, `I:1.2/3`, `T4:0.ACC`, `T4:0/DN`, `C5:0.PRE`, `R6:0.POS`.
+  - Reads are batched into protected typed logical reads per file of up to 236 bytes
+    (`max_bytes`, `max_gap`); a refused batch is read address by address. Bits are written with
+    a masked write that leaves the other bits of the word alone.
+  - The status word S:1 sets the state: program and test mode and major faults make the
+    connector degraded and values uncertain. Closed connections are reopened without a gap.
+  - Also the `pccc-to-opcua` bridge, `pccc` as an edge PLC kind, a stdlib PCCC emulator for the
+    tests, `fuzz_pccc`, a PCCC chaos run (`ci/chaos/pccc_chaos.py`) and pccc in
+    `ci/plc_faults.py`. See `docs/allen-bradley-pccc.md`.
 - **BACnet/IP**: the `bacnet` connector kind, an own C implementation of BACnet/IP for building
   automation devices (HVAC controllers, chillers, meters), directly or behind a BACnet router.
   - Addresses are objects and properties: `analog-input:3`, `av:12`, `bo:1`,

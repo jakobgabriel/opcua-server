@@ -32,6 +32,7 @@ Settings that every kind shares:
 | [`melsec`](#melsec) | Mitsubishi MELSEC (MC protocol / SLMP, TCP / UDP) | read, write |
 | [`bacnet`](#bacnet) | BACnet/IP (ReadProperty, ReadPropertyMultiple, WriteProperty) | read, write, browse |
 | [`cip`](#cip) | EtherNet/IP (CIP): Allen-Bradley Logix, Micro800, Omron NJ/NX | read, write, browse |
+| [`pccc`](#pccc) | Allen-Bradley SLC 500 / MicroLogix (PCCC over EtherNet/IP) | read, write |
 | [`modbus`](#modbus) | Modbus TCP / RTU | read, write, method calls |
 | [`mqtt`](#mqtt) | MQTT client (3.1.1 / 5) | publish, subscribe, write |
 | [`sparkplug`](#sparkplug) | Sparkplug B 3.0 (host application and/or edge node) | browse, read, subscribe, write |
@@ -271,6 +272,31 @@ Settings that every kind shares:
 | `reconnect_after_timeouts` | integer (≥ 0) | `3` | Reconnect after this many timeouts in a row; 0 never |
 | `status_interval_ms` | integer (≥ 0) | `5000` | How often the controller's status is read (0: never); a major fault or PROGRAM mode makes values uncertain |
 | `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
+| `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
+| `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |
+| `reconnect.factor` | number (≥ 1) | `2` | Each further delay is the previous one times this factor |
+| `reconnect.max_ms` | integer (≥ 10) | `60000` | Longest delay between two attempts |
+| `reconnect.jitter` | number (0–1) | `0.2` | Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step |
+
+## `pccc`
+
+**Allen-Bradley SLC 500 / MicroLogix (PCCC over EtherNet/IP).** How it works: [Allen-Bradley SLC 500 / MicroLogix](allen-bradley-pccc.md).
+
+- Capabilities: `read`, `write`
+- Addresses: `<file>:<element>[.<member>][/<bit>]  file O|I|S (file number optional) or B|N|F|L|ST|A|T|C|R with a file number; member of T and C: PRE|ACC|EN|TT|DN|CU|CD|OV|UN|UA, of R: LEN|POS|EN|EU|DN|EM|ER|UL|IN|FD, of I and O: a word number; bit 0-15 (L: 0-31); B<file>/<bit> numbers bits across the file  e.g. N7:0, N7:0/3, B3/28, F8:2, L9:0, ST10:1, S:1, O:0/2, T4:0.ACC, T4:0/DN, C5:0.PRE, R6:0.POS`
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `host` **required** | string |  | The controller's IP address (SLC 5/05 channel 1, MicroLogix 1100/1400 or a 1761-NET-ENI) |
+| `port` | integer (1–65535) | `44818` | The EtherNet/IP TCP port |
+| `connected` | boolean | `true` | Send PCCC over a CIP class 3 connection (Forward Open), as RSLinx does; false sends unconnected messages (SendRRData) |
+| `timeout_ms` | integer (≥ 10) | `2000` | How long to wait for each response; a request that times out makes its values bad |
+| `reconnect_after_timeouts` | integer (≥ 0) | `3` | Reconnect after this many timeouts in a row; 0 never |
+| `status_interval_ms` | integer (≥ 0) | `5000` | How often the processor's status word S:1 (mode, major fault) is read; 0 never |
+| `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `max_bytes` | integer (2–236) | `236` | Data bytes per typed read, at most 236 |
+| `max_gap` | integer (≥ 0) | `0` | Unused elements a read may span to join two addresses of one file |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
 | `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
 | `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |
