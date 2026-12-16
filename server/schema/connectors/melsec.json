@@ -1,0 +1,172 @@
+{
+  "id": "melsec",
+  "title": "Mitsubishi MELSEC (MC protocol / SLMP, TCP / UDP)",
+  "version": "1.0.0",
+  "capabilities": [
+    "read",
+    "write"
+  ],
+  "address_syntax": "<device><number>[.<bit>][:<type>[:<order>]]  device X|Y|M|L|F|V|S|SM|B|SB|DX|DY|TS|TC|SS|SC|CS|CC|D|SD|W|SW|R|ZR|Z|TN|SN|CN (X Y B SB DX DY W SW ZR hexadecimal; X Y octal on fx5); bit .0-.F; type bool|int16|uint16|int32|uint32|int64|uint64|float32|float64|bcd16|bcd32|string<n>; order abcd|cdab|badc|dcba  e.g. D100, D200:float32, M10, X1F, W10:int32, D300.A",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "host",
+      "port"
+    ],
+    "properties": {
+      "host": {
+        "type": "string",
+        "description": "The PLC's CPU or its Ethernet module",
+        "examples": [
+          "192.168.3.39"
+        ]
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "description": "The port opened for the MC protocol (SLMP) in the PLC's Ethernet settings; the PLC has no fixed one"
+      },
+      "transport": {
+        "enum": [
+          "tcp",
+          "udp"
+        ],
+        "default": "tcp",
+        "description": "TCP (recommended) or UDP, as set for that port"
+      },
+      "series": {
+        "enum": [
+          "ql",
+          "iqr",
+          "fx5"
+        ],
+        "default": "ql",
+        "description": "The CPU series: ql Q and L (3-byte device numbers), iqr iQ-R (4-byte device numbers, 2-byte device codes), fx5 iQ-F/FX5 (as ql, X and Y numbered in octal)"
+      },
+      "frame": {
+        "enum": [
+          "3e",
+          "4e"
+        ],
+        "default": "3e",
+        "description": "MC protocol binary frame: 3e (all series) or 4e (carries a serial number, so a late answer is recognised; recommended over UDP)"
+      },
+      "network": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 239,
+        "default": 0,
+        "description": "Network number of the target station (0: the connected station)"
+      },
+      "pc": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "default": 255,
+        "description": "PC number of the target station (255: the connected station)"
+      },
+      "module_io": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 65535,
+        "default": 1023,
+        "description": "Request destination module I/O number (1023 = 0x03FF: the own CPU; 0x03E0..0x03E3 a CPU of a multiple-CPU system)"
+      },
+      "module_station": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "default": 0,
+        "description": "Request destination module station number (multidrop only)"
+      },
+      "byte_order": {
+        "enum": [
+          "abcd",
+          "cdab",
+          "badc",
+          "dcba"
+        ],
+        "default": "cdab",
+        "description": "Order of 32- and 64-bit values: cdab low word first (MELSEC), abcd high word first, badc and dcba with the bytes of each word swapped. Words are little-endian on the wire either way; the connector handles that"
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 1000,
+        "description": "How long to wait for each response; a request that times out makes its values bad"
+      },
+      "reconnect_after_timeouts": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 3,
+        "description": "Reconnect after this many timeouts in a row; 0 never"
+      },
+      "status_interval_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 5000,
+        "description": "How often the CPU's operating status (SD203) is read (0: never); STOP and PAUSE make values uncertain"
+      },
+      "poll_interval_ms": {
+        "type": "integer",
+        "minimum": 50,
+        "default": 1000,
+        "description": "Poll interval of routes and bridges from this connector that set none"
+      },
+      "max_words": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 960,
+        "default": 960,
+        "description": "Words per Batch Read"
+      },
+      "max_gap": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 959,
+        "default": 0,
+        "description": "Unused words (points for timer and counter contacts) a batched read may span to join two addresses"
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Writes held while reconnecting (0: they fail with 503)"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000,
+            "description": "First delay before reconnecting"
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2,
+            "description": "Each further delay is the previous one times this factor"
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000,
+            "description": "Longest delay between two attempts"
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2,
+            "description": "Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step"
+          }
+        },
+        "description": "Back-off between connection attempts after a failure or a lost connection"
+      }
+    }
+  }
+}

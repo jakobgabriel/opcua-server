@@ -6,7 +6,7 @@ Read the picture from the bottom up:
 
 | Layer | What is there |
 |---|---|
-| **Field** | PLCs and machines: TwinCAT (ADS), Omron (FINS), Allen-Bradley Logix (EtherNet/IP), Modbus TCP/RTU devices, Siemens S7 (300/400 with `s7`, 1200/1500 with `s7plus`), machines with their own OPC UA server |
+| **Field** | PLCs and machines: TwinCAT (ADS), Omron (FINS), Mitsubishi (MC protocol), Allen-Bradley Logix (EtherNet/IP), Modbus TCP/RTU devices, Siemens S7 (300/400 with `s7`, 1200/1500 with `s7plus`), machines with their own OPC UA server |
 | **Edge** | One small `opcua-server` container per PLC, run by Kubernetes or Compose. It reads its PLC with a connector of the PLC's kind and publishes the values as a Sparkplug B edge node. See [Edge fleet](edge-fleet.md) |
 | **Transport** | The MQTT broker carries Sparkplug B data, UNS topics and the edges' signed configs. A machine with its own OPC UA server is read directly with the `opcua` connector |
 | **This server** | The central `opcua-server`: from the south, the `sparkplug-to-opcua` bridge places every edge's values at its UNS path, `mqtt-to-opcua` and routes bring in any topic, the `opcua` connector reads other servers. In the middle, one address space with tags, machine folders, methods, events and history. The edge fleet registry sends configs and deploys edges |
@@ -100,7 +100,7 @@ open62541's server API, so there is no client session and no second process.
   route has its own bounded queue, so a slow target does not hold up the others.
 - **Bridges** mirror whole trees between OPC UA and MQTT, Sparkplug B or
   WebSocket, in both directions, including write-back, methods and events, and bring
-  the declared points of Modbus, S7, ADS, FINS and EtherNet/IP PLCs into OPC UA. See
+  the declared points of Modbus, S7, ADS, FINS, MELSEC and EtherNet/IP PLCs into OPC UA. See
   [bridges.md](bridges.md), [protocols.md](protocols.md) and
   [methods.md](methods.md).
 - **Gateway methods** (bridge `commands`, Sparkplug `Rebirth()`) are

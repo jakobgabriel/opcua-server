@@ -56,7 +56,7 @@ static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
 static int mq_tls_port;
 static bool have_tls_broker;
-static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port;
+static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port, melsec_port;
 static pid_t broker_pid, server_pid;
 static bool have_broker;
 static int scenario_no;
@@ -3984,6 +3984,210 @@ out:
     stop(&e.pid);
 }
 
+/* ---- melsec: the MELSEC emulator (tests/fixtures/melsec_emulator.py, Python stdlib only) in a
+ * child process, MC protocol 3E and 4E over TCP and UDP on one port; a second one plays an
+ * iQ-R. Driven through files ("poke", "mode", "mute", "refuse", "drop"); it writes "mem.json"
+ * (words as on the wire, little-endian) and "stats.json". The ads_emu helpers fit. */
+
+static bool melsec_emu_start(ads_emu *e, int port, const char *series) {
+    char ps[16], log[340];
+    snprintf(ps, sizeof ps, "%d", port);
+    snprintf(log, sizeof log, "%s/emulator.log", e->dir);
+    char *script = gw_printf("%s/melsec_emulator.py", FIXTURES_DIR);
+    char *argv[] = {"/usr/bin/python3", "-I", script, ps, e->dir, "--series", (char *)series, NULL};
+    e->pid = spawn(argv, log);
+    free(script);
+    if (e->pid <= 0) return false;
+    bool up = WAIT_FOR(port_open(port) || waitpid(e->pid, NULL, WNOHANG) != 0, 15000) && port_open(port);
+    if (!up) stop(&e->pid);
+    return up;
+}
+
+static bool melsec_stat_has(ads_emu *e, const char *name, const char *value) {
+    cJSON *m = ads_json(e, "stats.json");
+    bool ok = false;
+    const cJSON *it;
+    cJSON_ArrayForEach(it, cJSON_GetObjectItem(m, name)) ok = ok || (cJSON_IsString(it) && !strcmp(it->valuestring, value));
+    cJSON_Delete(m);
+    return ok;
+}
+
+static void test_melsec(void) {
+    if (access("/usr/bin/python3", X_OK)) {
+        fprintf(stderr, "SKIP test_melsec: no /usr/bin/python3\n");
+        return;
+    }
+    ads_emu e = {0}, r = {0};
+    snprintf(e.dir, sizeof e.dir, "%s/melsec", workdir);
+    snprintf(r.dir, sizeof r.dir, "%s/melsec-iqr", workdir);
+    mkdir(e.dir, 0755);
+    mkdir(r.dir, 0755);
+    bool listening = melsec_emu_start(&e, melsec_port, "ql") && melsec_emu_start(&r, melsec_port + 1, "iqr");
+    CHECKM(listening, "melsec emulators listen on %d and %d", melsec_port, melsec_port + 1);
+    if (!listening) goto out;
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"MC/Temp\",\"datatype\":\"double\"},{\"name\":\"MC/Run\",\"datatype\":\"bool\"},"
+        "{\"name\":\"MC/Bcd\",\"datatype\":\"int32\"},{\"name\":\"MC/Out\",\"datatype\":\"int16\"},"
+        "{\"name\":\"MC/Udp\",\"datatype\":\"int32\"},{\"name\":\"MC/Iqr\",\"datatype\":\"int32\"}],"
+        "\"connectors\":[{\"id\":\"plc\",\"kind\":\"melsec\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"status_interval_ms\":200,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}},"
+        "{\"id\":\"plcu\",\"kind\":\"melsec\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"transport\":\"udp\","
+        "\"frame\":\"4e\",\"timeout_ms\":300,\"poll_interval_ms\":100,\"status_interval_ms\":0}},"
+        "{\"id\":\"plcr\",\"kind\":\"melsec\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"series\":\"iqr\","
+        "\"frame\":\"4e\",\"timeout_ms\":300,\"poll_interval_ms\":100}}],"
+        "\"routes\":[{\"id\":\"temp\",\"source\":\"plc:D100:float32\",\"target\":\"tag:MC/Temp\"},"
+        "{\"id\":\"run\",\"source\":\"plc:M5\",\"target\":\"tag:MC/Run\"},"
+        "{\"id\":\"bcd\",\"source\":\"plc:D300:bcd16\",\"target\":\"tag:MC/Bcd\"},"
+        "{\"id\":\"udp\",\"source\":\"plcu:D5\",\"target\":\"tag:MC/Udp\"},"
+        "{\"id\":\"iqr\",\"source\":\"plcr:D7\",\"target\":\"tag:MC/Iqr\"},"
+        "{\"id\":\"out\",\"source\":\"tag:MC/Out\",\"target\":\"plc:D200\"}],"
+        "\"bridges\":[{\"id\":\"press\",\"type\":\"melsec-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,"
+        "\"points\":[{\"name\":\"Zone1/Temp\",\"address\":\"D100:float32\",\"unit\":\"degC\"},"
+        "{\"name\":\"Zone1/Setpoint\",\"address\":\"D201\",\"scale\":0.1,\"writable\":true},"
+        "{\"name\":\"Lamp\",\"address\":\"Y10\",\"writable\":true},{\"name\":\"Input\",\"address\":\"X1F\"},"
+        "{\"name\":\"Timer\",\"address\":\"TN0\"},{\"name\":\"Done\",\"address\":\"TS0\"},"
+        "{\"name\":\"Label\",\"address\":\"D302:string6\"}]}}]}}",
+        HUB_AUTH, melsec_port, melsec_port, melsec_port + 1);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && connector_state_is("plcu", "running") &&
+                        connector_state_is("plcr", "running"),
+                    10000),
+           "melsec connectors connect: 3E over TCP, 4E over UDP, iQ-R");
+    CHECKM(WAIT_FOR(melsec_stat_has(&e, "frames", "3e") && melsec_stat_has(&e, "frames", "4e"), 2000),
+           "the PLC saw 3E and 4E frames");
+    CHECKM(WAIT_FOR(tag_num("MC/Temp") == 12.5, 4000), "float32 in D, low word first -> tag (%g)", tag_num("MC/Temp"));
+    CHECKM(WAIT_FOR(tag_value_json("MC/Run", "true"), 2000), "an M relay -> tag");
+    CHECKM(WAIT_FOR(tag_num("MC/Bcd") == 1234, 2000), "BCD -> tag");
+    CHECKM(WAIT_FOR(tag_num("MC/Udp") == 5, 2000), "a word over UDP with 4E frames");
+    CHECKM(WAIT_FOR(tag_num("MC/Iqr") == 7, 2000), "a word from an iQ-R (4-byte device numbers)");
+    CHECKM(WAIT_FOR(ads_stat(&e, "status") > 0, 2000), "the operating status (SD203) is read");
+    CHECKM(WAIT_FOR(tag_num("MELSEC/plc/Zone1/Temp") == 12.5, 3000), "bridge point -> tag (%g)",
+           tag_num("MELSEC/plc/Zone1/Temp"));
+    CHECKM(tag_field_is("MELSEC/plc/Zone1/Temp", "unit", "degC") && tag_field_is("MELSEC/plc/Zone1/Temp", "datatype", "float"),
+           "bridge point unit and datatype");
+    CHECKM(WAIT_FOR(tag_num("MELSEC/plc/Timer") == 100 && tag_value_json("MELSEC/plc/Done", "true") &&
+                        tag_value_json("MELSEC/plc/Input", "true") && tag_value_json("MELSEC/plc/Lamp", "true") &&
+                        tag_value_json("MELSEC/plc/Label", "\"Line 1\""),
+                    2000),
+           "timer value and contact, X and Y bits and string points");
+    CHECKM(WAIT_FOR(ads_stat(&e, "bit_reads") > 0, 2000), "timer contacts are read in bit units");
+    CHECKM(tag_field_is("MELSEC/plc/Done", "access", "read") && tag_field_is("MELSEC/plc/Lamp", "access", "readwrite"),
+           "contacts are read-only, writable bits readwrite");
+
+    ads_file(&e, "poke", "D100 00007041\nD5 0700\nD350 AB00\nM5 00\n"); /* 15.0, 7, not BCD, M5 off */
+    CHECKM(WAIT_FOR(tag_num("MC/Temp") == 15 && tag_num("MC/Udp") == 7 && tag_value_json("MC/Run", "false"), 3000),
+           "PLC changes are polled");
+
+    cJSON *res = NULL;
+    long st = api("POST", "/connectors/plc/read",
+                  "{\"addresses\":[\"D0\",\"D1\",\"D2:int32\",\"D9\",\"D40000\",\"M0:uint16\",\"ZR100\",\"R5\",\"D302:string6\","
+                  "\"D350:bcd16\",\"CC2\",\"CN2\",\"X1F\",\"Y10\",\"D10.1\"]}",
+                  &res);
+    CHECKM(st == 200, "batched read (%ld)", st);
+    CHECKM(read_item_is(res, 0, "good", "0") && read_item_is(res, 1, "good", "1") &&
+               read_item_is(res, 2, "good", "196610") && read_item_is(res, 3, "good", "9"),
+           "words and an int32 (low word first)");
+    CHECKM(read_item_is(res, 4, "bad", NULL), "an address past the end of D is bad");
+    CHECKM(read_item_is(res, 5, "good", "0") && read_item_is(res, 6, "good", "777") && read_item_is(res, 7, "good", "5"),
+           "a word of M relays, ZR (hexadecimal) and R");
+    CHECKM(read_item_is(res, 8, "good", "\"Line 1\"") && read_item_is(res, 10, "good", "false") &&
+               read_item_is(res, 11, "good", "7"),
+           "string, counter coil and counter value");
+    CHECKM(read_item_is(res, 12, "good", "true") && read_item_is(res, 13, "good", "true") &&
+               read_item_is(res, 14, "good", "true"),
+           "X and Y bits and a bit of a word (D10 = 10)");
+    CHECKM(read_item_is(res, 9, "bad", NULL), "an invalid BCD digit is bad");
+    cJSON_Delete(res);
+    /* D0, D1 and D2:int32 are one Batch Read of 4 words; D9 is apart (max_gap 0) */
+    CHECKM(WAIT_FOR(ads_stat(&e, "max_read") == 4, 2000), "neighbouring words in one request (largest read %g)",
+           ads_stat(&e, "max_read"));
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"D0\",\"Q12\"]}", NULL);
+    CHECKM(st == 422, "a malformed address is refused (%ld)", st);
+
+    ads_file(&e, "refuse", "");
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"D0\",\"D1\",\"D2\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "0") && read_item_is(res, 2, "good", "2"),
+           "a refused batch is read address by address (%ld)", st);
+    cJSON_Delete(res);
+    unlink_in(e.dir, "refuse");
+
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"Y10\",\"value\":false}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(ads_mem_is(&e, "Y10", "0") && ads_mem_is(&e, "Y11", "0"), 2000),
+           "a bit write in bit units (%ld)", st);
+    CHECKM(WAIT_FOR(tag_value_json("MELSEC/plc/Lamp", "false"), 2000), "the bridge reads the bit back");
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"D10:float32\",\"value\":-2.5}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(ads_mem_is(&e, "D10", "0000") && ads_mem_is(&e, "D11", "20c0"), 2000),
+           "API write float32, low word first (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"M16:uint16\",\"value\":3}", NULL);
+    CHECKM(st == 200, "a word of M relays is written (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"TS0\",\"value\":true}", NULL);
+    CHECKM(st == 422, "a timer contact is read-only (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"D1.3\",\"value\":true}", NULL);
+    CHECKM(st == 422, "a bit of a word is read-only (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"D1\",\"value\":40000}", NULL);
+    CHECKM(st == 422, "out-of-range value refused (%ld)", st);
+    put_value("MC/Out", "-12");
+    CHECKM(WAIT_FOR(ads_mem_is(&e, "D200", "f4ff"), 3000), "tag write -> D200");
+
+    UA_Client *ua = ua_connect();
+    CHECKM(ua != NULL, "OPC UA client connects");
+    if (ua) {
+        UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:hub");
+        CHECKM(ua_write_double(ua, ns, "MELSEC/plc/Zone1/Setpoint", 4) == UA_STATUSCODE_GOOD, "OPC UA write to a point");
+        CHECKM(WAIT_FOR(ads_mem_is(&e, "D201", "2800"), 3000), "write-back unscaled into D201");
+        CHECKM(ua_write_double(ua, ns, "MELSEC/plc/Timer", 1) != UA_STATUSCODE_GOOD, "a read-only point refuses writes");
+        UA_Client_disconnect(ua);
+        UA_Client_delete(ua);
+    }
+    st = api("POST", "/bridges", "{\"id\":\"b1\",\"type\":\"melsec-to-opcua\",\"source\":{\"connector\":\"plc\",\"points\":[{\"name\":\"X\",\"address\":\"TS1\",\"writable\":true}]}}", NULL);
+    CHECKM(st == 422, "a writable timer contact point is refused (%ld)", st);
+    st = api("POST", "/connectors", "{\"id\":\"noport\",\"kind\":\"melsec\",\"config\":{\"host\":\"127.0.0.1\"}}", NULL);
+    CHECKM(st == 422, "a connector without a port is refused (%ld)", st);
+
+    /* STOP: degraded, values uncertain; RUN again: running, good */
+    ads_file(&e, "mode", "2");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "degraded"), 3000), "STOP degrades the connector");
+    CHECKM(WAIT_FOR(tag_field_is("MC/Temp", "quality", "uncertain"), 3000), "... and values are uncertain");
+    unlink_in(e.dir, "mode");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("MC/Temp", "quality", "good"), 3000),
+           "RUN: running and good again");
+
+    /* the PLC closes the idle TCP connection: reconnected at once, values stay good */
+    double conns = ads_stat(&e, "connections");
+    ads_file(&e, "drop", "");
+    CHECKM(WAIT_FOR(ads_stat(&e, "dropped") >= 1 && ads_stat(&e, "connections") > conns, 3000),
+           "a closed connection is opened again");
+    {
+        bool good = true;
+        for (int i = 0; i < 10; i++) {
+            good = good && tag_field_is("MC/Temp", "quality", "good");
+            usleep(50000);
+        }
+        CHECKM(good && connector_state_is("plc", "running"), "the reconnect is transparent: running and good");
+    }
+
+    /* a PLC that hangs: timeouts degrade (a 3E stream is opened again after each), then the
+     * connector gives up and reconnects */
+    ads_file(&e, "mute", "");
+    CHECKM(WAIT_FOR(!connector_state_is("plc", "running"), 3000), "timeouts degrade the connector");
+    CHECKM(WAIT_FOR(connector_error_has("plc", "timed out") || connector_state_is("plc", "reconnecting"), 6000),
+           "after 3 timeouts it gives up and reconnects");
+    unlink_in(e.dir, "mute");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("MC/Temp", "quality", "good"), 6000),
+           "the PLC answers again: running and good");
+    CHECKM(connector_state_is("plcr", "running"), "the iQ-R connector stays up");
+    stop(&server_pid);
+out:
+    stop(&e.pid);
+    stop(&r.pid);
+}
+
 /* ---- cip: the Logix emulator (tests/fixtures/cip_emulator.py, Python stdlib only) in a child
  * process: EtherNet/IP behind a route path "1,0". Driven through files ("poke", "mode",
  * "fault", "mute", "nomsp", "drop"); it writes "tags.json" and "stats.json". */
@@ -4844,6 +5048,8 @@ int main(int argc, char **argv) {
     ads_udp_port = base_port + 8;
     fins_port = base_port + 9;
     cip_port = base_port + 4;
+    /* two MELSEC emulators (Q and iQ-R), above the TLS broker's ports and below the ephemeral range */
+    melsec_port = 32000 + (int)(getpid() % 384) * 2;
     curl_global_init(CURL_GLOBAL_DEFAULT);
     mosquitto_lib_init();
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
@@ -4864,6 +5070,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_s7plus);
     SCENARIO(test_ads);
     SCENARIO(test_fins);
+    SCENARIO(test_melsec);
     SCENARIO(test_cip);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);

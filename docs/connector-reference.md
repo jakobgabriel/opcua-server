@@ -29,6 +29,7 @@ Settings that every kind shares:
 | [`s7plus`](#s7plus) | Siemens S7-1200/1500 (S7CommPlus, symbolic) | read, write, browse |
 | [`ads`](#ads) | Beckhoff TwinCAT (ADS) | read, write, subscribe, browse |
 | [`fins`](#fins) | Omron FINS (TCP / UDP) | read, write |
+| [`melsec`](#melsec) | Mitsubishi MELSEC (MC protocol / SLMP, TCP / UDP) | read, write |
 | [`cip`](#cip) | EtherNet/IP (CIP): Allen-Bradley Logix, Micro800, Omron NJ/NX | read, write, browse |
 | [`modbus`](#modbus) | Modbus TCP / RTU | read, write, method calls |
 | [`mqtt`](#mqtt) | MQTT client (3.1.1 / 5) | publish, subscribe, write |
@@ -184,6 +185,38 @@ Settings that every kind shares:
 | `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
 | `max_words` | integer (1–999) | `500` | Words per Memory Area Read |
 | `max_gap` | integer (0–998) | `0` | Unused words a batched read may span to join two addresses |
+| `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
+| `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
+| `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |
+| `reconnect.factor` | number (≥ 1) | `2` | Each further delay is the previous one times this factor |
+| `reconnect.max_ms` | integer (≥ 10) | `60000` | Longest delay between two attempts |
+| `reconnect.jitter` | number (0–1) | `0.2` | Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step |
+
+## `melsec`
+
+**Mitsubishi MELSEC (MC protocol / SLMP, TCP / UDP).** How it works: [Mitsubishi MELSEC](mitsubishi-melsec.md).
+
+- Capabilities: `read`, `write`
+- Addresses: `<device><number>[.<bit>][:<type>[:<order>]]  device X|Y|M|L|F|V|S|SM|B|SB|DX|DY|TS|TC|SS|SC|CS|CC|D|SD|W|SW|R|ZR|Z|TN|SN|CN (X Y B SB DX DY W SW ZR hexadecimal; X Y octal on fx5); bit .0-.F; type bool|int16|uint16|int32|uint32|int64|uint64|float32|float64|bcd16|bcd32|string<n>; order abcd|cdab|badc|dcba  e.g. D100, D200:float32, M10, X1F, W10:int32, D300.A`
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `host` **required** | string |  | The PLC's CPU or its Ethernet module |
+| `port` **required** | integer (1–65535) |  | The port opened for the MC protocol (SLMP) in the PLC's Ethernet settings; the PLC has no fixed one |
+| `transport` | `tcp` \| `udp` | `tcp` | TCP (recommended) or UDP, as set for that port |
+| `series` | `ql` \| `iqr` \| `fx5` | `ql` | The CPU series: ql Q and L (3-byte device numbers), iqr iQ-R (4-byte device numbers, 2-byte device codes), fx5 iQ-F/FX5 (as ql, X and Y numbered in octal) |
+| `frame` | `3e` \| `4e` | `3e` | MC protocol binary frame: 3e (all series) or 4e (carries a serial number, so a late answer is recognised; recommended over UDP) |
+| `network` | integer (0–239) | `0` | Network number of the target station (0: the connected station) |
+| `pc` | integer (0–255) | `255` | PC number of the target station (255: the connected station) |
+| `module_io` | integer (0–65535) | `1023` | Request destination module I/O number (1023 = 0x03FF: the own CPU; 0x03E0..0x03E3 a CPU of a multiple-CPU system) |
+| `module_station` | integer (0–255) | `0` | Request destination module station number (multidrop only) |
+| `byte_order` | `abcd` \| `cdab` \| `badc` \| `dcba` | `cdab` | Order of 32- and 64-bit values: cdab low word first (MELSEC), abcd high word first, badc and dcba with the bytes of each word swapped. Words are little-endian on the wire either way; the connector handles that |
+| `timeout_ms` | integer (≥ 10) | `1000` | How long to wait for each response; a request that times out makes its values bad |
+| `reconnect_after_timeouts` | integer (≥ 0) | `3` | Reconnect after this many timeouts in a row; 0 never |
+| `status_interval_ms` | integer (≥ 0) | `5000` | How often the CPU's operating status (SD203) is read (0: never); STOP and PAUSE make values uncertain |
+| `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `max_words` | integer (1–960) | `960` | Words per Batch Read |
+| `max_gap` | integer (0–959) | `0` | Unused words (points for timer and counter contacts) a batched read may span to join two addresses |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
 | `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
 | `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |

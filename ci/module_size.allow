@@ -23,7 +23,7 @@
   678 server/src/gw/gw_kind_fins.c
   652 server/src/gw/gw_bridge_ua_src.c
   630 server/src/gw/gw_fins.c
-  605 server/src/gw/gw_edge.c
+  604 server/src/gw/gw_edge.c
   556 server/src/gw/gw_bridge_ads_in.c
   543 server/src/gw/gw_schema.c
   521 server/src/gw/gw_cfgsrc.c
