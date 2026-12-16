@@ -19,6 +19,10 @@
 #   - ci/chaos/melsec_chaos.py corrupts what the MELSEC emulator (tests/fixtures/melsec_emulator.py; it goes to
 #     STOP and back and is restarted now and then) answers in MC protocol 3E and 4E frames, and plays a Mitsubishi
 #     PLC that answers garbage over TCP and UDP, for the melsec connectors and the melsec-to-opcua bridge,
+#   - ci/chaos/bacnet_chaos.py corrupts what the BACnet emulator (tests/fixtures/bacnet_emulator.py; its system
+#     status and objects' fault flags change, it hangs and is restarted now and then) answers over BACnet/IP, and
+#     plays a device that answers garbage, for the bacnet connectors (direct and routed) and the bacnet-to-opcua
+#     bridge,
 #   - the edge fleet runs in the same process (hub.fleet registry and an edge, hub.edge, whose PLC is the ADS proxy):
 #     its tag table changes now and then, and the config topic gets garbage, replayed, unsigned and forged configs,
 #   - ci/chaos/kube_chaos.py plays the Kubernetes API the fleet deploys that edge to, answering wrong, late, huge
@@ -30,7 +34,8 @@
 # Fixed ports: 18830 (MQTT), 15020 (Modbus), 11102 (S7), 11103/11104 (S7CommPlus emulator/proxy),
 # 11105/11106/11107 (ADS emulator/proxy/garbage), 11108 (Kubernetes API), 11109/11110/11111 (FINS
 # emulator/proxy/garbage, TCP and UDP), 11112/11113/11114 (EtherNet/IP emulator/proxy/garbage), 11115/11116
-# (MQTT proxy/garbage broker), 11117/11118/11119 (MELSEC emulator/proxy/garbage, TCP and UDP), 18510 (OPC UA),
+# (MQTT proxy/garbage broker), 11117/11118/11119 (MELSEC emulator/proxy/garbage, TCP and UDP), 11120/11121/11122
+# (BACnet emulator/proxy/garbage, UDP), 18510 (OPC UA),
 # 18180 (hub API).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,7 +45,7 @@ WORK="$(mktemp -d)"
 PIDS=()
 cleanup() {
     for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
-    for f in mosq emu ads fins cip melsec; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
+    for f in mosq emu ads fins cip melsec bacnet; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
 }
 trap cleanup EXIT
 
@@ -195,6 +200,27 @@ python3 "$ROOT/ci/chaos/melsec_chaos.py" garbage 11119 "$DURATION" >>"$WORK/mels
         3) kill "$(cat "$WORK/melsec.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_melsec ;;
         4) touch "$WORK/melsec/refuse"; sleep 1; rm -f "$WORK/melsec/refuse" ;;
         *) echo "D100 $(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')" >"$WORK/melsec/poke" ;;
+        esac
+    done
+) & PIDS+=($!)
+# BACnet: a mutating proxy in front of the BACnet emulator (11121 -> 11120) and a garbage device (11122), UDP
+start_bacnet() {
+    python3 "$ROOT/server/tests/fixtures/bacnet_emulator.py" 11120 "$WORK/bacnet" >>"$WORK/bacnet_emulator.log" 2>&1 &
+    echo $! >"$WORK/bacnet.pid"
+}
+mkdir -p "$WORK/bacnet"; start_bacnet
+python3 "$ROOT/ci/chaos/bacnet_chaos.py" proxy 11121 11120 "$DURATION" >>"$WORK/bacnet_chaos.log" 2>&1 & PIDS+=($!)
+python3 "$ROOT/ci/chaos/bacnet_chaos.py" garbage 11122 "$DURATION" >>"$WORK/bacnet_chaos.log" 2>&1 & PIDS+=($!)
+(   # system status and fault flags change, the device hangs, random present values, and now and then it goes away
+    end=$((SECONDS + DURATION))
+    while [ $SECONDS -lt "$end" ]; do
+        sleep $((2 + RANDOM % 5))
+        case $((RANDOM % 6)) in
+        0) echo $((2 + RANDOM % 3)) >"$WORK/bacnet/status"; sleep 1; rm -f "$WORK/bacnet/status" ;;
+        1) echo "analog-input:$((RANDOM % 4))" >"$WORK/bacnet/fault"; sleep 1; rm -f "$WORK/bacnet/fault" ;;
+        2) touch "$WORK/bacnet/mute"; sleep $((1 + RANDOM % 3)); rm -f "$WORK/bacnet/mute" ;;
+        3) kill "$(cat "$WORK/bacnet.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_bacnet ;;
+        *) echo "ai:0 $((RANDOM % 1000 - 500)).$((RANDOM % 100))" >"$WORK/bacnet/poke" ;;
         esac
     done
 ) & PIDS+=($!)

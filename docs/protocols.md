@@ -2,7 +2,7 @@
 
 opcua-server is one C binary: an OPC UA server (open62541) with a gateway in the same process.
 The gateway speaks **OPC UA, MQTT, Sparkplug B, WebSocket, HTTP, Modbus, Siemens S7 (S7comm and
-S7CommPlus), Beckhoff ADS, EtherNet/IP, Omron FINS and Mitsubishi MELSEC**, and moves data in both
+S7CommPlus), Beckhoff ADS, EtherNet/IP, Omron FINS, Mitsubishi MELSEC and BACnet/IP**, and moves data in both
 directions between each of them and the OPC UA address space.
 
 *Inbound* means into OPC UA: values, writes and calls that arrive over another protocol show up
@@ -23,6 +23,7 @@ server) appear in the other protocol.
 | **EtherNet/IP (CIP)** | `cip-to-opcua` bridge (point list, Multiple Service Packets); `cip` connector + routes | write-back of `writable` points; routes (tag → Logix tag, member, element or bit) |
 | **Omron FINS** | `fins-to-opcua` bridge (point list, one batched poll); `fins` connector + routes | write-back of `writable` points; routes (tag → DM, CIO, W, H, A, EM word or bit) |
 | **Mitsubishi MELSEC** (MC protocol) | `melsec-to-opcua` bridge (point list, one batched poll); `melsec` connector + routes | write-back of `writable` points; routes (tag → D, W, R, ZR, M, Y … word or bit device) |
+| **BACnet/IP** | `bacnet-to-opcua` bridge (point list, ReadPropertyMultiple); `bacnet` connector + routes | write-back of `writable` points at a priority, `null` relinquishes; routes (tag → present-value or property) |
 | **HTTP / REST** | REST API (`PUT /tags/{name}/value`, batch writes); `rest` connector polling and webhooks + routes | REST API (read, history), SSE `/api/v1/stream`; `rest` connector push + routes |
 
 Every bridge direction and the throughput path (1000 changes/s, nothing lost) are covered by

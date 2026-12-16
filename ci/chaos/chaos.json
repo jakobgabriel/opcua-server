@@ -362,6 +362,70 @@
       "max_ms": 500
      }
     }
+   },
+   {
+    "id": "bacnetbad",
+    "kind": "bacnet",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11121,
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "max_per_request": 8,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "bacnetdev",
+    "kind": "bacnet",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11121,
+     "device_instance": 1234,
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "status_flags": false,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "bacnetjunk",
+    "kind": "bacnet",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11122,
+     "timeout_ms": 200,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 200,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "bacnetjunkr",
+    "kind": "bacnet",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11122,
+     "network": 5,
+     "mac": "0a",
+     "device_instance": 7,
+     "timeout_ms": 200,
+     "poll_interval_ms": 100,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
    }
   ],
   "tags": [
@@ -524,6 +588,30 @@
    },
    {
     "name": "MC/Four",
+    "datatype": "double"
+   },
+   {
+    "name": "BN/Temp",
+    "datatype": "double"
+   },
+   {
+    "name": "BN/Speed",
+    "datatype": "double"
+   },
+   {
+    "name": "BN/Out",
+    "datatype": "double"
+   },
+   {
+    "name": "BN/Name",
+    "datatype": "string"
+   },
+   {
+    "name": "BN/Junk",
+    "datatype": "double"
+   },
+   {
+    "name": "BN/Routed",
     "datatype": "double"
    }
   ],
@@ -735,6 +823,36 @@
     "id": "mc-udp",
     "source": "melsecudp:D0:bcd32",
     "target": "tag:MC/Udp"
+   },
+   {
+    "id": "bn-temp",
+    "source": "bacnetbad:ai:0",
+    "target": "tag:BN/Temp"
+   },
+   {
+    "id": "bn-speed",
+    "source": "bacnetdev:msv:0",
+    "target": "tag:BN/Speed"
+   },
+   {
+    "id": "bn-name",
+    "source": "bacnetdev:device:1234.object-name",
+    "target": "tag:BN/Name"
+   },
+   {
+    "id": "bn-out",
+    "source": "tag:BN/Out",
+    "target": "bacnetbad:av:5"
+   },
+   {
+    "id": "bn-junk",
+    "source": "bacnetjunk:ai:0",
+    "target": "tag:BN/Junk"
+   },
+   {
+    "id": "bn-routed",
+    "source": "bacnetjunkr:av:1",
+    "target": "tag:BN/Routed"
    }
   ],
   "bridges": [
@@ -1319,6 +1437,118 @@
       {
        "name": "Far",
        "address": "D40000"
+      }
+     ]
+    }
+   },
+   {
+    "id": "bacnet-points",
+    "type": "bacnet-to-opcua",
+    "source": {
+     "connector": "bacnetbad",
+     "poll_interval_ms": 100,
+     "points": [
+      {
+       "name": "Temp",
+       "address": "ai:0"
+      },
+      {
+       "name": "Setpoint",
+       "address": "av:0",
+       "writable": true
+      },
+      {
+       "name": "Fan",
+       "address": "bo:0",
+       "writable": true
+      },
+      {
+       "name": "Speed",
+       "address": "msv:0",
+       "writable": true
+      },
+      {
+       "name": "Name",
+       "address": "device:1234.object-name"
+      },
+      {
+       "name": "States",
+       "address": "msv:0.state-text[2]",
+       "datatype": "string"
+      },
+      {
+       "name": "Line",
+       "address": "characterstring-value:0",
+       "writable": true
+      },
+      {
+       "name": "Pressure",
+       "address": "ai:3",
+       "scale": 0.001
+      },
+      {
+       "name": "Missing",
+       "address": "ai:99"
+      },
+      {
+       "name": "Count",
+       "address": "integer-value:0"
+      }
+     ]
+    }
+   },
+   {
+    "id": "bacnet-junk-points",
+    "type": "bacnet-to-opcua",
+    "source": {
+     "connector": "bacnetjunk",
+     "poll_interval_ms": 100,
+     "points": [
+      {
+       "name": "Temp",
+       "address": "ai:0"
+      },
+      {
+       "name": "Setpoint",
+       "address": "av:0",
+       "writable": true
+      },
+      {
+       "name": "Fan",
+       "address": "bo:0",
+       "writable": true
+      },
+      {
+       "name": "Speed",
+       "address": "msv:0",
+       "writable": true
+      },
+      {
+       "name": "Name",
+       "address": "device:1234.object-name"
+      },
+      {
+       "name": "States",
+       "address": "msv:0.state-text[2]",
+       "datatype": "string"
+      },
+      {
+       "name": "Line",
+       "address": "characterstring-value:0",
+       "writable": true
+      },
+      {
+       "name": "Pressure",
+       "address": "ai:3",
+       "scale": 0.001
+      },
+      {
+       "name": "Missing",
+       "address": "ai:99"
+      },
+      {
+       "name": "Count",
+       "address": "integer-value:0"
       }
      ]
     }

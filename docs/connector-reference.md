@@ -30,6 +30,7 @@ Settings that every kind shares:
 | [`ads`](#ads) | Beckhoff TwinCAT (ADS) | read, write, subscribe, browse |
 | [`fins`](#fins) | Omron FINS (TCP / UDP) | read, write |
 | [`melsec`](#melsec) | Mitsubishi MELSEC (MC protocol / SLMP, TCP / UDP) | read, write |
+| [`bacnet`](#bacnet) | BACnet/IP (ReadProperty, ReadPropertyMultiple, WriteProperty) | read, write, browse |
 | [`cip`](#cip) | EtherNet/IP (CIP): Allen-Bradley Logix, Micro800, Omron NJ/NX | read, write, browse |
 | [`modbus`](#modbus) | Modbus TCP / RTU | read, write, method calls |
 | [`mqtt`](#mqtt) | MQTT client (3.1.1 / 5) | publish, subscribe, write |
@@ -217,6 +218,35 @@ Settings that every kind shares:
 | `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
 | `max_words` | integer (1–960) | `960` | Words per Batch Read |
 | `max_gap` | integer (0–959) | `0` | Unused words (points for timer and counter contacts) a batched read may span to join two addresses |
+| `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
+| `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
+| `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |
+| `reconnect.factor` | number (≥ 1) | `2` | Each further delay is the previous one times this factor |
+| `reconnect.max_ms` | integer (≥ 10) | `60000` | Longest delay between two attempts |
+| `reconnect.jitter` | number (0–1) | `0.2` | Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step |
+
+## `bacnet`
+
+**BACnet/IP (ReadProperty, ReadPropertyMultiple, WriteProperty).** How it works: [BACnet/IP](bacnet.md).
+
+- Capabilities: `read`, `write`, `browse`
+- Addresses: `<object>:<instance>[.<property>][[<index>]]  object analog-input|analog-output|analog-value|binary-input|binary-output|binary-value|multi-state-input|multi-state-output|multi-state-value|device|... or ai ao av bi bo bv msi mso msv or a number; property present-value (default)|object-name|status-flags|units|... or a number  e.g. analog-input:3, av:12, bo:1, device:1234.object-name, msv:2.state-text[1]`
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `host` **required** | string |  | The device's IP address, or the BACnet router's for a device on another network (e.g. MS/TP) |
+| `port` | integer (1–65535) | `47808` | The device's BACnet/IP UDP port (47808 = 0xBAC0) |
+| `device_instance` | integer (0–4194302) |  | The instance of the device object; found with Who-Is when not set |
+| `network` | integer (1–65534) |  | For a device behind a BACnet router: its network number (DNET); needs mac |
+| `mac` | string |  | For a device behind a BACnet router: its address on that network in hex (DADR), e.g. "0a" for MS/TP MAC 10 |
+| `local_port` | integer (0–65535) | `0` | Local UDP port (0: any). Set 47808 for devices that answer to that port only |
+| `timeout_ms` | integer (≥ 10) | `2000` | How long to wait for each answer (the device's APDU timeout); a request that times out makes its values bad |
+| `reconnect_after_timeouts` | integer (≥ 0) | `3` | Reconnect after this many timeouts in a row; 0 never |
+| `max_per_request` | integer (1–200) | `16` | Properties per ReadPropertyMultiple request; halved on its own when an answer is too long for one unsegmented APDU |
+| `status_flags` | boolean | `true` | Read status-flags with each present-value: an object in fault or out of service gives uncertain values |
+| `write_priority` | integer (1–16) | `16` | Priority of present-value writes (1 highest, 16 lowest; 6 is reserved); a write's options.priority overrides it |
+| `status_interval_ms` | integer (≥ 0) | `10000` | How often the device object's system-status is read (0: never); non-operational, download-required and download-in-progress make values uncertain |
+| `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
 | `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
 | `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |

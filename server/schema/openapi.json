@@ -5210,7 +5210,8 @@
        "ads-to-opcua",
        "fins-to-opcua",
        "cip-to-opcua",
-       "melsec-to-opcua"
+       "melsec-to-opcua",
+       "bacnet-to-opcua"
       ]
      },
      "enabled": {
@@ -7016,6 +7017,137 @@
         }
        }
       }
+     },
+     {
+      "if": {
+       "properties": {
+        "type": {
+         "const": "bacnet-to-opcua"
+        }
+       }
+      },
+      "then": {
+       "properties": {
+        "source": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "connector",
+          "points"
+         ],
+         "properties": {
+          "connector": {
+           "type": "string",
+           "description": "A bacnet connector"
+          },
+          "poll_interval_ms": {
+           "type": "integer",
+           "minimum": 50,
+           "description": "Default: the connector's poll_interval_ms, else 1000"
+          },
+          "points": {
+           "type": "array",
+           "minItems": 1,
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+             "name",
+             "address"
+            ],
+            "properties": {
+             "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Tag path below the bridge's folder, '/'-separated"
+             },
+             "address": {
+              "type": "string",
+              "description": "A BACnet address: <object>:<instance>[.<property>][[<index>]], e.g. analog-input:3, av:12, bo:1, device:1234.object-name"
+             },
+             "datatype": {
+              "type": "string",
+              "description": "Tag datatype; default from the object type for present-value and from the property otherwise (double when scaled); needed for other properties"
+             },
+             "unit": {
+              "type": "string"
+             },
+             "description": {
+              "type": "string"
+             },
+             "eu_range": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+               "low",
+               "high"
+              ],
+              "properties": {
+               "low": {
+                "type": "number"
+               },
+               "high": {
+                "type": "number"
+               }
+              }
+             },
+             "scale": {
+              "type": "number",
+              "description": "value = raw * scale + offset"
+             },
+             "offset": {
+              "type": "number"
+             },
+             "writable": {
+              "type": "boolean",
+              "default": false,
+              "description": "OPC UA clients may write it (present-value of output and value objects, object-name, description, location, out-of-service, cov-increment, high-limit, low-limit)"
+             }
+            }
+           }
+          }
+         }
+        },
+        "target": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "root": {
+           "type": "string",
+           "default": "BACnet"
+          },
+          "name_template": {
+           "type": "string",
+           "default": "{root}/{connector}/{name}"
+          }
+         }
+        },
+        "options": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "remove_grace_s": {
+           "type": "number",
+           "minimum": 0,
+           "default": 60
+          },
+          "max_items": {
+           "type": "integer",
+           "minimum": 1,
+           "default": 10000
+          },
+          "deadband": {
+           "$ref": "#/components/schemas/bridge_deadband"
+          },
+          "min_interval_ms": {
+           "type": "integer",
+           "minimum": 0,
+           "default": 0
+          }
+         }
+        }
+       }
+      }
      }
     ]
    },
@@ -7699,6 +7831,7 @@
      "kind": {
       "enum": [
        "ads",
+       "bacnet",
        "cip",
        "fins",
        "melsec",

@@ -13,6 +13,7 @@
  * the PATH or in /usr/sbin; without one the MQTT and Sparkplug scenarios are
  * skipped (exit 77 when nothing ran). */
 #define _GNU_SOURCE
+#include <math.h>
 #include <arpa/inet.h>
 #include <curl/curl.h>
 #include <errno.h>
@@ -56,7 +57,7 @@ static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
 static int mq_tls_port;
 static bool have_tls_broker;
-static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port, melsec_port;
+static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port, melsec_port, bacnet_port;
 static pid_t broker_pid, server_pid;
 static bool have_broker;
 static int scenario_no;
@@ -4188,6 +4189,217 @@ out:
     stop(&r.pid);
 }
 
+/* ---- bacnet: the BACnet/IP device emulator (tests/fixtures/bacnet_emulator.py, Python stdlib
+ * only) in a child process, plain and as a device behind a router (no ReadPropertyMultiple,
+ * 480-byte APDUs, a long object-list). Driven through files ("poke", "status", "fault",
+ * "mute"); it writes "mem.json" and "stats.json". */
+
+static bool bacnet_emu_start(ads_emu *e, int port, char *const *extra) {
+    char ps[16], log[340];
+    snprintf(ps, sizeof ps, "%d", port);
+    snprintf(log, sizeof log, "%s/emulator.log", e->dir);
+    char *script = gw_printf("%s/bacnet_emulator.py", FIXTURES_DIR);
+    char *argv[16] = {"/usr/bin/python3", "-I", script, ps, e->dir};
+    int n = 5;
+    for (; extra && *extra && n < 15; extra++) argv[n++] = *extra;
+    argv[n] = NULL;
+    e->pid = spawn(argv, log);
+    free(script);
+    if (e->pid <= 0) return false;
+    /* UDP: the emulator is up once it writes its stats */
+    bool up = WAIT_FOR(ads_stat(e, "datagrams") >= 0 || waitpid(e->pid, NULL, WNOHANG) != 0, 15000) &&
+              ads_stat(e, "datagrams") >= 0;
+    if (!up) stop(&e->pid);
+    return up;
+}
+
+static double bacnet_mem(ads_emu *e, const char *object) {
+    cJSON *m = ads_json(e, "mem.json");
+    double d = gw_json_num(m, object, -1e9);
+    cJSON_Delete(m);
+    return d;
+}
+
+static bool bacnet_browse(const char *conn, const char *filter, double *total, char **first) {
+    char *esc = url_escape(filter), *p = gw_printf("/connectors/%s/browse?filter=%s", conn, esc);
+    cJSON *res = NULL;
+    long st = api("GET", p, NULL, &res);
+    free(esc);
+    free(p);
+    *total = gw_json_num(res, "total", -1);
+    const cJSON *it = cJSON_GetArrayItem(cJSON_GetObjectItem(res, "items"), 0);
+    *first = it ? gw_printf("%s|%s|%s", gw_json_str(it, "address", ""), gw_json_str(it, "name", ""),
+                            gw_json_str(it, "datatype", "")) : strdup("");
+    cJSON_Delete(res);
+    return st == 200;
+}
+
+static void test_bacnet(void) {
+    if (access("/usr/bin/python3", X_OK)) {
+        fprintf(stderr, "SKIP test_bacnet: no /usr/bin/python3\n");
+        return;
+    }
+    ads_emu e = {0}, r = {0};
+    snprintf(e.dir, sizeof e.dir, "%s/bacnet", workdir);
+    snprintf(r.dir, sizeof r.dir, "%s/bacnet-routed", workdir);
+    mkdir(e.dir, 0755);
+    mkdir(r.dir, 0755);
+    char *routed[] = {"--network", "5", "--mac", "0a", "--no-rpm", "--max-apdu", "480", "--objects", "150", NULL};
+    bool listening = bacnet_emu_start(&e, bacnet_port, NULL) && bacnet_emu_start(&r, bacnet_port + 1, routed);
+    CHECKM(listening, "bacnet emulators listen on %d and %d", bacnet_port, bacnet_port + 1);
+    if (!listening) goto out;
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"BN/Temp\",\"datatype\":\"double\"},{\"name\":\"BN/Fan\",\"datatype\":\"bool\"},"
+        "{\"name\":\"BN/Speed\",\"datatype\":\"uint32\"},{\"name\":\"BN/Out\",\"datatype\":\"double\"},"
+        "{\"name\":\"BN/Routed\",\"datatype\":\"double\"}],"
+        "\"connectors\":[{\"id\":\"bn\",\"kind\":\"bacnet\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"status_interval_ms\":200,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}},"
+        "{\"id\":\"bnr\",\"kind\":\"bacnet\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"network\":5,\"mac\":\"0a\","
+        "\"device_instance\":1234,\"timeout_ms\":300,\"poll_interval_ms\":100}}],"
+        "\"routes\":[{\"id\":\"temp\",\"source\":\"bn:ai:0\",\"target\":\"tag:BN/Temp\"},"
+        "{\"id\":\"fan\",\"source\":\"bn:binary-input:0\",\"target\":\"tag:BN/Fan\"},"
+        "{\"id\":\"speed\",\"source\":\"bn:msv:0\",\"target\":\"tag:BN/Speed\"},"
+        "{\"id\":\"routed\",\"source\":\"bnr:ai:2\",\"target\":\"tag:BN/Routed\"},"
+        "{\"id\":\"out\",\"source\":\"tag:BN/Out\",\"target\":\"bn:av:5\"}],"
+        "\"bridges\":[{\"id\":\"ahu\",\"type\":\"bacnet-to-opcua\",\"source\":{\"connector\":\"bn\",\"poll_interval_ms\":100,"
+        "\"points\":[{\"name\":\"Zone/Temp\",\"address\":\"ai:0\",\"unit\":\"degC\"},"
+        "{\"name\":\"Zone/Setpoint\",\"address\":\"av:0\",\"writable\":true},"
+        "{\"name\":\"Fan\",\"address\":\"bo:0\",\"writable\":true},{\"name\":\"Speed\",\"address\":\"msv:0\"},"
+        "{\"name\":\"Name\",\"address\":\"device:1234.object-name\"},"
+        "{\"name\":\"Pressure\",\"address\":\"ai:3\",\"scale\":0.001}]}}]}}",
+        HUB_AUTH, bacnet_port, bacnet_port + 1);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("bn", "running") && connector_state_is("bnr", "running"), 10000),
+           "bacnet connectors connect: direct, and through a router");
+    CHECKM(ads_stat(&e, "who_is") >= 1 && ads_stat(&r, "who_is") == 0, "Who-Is finds the device; device_instance skips it");
+    CHECKM(WAIT_FOR(tag_num("BN/Temp") == 21.5 && tag_value_json("BN/Fan", "true") && tag_num("BN/Speed") == 2, 4000),
+           "analog, binary and multi-state present values -> tags (%g)", tag_num("BN/Temp"));
+    CHECKM(WAIT_FOR(tag_num("BN/Routed") == 55, 4000), "a device behind a router (%g)", tag_num("BN/Routed"));
+    CHECKM(ads_stat(&r, "routed") > 0 && ads_stat(&r, "rejected") >= 1 && ads_stat(&r, "rp") > 0,
+           "DNET/DADR reach it; ReadPropertyMultiple refused, ReadProperty used");
+    CHECKM(WAIT_FOR(ads_stat(&e, "rpm") > 0, 2000), "the direct device is read with ReadPropertyMultiple");
+    CHECKM(WAIT_FOR(tag_num("BACnet/bn/Zone/Temp") == 21.5 && tag_value_json("BACnet/bn/Name", "\"Emulated AHU\"") &&
+                        tag_num("BACnet/bn/Speed") == 2 && tag_value_json("BACnet/bn/Fan", "false"),
+                    3000),
+           "bridge points -> tags");
+    CHECKM(WAIT_FOR(fabs(tag_num("BACnet/bn/Pressure") - 1.01325) < 1e-6, 3000), "a scaled point (%g)",
+           tag_num("BACnet/bn/Pressure"));
+    CHECKM(tag_field_is("BACnet/bn/Zone/Temp", "datatype", "float") && tag_field_is("BACnet/bn/Zone/Temp", "unit", "degC") &&
+               tag_field_is("BACnet/bn/Fan", "datatype", "bool") && tag_field_is("BACnet/bn/Speed", "datatype", "uint32") &&
+               tag_field_is("BACnet/bn/Name", "datatype", "string") && tag_field_is("BACnet/bn/Pressure", "datatype", "double"),
+           "point datatypes from the object type and property");
+    CHECKM(tag_field_is("BACnet/bn/Zone/Setpoint", "access", "readwrite") && tag_field_is("BACnet/bn/Zone/Temp", "access", "read"),
+           "writable points readwrite, inputs read-only");
+
+    ads_file(&e, "poke", "ai:0 23.5\nbi:0 0\n");
+    CHECKM(WAIT_FOR(tag_num("BN/Temp") == 23.5 && tag_value_json("BN/Fan", "false"), 3000), "device changes are polled");
+
+    cJSON *res = NULL;
+    long st = api("POST", "/connectors/bn/read",
+                  "{\"addresses\":[\"av:0\",\"ai:9\",\"msv:0.state-text\",\"msv:0.state-text[3]\",\"ai:1.status-flags\","
+                  "\"integer-value:0\",\"characterstring-value:0\",\"ai:1.units\",\"ai:1.high-limit\",\"device:1234.object-list[0]\"]}",
+                  &res);
+    CHECKM(st == 200, "batched read (%ld)", st);
+    CHECKM(read_item_is(res, 0, "good", "12.5") && read_item_is(res, 1, "bad", NULL) &&
+               read_item_is(res, 8, "bad", NULL),
+           "an unknown object and an unknown property are bad, the rest of the batch good");
+    CHECKM(read_item_is(res, 2, "good", "[\"Off\",\"Low\",\"High\"]") && read_item_is(res, 3, "good", "\"High\"") &&
+               read_item_is(res, 4, "good", "[false,false,false,false]"),
+           "arrays, array elements and bit strings");
+    CHECKM(read_item_is(res, 5, "good", "-5") && read_item_is(res, 6, "good", "\"Line 1\"") &&
+               read_item_is(res, 7, "good", "62") && read_item_is(res, 9, "good", "25"),
+           "signed, character string, enumerated, the length of the object-list");
+    cJSON_Delete(res);
+    st = api("POST", "/connectors/bn/read", "{\"addresses\":[\"ai:0\",\"nope:1\"]}", NULL);
+    CHECKM(st == 422, "a malformed address is refused (%ld)", st);
+
+    /* writes: priority, relinquish, refusals */
+    st = api("POST", "/connectors/bn/write", "{\"address\":\"av:1\",\"value\":33.5,\"options\":{\"priority\":8}}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(bacnet_mem(&e, "analog-value:1") == 33.5 && ads_stat(&e, "last_priority") == 8, 2000),
+           "a present-value write at priority 8 (%ld)", st);
+    st = api("POST", "/connectors/bn/write", "{\"address\":\"av:1\",\"value\":null,\"options\":{\"priority\":8}}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(bacnet_mem(&e, "analog-value:1") == 0, 2000), "null relinquishes the priority (%ld)", st);
+    st = api("POST", "/connectors/bn/write", "{\"address\":\"bv:2\",\"value\":true}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(bacnet_mem(&e, "binary-value:2") == 1 && ads_stat(&e, "last_priority") == 16, 2000),
+           "a binary value, at the default priority 16 (%ld)", st);
+    st = api("POST", "/connectors/bn/write", "{\"address\":\"av:3.object-name\",\"value\":\"Renamed\"}", NULL);
+    CHECKM(st == 200, "a property other than present-value (%ld)", st);
+    st = api("POST", "/connectors/bn/write", "{\"address\":\"msv:0\",\"value\":9}", NULL);
+    CHECKM(st == 502, "the device refuses a state out of range (%ld)", st);
+    st = api("POST", "/connectors/bn/write", "{\"address\":\"ai:0\",\"value\":1}", NULL);
+    CHECKM(st == 422, "an input's present value is read-only (%ld)", st);
+    st = api("POST", "/connectors/bn/write", "{\"address\":\"bo:0\",\"value\":\"on\"}", NULL);
+    CHECKM(st == 422, "a value of the wrong type is refused (%ld)", st);
+    put_value("BN/Out", "7.5");
+    CHECKM(WAIT_FOR(bacnet_mem(&e, "analog-value:5") == 7.5, 3000), "tag write -> av:5");
+    UA_Client *ua = ua_connect();
+    CHECKM(ua != NULL, "OPC UA client connects");
+    if (ua) {
+        UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:hub");
+        UA_Float sp = 19.5f; /* the point is a float, as the analog value is */
+        UA_Variant v;
+        UA_Variant_setScalar(&v, &sp, &UA_TYPES[UA_TYPES_FLOAT]);
+        CHECKM(UA_Client_writeValueAttribute(ua, UA_NODEID_STRING(ns, "BACnet/bn/Zone/Setpoint"), &v) == UA_STATUSCODE_GOOD,
+               "OPC UA write (Float) to a point");
+        CHECKM(WAIT_FOR(bacnet_mem(&e, "analog-value:0") == 19.5, 3000), "written to av:0");
+        CHECKM(ua_write_double(ua, ns, "BACnet/bn/Zone/Temp", 1) != UA_STATUSCODE_GOOD, "a read-only point refuses writes");
+        UA_Client_disconnect(ua);
+        UA_Client_delete(ua);
+    }
+    st = api("POST", "/bridges", "{\"id\":\"b1\",\"type\":\"bacnet-to-opcua\",\"source\":{\"connector\":\"bn\",\"points\":[{\"name\":\"X\",\"address\":\"ai:1.status-flags\"}]}}", NULL);
+    CHECKM(st == 422, "a point of unknown type needs a datatype (%ld)", st);
+    st = api("POST", "/connectors", "{\"id\":\"nohost\",\"kind\":\"bacnet\",\"config\":{\"port\":47808}}", NULL);
+    CHECKM(st == 422, "a connector without a host is refused (%ld)", st);
+    st = api("POST", "/connectors", "{\"id\":\"nomac\",\"kind\":\"bacnet\",\"config\":{\"host\":\"127.0.0.1\",\"network\":5}}", NULL);
+    CHECKM(st == 422, "a routed device needs mac (%ld)", st);
+
+    /* browse: the object-list with names, from memory after the first time */
+    double total;
+    char *first = NULL;
+    CHECKM(bacnet_browse("bn", "", &total, &first) && total == 25, "browse lists the device's objects (%g)", total);
+    free(first);
+    CHECKM(bacnet_browse("bn", "temperature 2", &total, &first) && total == 1 && !strcmp(first, "analog-input:2|Temperature 2|float"),
+           "browse filters by name (%s)", first);
+    free(first);
+    double aborted = ads_stat(&r, "aborted");
+    CHECKM(bacnet_browse("bnr", "extra value 249", &total, &first) && total == 1 && strstr(first, "analog-value:249|"),
+           "a long object-list (175 objects, 480-byte APDUs) is read element by element (%s)", first);
+    free(first);
+    CHECKM(WAIT_FOR(ads_stat(&r, "aborted") > aborted, 2000), "... after the whole list was aborted (segmentation not supported)");
+
+    /* status flags and system status */
+    ads_file(&e, "fault", "analog-input:0\n");
+    CHECKM(WAIT_FOR(tag_field_is("BN/Temp", "quality", "uncertain"), 3000), "an object in fault: uncertain");
+    unlink_in(e.dir, "fault");
+    CHECKM(WAIT_FOR(tag_field_is("BN/Temp", "quality", "good"), 3000), "fault cleared: good");
+    ads_file(&e, "status", "4");
+    CHECKM(WAIT_FOR(connector_state_is("bn", "degraded"), 3000), "a non-operational device degrades the connector");
+    CHECKM(WAIT_FOR(tag_field_is("BN/Fan", "quality", "uncertain"), 3000), "... and values are uncertain");
+    unlink_in(e.dir, "status");
+    CHECKM(WAIT_FOR(connector_state_is("bn", "running") && tag_field_is("BN/Fan", "quality", "good"), 3000),
+           "operational: running and good again");
+
+    /* a device that hangs: timeouts degrade, then the connector gives up and reconnects */
+    ads_file(&e, "mute", "");
+    CHECKM(WAIT_FOR(!connector_state_is("bn", "running"), 3000), "timeouts degrade the connector");
+    CHECKM(WAIT_FOR(connector_error_has("bn", "timed out") || connector_state_is("bn", "reconnecting"), 6000),
+           "after 3 timeouts it gives up and reconnects");
+    unlink_in(e.dir, "mute");
+    CHECKM(WAIT_FOR(connector_state_is("bn", "running") && tag_field_is("BN/Temp", "quality", "good"), 6000),
+           "the device answers again: running and good");
+    CHECKM(connector_state_is("bnr", "running"), "the routed connector stays up");
+    stop(&server_pid);
+out:
+    stop(&e.pid);
+    stop(&r.pid);
+}
+
 /* ---- cip: the Logix emulator (tests/fixtures/cip_emulator.py, Python stdlib only) in a child
  * process: EtherNet/IP behind a route path "1,0". Driven through files ("poke", "mode",
  * "fault", "mute", "nomsp", "drop"); it writes "tags.json" and "stats.json". */
@@ -5050,6 +5262,7 @@ int main(int argc, char **argv) {
     cip_port = base_port + 4;
     /* two MELSEC emulators (Q and iQ-R), above the TLS broker's ports and below the ephemeral range */
     melsec_port = 32000 + (int)(getpid() % 384) * 2;
+    bacnet_port = 19000 + (int)(getpid() % 384) * 2;
     curl_global_init(CURL_GLOBAL_DEFAULT);
     mosquitto_lib_init();
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
@@ -5071,6 +5284,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_ads);
     SCENARIO(test_fins);
     SCENARIO(test_melsec);
+    SCENARIO(test_bacnet);
     SCENARIO(test_cip);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);
