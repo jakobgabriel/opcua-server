@@ -1,0 +1,113 @@
+{
+  "id": "pccc",
+  "title": "Allen-Bradley SLC 500 / MicroLogix (PCCC over EtherNet/IP)",
+  "version": "1.0.0",
+  "capabilities": [
+    "read",
+    "write"
+  ],
+  "address_syntax": "<file>:<element>[.<member>][/<bit>]  file O|I|S (file number optional) or B|N|F|L|ST|A|T|C|R with a file number; member of T and C: PRE|ACC|EN|TT|DN|CU|CD|OV|UN|UA, of R: LEN|POS|EN|EU|DN|EM|ER|UL|IN|FD, of I and O: a word number; bit 0-15 (L: 0-31); B<file>/<bit> numbers bits across the file  e.g. N7:0, N7:0/3, B3/28, F8:2, L9:0, ST10:1, S:1, O:0/2, T4:0.ACC, T4:0/DN, C5:0.PRE, R6:0.POS",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "host"
+    ],
+    "properties": {
+      "host": {
+        "type": "string",
+        "description": "The controller's IP address (SLC 5/05 channel 1, MicroLogix 1100/1400 or a 1761-NET-ENI)",
+        "examples": [
+          "192.168.1.20"
+        ]
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "default": 44818,
+        "description": "The EtherNet/IP TCP port"
+      },
+      "connected": {
+        "type": "boolean",
+        "default": true,
+        "description": "Send PCCC over a CIP class 3 connection (Forward Open), as RSLinx does; false sends unconnected messages (SendRRData)"
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 2000,
+        "description": "How long to wait for each response; a request that times out makes its values bad"
+      },
+      "reconnect_after_timeouts": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 3,
+        "description": "Reconnect after this many timeouts in a row; 0 never"
+      },
+      "status_interval_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 5000,
+        "description": "How often the processor's status word S:1 (mode, major fault) is read; 0 never"
+      },
+      "poll_interval_ms": {
+        "type": "integer",
+        "minimum": 50,
+        "default": 1000,
+        "description": "Poll interval of routes and bridges from this connector that set none"
+      },
+      "max_bytes": {
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 236,
+        "default": 236,
+        "description": "Data bytes per typed read, at most 236"
+      },
+      "max_gap": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Unused elements a read may span to join two addresses of one file"
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Writes held while reconnecting (0: they fail with 503)"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000,
+            "description": "First delay before reconnecting"
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2,
+            "description": "Each further delay is the previous one times this factor"
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000,
+            "description": "Longest delay between two attempts"
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2,
+            "description": "Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step"
+          }
+        },
+        "description": "Back-off between connection attempts after a failure or a lost connection"
+      }
+    }
+  }
+}

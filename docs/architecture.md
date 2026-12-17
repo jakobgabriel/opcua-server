@@ -93,14 +93,14 @@ open62541's server API, so there is no client session and no second process.
   Gateway values are written into the address space in batches
   (`hub.write_batch_ms`); writes by OPC UA clients come back as callbacks.
 - **Connectors** are instances of a kind (`opcua`, `mqtt`, `sparkplug`,
-  `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`, `cip`, `bacnet`). Each runs its I/O on its own thread; the runtime gives
+  `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`, `cip`, `pccc`, `bacnet`). Each runs its I/O on its own thread; the runtime gives
   every kind the same lifecycle, reconnect backoff, re-subscription, offline
   queue, counters and secret masking. See [connectors.md](connectors.md).
 - **Routes** connect a connector address and a tag, in either direction. Each
   route has its own bounded queue, so a slow target does not hold up the others.
 - **Bridges** mirror whole trees between OPC UA and MQTT, Sparkplug B or
   WebSocket, in both directions, including write-back, methods and events, and bring
-  the declared points of Modbus, S7, ADS, FINS, MELSEC and EtherNet/IP PLCs and of BACnet devices into OPC UA. See
+  the declared points of Modbus, S7, ADS, FINS, MELSEC, EtherNet/IP and PCCC PLCs and of BACnet devices into OPC UA. See
   [bridges.md](bridges.md), [protocols.md](protocols.md) and
   [methods.md](methods.md).
 - **Gateway methods** (bridge `commands`, Sparkplug `Rebirth()`) are

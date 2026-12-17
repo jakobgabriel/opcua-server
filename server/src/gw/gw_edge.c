@@ -50,7 +50,7 @@ const char *gw_edge_bridge_type(const char *kind) {
     static const char *const MAP[][2] = {{"ads", "ads-to-opcua"},       {"bacnet", "bacnet-to-opcua"},
                                          {"fins", "fins-to-opcua"},     {"cip", "cip-to-opcua"},
                                          {"melsec", "melsec-to-opcua"}, {"modbus", "modbus-to-opcua"},
-                                         {"s7", "s7-to-opcua"},
+                                         {"pccc", "pccc-to-opcua"},     {"s7", "s7-to-opcua"},
                                          {"s7plus", "s7plus-to-opcua"}};
     for (size_t i = 0; kind && i < sizeof MAP / sizeof MAP[0]; i++)
         if (!strcmp(kind, MAP[i][0])) return MAP[i][1];
@@ -199,7 +199,7 @@ static void build_specs(gw_edge *e, const cJSON *doc, edge_specs *out, cJSON *er
     const char *kind = gw_json_str(conn, "kind", "");
     const char *btype = gw_edge_bridge_type(kind);
     if (!btype) {
-        add_error(errors, "connector kind '%s' cannot run at an edge (ads, bacnet, cip, fins, melsec, modbus, s7, s7plus)", kind);
+        add_error(errors, "connector kind '%s' cannot run at an edge (ads, bacnet, cip, fins, melsec, modbus, pccc, s7, s7plus)", kind);
         return;
     }
     const char *device = device_of(doc);

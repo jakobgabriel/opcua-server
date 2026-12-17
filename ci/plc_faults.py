@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shop-floor faults against the PLC connectors: s7, s7plus, ads, fins, melsec, cip, modbus and bacnet.
+"""Shop-floor faults against the PLC connectors: s7, s7plus, ads, fins, melsec, cip, modbus, bacnet and pccc.
 
 Starts the server with one connector and one bridge per PLC kind, each PLC behind a TCP proxy this
 script controls, and a counter in every PLC that changes every 100 ms. Then, PLC by PLC, it
@@ -12,8 +12,8 @@ injects faults and measures from the gateway's REST API (BACnet is UDP: its prox
     slow      200 ms more latency each way (a congested or radio link)
     restart   the PLC process is restarted, its memory and sessions lost
     mode      the PLC leaves RUN (ads STOP, fins PROGRAM, melsec STOP, cip PROGRAM, s7 STOP,
-              bacnet non-operational), where the emulator can
-    fault     a major controller fault (cip)
+              bacnet non-operational, pccc PROGRAM), where the emulator can
+    fault     a major controller fault (cip, pccc)
 
 For every fault it checks:
     - detection: within DETECT_S the counter is no longer reported "good" (no stale good values);
@@ -36,7 +36,7 @@ DETECT_S, RECOVER_S, WRITE_S, API_S, FAULT_S = 6.0, 12.0, 6.0, 1.0, 6.0
 PLCS = {  # name: (emulator port, proxy port)
     "s7": (15502, 15512), "s7plus": (15503, 15513), "ads": (15504, 15514),
     "fins": (15505, 15515), "cip": (15506, 15516), "modbus": (15507, 15517), "melsec": (15508, 15518),
-    "bacnet": (15509, 15519),
+    "bacnet": (15509, 15519), "pccc": (15510, 15520),
 }
 FAILS, ROWS = [], []
 
@@ -135,7 +135,7 @@ class Plcs:
 
     def __init__(self):
         self.procs, self.count, self.s7 = {}, 0, None
-        for name in ("s7plus", "ads", "fins", "cip", "melsec", "bacnet"):
+        for name in ("s7plus", "ads", "fins", "cip", "melsec", "bacnet", "pccc"):
             self.start(name)
         self.start_s7(); self.start_modbus()
         threading.Thread(target=self.tick, daemon=True).start()
@@ -229,13 +229,15 @@ class Plcs:
             self.poke("fins", f"D0 {struct.pack('>H', n & 0xFFFF).hex()}")
             self.poke("melsec", f"D0 {struct.pack('<H', n & 0xFFFF).hex()}")
             self.poke("bacnet", f"av:0 {n}")
+            self.poke("pccc", f"N7:0 {n % 32000}")
             self.poke("cip", f"Count {n}")
             time.sleep(0.1)
 
     def set_mode(self, name, on):
         """The PLC leaves RUN (on) or goes back to RUN; False when the emulator cannot."""
         d = self.sdir(name)
-        files = {"ads": ("state", "6"), "fins": ("mode", "0"), "cip": ("mode", "program"), "melsec": ("mode", "2"), "bacnet": ("status", "4")}
+        files = {"ads": ("state", "6"), "fins": ("mode", "0"), "cip": ("mode", "program"), "melsec": ("mode", "2"), "bacnet": ("status", "4"),
+                 "pccc": ("mode", "program")}
         if name == "s7" and self.s7:
             self.s7.set_cpu_status(4 if on else 8); return True
         if name not in files: return False
@@ -248,7 +250,7 @@ class Plcs:
         return True
 
     def set_fault(self, name, on):
-        if name != "cip": return False
+        if name not in ("cip", "pccc"): return False
         p = os.path.join(self.sdir(name), "fault")
         if on: open(p, "w").close()
         elif os.path.exists(p): os.unlink(p)
@@ -266,6 +268,7 @@ def config():
          "cip": conn("cip", PLCS["cip"][1], status_interval_ms=1000),
          "melsec": conn("melsec", PLCS["melsec"][1], status_interval_ms=1000),
          "bacnet": conn("bacnet", PLCS["bacnet"][1], status_interval_ms=1000, device_instance=1234),
+         "pccc": conn("pccc", PLCS["pccc"][1], status_interval_ms=1000),
          "modbus": conn("modbus", PLCS["modbus"][1])}
     points = {"s7": [("Counter", "DB1.DBD0:dint", "int32"), ("Set", "DB1.DBD4:dint", "int32")],
               "s7plus": [("Counter", "Data.count", "int16"), ("Set", "Data.setpoint", "double")],
@@ -274,6 +277,7 @@ def config():
               "cip": [("Counter", "Count:DINT", "int32"), ("Set", "Setpoint:DINT", "int32")],
               "melsec": [("Counter", "D0:uint16", "uint16"), ("Set", "D200", "int16")],
               "bacnet": [("Counter", "av:0", "float"), ("Set", "av:1", "float")],
+              "pccc": [("Counter", "N7:0", "int16"), ("Set", "N7:1", "int16")],
               "modbus": [("Counter", "hr/0", "uint16"), ("Set", "hr/10", "uint16")]}
     bridges = []
     for k, pts in points.items():

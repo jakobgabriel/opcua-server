@@ -27,6 +27,7 @@ KINDS = [
     ("melsec", "mitsubishi-melsec.md", "Mitsubishi MELSEC"),
     ("bacnet", "bacnet.md", "BACnet/IP"),
     ("cip", "allen-bradley-cip.md", "Allen-Bradley / EtherNet/IP"),
+    ("pccc", "allen-bradley-pccc.md", "Allen-Bradley SLC 500 / MicroLogix"),
     ("modbus", "connectors.md#modbus", "Connectors"),
     ("mqtt", "connectors.md#mqtt", "Connectors"),
     ("sparkplug", "sparkplug.md", "Sparkplug B"),

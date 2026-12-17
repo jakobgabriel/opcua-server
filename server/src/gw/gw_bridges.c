@@ -20,9 +20,9 @@
 #define WATCH_MS 200
 
 static const gw_bridge_type *const TYPES[] = {
-    &gw_bridge_ua_mqtt, &gw_bridge_mqtt_in, &gw_bridge_sp_in, &gw_bridge_ua_sp, &gw_bridge_ua_ws, &gw_bridge_ws_in,
-    &gw_bridge_mb_in, &gw_bridge_s7_in, &gw_bridge_s7plus_in, &gw_bridge_ads_in, &gw_bridge_fins_in,
-    &gw_bridge_cip_in, &gw_bridge_melsec_in, &gw_bridge_bacnet_in, NULL};
+    &gw_bridge_ua_mqtt, &gw_bridge_mqtt_in, &gw_bridge_sp_in, &gw_bridge_ua_sp, &gw_bridge_ua_ws, &gw_bridge_ws_in, &gw_bridge_mb_in,
+    &gw_bridge_s7_in, &gw_bridge_s7plus_in, &gw_bridge_ads_in, &gw_bridge_fins_in, &gw_bridge_cip_in, &gw_bridge_melsec_in,
+    &gw_bridge_bacnet_in, &gw_bridge_pccc_in, NULL};
 
 struct gw_bridges {
     gw_bridge **v; /* sorted by id */

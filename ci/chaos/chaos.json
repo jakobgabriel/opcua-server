@@ -426,6 +426,68 @@
       "max_ms": 500
      }
     }
+   },
+   {
+    "id": "pcccbad",
+    "kind": "pccc",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11124,
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "max_gap": 20,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "pcccunc",
+    "kind": "pccc",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11124,
+     "connected": false,
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "max_bytes": 40,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "pcccjunk",
+    "kind": "pccc",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11125,
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 200,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
+   },
+   {
+    "id": "pcccjunku",
+    "kind": "pccc",
+    "config": {
+     "host": "127.0.0.1",
+     "port": 11125,
+     "connected": false,
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     }
+    }
    }
   ],
   "tags": [
@@ -612,6 +674,34 @@
    },
    {
     "name": "BN/Routed",
+    "datatype": "double"
+   },
+   {
+    "name": "PC/Count",
+    "datatype": "double"
+   },
+   {
+    "name": "PC/Temp",
+    "datatype": "double"
+   },
+   {
+    "name": "PC/Label",
+    "datatype": "string"
+   },
+   {
+    "name": "PC/Out",
+    "datatype": "double"
+   },
+   {
+    "name": "PC/Far",
+    "datatype": "double"
+   },
+   {
+    "name": "PC/Junk",
+    "datatype": "double"
+   },
+   {
+    "name": "PC/JunkU",
     "datatype": "double"
    }
   ],
@@ -853,6 +943,41 @@
     "id": "bn-routed",
     "source": "bacnetjunkr:av:1",
     "target": "tag:BN/Routed"
+   },
+   {
+    "id": "pc-count",
+    "source": "pcccbad:N7:0",
+    "target": "tag:PC/Count"
+   },
+   {
+    "id": "pc-temp",
+    "source": "pcccbad:F8:0",
+    "target": "tag:PC/Temp"
+   },
+   {
+    "id": "pc-label",
+    "source": "pcccbad:ST10:0",
+    "target": "tag:PC/Label"
+   },
+   {
+    "id": "pc-out",
+    "source": "tag:PC/Out",
+    "target": "pcccbad:N7:10"
+   },
+   {
+    "id": "pc-far",
+    "source": "pcccunc:N12:299",
+    "target": "tag:PC/Far"
+   },
+   {
+    "id": "pc-junk",
+    "source": "pcccjunk:L9:0",
+    "target": "tag:PC/Junk"
+   },
+   {
+    "id": "pc-junku",
+    "source": "pcccjunku:T4:0.ACC",
+    "target": "tag:PC/JunkU"
    }
   ],
   "bridges": [
@@ -1549,6 +1674,134 @@
       {
        "name": "Count",
        "address": "integer-value:0"
+      }
+     ]
+    }
+   },
+   {
+    "id": "pccc-points",
+    "type": "pccc-to-opcua",
+    "source": {
+     "connector": "pcccbad",
+     "poll_interval_ms": 100,
+     "points": [
+      {
+       "name": "Count",
+       "address": "N7:0"
+      },
+      {
+       "name": "Speed",
+       "address": "F8:1",
+       "writable": true
+      },
+      {
+       "name": "Done",
+       "address": "T4:0/DN"
+      },
+      {
+       "name": "Preset",
+       "address": "T4:0.PRE",
+       "writable": true
+      },
+      {
+       "name": "Name",
+       "address": "ST10:0",
+       "writable": true
+      },
+      {
+       "name": "Total",
+       "address": "L9:0"
+      },
+      {
+       "name": "Run",
+       "address": "B3:0/0",
+       "writable": true
+      },
+      {
+       "name": "Level",
+       "address": "N7:2",
+       "scale": 0.1
+      },
+      {
+       "name": "Input",
+       "address": "I:0/3"
+      },
+      {
+       "name": "Missing",
+       "address": "N7:500"
+      },
+      {
+       "name": "Far",
+       "address": "N12:299"
+      },
+      {
+       "name": "Code",
+       "address": "A11:0",
+       "writable": true
+      }
+     ]
+    }
+   },
+   {
+    "id": "pccc-junk-points",
+    "type": "pccc-to-opcua",
+    "source": {
+     "connector": "pcccjunk",
+     "poll_interval_ms": 100,
+     "points": [
+      {
+       "name": "Count",
+       "address": "N7:0"
+      },
+      {
+       "name": "Speed",
+       "address": "F8:1",
+       "writable": true
+      },
+      {
+       "name": "Done",
+       "address": "T4:0/DN"
+      },
+      {
+       "name": "Preset",
+       "address": "T4:0.PRE",
+       "writable": true
+      },
+      {
+       "name": "Name",
+       "address": "ST10:0",
+       "writable": true
+      },
+      {
+       "name": "Total",
+       "address": "L9:0"
+      },
+      {
+       "name": "Run",
+       "address": "B3:0/0",
+       "writable": true
+      },
+      {
+       "name": "Level",
+       "address": "N7:2",
+       "scale": 0.1
+      },
+      {
+       "name": "Input",
+       "address": "I:0/3"
+      },
+      {
+       "name": "Missing",
+       "address": "N7:500"
+      },
+      {
+       "name": "Far",
+       "address": "N12:299"
+      },
+      {
+       "name": "Code",
+       "address": "A11:0",
+       "writable": true
       }
      ]
     }

@@ -23,6 +23,10 @@
 #     status and objects' fault flags change, it hangs and is restarted now and then) answers over BACnet/IP, and
 #     plays a device that answers garbage, for the bacnet connectors (direct and routed) and the bacnet-to-opcua
 #     bridge,
+#   - ci/chaos/pccc_chaos.py corrupts what the PCCC emulator (tests/fixtures/pccc_emulator.py; it goes to program
+#     mode and faults, drops its connections, hangs and is restarted now and then) answers over EtherNet/IP, and
+#     plays an SLC 500 that answers garbage, for the pccc connectors (connected and unconnected) and the
+#     pccc-to-opcua bridge,
 #   - the edge fleet runs in the same process (hub.fleet registry and an edge, hub.edge, whose PLC is the ADS proxy):
 #     its tag table changes now and then, and the config topic gets garbage, replayed, unsigned and forged configs,
 #   - ci/chaos/kube_chaos.py plays the Kubernetes API the fleet deploys that edge to, answering wrong, late, huge
@@ -35,7 +39,7 @@
 # 11105/11106/11107 (ADS emulator/proxy/garbage), 11108 (Kubernetes API), 11109/11110/11111 (FINS
 # emulator/proxy/garbage, TCP and UDP), 11112/11113/11114 (EtherNet/IP emulator/proxy/garbage), 11115/11116
 # (MQTT proxy/garbage broker), 11117/11118/11119 (MELSEC emulator/proxy/garbage, TCP and UDP), 11120/11121/11122
-# (BACnet emulator/proxy/garbage, UDP), 18510 (OPC UA),
+# (BACnet emulator/proxy/garbage, UDP), 11123/11124/11125 (PCCC emulator/proxy/garbage), 18510 (OPC UA),
 # 18180 (hub API).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -45,7 +49,7 @@ WORK="$(mktemp -d)"
 PIDS=()
 cleanup() {
     for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
-    for f in mosq emu ads fins cip melsec bacnet; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
+    for f in mosq emu ads fins cip melsec bacnet pccc; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
 }
 trap cleanup EXIT
 
@@ -221,6 +225,29 @@ python3 "$ROOT/ci/chaos/bacnet_chaos.py" garbage 11122 "$DURATION" >>"$WORK/bacn
         2) touch "$WORK/bacnet/mute"; sleep $((1 + RANDOM % 3)); rm -f "$WORK/bacnet/mute" ;;
         3) kill "$(cat "$WORK/bacnet.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_bacnet ;;
         *) echo "ai:0 $((RANDOM % 1000 - 500)).$((RANDOM % 100))" >"$WORK/bacnet/poke" ;;
+        esac
+    done
+) & PIDS+=($!)
+# PCCC: a mutating proxy in front of the PCCC emulator (11124 -> 11123) and a garbage processor (11125)
+start_pccc() {
+    python3 "$ROOT/server/tests/fixtures/pccc_emulator.py" 11123 "$WORK/pccc" >>"$WORK/pccc_emulator.log" 2>&1 &
+    echo $! >"$WORK/pccc.pid"
+}
+mkdir -p "$WORK/pccc"; start_pccc
+python3 "$ROOT/ci/chaos/pccc_chaos.py" proxy 11124 11123 "$DURATION" >>"$WORK/pccc_chaos.log" 2>&1 & PIDS+=($!)
+python3 "$ROOT/ci/chaos/pccc_chaos.py" garbage 11125 "$DURATION" >>"$WORK/pccc_chaos.log" 2>&1 & PIDS+=($!)
+(   # program mode, major faults, dropped connections, a hanging processor, random words, and now and then the
+    # processor goes away
+    end=$((SECONDS + DURATION))
+    while [ $SECONDS -lt "$end" ]; do
+        sleep $((2 + RANDOM % 5))
+        case $((RANDOM % 7)) in
+        0) echo program >"$WORK/pccc/mode"; sleep 1; rm -f "$WORK/pccc/mode" ;;
+        1) touch "$WORK/pccc/fault"; sleep 1; rm -f "$WORK/pccc/fault" ;;
+        2) touch "$WORK/pccc/drop" ;;
+        3) touch "$WORK/pccc/mute"; sleep $((1 + RANDOM % 3)); rm -f "$WORK/pccc/mute" ;;
+        4) kill "$(cat "$WORK/pccc.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_pccc ;;
+        *) echo "N7:0 $((RANDOM % 65536 - 32768))" >"$WORK/pccc/poke" ;;
         esac
     done
 ) & PIDS+=($!)

@@ -218,6 +218,23 @@ device's object-list with the object names. See [BACnet/IP](bacnet.md).
 
 All settings: [connector reference](connector-reference.md#bacnet).
 
+## pccc
+
+```json
+{"id": "mixer1", "kind": "pccc", "config": {"host": "192.168.1.20"}}
+```
+
+Allen-Bradley SLC 500 (5/05, or 5/03 and 5/04 through a 1761-NET-ENI) and MicroLogix
+1100/1400 over PCCC, sent with Execute PCCC on EtherNet/IP, by default over a CIP connection
+(`connected: false` for unconnected messages), with an own C implementation. Addresses are data
+files as in RSLogix 500: `N7:0`, `N7:0/3`, `B3/28`, `F8:2`, `L9:0`, `ST10:1`, `S:1`, `O:0/2`,
+`I:1.2`, `T4:0.ACC`, `T4:0/DN`, `C5:0.PRE`, `R6:0.POS`. Reads are batched into typed reads per
+file of up to 236 bytes; a refused batch is read address by address. Bits are written with a
+masked write. Program mode and major faults (S:1) make the connector degraded and values
+uncertain. See [Allen-Bradley SLC 500 / MicroLogix](allen-bradley-pccc.md).
+
+All settings: [connector reference](connector-reference.md#pccc).
+
 ### `cip`
 
 ```json
