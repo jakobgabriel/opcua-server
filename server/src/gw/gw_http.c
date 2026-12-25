@@ -30,7 +30,7 @@ typedef struct conn {
     /* request being received (HTTP thread) */
     gw_req *req;
     /* response (written by the gateway thread under h->mu) */
-    bool resp_ready, headers_sent, done;
+    bool resp_ready, headers_sent, done, close_after;
     int status;
     char *ctype;
     char *rbody;
@@ -57,18 +57,17 @@ struct gw_req {
     gw_gateway *gw;
     char method[8];
     char *path;
-    cJSON *query;   /* object: key -> first value */
-    cJSON *headers; /* object: lowercase name -> value */
+    cJSON *query, *headers; /* objects: key -> first value; lowercase name -> value */
     gw_sb body;
     cJSON *json;
-    int role;
+    int role; const char *token;
 };
 
 struct gw_http {
     gw_gateway *gw;
     struct lws_context *ctx;
     pthread_t thread;
-    volatile bool stop;
+    _Atomic bool stop;
     pthread_mutex_t mu;
     conn *pending;
     gw_http_handler handler;
@@ -129,8 +128,9 @@ const char *gw_req_path(const gw_req *r) { return r->path; }
 const char *gw_req_query(const gw_req *r, const char *key) { return gw_json_str(r->query, key, NULL); }
 const char *gw_req_header(const gw_req *r, const char *lname) { return gw_json_str(r->headers, lname, NULL); }
 const cJSON *gw_req_headers(const gw_req *r) { return r->headers; }
-void gw_req_set_role(gw_req *r, int role) { r->role = role; }
+void gw_req_set_auth(gw_req *r, int role, const char *token) { r->role = role, r->token = token; }
 int gw_req_role(const gw_req *r) { return r->role; }
+const char *gw_req_token(const gw_req *r) { return r->token ? r->token : "anonymous"; }
 
 const char *gw_req_body(const gw_req *r, size_t *len) {
     if (len) *len = r->body.len;
@@ -531,6 +531,7 @@ static int write_http(struct lws *wsi, conn *c) {
                 lws_add_http_header_by_name(wsi, (const unsigned char *)"x-accel-buffering:", (const unsigned char *)"no", 2, &p, end))
                 return 1;
         }
+        if (c->close_after && lws_add_http_header_by_name(wsi, (const unsigned char *)"connection:", (const unsigned char *)"close", 5, &p, end)) return 1;
         const cJSON *hd;
         cJSON_ArrayForEach(hd, c->rheaders) {
             char nm[128];
@@ -561,11 +562,8 @@ static int write_http(struct lws *wsi, conn *c) {
         pthread_mutex_lock(&h->mu);
         bool close = c->want_close;
         pthread_mutex_unlock(&h->mu);
-        if (close) {
-            if (lws_write(wsi, (unsigned char *)"", 0, LWS_WRITE_HTTP_FINAL) < 0) return -1;
-            return -1;
-        }
-        return 0;
+        if (close) lws_write(wsi, (unsigned char *)"", 0, LWS_WRITE_HTTP_FINAL);
+        return close ? -1 : 0;
     }
     /* plain response body */
     if (c->roff < c->rlen) {
@@ -584,7 +582,7 @@ static int write_http(struct lws *wsi, conn *c) {
         }
     }
     c->done = true;
-    if (lws_http_transaction_completed(wsi)) return -1;
+    if (lws_http_transaction_completed(wsi) || c->close_after) return -1;
     /* keep-alive: the conn object belongs to this transaction only */
     lws_set_wsi_user(wsi, NULL);
     conn_closed(c);
@@ -694,8 +692,9 @@ static int callback(struct lws *wsi, enum lws_callback_reasons reason, void *use
         const char *m = c->req->method;
         const char *cl = gw_req_header(c->req, "content-length");
         bool chunked = gw_str_eq(gw_req_header(c->req, "transfer-encoding"), "chunked");
-        bool has_body = (!strcmp(m, "POST") || !strcmp(m, "PUT") || !strcmp(m, "PATCH")) &&
-                        ((cl && atol(cl) > 0) || chunked);
+        bool may_body = !strcmp(m, "POST") || !strcmp(m, "PUT") || !strcmp(m, "PATCH");
+        bool has_body = may_body && ((cl && atol(cl) > 0) || chunked);
+        c->close_after = may_body && !cl && !chunked; /* lws takes what follows for a body */
         if (cl && atol(cl) > (long)MAX_BODY) {
             lws_return_http_status(wsi, 413, NULL);
             return -1;

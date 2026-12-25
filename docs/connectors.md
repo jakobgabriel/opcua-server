@@ -52,7 +52,8 @@ direction.
 - **failed**: the configuration cannot work (unsupported scheme, untrusted
   certificate). No retries until the config changes.
 - **degraded**: running, but with a partial failure the connector reported.
-- Changing `config` restarts the connector; routes bound to it stay bound.
+- Changing `config` restarts the connector; routes bound to it stay bound. A change of
+  `write_policy` only is applied without a restart.
 
 `GET /api/v1/connectors/{id}/status` returns `state`, `since`, `last_error`
 and the counters `values_in`, `values_out`, `errors` (reset on hub restart).
@@ -68,6 +69,12 @@ Everything a connector delivers or receives is a value record:
 `quality` is `good`, `uncertain` or `bad`; connectors map their protocol's
 status codes to these and may keep the original in `status_detail`. When the
 source has no timestamp, `source_ts` equals `server_ts`.
+
+## Writes to devices
+
+Connectors to PLCs and other devices take a `write_policy`: which addresses may be written, limits,
+rates, and the PLC states in which nothing is written. Every write to them is audited and can be
+frozen. See [Writing to PLCs safely](plc-writes.md).
 
 ## Addresses
 
@@ -634,6 +641,14 @@ from any thread; a lost connection is reported with `gw_conn_lost(x, ...)`,
 after which the runtime calls `stop` and `start` again with backoff. A kind
 must never block the gateway thread: everything slow happens on its I/O
 thread (`gw_conn_ctx_loop(x)` gives its timer loop).
+
+A kind for a PLC or another device sets `.device = true`. The runtime then adds `write_policy` to
+its config and puts the write guard (`gw_write_guard.c`: policy, rates, freeze, audit) in front of
+`write` and `call`; the kind has nothing to do for it. Two more fields are optional:
+
+- `plc_state(d)` asks the PLC for its state now and returns 0 or `GW_PLC_*` bits (-1: no answer).
+  With it the policy accepts `refuse_when`. It is called right before a write.
+- `call_writes(method)` says whether a method changes the device. Without it all methods do.
 
 Two optional hooks let a kind change its config while it runs:
 

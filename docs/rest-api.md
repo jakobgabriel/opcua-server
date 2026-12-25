@@ -21,8 +21,8 @@ one role:
 | Role | Can |
 |---|---|
 | `viewer` | read tags, values, history, connectors, routes, the stream |
-| `operator` | as viewer, and write values (tags and connector addresses) |
-| `admin` | as operator, and create, change and delete tags, connectors, routes, bridges and edges |
+| `operator` | as viewer, and write values (tags and connector addresses, within each connector's [write policy](plc-writes.md)) |
+| `admin` | as operator, and create, change and delete tags, connectors, routes, bridges and edges, [freeze writes](plc-writes.md#freeze-all-writes) and read the [write audit](plc-writes.md#audit) |
 
 The hub refuses to start if no tokens are configured, unless
 `hub.auth.allow_anonymous: true` is set. `/healthz`, `/readyz` and the OpenAPI
@@ -56,6 +56,10 @@ Validation errors list each problem with a JSON pointer into the request:
 | `declared_in_config` | 409 | the object comes from the config file and persistence is off |
 | `builtin` | 409 | the `local` connector cannot be changed |
 | `capability_not_supported` | 409 | the connector kind cannot do that (e.g. browse) |
+| `write_refused` / `writes_frozen` | 403 | the connector's [write policy](plc-writes.md#write-policy) forbids it, or [writes are frozen](plc-writes.md#freeze-all-writes) |
+| `value_out_of_limits` / `rate_limited` | 422 / 429 | outside a limit of the write policy, or too many writes |
+| `plc_state` | 409 | the PLC is in a state in which the write policy refuses writes |
+| `verify_failed` | 502 | written, but the device holds another value; see `written` and `read` |
 | `connector_unavailable` | 503 | the connector is not running |
 | `connector_error` | 502 | the remote system returned an error |
 | `method_failed` / `method_timeout` | 502 / 504 | a method call failed or timed out |
@@ -161,6 +165,18 @@ the running connector, with no restart or reconnect. Any other change restarts t
 | `s7` | `udts`: UDT layouts from TIA Portal source text (`text/plain`) or explicit members | `udts` | [Managing UDTs over REST](siemens-s7.md#managing-udts-over-rest) |
 
 A resource name a kind does not offer answers 404.
+
+### Writes to devices
+
+What may be written to a PLC, who wrote it and how to stop it is described in
+[Writing to PLCs safely](plc-writes.md).
+
+| Request | Role | Result |
+|---|---|---|
+| `GET /writes` | viewer | whether writes are frozen, since when, by whom and why; connectors without a write policy |
+| `POST /writes/freeze` with `{"reason": "..."}` | admin | refuses every write to a device |
+| `POST /writes/unfreeze` | admin | allows them again |
+| `GET /audit/writes` | admin | the [write audit](plc-writes.md#audit), newest first, with filters and pages |
 
 ## OPC UA features through a connector
 
@@ -411,7 +427,8 @@ Peers of a `websocket` connector in server mode use
 
 `/healthz` returns 200 while the process runs. `/readyz` returns 200 when every
 enabled connector is running or degraded and no bridge has failed, and 503 with
-a `failing` list otherwise.
+a `failing` list otherwise. While writes to devices are [frozen](plc-writes.md#freeze-all-writes)
+`/healthz` also has `writes_frozen: true`.
 
 ## Persistence
 

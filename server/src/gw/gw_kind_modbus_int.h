@@ -30,6 +30,7 @@ bool mbk_conn_failed(mbc *m, int rc, gw_err *err);
 bool mbk_write_bit(mbc *m, const mb_addr *a, bool v, gw_err *err);
 
 bool mbk_valid_method(const char *name, gw_err *err);
+bool mbk_call_writes(const char *method); /* it changes the device */
 cJSON *mbk_call(void *p, const char *method, const char *object, const cJSON *args, const cJSON *options, gw_err *err);
 
 #endif

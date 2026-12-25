@@ -152,6 +152,11 @@ static int run_one(mbc *m, mbcl_req *r) {
     return rc < 0 ? rc : r->result;
 }
 
+bool mbk_call_writes(const char *method) {
+    int id = method_of(method);
+    return id < 0 || id == M_MASK_WRITE || id == M_READ_WRITE || id == M_RAW;
+}
+
 cJSON *mbk_call(void *p, const char *method, const char *object, const cJSON *args, const cJSON *options, gw_err *err) {
     (void)object, (void)options;
     mbc *m = p;

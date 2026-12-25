@@ -131,3 +131,9 @@ still update them.
 or delete nodes anywhere (the open62541 default). If you relied on that, set
 `"auth": {"allow_node_management_all": true}`; the server logs a warning at
 startup.
+
+## Writes to PLCs
+
+Limit what may be written to each PLC, see who wrote what and freeze all writes:
+[Writing to PLCs safely](plc-writes.md). Note that OPC UA has no write rights per user yet: every
+session that may connect can write to writable tags and bridge points.

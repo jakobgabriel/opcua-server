@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gw_conn.h"
 #include "gw_schema.h"
 #include "gw_util.h"
 
@@ -79,9 +80,9 @@ cJSON *gw_config_validate(const cJSON *doc) {
     const cJSON *c;
     cJSON_ArrayForEach(c, conns) {
         const char *kind = gw_json_str(c, "kind", NULL);
-        const cJSON *kd = kind ? gw_connector_kind_doc(kind) : NULL;
+        const gw_conn_kind *k = kind ? gw_conn_kind_get(kind) : NULL;
         char prefix[64];
-        if (kind && !kd) {
+        if (kind && !k) {
             snprintf(prefix, sizeof prefix, "/hub/connectors/%d/kind", i);
             cJSON *e = cJSON_CreateObject();
             cJSON_AddStringToObject(e, "pointer", prefix);
@@ -89,16 +90,17 @@ cJSON *gw_config_validate(const cJSON *doc) {
             cJSON_AddStringToObject(e, "message", m);
             free(m);
             cJSON_AddItemToArray(errors, e);
-        } else if (kd) {
-            const cJSON *schema = cJSON_GetObjectItem(kd, "config_schema");
+        } else if (k) {
+            cJSON *schema = gw_conn_full_schema(kind);
             const cJSON *cfg = cJSON_GetObjectItem(c, "config");
             cJSON *empty = cfg ? NULL : cJSON_CreateObject();
             snprintf(prefix, sizeof prefix, "/hub/connectors/%d/config", i);
-            cJSON *more = gw_schema_validate(schema, schema, cfg ? cfg : empty, prefix);
+            cJSON *more = gw_conn_config_errors(k, schema, cfg ? cfg : empty, prefix);
             cJSON *e;
             while ((e = more->child)) cJSON_AddItemToArray(errors, cJSON_DetachItemViaPointer(more, e));
             cJSON_Delete(more);
             cJSON_Delete(empty);
+            cJSON_Delete(schema);
         }
         i++;
     }

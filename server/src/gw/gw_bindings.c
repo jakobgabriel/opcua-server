@@ -334,8 +334,7 @@ static void on_call(void *ctx, gw_call *call, const cJSON *inputs) {
     if (!strcmp(type, "connector_call")) {
         op = gw_op_new(GW_OP_CALL, call_done, pc);
         op->address = strdup(gw_json_str(action, "method", ""));
-        const char *object = gw_json_str(action, "object", NULL);
-        op->object = gw_strdup(object);
+        op->object = gw_strdup(gw_json_str(action, "object", NULL));
         op->args = gw_str_eq(gw_json_str(action, "args", "list"), "object") ? named_inputs(b, inputs)
                                                                            : cJSON_Duplicate(inputs, true);
         op->options = cJSON_CreateObject();
@@ -356,6 +355,7 @@ static void on_call(void *ctx, gw_call *call, const cJSON *inputs) {
         const cJSON *opts = cJSON_GetObjectItem(action, "options");
         op->options = cJSON_IsObject(opts) ? cJSON_Duplicate(opts, true) : cJSON_CreateObject();
     }
+    if (!op->value.by) gw_value_set_by(&op->value, "method", b->id);
     gw_conn_run(c, op);
 }
 

@@ -138,6 +138,8 @@ void gw_bridge_store_changed(gw_bridge *b);
 void gw_bridge_warn(gw_bridge *b, const char *code, const char *item, const char *fmt, ...)
     __attribute__((format(printf, 4, 5)));
 void gw_bridge_health(gw_bridge *b);
+/* Build the bridges anew from their specs for which affected() is true. */
+void gw_bridges_rebuild(gw_gateway *gw, bool (*affected)(const gw_bridge *b, void *ctx), void *ctx);
 void gw_bridge_request_resync(gw_bridge *b);
 void gw_bridge_resync_soon(gw_bridge *b, int delay_ms);
 

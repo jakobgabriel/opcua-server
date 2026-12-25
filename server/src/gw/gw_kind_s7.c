@@ -164,18 +164,22 @@ static void stop(void *p) {
     free(c);
 }
 
-static void check_cpu(s7c *c, bool force) {
-    if (!c->cpu_check_ms) return;
-    int64_t now = gw_mono_ms();
-    if (!force && now - c->cpu_checked < c->cpu_check_ms) return;
-    c->cpu_checked = now;
+static int plc_state(void *p) {
+    s7c *c = p;
+    c->cpu_checked = gw_mono_ms();
     int st;
-    if (s7c_cpu_state(c->cli, &st) != 0 || st == S7C_CPU_UNKNOWN) return; /* not every CPU answers; the reads tell */
+    if (s7c_cpu_state(c->cli, &st) != 0 || st == S7C_CPU_UNKNOWN) return GW_PLC_UNKNOWN; /* not every CPU answers */
     bool stopped = st == S7C_CPU_STOP;
-    if (stopped == c->cpu_stop) return;
+    int state = stopped ? GW_PLC_PROGRAM : 0;
+    if (stopped == c->cpu_stop) return state;
     c->cpu_stop = stopped;
     gw_conn_degraded(c->x, stopped ? "the CPU is in STOP" : NULL);
     gw_conn_log(c->x, stopped ? GW_LOG_WARN : GW_LOG_INFO, "the CPU is %s", stopped ? "in STOP" : "running");
+    return state;
+}
+
+static void check_cpu(s7c *c, bool force) {
+    if (c->cpu_check_ms && (force || gw_mono_ms() - c->cpu_checked >= c->cpu_check_ms)) plc_state(c);
 }
 
 static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
@@ -422,6 +426,7 @@ static const char *const RESOURCES[] = {"udts", NULL};
 
 const gw_conn_kind gw_kind_s7 = {
     .kind = "s7",
+    .device = true, .plc_state = plc_state, .call_writes = s7k_call_writes,
     .offline_queue_key = "max_queue",
     .offline_queue_default = 0,
     .check_config = check_config,

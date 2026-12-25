@@ -136,13 +136,12 @@ typedef struct {
     bool reader_started, stopping;
     pthread_mutex_t mu;
     pthread_cond_t cv;
-    uint32_t invoke;
-    uint32_t want;     /* invoke id awaited, 0 none */
+    uint32_t invoke, want; /* want: the invoke id awaited, 0 none */
     bool got;
+    _Atomic bool broken; /* set under mu, also read without it */
     ads_hdr got_hdr;
     uint8_t *got_data;
     size_t got_n;
-    bool broken;
     uint32_t *note_out; /* AddNote in flight: the reader stores the new handle here, before
                            the first notification for it is looked up */
 
@@ -677,8 +676,7 @@ static bool read_state(adsc *c, gw_err *err) {
         c->not_running = not_running;
         for (size_t i = 0; i < c->nsubs; i++) {
             sub *s = c->subs[i];
-            if (!s->have_last) continue;
-            cJSON *j = ads_decode(&c->types, s->r.type, s->r.adst, s->last, s->lastn, NULL);
+            cJSON *j = s->have_last ? ads_decode(&c->types, s->r.type, s->r.adst, s->last, s->lastn, NULL) : NULL;
             if (!j) continue;
             gw_value v;
             gw_value_init(&v, j, not_running ? GW_Q_UNCERTAIN : GW_Q_GOOD);
@@ -695,12 +693,14 @@ static bool read_state(adsc *c, gw_err *err) {
     return true;
 }
 
-static void state_tick(void *arg) {
-    adsc *c = arg;
+static int plc_state(void *p) {
+    adsc *c = p;
     gw_err e = {0};
-    read_state(c, &e);
-    gw_err_clear(&e);
+    int ok = read_state(c, &e);
+    return gw_err_clear(&e), !ok ? -1 : !c->not_running ? 0 : c->ads_state == ADS_STATE_ERROR ? GW_PLC_FAULT : GW_PLC_PROGRAM;
 }
+
+static void state_tick(void *arg) { plc_state(arg); }
 
 static void poll_tick(void *arg);
 
@@ -1630,7 +1630,7 @@ static cJSON *describe(void *p, const char *address, gw_err *err) {
 }
 
 const gw_conn_kind gw_kind_ads = {
-    .kind = "ads",
+    .kind = "ads", .device = true, .plc_state = plc_state,
     .offline_queue_key = "max_queue",
     .offline_queue_default = 0,
     .check_config = check_config,

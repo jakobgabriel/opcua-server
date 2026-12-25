@@ -2,7 +2,8 @@
 
 ## Why
 
-Every PLC connector kind can write today: `modbus`, `s7`, `s7plus`, `ads`, `fins` and `cip`.
+Every PLC and device connector kind can write today: `modbus`, `s7`, `s7plus`, `ads`, `fins`,
+`melsec`, `cip`, `pccc` and `bacnet`.
 A write reaches a PLC by four paths:
 
 - the REST API (`POST /connectors/{id}/write`, role `operator`);
@@ -33,7 +34,9 @@ A PLC write moves a machine. These gaps matter more than for any other data the 
   - value limits per address pattern: `min`, `max`, `max_step` (largest change from the current
     value), `values` (an enumeration);
   - a rate limit per connector and a minimum interval per address;
-  - `refuse_when`: refuse writes while the PLC is in PROGRAM/STOP mode or has a fault;
+  - `refuse_when`: refuse writes while the PLC is in PROGRAM/STOP mode or has a fault, asked
+    right before the write;
+  - methods that change the device need a `call:<method>` entry;
   - `verify`: read the address back after the write and report a mismatch.
 - **Who wrote it.** Every write carries its origin through the runtime: API token name, OPC UA
   user (or `anonymous`), route, bridge or edge command.
@@ -45,7 +48,8 @@ A PLC write moves a machine. These gaps matter more than for any other data the 
   a ring buffer at `GET /api/v1/audit/writes` (admin), and optionally as OPC UA
   `AuditWriteUpdateEventType` events.
 - **Write freeze.** `POST /api/v1/writes/freeze` and `/unfreeze` (admin): every PLC write is
-  refused until unfrozen; the state survives a restart and shows in the health nodes.
+  refused until unfrozen; the state survives a restart (with `hub.persist`) and shows in
+  `/healthz` and the health nodes.
 - **Four-eyes writes** (optional per address pattern): a write is held until a second, different
   token confirms it within a time limit. Such addresses are not writable from OPC UA.
 - **Signed edge commands.** The central server signs each write it sends to an edge (Ed25519,
@@ -58,13 +62,17 @@ A PLC write moves a machine. These gaps matter more than for any other data the 
 
 ## Impact
 
-- Runtime: `gw_conn.h` (origin on write requests, policy check hook), `gw_conns.c`,
+- Runtime: `gw_write_policy.c`, `gw_write_guard.c`, `gw_audit.c`, `gw_api_writes.c` (new),
+  `gw_conn.h` (hooks of the kinds), `gw_conns.c`,
   `gw_bridges.c`, `gw_ua.c` (write rights), the HTTP API (scopes, audit, freeze),
   `gw_edge.c` and the Sparkplug edge/host path (signed commands). The kinds do not change,
-  apart from reporting their run state for `refuse_when`.
-- Config schema, `server/schema/connectors/*.json` (shared `write_policy` definition repeated
-  per kind), OpenAPI.
-- **Compatibility.** Defaults keep today's behaviour (`mode: open`, `auth.writes: anyone`),
+  apart from two hooks: `plc_state` (for `refuse_when`) and `call_writes` (which methods write).
+- Config schema (`hub.audit`), OpenAPI. `write_policy` is added to the schema of every device kind
+  by the runtime, so the kinds' documents do not repeat it.
+- **Delivery in slices.** The first slice has the policy, the audit (REST, log, file) and the
+  freeze. OPC UA write rights, token scopes, OPC UA audit events, four-eyes and signed edge
+  commands follow; `tasks.md` says what is done.
+- **Compatibility.** Defaults keep today's behaviour (no policy: open, `auth.writes: anyone`),
   with a startup warning for each PLC connector without a write policy. The `secure` profile
   defaults to `allowlist` with an empty list (read only) and `auth.writes: role`. Signed edge
   commands need central and edges on the new version; an edge accepts unsigned commands only with

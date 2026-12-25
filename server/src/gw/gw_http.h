@@ -42,8 +42,9 @@ const char *gw_req_header(const gw_req *r, const char *lname); /* lowercase name
 const cJSON *gw_req_headers(const gw_req *r); /* object, lowercase names */
 const char *gw_req_body(const gw_req *r, size_t *len);
 cJSON *gw_req_json(gw_req *r, gw_err *err); /* parsed body (owned by the request) */
-void gw_req_set_role(gw_req *r, int role);
+void gw_req_set_auth(gw_req *r, int role, const char *token); /* token: its name, borrowed from the config */
 int gw_req_role(const gw_req *r);
+const char *gw_req_token(const gw_req *r);           /* "anonymous" without a token */
 
 void gw_http_respond(gw_req *r, int status, const char *content_type, char *body /* owned */, size_t len);
 void gw_http_respond_json(gw_req *r, int status, cJSON *doc /* owned, NULL = no body */);

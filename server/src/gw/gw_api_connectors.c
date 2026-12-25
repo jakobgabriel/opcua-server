@@ -233,7 +233,7 @@ static void h_write(gw_gateway *gw, gw_req *req, char **p) {
     gw_conn *c = body && gw_api_check_body(body, "WriteIn", &err) ? gw_conn_get(gw, p[0], &err) : NULL;
     const char *address = gw_json_str(body, "address", "");
     gw_value rec;
-    if (!c || !gw_conn_validate_address(c, address, GW_ADDR_TARGET, &err) || !gw_api_record(body, &rec, &err)) {
+    if (!c || !gw_conn_validate_address(c, address, GW_ADDR_TARGET, &err) || !gw_api_record(body, gw_req_token(req), &rec, &err)) {
         gw_http_respond_err(req, &err);
         return;
     }
@@ -268,6 +268,7 @@ static void h_call(gw_gateway *gw, gw_req *req, char **p) {
     gw_op *op = gw_op_new(GW_OP_CALL, done_result, req);
     op->address = strdup(method);
     op->object = object ? strdup(object) : NULL;
+    gw_value_set_by(&op->value, "api", gw_req_token(req));
     const cJSON *args = cJSON_GetObjectItem(body, "args");
     op->args = args ? cJSON_Duplicate(args, true) : cJSON_CreateArray();
     op->options = cJSON_CreateObject();

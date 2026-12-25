@@ -118,6 +118,25 @@ static bool port_open(int port) {
     return ok;
 }
 
+/* A POST without Content-Length (`curl -X POST`) is answered and the connection closed: a next request
+ * on it would be taken for a body and never answered. */
+static bool bodyless_post_closes(const char *path) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons((uint16_t)http_port)};
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    struct timeval tv = {.tv_sec = 10};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    char rq[300], buf[2048];
+    int n = snprintf(rq, sizeof rq, "POST /api/v1%s HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " TOKEN "\r\n\r\n", path);
+    ssize_t k = -1;
+    size_t have = 0;
+    if (connect(fd, (struct sockaddr *)&a, sizeof a) == 0 && write(fd, rq, (size_t)n) == n)
+        while ((k = recv(fd, buf + have, sizeof buf - 1 - have, 0)) > 0) have += (size_t)k;
+    buf[have] = 0;
+    close(fd);
+    return k == 0 && strstr(buf, " 200 ") && strstr(buf, "connection: close");
+}
+
 static const char *find_mosquitto(void) {
     const char *env = getenv("MOSQUITTO");
     if (env && access(env, X_OK) == 0) return env;
@@ -339,6 +358,12 @@ static bool ua_read_string(UA_Client *c, UA_UInt16 ns, const char *id, char **ou
 static UA_StatusCode ua_write_double(UA_Client *c, UA_UInt16 ns, const char *id, double d) {
     UA_Variant v;
     UA_Variant_setScalar(&v, &d, &UA_TYPES[UA_TYPES_DOUBLE]);
+    return UA_Client_writeValueAttribute(c, UA_NODEID_STRING(ns, (char *)id), &v);
+}
+
+static UA_StatusCode ua_write_uint16(UA_Client *c, UA_UInt16 ns, const char *id, UA_UInt16 x) {
+    UA_Variant v;
+    UA_Variant_setScalar(&v, &x, &UA_TYPES[UA_TYPES_UINT16]);
     return UA_Client_writeValueAttribute(c, UA_NODEID_STRING(ns, (char *)id), &v);
 }
 
@@ -5459,6 +5484,357 @@ static void test_mqtt_tls(void) {
     stop(&server_pid);
 }
 
+/* ---- writing to devices: the write policy on every path, the audit, the freeze */
+
+static UA_Client *ua_connect_as(const char *user, const char *password) {
+    UA_ClientConfig cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.logging = UA_Log_Stdout_new(UA_LOGLEVEL_ERROR);
+    UA_ClientConfig_setDefault(&cfg);
+    UA_Client *c = UA_Client_newWithConfig(&cfg);
+    char url[64];
+    snprintf(url, sizeof url, "opc.tcp://127.0.0.1:%d", ua_port);
+    if (UA_Client_connectUsername(c, url, user, password) == UA_STATUSCODE_GOOD) return c;
+    UA_Client_delete(c);
+    return NULL;
+}
+
+/* Status of a write; *code (if given) the error code, "" for none. */
+static long dev_write(const char *conn, const char *address, const char *value, char code[64]) {
+    char *p = gw_printf("/connectors/%s/write", conn), *b = gw_printf("{\"address\":\"%s\",\"value\":%s}", address, value);
+    cJSON *o = NULL;
+    long st = api("POST", p, b, &o);
+    const cJSON *e = cJSON_GetObjectItem(o, "error");
+    if (code) snprintf(code, 64, "%s", gw_json_str(cJSON_IsObject(e) ? e : o, "code", ""));
+    cJSON_Delete(o);
+    free(p);
+    free(b);
+    return st;
+}
+
+static bool refused_as(const char *conn, const char *address, const char *value, long status, const char *code) {
+    char got[64];
+    long st = dev_write(conn, address, value, got);
+    if (st == status && !strcmp(got, code)) return true;
+    fprintf(stderr, "    %s = %s: %ld %s, expected %ld %s\n", address, value, st, got, status, code);
+    return false;
+}
+
+/* The newest audit record the query finds, or NULL. */
+static cJSON *audit_one(const char *query) {
+    char *p = gw_printf("/audit/writes?limit=1&%s", query);
+    cJSON *o = NULL;
+    api("GET", p, NULL, &o);
+    cJSON *it = cJSON_DetachItemFromArray(cJSON_GetObjectItem(o, "items"), 0);
+    cJSON_Delete(o);
+    free(p);
+    return it;
+}
+
+static bool audit_is(const char *query, const char *kind, const char *name, const char *via, const char *result) {
+    cJSON *r = audit_one(query);
+    const cJSON *o = cJSON_GetObjectItem(r, "origin");
+    bool ok = r && gw_str_eq(gw_json_str(o, "kind", NULL), kind) && gw_str_eq(gw_json_str(o, "name", NULL), name) &&
+              gw_str_eq(gw_json_str(r, "via", NULL), via) && gw_str_eq(gw_json_str(r, "result", NULL), result);
+    cJSON_Delete(r);
+    return ok;
+}
+
+static void audit_show(const char *query) {
+    cJSON *r = audit_one(query);
+    char *s = r ? gw_json_print(r) : strdup("no record");
+    fprintf(stderr, "    %s: %s\n", query, s);
+    free(s);
+    cJSON_Delete(r);
+}
+#define CHECK_AUDIT(q, kind, name, via, result, ...)                       \
+    do {                                                                   \
+        bool _a = WAIT_FOR(audit_is(q, kind, name, via, result), 3000);    \
+        CHECKM(_a, __VA_ARGS__);                                           \
+        if (!_a) audit_show(q);                                            \
+    } while (0)
+
+#define WP_CONN                                                                                                        \
+    "{%s\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"timeout_ms\":300,\"max_queue\":10,"            \
+    "\"reconnect\":{\"initial_ms\":200,\"max_ms\":400},\"write_policy\":%s}}"
+
+static long put_policy(const char *method, const char *path, const char *policy) {
+    char *b = gw_printf(WP_CONN, !strcmp(method, "POST") ? "\"id\":\"mb\"," : "", mb_port, policy);
+    long st = api(method, path, b, NULL);
+    free(b);
+    return st;
+}
+
+static char *read_file(const char *path) {
+    UA_ByteString b = file_bytes(path);
+    char *s = gw_bytes_str((const char *)b.data, b.length);
+    UA_ByteString_clear(&b);
+    return s;
+}
+
+static void test_write_policy(void) {
+    static const char *const POLICY =
+        "{\"mode\":\"allowlist\",\"allow\":[\"hr/1*\",\"hr/5\",\"coil/0\"],\"deny\":[\"hr/13\"],\"record_previous\":true,"
+        "\"limits\":{\"hr/10\":{\"min\":0,\"max\":80},\"hr/11\":{\"max_step\":5},\"hr/12\":{\"values\":[1,2]},"
+        "\"hr/15*\":{\"verify\":true}},\"rate\":{\"per_address_ms\":0}}";
+    mb_server srv = {.map = modbus_mapping_new(100, 100, 200, 100)};
+    pthread_mutex_init(&srv.mu, NULL);
+    CHECKM(mb_server_start(&srv), "Modbus test server listens");
+    char *state = gw_printf("%s/writes-state.json", workdir), *file = gw_printf("%s/writes.jsonl", workdir);
+    gw_sb sb = {0}; /* paths are spliced in: the config is a printf format itself */
+    gw_sb_add(&sb,
+        "{\"endpoint\":{\"port\":%1$d},\"security\":{\"policies\":[\"None\"]},"
+        "\"auth\":{\"anonymous\":true,\"username_password\":[{\"user\":\"alice\",\"password\":\"alice-pw-1\"}]},"
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{" HUB_AUTH
+        "\"persist\":true,\"state_file\":\"");
+    gw_sb_add(&sb, state);
+    gw_sb_add(&sb, "\",\"audit\":{\"log\":\"all\",\"file\":\"");
+    gw_sb_add(&sb, file);
+    gw_sb_add(&sb, "\"},"
+        "\"tags\":[{\"name\":\"SP\",\"datatype\":\"double\"},{\"name\":\"Far\",\"datatype\":\"double\"}]}}");
+    char *c = gw_sb_take(&sb);
+    bool up = start_server(c);
+    if (!up) {
+        CHECKM(false, "server starts");
+        goto out;
+    }
+    CHECKM(put_policy("POST", "/connectors", "{\"mode\":\"sometimes\"}") == 422, "an unknown mode is refused");
+    CHECKM(put_policy("POST", "/connectors", "{\"mode\":\"open\",\"refuse_when\":[\"program\"]}") == 422,
+           "refuse_when is refused for a kind that knows no PLC state");
+    CHECKM(put_policy("POST", "/connectors", "{\"mode\":\"open\",\"limits\":{\"hr/1\":{\"min\":3,\"max\":1}}}") == 422,
+           "min above max is refused");
+    CHECKM(put_policy("POST", "/connectors", POLICY) == 201, "a connector with a write policy");
+    CHECKM(WAIT_FOR(connector_state_is("mb", "running"), 5000), "it connects");
+    long st = api("POST", "/routes", "{\"id\":\"sp\",\"source\":\"tag:SP\",\"target\":\"mb:hr/10\"}", NULL);
+    st += api("POST", "/routes", "{\"id\":\"far\",\"source\":\"tag:Far\",\"target\":\"mb:hr/50\"}", NULL);
+    CHECKM(st == 402, "routes to it");
+    st = api("POST", "/bridges",
+             "{\"id\":\"line\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"poll_interval_ms\":100,"
+             "\"points\":[{\"name\":\"Speed\",\"address\":\"hr/10\",\"writable\":true},"
+             "{\"name\":\"Locked\",\"address\":\"hr/20\",\"writable\":true}]}}", NULL);
+    CHECKM(st == 201, "a bridge from it");
+
+    /* REST */
+    CHECKM(dev_write("mb", "hr/10", "50", NULL) == 200 && mb_hr(&srv, 10) == 50, "an allowed write");
+    CHECK_AUDIT("address=hr/10", "api", "admin", NULL, "written", "... audited with the token's name");
+    cJSON *r = audit_one("address=hr/10");
+    CHECKM(gw_json_num(r, "value", -1) == 50 && gw_json_num(r, "previous", -1) == 0, "... with the new and the previous value");
+    cJSON_Delete(r);
+    CHECKM(refused_as("mb", "hr/20", "1", 403, "write_refused") && refused_as("mb", "hr/13", "1", 403, "write_refused"),
+           "outside the allowlist, and denied");
+    CHECKM(refused_as("mb", "hr/10", "81", 422, "value_out_of_limits") && refused_as("mb", "hr/12", "3", 422, "value_out_of_limits"),
+           "above max, and not one of the values");
+    CHECKM(refused_as("mb", "hr/11", "6", 422, "value_out_of_limits") && dev_write("mb", "hr/11", "5", NULL) == 200 &&
+               dev_write("mb", "hr/11", "10", NULL) == 200 && refused_as("mb", "hr/11", "16", 422, "value_out_of_limits"),
+           "max_step counts from the value in the device");
+    mb_set_hr(&srv, 11, 100);
+    CHECKM(dev_write("mb", "hr/11", "104", NULL) == 200, "... also when the device changed it");
+    CHECKM(mb_hr(&srv, 20) == 0 && mb_hr(&srv, 13) == 0 && mb_hr(&srv, 10) == 50 && mb_hr(&srv, 12) == 0 && mb_hr(&srv, 11) == 104,
+           "nothing refused reached the device");
+    CHECK_AUDIT("address=hr/20", "api", "admin", NULL, "refused", "refusals are audited");
+    CHECKM(dev_write("mb", "hr/15", "7", NULL) == 200, "a verified write");
+    CHECK_AUDIT("address=hr/15", "api", "admin", NULL, "verified", "... audited as verified");
+    CHECKM(api("POST", "/connectors/mb/call", "{\"method\":\"mask_write_register\",\"args\":{\"address\":\"hr/10\",\"and_mask\":0,\"or_mask\":1}}", NULL) == 403 &&
+               mb_hr(&srv, 10) == 50,
+           "a method that writes needs a call: entry");
+    CHECK_AUDIT("address=mask_write_register", "api", "admin", NULL, "refused", "... and is audited");
+
+    /* a route */
+    put_value("SP", "60");
+    CHECKM(WAIT_FOR(mb_hr(&srv, 10) == 60, 3000), "a route writes within the limits");
+    CHECK_AUDIT("address=hr/10", "api", "admin", "route:sp", "written", "... audited with who wrote the tag, via the route");
+    put_value("SP", "90");
+    put_value("Far", "1");
+    CHECK_AUDIT("address=hr/10&result=refused", "api", "admin", "route:sp", "refused", "a route above the limit is refused");
+    CHECK_AUDIT("address=hr/50", "api", "admin", "route:far", "refused", "a route to a forbidden address is refused");
+    CHECKM(mb_hr(&srv, 10) == 60 && mb_hr(&srv, 50) == 0, "... and nothing is written");
+
+    /* a bridge, from OPC UA */
+    CHECKM(tag_field_is("Modbus/mb/Speed", "access", "readwrite") && tag_field_is("Modbus/mb/Locked", "access", "read"),
+           "a writable point the policy forbids is a read-only node");
+    UA_Client *ua = ua_connect(), *al = ua_connect_as("alice", "alice-pw-1");
+    CHECKM(ua && al, "OPC UA clients connect");
+    UA_UInt16 ns = ua ? ua_ns(ua, "urn:opcua-server:hub") : 0;
+    if (ua && al) {
+        CHECKM(ua_write_double(al, ns, "Modbus/mb/Speed", 70) == UA_STATUSCODE_GOOD ||
+                   ua_write_uint16(al, ns, "Modbus/mb/Speed", 70) == UA_STATUSCODE_GOOD,
+               "an OPC UA write to a point");
+        CHECKM(WAIT_FOR(mb_hr(&srv, 10) == 70, 3000), "... reaches the device");
+        CHECK_AUDIT("address=hr/10", "opcua", "alice", "bridge:line", "written", "... audited with the OPC UA user");
+        ua_write_uint16(ua, ns, "Modbus/mb/Speed", 200);
+        CHECK_AUDIT("address=hr/10", "opcua", "anonymous", "bridge:line", "refused", "above the limit: refused");
+        CHECKM(mb_hr(&srv, 10) == 70 && WAIT_FOR(tag_num("Modbus/mb/Speed") == 70, 3000), "... the point shows the device's value again");
+        CHECKM(ua_write_uint16(ua, ns, "Modbus/mb/Locked", 1) != UA_STATUSCODE_GOOD, "the forbidden point refuses the write");
+    }
+
+    /* the audit API */
+    cJSON *o = NULL;
+    CHECKM(api("GET", "/audit/writes?limit=2&connector=mb&origin=api:*", NULL, &o) == 200 &&
+               cJSON_GetArraySize(cJSON_GetObjectItem(o, "items")) == 2 && gw_json_str(o, "next_cursor", NULL),
+           "the audit is filtered and paged");
+    char *next = gw_printf("/audit/writes?limit=2&connector=mb&origin=api:*&cursor=%s", gw_json_str(o, "next_cursor", ""));
+    double last = gw_json_num(cJSON_GetArrayItem(cJSON_GetObjectItem(o, "items"), 1), "seq", 0);
+    cJSON_Delete(o);
+    CHECKM(api("GET", next, NULL, &o) == 200 && gw_json_num(cJSON_GetArrayItem(cJSON_GetObjectItem(o, "items"), 0), "seq", 1e9) < last,
+           "... the next page is older");
+    cJSON_Delete(o);
+    free(next);
+    CHECKM(api("GET", "/audit/writes?cursor=x", NULL, NULL) == 422 && api("GET", "/audit/writes?from=yesterday", NULL, NULL) == 422,
+           "a bad cursor and a bad time are refused");
+
+    /* another policy, without a reconnect */
+    int before = mb_requests(&srv, 1);
+    st = put_policy("PUT", "/connectors/mb", "{\"mode\":\"allowlist\",\"allow\":[\"hr/20\",\"call:mask_write_register\"]}");
+    CHECKM(st == 200 && connector_state_is("mb", "running") && mb_requests(&srv, 1) >= before, "a new policy is applied live (%ld)", st);
+    CHECKM(WAIT_FOR(tag_field_is("Modbus/mb/Speed", "access", "read") && tag_field_is("Modbus/mb/Locked", "access", "readwrite"), 3000),
+           "... and the bridge's nodes follow it");
+    CHECKM(refused_as("mb", "hr/10", "1", 403, "write_refused") && dev_write("mb", "hr/20", "9", NULL) == 200, "... as do writes");
+    st = api("POST", "/connectors/mb/call", "{\"method\":\"mask_write_register\",\"args\":{\"address\":\"hr/20\",\"and_mask\":0,\"or_mask\":3}}", NULL);
+    CHECKM(st == 200 && mb_hr(&srv, 20) == 3, "a method with its call: entry (%ld)", st);
+    CHECK_AUDIT("address=mask_write_register", "api", "admin", NULL, "written", "... audited");
+
+    /* the freeze */
+    CHECKM(api("POST", "/writes/freeze", "{}", NULL) == 422, "a freeze needs a reason");
+    CHECKM(api("POST", "/writes/freeze", "{\"reason\":\"maintenance\"}", &o) == 200 && cJSON_IsTrue(cJSON_GetObjectItem(o, "frozen")) &&
+               gw_str_eq(gw_json_str(o, "by", NULL), "api:admin") && cJSON_IsTrue(cJSON_GetObjectItem(o, "survives_restart")),
+           "writes are frozen");
+    cJSON_Delete(o);
+    CHECKM(refused_as("mb", "hr/20", "1", 403, "writes_frozen"), "a frozen write is refused");
+    CHECKM(api("POST", "/connectors/mb/read", "{\"addresses\":[\"hr/20\"]}", NULL) == 200, "reads go on");
+    CHECK_AUDIT("address=hr/20", "api", "admin", NULL, "refused", "... audited");
+    if (ua) {
+        ua_write_uint16(ua, ns, "Modbus/mb/Locked", 5);
+        CHECK_AUDIT("address=hr/20&origin=opcua:*", "opcua", "anonymous", "bridge:line", "refused", "a frozen write from OPC UA");
+        CHECKM(WAIT_FOR(tag_num("Modbus/mb/Locked") == 3, 3000) && mb_hr(&srv, 20) == 3, "... the point shows the device's value again");
+    }
+    if (ua) UA_Client_delete(ua);
+    if (al) UA_Client_delete(al);
+    stop(&server_pid);
+    char *text = read_file(file);
+    CHECKM(strstr(text, "\"op\":\"freeze\"") && strstr(text, "\"name\":\"alice\"") && strstr(text, "maintenance"), "the audit file");
+    CHECKM(!strstr(text, TOKEN), "... without the token itself");
+    free(text);
+
+    CHECKM(start_server(c), "server restarts");
+    CHECKM(WAIT_FOR(connector_state_is("mb", "running"), 5000) && refused_as("mb", "hr/20", "1", 403, "writes_frozen"),
+           "still frozen after a restart");
+    CHECKM(api("GET", "/writes", NULL, &o) == 200 && gw_str_eq(gw_json_str(o, "reason", NULL), "maintenance"), "... with its reason");
+    cJSON_Delete(o);
+    CHECKM(bodyless_post_closes("/writes/unfreeze"), "a POST without Content-Length closes the connection");
+    CHECKM(api("POST", "/writes/unfreeze", NULL, NULL) == 200 && dev_write("mb", "hr/20", "4", NULL) == 200, "unfrozen");
+
+    /* a write queued while the device is away is checked again when it is back */
+    CHECKM(put_policy("PUT", "/connectors/mb", "{\"mode\":\"open\"}") == 200, "an open policy");
+    mb_server_stop(&srv);
+    CHECKM(WAIT_FOR(!connector_state_is("mb", "running"), 5000), "the device goes away");
+    st = dev_write("mb", "hr/30", "1", NULL);
+    CHECKM(st == 200, "a write is queued (%ld)", st);
+    dev_write("mb", "hr/31", "1", NULL);
+    CHECK_AUDIT("address=hr/30", "api", "admin", NULL, "queued", "... audited as queued");
+    CHECKM(put_policy("PUT", "/connectors/mb", "{\"mode\":\"open\",\"deny\":[\"hr/30\"]}") == 200, "the policy forbids it meanwhile");
+    CHECKM(mb_server_start(&srv) && WAIT_FOR(mb_hr(&srv, 31) == 1, 6000) && mb_hr(&srv, 30) == 0, "only what is still allowed is written");
+    CHECK_AUDIT("address=hr/30", "api", "admin", NULL, "refused", "... the other is audited as refused");
+    CHECK_AUDIT("address=hr/31", "api", "admin", NULL, "written", "... and this one as written");
+
+    CHECKM(put_policy("PUT", "/connectors/mb", "null") == 422, "write_policy: null is refused");
+    st = api("GET", "/writes", NULL, &o);
+    CHECKM(st == 200 && cJSON_GetArraySize(cJSON_GetObjectItem(o, "without_policy")) == 0, "no connector without a policy");
+    cJSON_Delete(o);
+    stop(&server_pid);
+out:
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    pthread_mutex_destroy(&srv.mu);
+    free(state);
+    free(file);
+    free(c);
+}
+
+/* refuse_when, for every kind that has an emulator with a run state. Nothing reads from the
+ * connectors and their own status checks are off: the state is asked before each write. */
+static void test_write_plc_state(void) {
+    if (access("/usr/bin/python3", X_OK)) {
+        fprintf(stderr, "SKIP test_write_plc_state: no /usr/bin/python3\n");
+        return;
+    }
+    enum { ADS, FINS, MELSEC, BACNET, PCCC, CIP, S7, N };
+    static const struct {
+        const char *id, *address, *value, *file, *stop, *run; /* the emulator's file and what it takes to stop and run */
+        const char *fault_file, *fault;                       /* NULL: no fault */
+    } K[N] = {
+        [ADS] = {"ads", "GVL.setpoint", "2.5", "state", "6", "5", "state", "11"},
+        [FINS] = {"fins", "D10", "7", "mode", "0", "4", NULL, NULL},
+        [MELSEC] = {"melsec", "D10", "7", "mode", "2", "0", NULL, NULL},
+        [BACNET] = {"bacnet", "av:1", "2.5", "status", "3", "0", "status", "4"},
+        [PCCC] = {"pccc", "N7:5", "7", "mode", "program", "run", "fault", ""},
+        [CIP] = {"cip", "Setpoint", "7", "mode", "program", "run", "fault", ""},
+        [S7] = {"s7", "DB1.DBW4", "7", NULL, NULL, NULL, NULL, NULL},
+    };
+    ads_emu e[N] = {0};
+    for (int k = 0; k < S7; k++) {
+        snprintf(e[k].dir, sizeof e[k].dir, "%s/state-%s", workdir, K[k].id);
+        mkdir(e[k].dir, 0755);
+    }
+    bool ok = ads_emu_start(&e[ADS], "4") && fins_emu_start(&e[FINS], "0") && melsec_emu_start(&e[MELSEC], melsec_port, "ql") &&
+              bacnet_emu_start(&e[BACNET], bacnet_port, NULL) && pccc_emu_start(&e[PCCC], pccc_port, NULL) &&
+              cip_emu_start(&e[CIP]);
+    CHECKM(ok, "emulators listen");
+    const char *why = NULL;
+    s7_server srv = {.api = gw_snap7(&why)};
+    srv.m = srv.api ? mmap(NULL, sizeof *srv.m, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
+    if (srv.m != MAP_FAILED) srv.m->cpu = S7_CPU_RUN;
+    bool s7 = srv.m != MAP_FAILED && s7_server_start(&srv);
+    if (!s7) fprintf(stderr, "  skip s7: %s\n", why ? why : "the test server does not start");
+#define WP "\"write_policy\":{\"mode\":\"open\",\"refuse_when\":[\"program\",\"fault\"]}}}"
+#define LO "\"config\":{\"host\":\"127.0.0.1\",\"timeout_ms\":500,\"port\":%d,"
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s\"connectors\":["
+        "{\"id\":\"ads\",\"kind\":\"ads\"," LO "\"ams_net_id\":\"127.0.0.1.1.1\",\"state_check_ms\":60000,"
+        "\"route\":{\"username\":\"Administrator\",\"password\":\"1\",\"port\":%d}," WP ","
+        "{\"id\":\"fins\",\"kind\":\"fins\"," LO "\"status_interval_ms\":0," WP ","
+        "{\"id\":\"melsec\",\"kind\":\"melsec\"," LO "\"status_interval_ms\":0," WP ","
+        "{\"id\":\"bacnet\",\"kind\":\"bacnet\"," LO "\"status_interval_ms\":0," WP ","
+        "{\"id\":\"pccc\",\"kind\":\"pccc\"," LO "\"status_interval_ms\":0," WP ","
+        "{\"id\":\"cip\",\"kind\":\"cip\"," LO "\"status_interval_ms\":0," WP ","
+        "{\"id\":\"s7\",\"kind\":\"s7\"," LO "\"rack\":0,\"slot\":2,\"cpu_state_check_ms\":0," WP "]}}",
+        HUB_AUTH, ads_port, ads_udp_port, fins_port, melsec_port, bacnet_port, pccc_port, cip_port, s7_port);
+    char *c = cfg(body);
+    free(body);
+    ok = ok && start_server(c);
+    free(c);
+    CHECKM(ok, "server starts");
+    for (int k = 0; ok && k < N; k++) {
+        const char *id = K[k].id;
+        if (k == S7 && !s7) continue;
+        CHECKM(WAIT_FOR(connector_state_is(id, "running"), 8000) && dev_write(id, K[k].address, K[k].value, NULL) == 200,
+               "%s: written in RUN", id);
+        if (k == S7) srv.m->cpu = S7_CPU_STOP;
+        else ads_file(&e[k], K[k].file, K[k].stop);
+    }
+    sleep_ms(400); /* the emulators look at their files */
+    for (int k = 0; ok && k < N; k++)
+        if (k != S7 || s7)
+            CHECKM(refused_as(K[k].id, K[k].address, K[k].value, 409, "plc_state"), "%s: refused when stopped", K[k].id);
+    for (int k = 0; ok && k < N; k++) {
+        if (k == S7 && s7) srv.m->cpu = S7_CPU_RUN;
+        else if (k != S7) ads_file(&e[k], K[k].file, K[k].run);
+    }
+    sleep_ms(400);
+    for (int k = 0; ok && k < N; k++) {
+        if (k == S7 && !s7) continue;
+        CHECKM(dev_write(K[k].id, K[k].address, K[k].value, NULL) == 200, "%s: written again in RUN", K[k].id);
+        if (K[k].fault_file) ads_file(&e[k], K[k].fault_file, K[k].fault);
+    }
+    sleep_ms(400);
+    for (int k = 0; ok && k < N; k++)
+        if (K[k].fault_file)
+            CHECKM(refused_as(K[k].id, K[k].address, K[k].value, 409, "plc_state"), "%s: refused on a fault", K[k].id);
+    stop(&server_pid);
+    if (s7) s7_server_stop(&srv);
+    if (srv.m != MAP_FAILED) munmap(srv.m, sizeof *srv.m);
+    for (int k = 0; k < S7; k++) stop(&e[k].pid);
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) server_bin = argv[1];
     if (access(server_bin, X_OK)) {
@@ -5514,6 +5890,8 @@ int main(int argc, char **argv) {
     SCENARIO(test_bacnet);
     SCENARIO(test_pccc);
     SCENARIO(test_cip);
+    SCENARIO(test_write_policy);
+    SCENARIO(test_write_plc_state);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);
         SCENARIO(test_opcua_to_mqtt);

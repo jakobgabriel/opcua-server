@@ -19,11 +19,17 @@
       "content": {
        "application/json": {
         "schema": {
-         "additionalProperties": {
-          "type": "string"
-         },
          "type": "object",
-         "title": "Response Healthz Healthz Get"
+         "title": "Response Healthz Healthz Get",
+         "properties": {
+          "status": {
+           "const": "ok"
+          },
+          "writes_frozen": {
+           "const": true,
+           "description": "Only while writes to devices are frozen"
+          }
+         }
         }
        }
       }
@@ -789,7 +795,7 @@
       }
      },
      "422": {
-      "description": "Validation Error",
+      "description": "Validation error, or outside the limits of the write policy (value_out_of_limits)",
       "content": {
        "application/json": {
         "schema": {
@@ -797,6 +803,18 @@
         }
        }
       }
+     },
+     "403": {
+      "description": "The write policy forbids the address (write_refused), or writes are frozen (writes_frozen)"
+     },
+     "409": {
+      "description": "The state of the PLC forbids writes (plc_state), or the connector cannot write"
+     },
+     "429": {
+      "description": "More writes than the write policy allows (rate_limited)"
+     },
+     "502": {
+      "description": "The device refused the write or did not answer; verify_failed: the value read back is another one"
      }
     }
    }
@@ -3766,6 +3784,250 @@
         }
        }
       }
+     }
+    }
+   }
+  },
+  "/api/v1/writes": {
+   "get": {
+    "tags": [
+     "writes"
+    ],
+    "summary": "Whether writes to devices are frozen, and which connectors have no write policy",
+    "operationId": "writes_status",
+    "responses": {
+     "200": {
+      "description": "The state",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WritesStatus"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/writes/freeze": {
+   "post": {
+    "tags": [
+     "writes"
+    ],
+    "summary": "Refuse every write to a device until unfrozen",
+    "operationId": "writes_freeze",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FreezeIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "The state",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WritesStatus"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No or a wrong token"
+     },
+     "403": {
+      "description": "Needs the admin role"
+     },
+     "422": {
+      "description": "Invalid body"
+     }
+    }
+   }
+  },
+  "/api/v1/writes/unfreeze": {
+   "post": {
+    "tags": [
+     "writes"
+    ],
+    "summary": "Allow writes to devices again",
+    "operationId": "writes_unfreeze",
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UnfreezeIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "The state",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WritesStatus"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No or a wrong token"
+     },
+     "403": {
+      "description": "Needs the admin role"
+     },
+     "422": {
+      "description": "Invalid body"
+     }
+    }
+   }
+  },
+  "/api/v1/audit/writes": {
+   "get": {
+    "tags": [
+     "writes"
+    ],
+    "summary": "The write audit, newest first",
+    "operationId": "audit_writes",
+    "parameters": [
+     {
+      "name": "connector",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Only this connector"
+     },
+     {
+      "name": "address",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Address pattern (* and ?)"
+     },
+     {
+      "name": "origin",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Pattern on <kind>:<name>, e.g. opcua:alice or api:*"
+     },
+     {
+      "name": "result",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "written",
+        "verified",
+        "queued",
+        "refused",
+        "failed",
+        "mismatch",
+        "done"
+       ]
+      },
+      "description": "Only this result"
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      },
+      "description": "Not older than"
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      },
+      "description": "Not newer than"
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 1000,
+       "default": 100
+      },
+      "description": "Records per page"
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "next_cursor of the page before"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items",
+          "next_cursor"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/WriteAuditRecord"
+           }
+          },
+          "next_cursor": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "kept": {
+           "type": "integer",
+           "description": "Records in memory"
+          },
+          "file_lost": {
+           "type": "integer",
+           "description": "Records that could not be written to the audit file"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No or a wrong token"
+     },
+     "403": {
+      "description": "Needs the admin role"
+     },
+     "422": {
+      "description": "Invalid parameter"
      }
     }
    }
@@ -8169,6 +8431,151 @@
         "type": "string"
        }
       }
+     }
+    }
+   },
+   "FreezeIn": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "reason"
+    ],
+    "properties": {
+     "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "Why; shown in the status and the audit"
+     }
+    }
+   },
+   "UnfreezeIn": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "reason": {
+      "type": "string",
+      "maxLength": 500
+     }
+    }
+   },
+   "WritesStatus": {
+    "type": "object",
+    "required": [
+     "frozen",
+     "survives_restart",
+     "without_policy"
+    ],
+    "properties": {
+     "frozen": {
+      "type": "boolean"
+     },
+     "since": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "by": {
+      "type": "string",
+      "examples": [
+       "api:shift-lead"
+      ]
+     },
+     "reason": {
+      "type": "string"
+     },
+     "survives_restart": {
+      "type": "boolean",
+      "description": "The freeze is kept over a restart (hub.persist with a state_file)"
+     },
+     "without_policy": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Device connectors that accept every write"
+     }
+    }
+   },
+   "WriteAuditRecord": {
+    "type": "object",
+    "required": [
+     "seq",
+     "ts",
+     "op",
+     "origin",
+     "result"
+    ],
+    "properties": {
+     "seq": {
+      "type": "integer"
+     },
+     "ts": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "op": {
+      "enum": [
+       "write",
+       "call",
+       "freeze",
+       "unfreeze"
+      ]
+     },
+     "connector": {
+      "type": "string"
+     },
+     "address": {
+      "type": "string",
+      "description": "The address written, or the method called"
+     },
+     "value": {
+      "description": "The value written, or the arguments of the call; value_bytes instead when it is over 1024 bytes of JSON"
+     },
+     "value_bytes": {
+      "type": "integer"
+     },
+     "previous": {
+      "description": "The value read just before the write (max_step or record_previous)"
+     },
+     "read_back": {
+      "description": "The value read after the write (verify)"
+     },
+     "origin": {
+      "type": "object",
+      "required": [
+       "kind"
+      ],
+      "properties": {
+       "kind": {
+        "type": "string",
+        "description": "api, opcua, connector, method, bridge, ..."
+       },
+       "name": {
+        "type": "string",
+        "description": "The token, user, source address, ..."
+       }
+      }
+     },
+     "via": {
+      "type": "string",
+      "description": "The route or bridge that carried it: route:<id>, bridge:<id>"
+     },
+     "result": {
+      "enum": [
+       "written",
+       "verified",
+       "queued",
+       "refused",
+       "failed",
+       "mismatch",
+       "done"
+      ]
+     },
+     "code": {
+      "type": "string"
+     },
+     "message": {
+      "type": "string"
      }
     }
    }

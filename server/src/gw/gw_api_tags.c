@@ -64,7 +64,7 @@ static void h_batch(gw_gateway *gw, gw_req *req, char **p) {
         const char *name = gw_json_str(it, "name", "");
         gw_value rec;
         gw_tag *t = NULL;
-        if (gw_api_record(it, &rec, &err)) {
+        if (gw_api_record(it, gw_req_token(req), &rec, &err)) {
             t = gw_tags_write(gw->tags, name, &rec, &err);
             gw_value_clear(&rec);
         }
@@ -90,7 +90,7 @@ static void h_put_value(gw_gateway *gw, gw_req *req, char **p) {
     gw_err err = {0};
     cJSON *body = gw_req_json(req, &err);
     gw_value rec;
-    if (!body || !gw_api_check_body(body, "ValueIn", &err) || !gw_api_record(body, &rec, &err)) {
+    if (!body || !gw_api_check_body(body, "ValueIn", &err) || !gw_api_record(body, gw_req_token(req), &rec, &err)) {
         gw_http_respond_err(req, &err);
         return;
     }

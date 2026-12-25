@@ -77,13 +77,13 @@ static int typed_read(pcc *f, uint8_t ftype, uint16_t file, uint16_t element, ui
 }
 
 /* The status word S:1: mode and major fault. */
-static void read_status(pcc *f) {
-    if (f->status_unsupported || f->status_interval_ms <= 0) return;
-    int64_t now = gw_mono_ms();
-    if (f->status_at && now - f->status_at < f->status_interval_ms) return;
-    f->status_at = now;
+/* false: no answer; a controller that does not report it counts as answered. */
+static bool read_status(pcc *f, bool now) {
+    if (f->status_unsupported) return true;
+    if (!now && (f->status_interval_ms <= 0 || (f->status_at && gw_mono_ms() - f->status_at < f->status_interval_ms))) return true;
+    f->status_at = gw_mono_ms();
     pc_reply r;
-    if (typed_read(f, PC_FT_STATUS, 2, 1, 0, 2, &r)) return;
+    if (typed_read(f, PC_FT_STATUS, 2, 1, 0, 2, &r)) return false;
     char buf[120], m[32];
     if (r.cip_status || r.sts || r.len != 2) {
         gw_conn_log(f->x, GW_LOG_INFO, "the processor does not report its status (S:1: %s); taken as running",
@@ -100,6 +100,12 @@ static void read_status(pcc *f) {
         f->s1 = s1;
     }
     pcc_update_state(f);
+    return true;
+}
+
+static int plc_state(void *p) {
+    pcc *f = p;
+    return !read_status(f, true) ? -1 : f->s1 < 0 ? GW_PLC_UNKNOWN : pc_major_fault((uint16_t)f->s1) ? GW_PLC_FAULT : pc_mode_running((uint16_t)f->s1) ? 0 : GW_PLC_PROGRAM;
 }
 
 static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
@@ -148,7 +154,7 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     else
         gw_conn_log(x, GW_LOG_INFO, "connected to %s (PCCC %s)", f->where,
                     f->connected ? "over a CIP connection" : "unconnected");
-    read_status(f);
+    read_status(f, false);
     if (f->lost) {
         gw_fail(err, GW_E_IO, 0, "%s: the processor stopped answering", f->where);
         stop(f);
@@ -240,7 +246,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
             return false;
         }
     }
-    read_status(f);
+    read_status(f, false);
     if (f->lost) {
         free(items);
         return gw_fail(err, GW_E_IO, 0, "the connection to the controller was lost");
@@ -312,6 +318,7 @@ static bool write_value(void *p, const char *address, const gw_value *v, const c
 
 const gw_conn_kind gw_kind_pccc = {
     .kind = "pccc",
+    .device = true, .plc_state = plc_state,
     .offline_queue_key = "max_queue",
     .offline_queue_default = 0,
     .check_config = check_config,

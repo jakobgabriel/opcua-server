@@ -540,9 +540,7 @@ static bool deliver(gw_gateway *gw, route *r, const char *address, const gw_valu
         route_error(r, "target: connector not found");
         return false;
     }
-    gw_op *op = gw_op_new(GW_OP_WRITE, write_done, (void *)(uintptr_t)r->uid);
-    op->address = strdup(r->dst.address);
-    gw_value_copy(&op->value, v);
+    gw_op *op = gw_op_write(r->dst.address, v, "route", r->id, write_done, (void *)(uintptr_t)r->uid);
     op->options = route_options(r);
     r->write_inflight = true;
     gw_conn_run(c, op); /* write_done may run before this returns */

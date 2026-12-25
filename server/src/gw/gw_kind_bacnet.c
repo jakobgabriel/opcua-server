@@ -83,11 +83,11 @@ static void stop(void *p) {
     free(f);
 }
 
-static void read_status(bnc *f) {
-    if (f->status_unsupported || f->status_interval_ms <= 0) return;
-    int64_t now = gw_mono_ms();
-    if (f->status_at && now - f->status_at < f->status_interval_ms) return;
-    f->status_at = now;
+/* false: no answer; a device that does not report it counts as answered. */
+static bool read_status(bnc *f, bool now) {
+    if (f->status_unsupported) return true;
+    if (!now && (f->status_interval_ms <= 0 || (f->status_at && gw_mono_ms() - f->status_at < f->status_interval_ms))) return true;
+    f->status_at = gw_mono_ms();
     bn_addr a = {BN_OBJ_DEVICE, f->device, BN_PROP_SYSTEM_STATUS, BN_NO_INDEX};
     int e;
     char *why = NULL;
@@ -105,6 +105,14 @@ static void read_status(bnc *f) {
     free(why);
     cJSON_Delete(v);
     bnc_update_state(f);
+    return !e;
+}
+
+static int plc_state(void *p) { /* download-required and -in-progress: not operating its program */
+    bnc *f = p;
+    if (!read_status(f, true)) return -1;
+    int64_t s = f->system_status;
+    return s < 0 ? GW_PLC_UNKNOWN : s == 4 ? GW_PLC_FAULT : s == 2 || s == 3 ? GW_PLC_PROGRAM : 0;
 }
 
 static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
@@ -171,7 +179,7 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
                 cJSON_IsString(model) ? model->valuestring : "");
     cJSON_Delete(name);
     cJSON_Delete(model);
-    read_status(f);
+    read_status(f, false);
     if (f->lost) {
         gw_fail(err, GW_E_IO, 0, "%s: the device stopped answering", f->where);
         stop(f);
@@ -333,7 +341,7 @@ bool bnc_read_values(void *p, const char *const *addresses, size_t n, gw_value *
         if (!bn_parse_address(addresses[i], &addrs[i], &why)) ok = gw_invalid_address(err, addresses[i], "%s", why);
         free(why);
     }
-    if (ok) read_status(f);
+    if (ok) read_status(f, false);
     if (ok && f->lost) ok = lost_err(err);
     qsort_r(idx, n, sizeof *idx, cmp_obj, addrs); /* the properties of one object side by side */
     for (size_t i = 0; ok && i < n;) {
@@ -403,6 +411,7 @@ static bool write_value(void *p, const char *address, const gw_value *v, const c
 
 const gw_conn_kind gw_kind_bacnet = {
     .kind = "bacnet",
+    .device = true, .plc_state = plc_state,
     .offline_queue_key = "max_queue",
     .offline_queue_default = 0,
     .check_config = check_config,

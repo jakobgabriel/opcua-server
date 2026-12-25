@@ -160,6 +160,18 @@ one PLC with the config it receives. Both are described in [Edge fleet](edge-fle
 | `hub.edge.config_file` | `<dir of hub.state_file>/edge-config.json`, else `/data/edge-config.json` | The last applied config. |
 | `hub.edge.secrets` | | Values for `${secret:<name>}` in the config. |
 
+### `hub.audit`
+
+The [audit](plc-writes.md#audit) of writes to PLCs and other devices.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `max_records` | `10000` | Records kept in memory for `GET /api/v1/audit/writes`. |
+| `log` | `refused` | Records also logged: `all`, `refused` (and failed), `off`. At most 20 per second. |
+| `file` | | Append every record to this file as a JSON line. |
+| `max_bytes` | 10 MiB | Size at which the file is rotated. |
+| `keep` | `5` | Rotated files kept. |
+
 ### `hub.limits`
 
 | Key | Default | Meaning |

@@ -29,6 +29,7 @@ typedef struct {
     gw_wsconn *wc; /* NULL once closed */
     int refs;      /* the connection + pending calls */
     int role;
+    const char *token; /* its name, borrowed from the config */
     gw_strv patterns;
     bool events;
     gw_bus_sub *sub;
@@ -272,7 +273,7 @@ static void op_write(ws_client *c, const cJSON *id, const cJSON *msg) {
         send_error(c, id, &err);
         return;
     }
-    if (!gw_api_record(msg, &rec, &err)) {
+    if (!gw_api_record(msg, c->token, &rec, &err)) {
         send_error(c, id, &err);
         return;
     }
@@ -334,6 +335,7 @@ static void op_call(ws_client *c, const cJSON *id, const cJSON *msg) {
     cc->id = id ? cJSON_Duplicate(id, true) : NULL;
     c->refs++;
     gw_op *op = gw_op_new(GW_OP_CALL, call_done, cc);
+    gw_value_set_by(&op->value, "api", c->token);
     op->address = strdup(method);
     op->object = object ? strdup(object) : NULL;
     op->args = args ? cJSON_Duplicate(args, true) : cJSON_CreateArray();
@@ -357,12 +359,14 @@ static const char *bearer(gw_req *req) {
 
 static int api_accept(gw_gateway *gw, gw_req *req, void **ctx_out) {
     gw_err err = {0};
-    int role = gw_api_role_of(gw, bearer(req), &err);
+    const char *name;
+    int role = gw_api_role_of(gw, bearer(req), &name, &err);
     gw_err_clear(&err);
     if (!role) return 401;
     ws_client *c = calloc(1, sizeof *c);
     c->gw = gw;
     c->role = role;
+    c->token = name;
     c->refs = 1;
     *ctx_out = c;
     return 0;
