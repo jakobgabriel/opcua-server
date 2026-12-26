@@ -170,6 +170,7 @@ typedef struct gw_conn gw_conn;
 
 gw_conn *gw_conn_find(gw_gateway *gw, const char *id);
 gw_conn *gw_conn_get(gw_gateway *gw, const char *id, gw_err *err); /* 404 */
+gw_conn *gw_conn_by_uid(gw_gateway *gw, uint64_t uid); /* NULL when that instance is gone */
 size_t gw_conn_count(gw_gateway *gw);
 gw_conn *gw_conn_at(gw_gateway *gw, size_t i); /* sorted by id */
 

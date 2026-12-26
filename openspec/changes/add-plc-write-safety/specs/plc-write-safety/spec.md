@@ -124,7 +124,7 @@ Audit records SHALL be logged as JSON lines and kept in a bounded ring buffer re
 - **THEN** nothing is sent to the PLC, the point shows the PLC's value again, the refusal is audited, and after a restart writes are still frozen
 
 ### Requirement: Four-eyes writes
-A limit with `four_eyes: true` SHALL hold an API write and answer 202 with a hold id and expiry. Only a different token with role `operator` SHALL be able to confirm it; an expired or rejected hold SHALL not be written. OPC UA writes to such addresses SHALL be refused.
+A limit with `four_eyes: true` SHALL hold an API write and answer 202 with a hold id and expiry. Only a different token with role `operator` SHALL be able to confirm it; an expired or rejected hold SHALL not be written.
 
 #### Scenario: Confirmed by a second person
 - **WHEN** token `op-a` writes `Recipe.Mode` = 2 and token `op-b` confirms the hold within 60 s
@@ -133,3 +133,21 @@ A limit with `four_eyes: true` SHALL hold an API write and answer 202 with a hol
 #### Scenario: Confirming one's own write
 - **WHEN** token `op-a` tries to confirm its own hold
 - **THEN** the confirmation is refused with 403
+
+#### Scenario: Nobody confirms
+- **WHEN** a hold is not confirmed before `expires_at`
+- **THEN** nothing is written, the audit has a record `expired`, and a later confirmation is refused with 404
+
+### Requirement: Checks around a four-eyes write
+Everything the write policy, the freeze and the token scopes ask SHALL be checked again at the confirmation, which SHALL be usable once and SHALL not put the write into an offline queue.
+
+#### Scenario: Frozen meanwhile
+- **WHEN** writes are frozen after a write was put on hold, and a second token confirms it
+- **THEN** the confirmation is refused with `writes_frozen` and nothing is written
+
+### Requirement: No other way to a four-eyes address
+Writes to such addresses by any other way (OPC UA, routes, bridges, methods) SHALL be refused, and bridge points of such addresses SHALL be read-only.
+
+#### Scenario: Another way to the address
+- **WHEN** a route writes a four-eyes address
+- **THEN** the write is refused with `needs_confirmation` and audited

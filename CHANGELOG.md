@@ -18,6 +18,9 @@ Notable changes to opcua-server. The format follows
   - A policy change applies without a reconnect; bridge points it forbids are read-only nodes.
   - Without a policy everything stays writable as before; the server names such connectors in a
     warning at start.
+- **Four-eyes writes**: a limit with `four_eyes: true` holds a REST write (202 with a `hold_id`) until
+  another token confirms it at `/api/v1/writes/holds/{hold_id}/confirm`, for `confirm_within_s` at most.
+  Routes, bridges and OPC UA cannot write such an address. The audit names both tokens.
 - **OPC UA write rights**: `auth.writes` (`anyone`, `authenticated`, `role`),
   `auth.writes_need_encryption`, the user role `operator` and `write_tags` per user decide who may
   write variables and call methods. The default stays `anyone`.

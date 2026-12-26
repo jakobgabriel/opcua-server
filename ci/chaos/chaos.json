@@ -1,5 +1,11 @@
 {
  "hub": {
+  "auth": {
+   "tokens": [
+    {"name": "admin", "role": "admin", "token_env": "HUB_ADMIN_TOKEN"},
+    {"name": "second", "role": "operator", "token": "chaos-second"}
+   ]
+  },
   "connectors": [
    {
     "id": "broker1",
@@ -46,6 +52,9 @@
       "limits": {
        "*": {
         "max_step": 1000
+       },
+       "hr/1": {
+        "four_eyes": true
        },
        "*0": {
         "min": -1000,

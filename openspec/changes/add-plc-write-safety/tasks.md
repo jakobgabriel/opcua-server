@@ -18,7 +18,7 @@
 - [ ] 3.2 OPC UA `AuditWriteUpdateEventType` events
 - [x] 3.3 Write freeze (REST, persisted, `/healthz`)
 - [ ] 3.4 Write freeze in the health nodes
-- [ ] 3.5 Four-eyes holds (REST)
+- [x] 3.5 Four-eyes holds (REST)
 
 ## 4. Edges
 - [x] 4.1 Signed write commands at the central server
@@ -34,7 +34,8 @@
 - [x] 5.4 Unit tests and e2e of OPC UA write rights and token scopes
 - [x] 5.5 Signed commands: unit tests (every byte changed, expired, replayed, another key, unsigned),
       e2e with commands recorded on the broker, fuzzing of the check, chaos with forged DCMDs
-- [ ] 5.6 Unit tests and e2e of four-eyes writes and the local policy
+- [x] 5.6 Unit tests, fuzz, chaos and e2e of four-eyes writes
+- [ ] 5.7 Unit tests and e2e of the local policy at the edge
 
 ## 6. Docs
 - [x] 6.1 `docs/plc-writes.md` ("Writing to PLCs safely") with PLC-side settings per kind

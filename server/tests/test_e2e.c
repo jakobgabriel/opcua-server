@@ -5800,6 +5800,115 @@ static char *read_file(const char *path) {
     return s;
 }
 
+/* POST /writes/holds/<id>/<what> as a token; its status, the problem's code in code. */
+static long decide(const char *token, const char *id, const char *what, char code[64]) {
+    const char *was = api_token;
+    api_token = token;
+    char *p = gw_printf("/writes/holds/%s/%s", id, what);
+    cJSON *o = NULL;
+    long st = api("POST", p, NULL, &o);
+    snprintf(code, 64, "%s", gw_json_str(o, "code", ""));
+    cJSON_Delete(o);
+    free(p);
+    api_token = was;
+    return st;
+}
+
+/* Asks for a write as a token; the id of the hold, or "". */
+static void ask_write(const char *token, const char *conn, const char *address, int value, char id[64]) {
+    const char *was = api_token;
+    api_token = token;
+    char *p = gw_printf("/connectors/%s/write", conn), *b = gw_printf("{\"address\":\"%s\",\"value\":%d}", address, value);
+    cJSON *o = NULL;
+    long st = api("POST", p, b, &o);
+    snprintf(id, 64, "%s", st == 202 && gw_json_str(o, "expires_at", NULL) ? gw_json_str(o, "hold_id", "") : "");
+    if (!*id) fprintf(stderr, "    write: %ld %s\n", st, gw_json_str(o, "code", ""));
+    cJSON_Delete(o);
+    free(p);
+    free(b);
+    api_token = was;
+}
+
+static void test_four_eyes(void) {
+    mb_server srv = {.map = modbus_mapping_new(100, 100, 200, 100)};
+    pthread_mutex_init(&srv.mu, NULL);
+    CHECKM(mb_server_start(&srv), "Modbus test server listens");
+    char *c = gw_printf(
+        "{\"endpoint\":{\"port\":%%1$d},\"security\":{\"policies\":[\"None\"]},\"auth\":{\"anonymous\":true},"
+        "\"hub\":{\"listen\":\"127.0.0.1:%%2$d\",\"auth\":{\"tokens\":["
+        "{\"name\":\"admin\",\"role\":\"admin\",\"token\":\"" TOKEN "\"},"
+        "{\"name\":\"op-a\",\"role\":\"operator\",\"token\":\"token-op-a\"},{\"name\":\"op-b\",\"role\":\"operator\",\"token\":\"token-op-b\"},"
+        "{\"name\":\"other\",\"role\":\"operator\",\"token\":\"token-other\",\"scopes\":{\"connectors\":[\"press*\"],\"tags\":[]}},"
+        "{\"name\":\"eye\",\"role\":\"viewer\",\"token\":\"token-eye\"}]},"
+        "\"connectors\":[{\"id\":\"mb\",\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"max_queue\":10,"
+        "\"write_policy\":{\"mode\":\"open\",\"confirm_within_s\":5,\"limits\":{\"hr/1?\":{\"max\":100,\"four_eyes\":true}}}}}],"
+        "\"tags\":[{\"name\":\"SP\",\"datatype\":\"double\"}],\"routes\":[{\"id\":\"sp\",\"source\":\"tag:SP\",\"target\":\"mb:hr/11\"}],"
+        "\"bridges\":[{\"id\":\"line\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"poll_interval_ms\":100,\"points\":["
+        "{\"name\":\"Mode\",\"address\":\"hr/10\",\"writable\":true},{\"name\":\"Speed\",\"address\":\"hr/20\",\"writable\":true}]}}]}}", mb_port);
+    bool up = start_server(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("mb", "running"), 5000), "it connects");
+    char id[64], id2[64], code[64];
+    ask_write("token-op-a", "mb", "hr/10", 42, id);
+    CHECKM(*id && mb_hr(&srv, 10) == 0, "a write to a four-eyes address waits");
+    CHECK_AUDIT("address=hr/10", "api", "op-a", NULL, "held", "... which the audit says");
+    cJSON *o = NULL;
+    CHECKM(api("GET", "/writes/holds", NULL, &o) == 200 && cJSON_GetArraySize(cJSON_GetObjectItem(o, "items")) == 1 &&
+               gw_json_num(cJSON_GetArrayItem(cJSON_GetObjectItem(o, "items"), 0), "value", 0) == 42, "it is listed with its value");
+    cJSON_Delete(o);
+    CHECKM(decide("token-op-a", id, "confirm", code) == 403 && !strcmp(code, "own_write"), "nobody confirms their own write");
+    CHECKM(decide("token-eye", id, "confirm", code) == 403 && decide("token-other", id, "confirm", code) == 403 && !strcmp(code, "out_of_scope") &&
+               decide("token-other", id, "reject", code) == 403, "nor does a viewer, or a token of another line");
+    CHECKM(mb_hr(&srv, 10) == 0, "nothing was written so far");
+    CHECKM(decide("token-op-b", id, "confirm", code) == 200 && mb_hr(&srv, 10) == 42, "a second operator confirms it: written");
+    o = audit_one("address=hr/10");
+    CHECKM(gw_str_eq(gw_json_str(o, "result", NULL), "written") && gw_str_eq(gw_json_str(o, "confirmed_by", NULL), "api:op-b") &&
+               gw_str_eq(gw_json_str(cJSON_GetObjectItem(o, "origin"), "name", NULL), "op-a") && gw_str_eq(gw_json_str(o, "hold_id", NULL), id),
+           "the audit names both");
+    cJSON_Delete(o);
+    CHECKM(decide("token-op-b", id, "confirm", code) == 404, "once");
+
+    ask_write("token-op-a", "mb", "hr/10", 43, id);
+    CHECKM(decide("token-op-b", id, "reject", code) == 200 && decide("token-op-b", id, "confirm", code) == 404 && mb_hr(&srv, 10) == 42, "rejected: not written");
+    CHECK_AUDIT("address=hr/10", "api", "op-a", NULL, "rejected", "... audited");
+    CHECKM(refused_as("mb", "hr/10", "101", 422, "value_out_of_limits"), "a value outside the limits does not wait at all");
+    CHECKM(dev_write("mb", "hr/20", "5", NULL) == 200 && mb_hr(&srv, 20) == 5, "other addresses are written as ever");
+
+    put_value("SP", "60"); /* no way around it */
+    CHECK_AUDIT("address=hr/11", "api", "admin", "route:sp", "refused", "a route is refused");
+    UA_Client *u = ua_connect();
+    CHECKM(u != NULL, "an OPC UA client");
+    if (u) {
+        UA_UInt16 ns = ua_ns(u, "urn:opcua-server:hub");
+        CHECKM(WAIT_FOR(tag_num("Modbus/mb/Mode") == 42, 3000) && !seen_writable(u, ns, "Modbus/mb/Mode") && seen_writable(u, ns, "Modbus/mb/Speed"), "its bridge point is read-only");
+        UA_Client_delete(u);
+    }
+
+    ask_write("token-op-a", "mb", "hr/10", 44, id);
+    CHECKM(api("POST", "/writes/freeze", "{\"reason\":\"test\"}", NULL) == 200 && decide("token-op-b", id, "confirm", code) == 403 &&
+               !strcmp(code, "writes_frozen") && api("POST", "/writes/unfreeze", NULL, NULL) == 200, "a freeze counts for what waits too");
+    ask_write("token-op-a", "mb", "hr/10", 45, id);
+    CHECKM(WAIT_FOR(({ cJSON *r = audit_one("result=expired"); bool e = gw_str_eq(gw_json_str(r, "hold_id", NULL), id); cJSON_Delete(r); e; }), 9000),
+           "without an answer it expires");
+    CHECKM(decide("token-op-b", id, "confirm", code) == 404, "... and cannot be confirmed any more");
+    ask_write("token-op-a", "mb", "hr/10", 46, id);
+    mb_server_stop(&srv);
+    CHECKM(WAIT_FOR(connector_state_is("mb", "reconnecting"), 8000) && decide("token-op-b", id, "confirm", code) == 503,
+           "not queued for when the device is back (%s)", code);
+    long made = api("POST", "/connectors", "{\"id\":\"mb2\",\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":1,"
+                    "\"write_policy\":{\"mode\":\"open\",\"limits\":{\"*\":{\"four_eyes\":true}}}}}", NULL);
+    ask_write("token-op-b", "mb2", "hr/12", 47, id2);
+    long del = api("DELETE", "/connectors/mb2", NULL, NULL), st = decide("token-op-a", id2, "confirm", code);
+    CHECKM(made == 201 && *id2 && del == 204 && st == 503, "a connector that is gone (%ld, %ld %s)", del, st, code);
+    CHECKM(mb_hr(&srv, 10) == 42 && mb_hr(&srv, 11) == 0 && mb_hr(&srv, 12) == 0, "the device has only what two people wanted");
+out:
+    stop(&server_pid);
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    free(c);
+}
+
 static void test_write_policy(void) {
     static const char *const POLICY =
         "{\"mode\":\"allowlist\",\"allow\":[\"hr/1*\",\"hr/5\",\"coil/0\"],\"deny\":[\"hr/13\"],\"record_previous\":true,"
@@ -6119,6 +6228,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_pccc);
     SCENARIO(test_cip);
     SCENARIO(test_write_policy);
+    SCENARIO(test_four_eyes);
     SCENARIO(test_write_rights);
     SCENARIO(test_write_plc_state);
     if (broker) {

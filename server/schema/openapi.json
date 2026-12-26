@@ -794,6 +794,16 @@
        }
       }
      },
+     "202": {
+      "description": "Not written: the write policy asks for a second person (four_eyes), who has to confirm it before expires_at",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WriteHold"
+        }
+       }
+      }
+     },
      "422": {
       "description": "Validation error, or outside the limits of the write policy (value_out_of_limits)",
       "content": {
@@ -3889,6 +3899,169 @@
     }
    }
   },
+  "/api/v1/writes/holds": {
+   "get": {
+    "tags": [
+     "writes"
+    ],
+    "summary": "Writes that wait for a second person, oldest first",
+    "operationId": "writes_holds",
+    "responses": {
+     "200": {
+      "description": "The writes",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "items"
+         ],
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/WriteHold"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No or a wrong token"
+     },
+     "403": {
+      "description": "Needs the operator role"
+     }
+    }
+   }
+  },
+  "/api/v1/writes/holds/{hold_id}/confirm": {
+   "post": {
+    "tags": [
+     "writes"
+    ],
+    "summary": "Make a write that somebody else asked for",
+    "description": "The policy, the limits, the rate, the freeze and the scopes of both tokens are checked again. The hold is used up, also when the write then fails.",
+    "operationId": "writes_confirm",
+    "parameters": [
+     {
+      "name": "hold_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Written",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "ok"
+         ],
+         "properties": {
+          "ok": {
+           "const": true
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No or a wrong token"
+     },
+     "403": {
+      "description": "Needs the operator role; own_write: the token asked for the write itself; out_of_scope; or as for a write"
+     },
+     "404": {
+      "description": "It was confirmed, rejected or has expired"
+     },
+     "409": {
+      "description": "As for a write"
+     },
+     "422": {
+      "description": "As for a write"
+     },
+     "429": {
+      "description": "As for a write"
+     },
+     "502": {
+      "description": "As for a write"
+     },
+     "503": {
+      "description": "The connector is not connected or was removed; the write is not queued"
+     }
+    }
+   }
+  },
+  "/api/v1/writes/holds/{hold_id}/reject": {
+   "post": {
+    "tags": [
+     "writes"
+    ],
+    "summary": "Drop a write that waits; also one's own",
+    "operationId": "writes_reject",
+    "parameters": [
+     {
+      "name": "hold_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/HoldRejectIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Dropped",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "ok"
+         ],
+         "properties": {
+          "ok": {
+           "const": true
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No or a wrong token"
+     },
+     "403": {
+      "description": "Needs the operator role, or out_of_scope"
+     },
+     "404": {
+      "description": "It was confirmed, rejected or has expired"
+     },
+     "422": {
+      "description": "Invalid body"
+     }
+    }
+   }
+  },
   "/api/v1/audit/writes": {
    "get": {
     "tags": [
@@ -3933,6 +4106,9 @@
         "written",
         "verified",
         "queued",
+        "held",
+        "rejected",
+        "expired",
         "refused",
         "failed",
         "mismatch",
@@ -8477,6 +8653,59 @@
      }
     }
    },
+   "HoldRejectIn": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "reason": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "Shown in the audit"
+     }
+    }
+   },
+   "WriteHold": {
+    "type": "object",
+    "required": [
+     "hold_id",
+     "connector",
+     "address",
+     "value",
+     "by",
+     "since",
+     "expires_at"
+    ],
+    "properties": {
+     "hold_id": {
+      "type": "string"
+     },
+     "connector": {
+      "type": "string"
+     },
+     "address": {
+      "type": "string"
+     },
+     "value": {
+      "description": "The value to write"
+     },
+     "by": {
+      "type": "string",
+      "description": "Who asked for it",
+      "examples": [
+       "api:shift-lead"
+      ]
+     },
+     "since": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Not written unless confirmed before"
+     }
+    }
+   },
    "UnfreezeIn": {
     "type": "object",
     "additionalProperties": false,
@@ -8514,6 +8743,10 @@
      "survives_restart": {
       "type": "boolean",
       "description": "The freeze is kept over a restart (hub.persist with a state_file)"
+     },
+     "waiting": {
+      "type": "integer",
+      "description": "Writes that wait for a second person"
      },
      "without_policy": {
       "type": "array",
@@ -8594,11 +8827,28 @@
        "written",
        "verified",
        "queued",
+     "held",
+     "rejected",
+     "expired",
        "refused",
        "failed",
        "mismatch",
        "done"
       ]
+     },
+     "hold_id": {
+      "type": "string",
+      "description": "Of a write that needs a second person: the same in all its records"
+     },
+     "confirmed_by": {
+      "type": "string",
+      "description": "The second person",
+      "examples": [
+       "api:shift-lead"
+      ]
+     },
+     "rejected_by": {
+      "type": "string"
      },
      "code": {
       "type": "string"

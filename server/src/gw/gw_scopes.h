@@ -12,5 +12,7 @@ bool gw_scope_tag_ok(gw_gateway *gw, const char *token, const char *tag, gw_err 
 /* Whether whoever made the write or call may make it on this connector: directly, or with a value
  * that reached it through a route or bridge (op->via). */
 bool gw_scope_op_ok(gw_gateway *gw, const char *conn_id, const gw_op *op, gw_err *err);
+/* The same for a second person who confirms or rejects somebody else's write. */
+bool gw_scope_second_ok(gw_gateway *gw, const char *conn_id, const gw_op *op, const char *token, gw_err *err);
 
 #endif

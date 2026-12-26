@@ -54,6 +54,8 @@ or the machine, and emergency stops belong in the PLC and the safety controller.
 | `limits.*.max_step` | Largest change from the value in the PLC, which is read just before the write. If it cannot be read, nothing is written. |
 | `limits.*.values` | The values allowed. |
 | `limits.*.verify` | Overrides `verify` for these addresses. |
+| `limits.*.four_eyes` | A second person has to [confirm](#four-eyes-writes) each write. |
+| `confirm_within_s` | How long such a write waits for its confirmation: 5 to 3600 seconds, 60 by default. |
 | `rate.per_second` | Writes per second to the device, with bursts of up to one second's worth. |
 | `rate.per_address_ms` | Shortest time between two writes to the same address. |
 | `refuse_when` | Refuse writes while the PLC is stopped or in program mode (`program`), reports a fault (`fault`), or does not report its state (`unknown`). |
@@ -121,6 +123,61 @@ With `max_queue` a connector keeps writes while the PLC is away. They are checke
 accepted and again before they are sent, so a policy or a freeze set in the meantime counts. The
 default for PLC kinds is 0: a write fails at once instead of reaching the machine later.
 
+### Four-eyes writes
+
+For values where a mistake is expensive, such as a recipe or an operating mode, a limit can ask for a
+second person:
+
+<!-- config: four-eyes -->
+```json
+{
+  "hub": {
+    "connectors": [{
+      "id": "press1",
+      "kind": "s7",
+      "config": {
+        "host": "192.168.0.10",
+        "write_policy": {
+          "mode": "allowlist",
+          "allow": ["DB10.DBW4"],
+          "limits": {"DB10.DBW4": {"values": [1, 2, 3], "four_eyes": true}},
+          "confirm_within_s": 120
+        }
+      }
+    }]
+  }
+}
+```
+
+A write to `DB10.DBW4` is then not made. It answers **202** with an id:
+
+```sh
+curl -s -X POST $HUB/api/v1/connectors/press1/write -H "Authorization: Bearer $TOKEN_A" \
+  -H 'Content-Type: application/json' -d '{"address": "DB10.DBW4", "value": 2}'
+# {"hold_id":"5f0c…","connector":"press1","address":"DB10.DBW4","value":2,"by":"api:op-a",
+#  "since":"…","expires_at":"…"}
+curl -s $HUB/api/v1/writes/holds -H "Authorization: Bearer $TOKEN_B"                       # what waits
+curl -s -X POST $HUB/api/v1/writes/holds/5f0c…/confirm -H "Authorization: Bearer $TOKEN_B" # writes it
+curl -s -X POST $HUB/api/v1/writes/holds/5f0c…/reject  -H "Authorization: Bearer $TOKEN_B" # drops it
+```
+
+- The second person needs **another token**, with the role `operator` or `admin` and the connector in
+  its [scopes](#token-scopes). People who share a token count as one person, so give each their own.
+- The value is written as it was asked for. The answer to `confirm` says how the write went.
+- Everything is checked twice: when the write is asked for, and again when it is confirmed. `max_step`
+  and `refuse_when`, which need the PLC, are checked only then.
+- A confirmation counts once. If the write fails, it has to be asked for again. It is never kept for
+  a PLC that is away, whatever `max_queue` says.
+- Without a confirmation in time the write is dropped. What waits is also lost when the server
+  restarts. At most 200 writes wait, 20 of one token.
+- **Every other way is refused** (`needs_confirmation`): routes, gateway methods, commands an edge
+  receives, and OPC UA, where bridge points with such an address are read-only nodes.
+- A structure waits as a whole when one of its members needs a confirmation.
+
+This keeps operators from mistakes and from acting alone. It does not bind an `admin`, who can change
+the policy itself, and the notes on [patterns](#patterns) count here too: another spelling of the
+address is another address. Methods have no four-eyes: allow them or leave them out.
+
 ## What a refused write looks like
 
 | Code | Status | |
@@ -128,6 +185,9 @@ default for PLC kinds is 0: a write fails at once instead of reaching the machin
 | `write_refused` | 403 | the policy forbids the address or method |
 | `out_of_scope` | 403 | the token's [scopes](#token-scopes) do not include the connector or tag |
 | `writes_frozen` | 403 | writes are frozen |
+| `needs_confirmation` | 403 | the address needs a [second person](#four-eyes-writes), so only the REST API can ask for the write |
+| `own_write` | 403 | the same token asked for the write and tries to confirm it |
+| `too_many_holds` | 429 | too many writes wait for a second person |
 | `value_out_of_limits` | 422 | outside `min`, `max`, `max_step` or `values` |
 | `plc_state` | 409 | the PLC is in a state listed in `refuse_when` |
 | `rate_limited` | 429 | too many writes |
@@ -167,8 +227,10 @@ curl -s "$HUB/api/v1/audit/writes?connector=press1&limit=1" -H "$AUTH"
 | `edge_command` | `unverified`: commands an edge [refused](edge-fleet.md#signed-write-commands) (`op` is `command`) |
 
 `result` is `written`, `verified` (read back), `queued` (a second record follows when it is sent),
+`held` (waits for a [second person](#four-eyes-writes)), `rejected` or `expired` (nobody confirmed it),
 `refused`, `failed` (the PLC or the connection; `code` and `message` say why) or `mismatch`
-(`verify` read another value, see `read_back`). Freezing and unfreezing are recorded too.
+(`verify` read another value, see `read_back`). The records of a four-eyes write share a `hold_id`;
+`confirmed_by` or `rejected_by` names the second person. Freezing and unfreezing are recorded too.
 
 Filters: `connector`, `address` and `origin` (patterns, e.g. `origin=opcua:*`), `result`, `from`,
 `to`. Pages go from new to old; pass `next_cursor` as `cursor`. The role `admin` is needed.
@@ -192,7 +254,7 @@ against changes: send the log or the file to another system if you need evidence
 curl -s -X POST $HUB/api/v1/writes/freeze -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"reason": "maintenance on line 1"}'
 curl -s $HUB/api/v1/writes -H "$AUTH"
-# {"frozen":true,"since":"...","by":"api:shift-lead","reason":"maintenance on line 1","survives_restart":true,"without_policy":[]}
+# {"frozen":true,"since":"...","by":"api:shift-lead","reason":"maintenance on line 1","survives_restart":true,"waiting":0,"without_policy":[]}
 curl -s -X POST $HUB/api/v1/writes/unfreeze -H "$AUTH"
 ```
 

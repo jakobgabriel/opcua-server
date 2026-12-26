@@ -180,6 +180,9 @@ What may be written to a PLC, who wrote it and how to stop it is described in
 | `GET /writes` | viewer | whether writes are frozen, since when, by whom and why; connectors without a write policy |
 | `POST /writes/freeze` with `{"reason": "..."}` | admin | refuses every write to a device |
 | `POST /writes/unfreeze` | admin | allows them again |
+| `GET /writes/holds` | operator | writes that wait for a [second person](plc-writes.md#four-eyes-writes) |
+| `POST /writes/holds/{hold_id}/confirm` | operator, not who asked | makes the write |
+| `POST /writes/holds/{hold_id}/reject`, optionally with `{"reason": "..."}` | operator | drops it |
 | `GET /audit/writes` | admin | the [write audit](plc-writes.md#audit), newest first, with filters and pages |
 
 ## OPC UA features through a connector

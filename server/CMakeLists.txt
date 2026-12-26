@@ -163,6 +163,7 @@ set(GW_SRC
     src/gw/gw_write_policy.c
     src/gw/gw_scopes.c
     src/gw/gw_write_guard.c
+    src/gw/gw_write_holds.c
     src/gw/gw_audit.c
     src/gw/gw_api_writes.c
     src/gw/gw_conn_kinds.c

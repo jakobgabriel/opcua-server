@@ -16,7 +16,7 @@ typedef enum { M_OPEN, M_ALLOWLIST, M_READ_ONLY } mode;
 
 typedef struct {
     char *pattern;
-    bool has_min, has_max, has_step, has_verify, verify;
+    bool has_min, has_max, has_step, has_verify, verify, four_eyes;
     double min, max, step;
     cJSON *values; /* array or NULL */
 } limit;
@@ -26,9 +26,9 @@ struct gw_wpol {
     gw_strv allow, deny;
     limit *limits;
     size_t nlimits;
-    double per_second, per_address_ms;
+    double per_second, per_address_ms, confirm_within;
     unsigned refuse_when;
-    bool verify, previous;
+    bool verify, previous, has_four_eyes;
 };
 
 /* ----------------------------------------------------------------- config */
@@ -50,7 +50,11 @@ cJSON *gw_wpol_schema(bool run_state) {
         "\"max_step\":{\"type\":\"number\",\"minimum\":0,"
         "\"description\":\"Largest change from the value read just before the write\"},"
         "\"values\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":1000,\"description\":\"The values allowed\"},"
-        "\"verify\":{\"type\":\"boolean\",\"description\":\"Overrides verify for these addresses\"}}}},"
+        "\"verify\":{\"type\":\"boolean\",\"description\":\"Overrides verify for these addresses\"},"
+        "\"four_eyes\":{\"type\":\"boolean\",\"description\":\"A second API token has to confirm each write; "
+        "writes by any other way (OPC UA, routes, bridges) are refused\"}}}},"
+        "\"confirm_within_s\":{\"type\":\"integer\",\"minimum\":5,\"maximum\":3600,\"default\":60,"
+        "\"description\":\"How long a four_eyes write waits for its confirmation\"},"
         "\"rate\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{"
         "\"per_second\":{\"type\":\"number\",\"minimum\":0,\"description\":\"Writes per second to the device; 0: no limit\"},"
         "\"per_address_ms\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":86400000,"
@@ -75,19 +79,26 @@ static bool has_num(const cJSON *o, const char *k, double *v) {
     return true;
 }
 
+static void add_error(cJSON **errors, const char *pattern, const char *text) {
+    if (!*errors) *errors = cJSON_CreateArray();
+    cJSON *e = cJSON_CreateObject();
+    cJSON_AddStringToObject(e, "pointer", "/write_policy/limits");
+    char *m = gw_printf("%s: %s", pattern, text);
+    cJSON_AddStringToObject(e, "message", m);
+    free(m);
+    cJSON_AddItemToArray(*errors, e);
+}
+
 cJSON *gw_wpol_check(const cJSON *policy) {
     cJSON *errors = NULL;
     const cJSON *l;
     cJSON_ArrayForEach(l, cJSON_GetObjectItemCaseSensitive(policy, "limits")) {
         double lo, hi;
-        if (!has_num(l, "min", &lo) || !has_num(l, "max", &hi) || lo <= hi) continue;
-        if (!errors) errors = cJSON_CreateArray();
-        cJSON *e = cJSON_CreateObject();
-        cJSON_AddStringToObject(e, "pointer", "/write_policy/limits");
-        char *m = gw_printf("%s: min is greater than max", l->string);
-        cJSON_AddStringToObject(e, "message", m);
-        free(m);
-        cJSON_AddItemToArray(errors, e);
+        if (has_num(l, "min", &lo) && has_num(l, "max", &hi) && lo > hi)
+            add_error(&errors, l->string, "min is greater than max");
+        /* it would look protected without being it */
+        if (gw_json_bool(l, "four_eyes", false) && !strncasecmp(l->string, "call:", 5))
+            add_error(&errors, l->string, "four_eyes is for addresses; a method is allowed or not");
     }
     return errors;
 }
@@ -115,6 +126,8 @@ gw_wpol *gw_wpol_new(const cJSON *policy) {
         o->has_step = has_num(l, "max_step", &o->step);
         const cJSON *v = cJSON_GetObjectItemCaseSensitive(l, "verify");
         o->has_verify = cJSON_IsBool(v);
+        o->four_eyes = gw_json_bool(l, "four_eyes", false);
+        p->has_four_eyes |= o->four_eyes;
         o->verify = cJSON_IsTrue(v);
         v = cJSON_GetObjectItemCaseSensitive(l, "values");
         o->values = cJSON_IsArray(v) ? cJSON_Duplicate(v, true) : NULL;
@@ -128,6 +141,7 @@ gw_wpol *gw_wpol_new(const cJSON *policy) {
         if (!strcmp(it->valuestring, "fault")) p->refuse_when |= GW_PLC_FAULT;
         if (!strcmp(it->valuestring, "unknown")) p->refuse_when |= GW_PLC_UNKNOWN;
     }
+    p->confirm_within = gw_json_num(policy, "confirm_within_s", 60);
     p->verify = gw_json_bool(policy, "verify", false);
     p->previous = gw_json_bool(policy, "record_previous", false);
     return p;
@@ -145,6 +159,7 @@ void gw_wpol_free(gw_wpol *p) {
     free(p);
 }
 
+double gw_wpol_confirm_within(const gw_wpol *p) { return p ? p->confirm_within : 0; }
 double gw_wpol_per_second(const gw_wpol *p) { return p ? p->per_second : 0; }
 double gw_wpol_per_address_ms(const gw_wpol *p) { return p ? p->per_address_ms : 0; }
 
@@ -255,6 +270,25 @@ static bool value_ok(const gw_wpol *p, const char *address, const cJSON *v, int 
 
 bool gw_wpol_value_ok(const gw_wpol *p, const char *address, const cJSON *v, gw_err *err) {
     return !p || value_ok(p, address, v, 0, err);
+}
+
+static bool four_eyes(const gw_wpol *p, const char *address, const cJSON *v, int depth) {
+    for (size_t i = 0; i < p->nlimits; i++)
+        if (p->limits[i].four_eyes && gw_wpol_match(p->limits[i].pattern, address)) return true;
+    if (!cJSON_IsObject(v)) return false;
+    if (depth >= MAX_DEPTH) return true;
+    const cJSON *m;
+    cJSON_ArrayForEach(m, v) {
+        char *a = gw_printf("%s.%s", address, m->string ? m->string : "");
+        bool yes = four_eyes(p, a, m, depth + 1);
+        free(a);
+        if (yes) return true;
+    }
+    return false;
+}
+
+bool gw_wpol_four_eyes(const gw_wpol *p, const char *address, const cJSON *v) {
+    return p && p->has_four_eyes && four_eyes(p, address, v, 0);
 }
 
 gw_wpol_io gw_wpol_io_for(const gw_wpol *p, const char *address) {

@@ -1,5 +1,6 @@
 #include "gw_scopes.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "gw_tags.h"
@@ -54,4 +55,12 @@ bool gw_scope_op_ok(gw_gateway *gw, const char *conn_id, const gw_op *op, gw_err
     /* "local" reaches the tags of this server by their NodeId: no way around the tags scope */
     const char *id = !op->via && op->type == GW_OP_WRITE && !strcmp(conn_id, "local") ? strstr(op->address, ";s=") : NULL;
     return !id || !gw_tags_find(gw->tags, id + 3) || gw_scope_tag_ok(gw, token, id + 3, err);
+}
+
+bool gw_scope_second_ok(gw_gateway *gw, const char *conn_id, const gw_op *op, const char *token, gw_err *err) {
+    char *by = gw_printf("api:%s", token);
+    gw_op as = {.type = op->type, .address = op->address, .via = op->via, .value.by = by};
+    bool ok = gw_scope_op_ok(gw, conn_id, &as, err);
+    free(by);
+    return ok;
 }

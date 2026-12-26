@@ -29,6 +29,10 @@ bool gw_wpol_may_write(const gw_wpol *p, const char *address, const char **why);
 bool gw_wpol_may_call(const gw_wpol *p, const char *method, const char **why);
 /* min, max and values of every limit that matches; deny and limits of the members of an object. */
 bool gw_wpol_value_ok(const gw_wpol *p, const char *address, const cJSON *v, gw_err *err);
+/* Whether a second person has to confirm the write: a limit of the address or of a member of the
+ * object `v` (NULL: only the address) says four_eyes. */
+bool gw_wpol_four_eyes(const gw_wpol *p, const char *address, const cJSON *v);
+double gw_wpol_confirm_within(const gw_wpol *p); /* seconds */
 double gw_wpol_per_second(const gw_wpol *p);    /* 0: no limit */
 double gw_wpol_per_address_ms(const gw_wpol *p); /* 0: no limit */
 

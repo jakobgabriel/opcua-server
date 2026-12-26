@@ -7,6 +7,7 @@
 #include "gw_conn.h"
 #include "gw_core.h"
 #include "gw_util.h"
+#include "gw_write_guard.h"
 
 #define PREFIX "/api/v1"
 
@@ -222,9 +223,10 @@ static void done_ok(gw_gateway *gw, gw_op *op) {
         gw_http_respond_err(op->ctx, &op->err);
         return;
     }
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddTrueToObject(o, "ok");
-    gw_http_respond_json(op->ctx, 200, o);
+    cJSON *hold = gw_op_take_hold(op);
+    cJSON *o = hold ? hold : cJSON_CreateObject();
+    if (!hold) cJSON_AddTrueToObject(o, "ok");
+    gw_http_respond_json(op->ctx, hold ? 202 : 200, o);
 }
 
 static void h_write(gw_gateway *gw, gw_req *req, char **p) {
@@ -242,6 +244,7 @@ static void h_write(gw_gateway *gw, gw_req *req, char **p) {
     op->value = rec;
     const cJSON *opts = cJSON_GetObjectItem(body, "options");
     op->options = cJSON_IsObject(opts) ? cJSON_Duplicate(opts, true) : cJSON_CreateObject();
+    gw_op_may_hold(op);
     gw_conn_run(c, op);
 }
 

@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "gw_state.h"
+#include "gw_write_holds.h"
 
 #define MAX_LAST 4096      /* addresses remembered for per_address_ms before old ones are dropped */
 #define MAX_LAST_HARD 262144
@@ -38,6 +39,10 @@ struct gw_op_guard { /* of one write or call to a device, from admission to the 
     gw_wpol_io io;
     gw_value previous, read_back;
     bool refused, verified;
+    bool may_hold;
+    char *confirmed_by; /* a second person, or NULL */
+    char *hold_id;
+    cJSON *hold;        /* it waits for one: what the API answers */
 };
 
 /* ----------------------------------------------------------------- freeze */
@@ -75,6 +80,7 @@ static void local_free(local_write *l) {
 
 void gw_writes_free(gw_gateway *gw) {
     struct gw_writes *w = gw->writes;
+    gw_wholds_free(gw);
     if (!w) return;
     gw_audit_free(w->audit);
     const char *k;
@@ -123,6 +129,7 @@ cJSON *gw_writes_status(gw_gateway *gw) {
         if (w->reason) cJSON_AddStringToObject(o, "reason", w->reason);
     }
     cJSON_AddBoolToObject(o, "survives_restart", gw->state->enabled);
+    cJSON_AddNumberToObject(o, "waiting", (double)gw_wholds_count(gw));
     cJSON_AddItemToObject(o, "without_policy", open_connectors(gw));
     return o;
 }
@@ -154,6 +161,10 @@ void gw_writes_set_frozen(gw_gateway *gw, bool frozen, const char *by, const cha
     GW_WARN("writes to devices are %s by %s%s%s", frozen ? "frozen" : "allowed again", by, reason ? ": " : "",
             reason ? reason : "");
     gw_state_flush(gw->state); /* not debounced: it has to hold after a crash too */
+}
+
+void gw_writes_record(gw_gateway *gw, const gw_audit_rec *r) {
+    if (gw->writes) gw_audit_add(gw->writes->audit, r);
 }
 
 cJSON *gw_writes_audit(gw_gateway *gw, const gw_audit_query *q) { return gw_audit_find(gw->writes->audit, q); }
@@ -260,7 +271,20 @@ static bool frozen_err(gw_err *err) {
     return gw_fail(err, "writes_frozen", 403, "writes to devices are frozen (GET /api/v1/writes says why)");
 }
 
-static bool check(gw_gateway *gw, gw_wguard *g, gw_op *op, bool again) {
+/* A second person has confirmed it, or it is put on hold until one does. */
+static bool confirmed(gw_gateway *gw, const gw_wguard *g, const char *conn_id, gw_op *op) {
+    gw_op_guard *o = op->guard;
+    if (o->confirmed_by || !gw_wpol_four_eyes(g->policy, op->address, op->value.value)) return true;
+    if (!o->may_hold)
+        return gw_fail(&op->err, "needs_confirmation", 403,
+                       "%s: a second person has to confirm it, so only POST /connectors/{id}/write can ask for it "
+                       "(write_policy)", op->address);
+    o->hold = gw_wholds_add(gw, conn_id, op, gw_wpol_confirm_within(g->policy), &op->err);
+    if (o->hold) o->hold_id = strdup(gw_json_str(o->hold, "hold_id", ""));
+    return false;
+}
+
+static bool check(gw_gateway *gw, gw_wguard *g, const char *conn_id, gw_op *op, bool again) {
     const char *why = NULL;
     if (gw_writes_frozen(gw)) return frozen_err(&op->err);
     if (op->type == GW_OP_CALL) {
@@ -270,23 +294,52 @@ static bool check(gw_gateway *gw, gw_wguard *g, gw_op *op, bool again) {
     }
     if (!gw_wpol_may_write(g->policy, op->address, &why))
         return gw_fail(&op->err, "write_refused", 403, "%s: %s (write_policy)", op->address, why);
-    return gw_wpol_value_ok(g->policy, op->address, op->value.value, &op->err) &&
+    return gw_wpol_value_ok(g->policy, op->address, op->value.value, &op->err) && confirmed(gw, g, conn_id, op) &&
            (again || rate_ok(g, op->address, &op->err));
 }
 
 bool gw_wguard_admit(gw_gateway *gw, gw_wguard *g, const char *conn_id, gw_op *op, bool again) {
     if (op->type != GW_OP_WRITE && op->type != GW_OP_CALL) return true;
-    bool in_scope = gw_scope_op_ok(gw, conn_id, op, &op->err);
-    if (!g->device || (op->type == GW_OP_CALL && g->call_writes && !g->call_writes(op->address))) return in_scope;
-    gw_op_guard *o = op->guard = calloc(1, sizeof *o);
+    gw_op_guard *o = op->guard;
+    bool in_scope = gw_scope_op_ok(gw, conn_id, op, &op->err) &&
+                    (!o || !o->confirmed_by || gw_scope_second_ok(gw, conn_id, op, o->confirmed_by + 4, &op->err));
+    if (!g->device || (op->type == GW_OP_CALL && g->call_writes && !g->call_writes(op->address))) {
+        gw_op_guard_free(o); /* nothing to guard on the connection */
+        op->guard = NULL;
+        return in_scope;
+    }
+    if (!o) o = op->guard = calloc(1, sizeof *o);
     o->conn = strdup(conn_id);
     if (op->type == GW_OP_WRITE) o->io = gw_wpol_io_for(g->policy, op->address);
-    return !(o->refused = !in_scope || !check(gw, g, op, again));
+    bool ok = in_scope && check(gw, g, conn_id, op, again);
+    o->refused = !ok && !o->hold;
+    return ok;
+}
+
+static gw_op_guard *guard_of(gw_op *op) {
+    if (!op->guard) op->guard = calloc(1, sizeof *op->guard);
+    return op->guard;
+}
+
+void gw_op_may_hold(gw_op *op) { guard_of(op)->may_hold = true; }
+
+cJSON *gw_op_take_hold(gw_op *op) {
+    cJSON *h = op->guard ? op->guard->hold : NULL;
+    if (h) op->guard->hold = NULL;
+    return h;
+}
+
+void gw_op_confirmed(gw_op *op, const char *by, const char *hold_id) {
+    set_text(&guard_of(op)->confirmed_by, by);
+    set_text(&op->guard->hold_id, hold_id);
 }
 
 void gw_op_guard_free(gw_op_guard *o) {
     if (!o) return;
     free(o->conn);
+    free(o->confirmed_by);
+    free(o->hold_id);
+    cJSON_Delete(o->hold);
     gw_value_clear(&o->previous);
     gw_value_clear(&o->read_back);
     free(o);
@@ -294,7 +347,7 @@ void gw_op_guard_free(gw_op_guard *o) {
 
 void gw_wguard_done(gw_gateway *gw, gw_op *op) {
     gw_op_guard *o = op->guard;
-    if (!o || !gw->writes) return;
+    if (!o || !o->conn || !gw->writes) return; /* without a connector: it did not come to a check */
     char *by = writer_of(op);
     const char *code = op->err.code;
     bool call = op->type == GW_OP_CALL;
@@ -304,7 +357,8 @@ void gw_wguard_done(gw_gateway *gw, gw_op *op) {
         .address = op->address,
         .by = by,
         .via = op->via,
-        .result = o->refused                                          ? "refused"
+        .result = o->hold                                             ? "held"
+                  : o->refused                                        ? "refused"
                   : code && !strcmp(code, "verify_failed") ? "mismatch"
                   : code                                              ? "failed"
                   : op->queued                                        ? "queued"
@@ -315,6 +369,8 @@ void gw_wguard_done(gw_gateway *gw, gw_op *op) {
         .value = call ? op->args : op->value.value,
         .previous = o->previous.value,
         .read_back = o->read_back.value,
+        .hold_id = o->hold_id,
+        .confirmed_by = o->confirmed_by,
     };
     gw_audit_add(gw->writes->audit, &r);
     free(by);
@@ -397,11 +453,19 @@ void gw_wguard_io_write(const gw_conn_kind *k, void *d, gw_op *op) {
 
 /* ---------------------------------------------------------------- bridges */
 
+/* What the policy allows an OPC UA client: a write that waits for a second person cannot be answered there. */
+static bool point_ok(const gw_wpol *p, const char *address, const char **why) {
+    if (!gw_wpol_may_write(p, address, why)) return false;
+    if (!gw_wpol_four_eyes(p, address, NULL)) return true;
+    if (why) *why = "a second person has to confirm writes to the address (four_eyes), which works in the REST API only";
+    return false;
+}
+
 bool gw_bridge_point_writable(gw_bridge *b, const cJSON *point, bool warn) {
     if (!gw_json_bool(point, "writable", false)) return false;
     const char *why = NULL, *address = gw_json_str(point, "address", "");
     gw_conn *c = gw_conn_find(b->gw, gw_bridge_src_conn(b));
-    if (!c || gw_wpol_may_write(gw_conn_write_policy(c), address, &why)) return true;
+    if (!c || point_ok(gw_conn_write_policy(c), address, &why)) return true;
     if (warn) gw_bridge_warn(b, "read_only", gw_json_str(point, "name", address), "%s: %s (write_policy)", address, why);
     return false;
 }
@@ -419,7 +483,7 @@ static bool affected(const gw_bridge *b, void *ctx) {
         if (!gw_json_bool(pt, "writable", false)) continue;
         if (gw_json_bool(pt, "expand", false)) return true; /* the members' addresses are not known here */
         const char *a = gw_json_str(pt, "address", "");
-        if (gw_wpol_may_write(p->was, a, NULL) != gw_wpol_may_write(p->now, a, NULL)) return true;
+        if (point_ok(p->was, a, NULL) != point_ok(p->now, a, NULL)) return true;
     }
     return false;
 }

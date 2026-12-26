@@ -30,6 +30,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     gw_err err = {0};
     if (!gw_wpol_value_ok(p, address, v, &err) && !err.code) abort();
     gw_err_clear(&err);
+    /* what waits for a second person by its address does so whatever the value */
+    if (gw_wpol_four_eyes(p, address, NULL) && !gw_wpol_four_eyes(p, address, v)) abort();
     gw_wpol_io io = gw_wpol_io_for(p, address);
     if (v && !gw_wpol_step_ok(io.max_step, address, v, v, &err) && !err.code) abort();
     gw_err_clear(&err);

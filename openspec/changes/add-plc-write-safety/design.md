@@ -129,10 +129,19 @@ apply).
 
 ## Four-eyes
 
-`POST /connectors/{id}/write` on a four-eyes address returns 202 with `hold_id` and
-`expires_at` (default 60 s). `POST /api/v1/writes/holds/{hold_id}/confirm` by a different token
-(different `name`) with role `operator` executes it; `.../reject` drops it. The values are not
-changed by the confirmation. OPC UA writes to such addresses are refused.
+`POST /connectors/{id}/write` on a four-eyes address returns 202 with `hold_id` and `expires_at`
+(`confirm_within_s` of the policy, default 60 s). `POST /api/v1/writes/holds/{hold_id}/confirm` by a
+different token (different `name`) with role `operator` and the connector in its scopes executes it;
+`.../reject` drops it, one's own too. The value is not changed by the confirmation.
+
+The holds are a module of their own (`gw_write_holds.c`): in memory, at most 200, 20 per token, with a
+random id and a timer each. The guard decides: a write that needs a second person is put on hold only
+when the caller said that it can answer so (the REST write); from everywhere else, and from the offline
+queue, it is refused with `needs_confirmation`. A confirmed write runs through the whole guard again,
+with the scopes of both tokens, and is never queued offline. The confirmation is used up whatever
+comes of it, so nothing is written twice. A hold remembers the instance of the connector: one made
+anew under the same id is another. Bridge points of such an address are read-only nodes, so an OPC UA
+client is told at once. A limit on `call:` with `four_eyes` is a config error rather than ignored.
 
 ## Alternatives considered
 

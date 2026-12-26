@@ -15,6 +15,7 @@
 #include "gw_util.h"
 #include "gw_value.h"
 #include "gw_write_guard.h"
+#include "gw_write_holds.h"
 #include "gw_write_policy.h"
 #include "srv_write_rights.h"
 
@@ -312,6 +313,97 @@ static int lines(const char *path) {
     return n;
 }
 
+static bool eyes(const char *policy, const char *address, const char *value) {
+    cJSON *j = cJSON_Parse(policy), *v = value ? cJSON_Parse(value) : NULL;
+    gw_wpol *p = gw_wpol_new(j);
+    bool r = gw_wpol_four_eyes(p, address, v);
+    gw_wpol_free(p);
+    cJSON_Delete(j);
+    cJSON_Delete(v);
+    return r;
+}
+
+/* Puts a write on hold; its id, or "" with the code printed into code. */
+static const char *ask(gw_gateway *gw, gw_wguard *g, const char *by, gw_op *op, char code[64]) {
+    static char id[64];
+    op->gw = gw;
+    free(op->value.by);
+    op->value.by = strdup(by);
+    gw_op_may_hold(op);
+    CHECK(!gw_wguard_admit(gw, g, "c", op, false));
+    cJSON *h = gw_op_take_hold(op);
+    snprintf(id, sizeof id, "%s", gw_json_str(h, "hold_id", ""));
+    snprintf(code, 64, "%s", op->err.code ? op->err.code : "");
+    CHECK(!h == (op->err.code != NULL));
+    cJSON_Delete(h);
+    gw_op_free(op);
+    return id;
+}
+
+static void test_four_eyes(void) {
+    static const char P[] = "{\"mode\":\"open\",\"limits\":{\"Recipe.Mode\":{\"four_eyes\":true},\"x*\":{\"max\":5,\"four_eyes\":true},\"y\":{\"four_eyes\":false}}}";
+    CHECK(eyes(P, "recipe.mode", NULL) && eyes(P, "x1", "1") && !eyes(P, "y", "1") && !eyes("null", "x", "1"));
+    CHECK(!eyes(P, "Recipe", NULL) && !eyes(P, "Recipe", "{\"Speed\":1}"));
+    CHECK(eyes(P, "Recipe", "{\"Speed\":1,\"Mode\":2}")); /* inside a structure */
+    CHECK(eyes("{\"mode\":\"open\",\"limits\":{\"A.B.C\":{\"four_eyes\":true}}}", "A", "{\"B\":{\"C\":2}}"));
+    CHECK(schema_ok(P, true) && !schema_ok("{\"mode\":\"open\",\"confirm_within_s\":1}", true));
+    CHECK(!schema_ok("{\"mode\":\"open\",\"limits\":{\"call:plc_stop\":{\"four_eyes\":true}}}", true)); /* not a silent no-op */
+
+    gw_gateway *gw = calloc(1, sizeof *gw);
+    gw->loop = gw_loop_new(); /* not started: nothing expires on its own here */
+    gw_wguard *g = guard(&DEV, P);
+    char code[64];
+    int before = writes;
+    CHECK_STR(attempt(gw, &DEV, g, write_op("x1", 1), false), "needs_confirmation"); /* a route, a bridge, OPC UA */
+    CHECK_STR(attempt(gw, &DEV, g, write_op("x1", 1), true), "needs_confirmation");  /* queued under an older policy */
+    CHECK_STR(attempt(gw, &DEV, g, write_op("y", 1), false), "");
+    CHECK(writes == before + 1);
+    CHECK_STR(ask(gw, g, "api:a", write_op("x1", 9), code), ""); /* the limits come first */
+    CHECK_STR(code, "value_out_of_limits");
+    char id[64];
+    snprintf(id, sizeof id, "%s", ask(gw, g, "api:a", write_op("x1", 1), code));
+    CHECK(strlen(id) == 32 && gw_wholds_count(gw) == 1 && writes == before + 1);
+
+    gw_err err = {0};
+    CHECK(!gw_wholds_confirm(gw, id, "a", NULL, NULL, &err));
+    CHECK_STR(err.code, "own_write");
+    gw_err_clear(&err);
+    CHECK(!gw_wholds_confirm(gw, "nope", "b", NULL, NULL, &err));
+    CHECK_STR(err.code, "not_found");
+    gw_err_clear(&err);
+    CHECK(gw_wholds_count(gw) == 1); /* it goes on waiting */
+    CHECK(!gw_wholds_confirm(gw, id, "b", NULL, NULL, &err)); /* there is no such connector (any more) */
+    CHECK_STR(err.code, "connector_unavailable");
+    gw_err_clear(&err);
+    CHECK(gw_wholds_count(gw) == 0);
+
+    for (int i = 0; i < 20; i++) ask(gw, g, "api:a", write_op("x1", 1), code);
+    CHECK_STR(code, "");
+    ask(gw, g, "api:a", write_op("x1", 1), code);
+    CHECK_STR(code, "too_many_holds");
+    snprintf(id, sizeof id, "%s", ask(gw, g, "api:b", write_op("x1", 1), code)); /* others still can */
+    CHECK_STR(code, "");
+    CHECK(gw_wholds_reject(gw, id, "b", NULL, &err) && gw_wholds_count(gw) == 20); /* one's own */
+    CHECK(!gw_wholds_reject(gw, id, "b", NULL, &err));
+    gw_err_clear(&err);
+    for (int i = 0; i < 300; i++) {
+        char by[16];
+        snprintf(by, sizeof by, "api:u%d", i);
+        ask(gw, g, by, write_op("x1", 1), code);
+    }
+    CHECK_STR(code, "too_many_holds");
+    CHECK(gw_wholds_count(gw) == 200);
+    cJSON *l = gw_wholds_list(gw);
+    CHECK(cJSON_GetArraySize(l) == 200);
+    cJSON_Delete(l);
+    CHECK(writes == before + 1);
+
+    gw_wguard_free(g);
+    gw_wholds_free(gw);
+    gw_loop_free(gw->loop);
+    free(gw);
+}
+
 static void test_audit(void) {
     char dir[] = "/tmp/gw-audit-XXXXXX";
     CHECK(mkdtemp(dir) != NULL);
@@ -602,6 +694,7 @@ int main(void) {
     RUN(test_step_and_same);
     RUN(test_schema);
     RUN(test_guard);
+    RUN(test_four_eyes);
     RUN(test_audit);
     RUN(test_session_rights);
     RUN(test_scopes);
