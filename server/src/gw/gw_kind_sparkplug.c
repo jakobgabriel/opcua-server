@@ -14,6 +14,7 @@
  * a client that has since been replaced (generation) or after stop is dropped.
  * stop() frees the instance with a task posted behind every pending message. */
 #define _GNU_SOURCE
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -179,6 +180,7 @@ typedef struct {
 
 struct sp {
     gw_conn_ctx *x;
+    unsigned long long instance; /* tells bridges a new session from the last one; an address can come again */
     gw_loop *io;
     cJSON *config;
     bool dead;
@@ -1406,6 +1408,8 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     sp_box *box = calloc(1, sizeof *box);
     sp *s = &box->s;
     s->x = x;
+    static atomic_ullong instances;
+    s->instance = atomic_fetch_add(&instances, 1) + 1;
     s->io = gw_conn_ctx_loop(x);
     s->config = cJSON_Duplicate(config, true);
     const char *role = gw_json_str(config, "role", "");
@@ -1712,7 +1716,7 @@ static cJSON *control(void *d, const char *action, const cJSON *args, gw_err *er
     if (!strcmp(action, "status")) {
         cJSON *r = ok_result(s);
         char id[32];
-        snprintf(id, sizeof id, "%p", (void *)s);
+        snprintf(id, sizeof id, "%llu", s->instance);
         cJSON_AddStringToObject(r, "instance", id);
         return r;
     }

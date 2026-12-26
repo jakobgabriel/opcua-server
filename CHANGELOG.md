@@ -305,6 +305,9 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- **Sparkplug edge nodes could stay without their devices after a reconnect** to the broker: the
+  `opcua-to-sparkplug` bridge recognised a new session by a memory address, which can come again, and
+  then sent no DBIRTH. The values were missing at the host until a restart.
 - **REST: a POST without `Content-Length`** (as `curl -X POST …/stop` sends it) left the connection
   open in a state in which the next request on it was never answered. The connection is now closed
   after the response.
