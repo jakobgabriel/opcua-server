@@ -74,18 +74,33 @@ With `verify: true` the runtime SHALL read the address back after a successful w
 - **THEN** the write reports a mismatch with both values
 
 ### Requirement: OPC UA write rights
-`auth.writes` SHALL decide which OPC UA sessions may write tags and bridge points: `anyone`, `authenticated` (not anonymous) or `role` (users with role `operator` or `hub`). With `auth.writes_need_encryption` a write on a session without SignAndEncrypt SHALL be refused. Tags and bridges SHALL accept `write_roles` to narrow this further.
+`auth.writes` SHALL decide which OPC UA sessions may write variables and call methods outside namespace 0: `anyone` (the default), `authenticated` (not anonymous) or `role` (users with role `operator` or `hub`). With `auth.writes_need_encryption` only sessions over SignAndEncrypt SHALL be allowed to. The refusal SHALL be the status of the write or call, and `UserAccessLevel` SHALL show it.
 
 #### Scenario: An anonymous session
 - **WHEN** `auth.writes` is `authenticated` and an anonymous session writes a writable tag
-- **THEN** the write is refused with `BadUserAccessDenied` and audited with origin `anonymous`
+- **THEN** the write is refused with `BadUserAccessDenied` and the tag keeps its value
+
+#### Scenario: A signed but not encrypted session
+- **WHEN** `auth.writes_need_encryption` is on and an operator writes over an endpoint with mode Sign
+- **THEN** the write is refused with `BadUserAccessDenied`
+
+### Requirement: Tags a user may write
+A user SHALL accept `write_tags`, patterns of the only tags and gateway methods the user may write and call.
+
+#### Scenario: A panel for one line
+- **WHEN** user `hmi-line1` has `write_tags: ["Line1/*"]` and writes `Line2/Setpoint`
+- **THEN** the write is refused with `BadUserAccessDenied`
 
 ### Requirement: Token scopes
-An API token SHALL accept `scopes` with `connectors` and `tags` patterns. A write outside them SHALL be refused with 403, also when it reaches the PLC through a route.
+An operator token SHALL accept `scopes` with `connectors` and `tags` patterns. A direct write or call outside them SHALL be refused with 403. A value written to a tag SHALL NOT reach a device through a route or bridge when `connectors` is given and does not include that connector. A scoped token whose name is not unique SHALL stop the start.
 
 #### Scenario: A token for one line
 - **WHEN** token `line1-hmi` has `scopes.connectors: ["line1*"]` and writes to `press2`
 - **THEN** the write is refused with 403
+
+#### Scenario: Through a route
+- **WHEN** that token may write tag `To2`, which a route writes to `press2`
+- **THEN** nothing is sent to `press2` and the audit has the refusal with the token's name
 
 ### Requirement: Write audit
 Every write attempt to a PLC SHALL be recorded with time, connector, address, value, previous value if it was read, origin (token name, OPC UA user, source address of a connector, gateway method), the route or bridge that carried it, and result. Recording SHALL never block or fail a write.

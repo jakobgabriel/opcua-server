@@ -805,7 +805,7 @@
       }
      },
      "403": {
-      "description": "The write policy forbids the address (write_refused), or writes are frozen (writes_frozen)"
+      "description": "The token's scopes (out_of_scope) or the write policy forbid it (write_refused), or writes are frozen (writes_frozen)"
      },
      "409": {
       "description": "The state of the PLC forbids writes (plc_state), or the connector cannot write"

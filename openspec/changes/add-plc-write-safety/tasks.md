@@ -9,9 +9,9 @@
 - [x] 1.5 Bridges: points the policy forbids are read-only nodes; a changed policy applies live
 
 ## 2. Rights
-- [ ] 2.1 OPC UA: `auth.writes`, `auth.writes_need_encryption`, roles on tags and bridges; a
-      synchronous status for frozen writes
-- [ ] 2.2 REST: token scopes for connectors and tag patterns
+- [x] 2.1 OPC UA: `auth.writes`, `auth.writes_need_encryption`, `write_tags` per user
+- [x] 2.2 REST and WebSocket: token scopes for connectors and tag patterns
+- [ ] 2.3 A synchronous status for OPC UA writes that a freeze refuses
 
 ## 3. Audit, freeze, four-eyes
 - [x] 3.1 Audit records, ring buffer, `GET /api/v1/audit/writes`, log lines, optional file
@@ -30,7 +30,8 @@
 - [x] 5.2 e2e: each refusal path for API, route, bridge and OPC UA writes; audit contents; freeze
       over a restart; live policy change; queued writes; PLC state of seven kinds
 - [x] 5.3 Fuzz the policy config (`fuzz_write_policy`); chaos: policies, freeze and audit
-- [ ] 5.4 Unit tests and e2e for the later slices: canonical command text, signatures, four-eyes,
+- [x] 5.4 Unit tests and e2e of OPC UA write rights and token scopes
+- [ ] 5.5 Unit tests and e2e for the later slices: canonical command text, signatures, four-eyes,
       forged, unsigned, expired and replayed edge commands; fuzz the signed command parser;
       chaos: forged DCMDs
 

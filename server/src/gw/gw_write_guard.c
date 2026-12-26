@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include "gw_write_guard.h"
 
+#include "gw_scopes.h"
+
 #include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -267,12 +269,13 @@ static bool check(gw_gateway *gw, gw_wguard *g, gw_op *op, bool again) {
 }
 
 bool gw_wguard_admit(gw_gateway *gw, gw_wguard *g, const char *conn_id, gw_op *op, bool again) {
-    if (!g->device || (op->type != GW_OP_WRITE && op->type != GW_OP_CALL)) return true;
-    if (op->type == GW_OP_CALL && g->call_writes && !g->call_writes(op->address)) return true;
+    if (op->type != GW_OP_WRITE && op->type != GW_OP_CALL) return true;
+    bool in_scope = gw_scope_op_ok(gw, conn_id, op, &op->err);
+    if (!g->device || (op->type == GW_OP_CALL && g->call_writes && !g->call_writes(op->address))) return in_scope;
     gw_op_guard *o = op->guard = calloc(1, sizeof *o);
     o->conn = strdup(conn_id);
     if (op->type == GW_OP_WRITE) o->io = gw_wpol_io_for(g->policy, op->address);
-    return !(o->refused = !check(gw, g, op, again));
+    return !(o->refused = !in_scope || !check(gw, g, op, again));
 }
 
 void gw_op_guard_free(gw_op_guard *o) {

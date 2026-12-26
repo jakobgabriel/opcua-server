@@ -42,7 +42,7 @@ A PLC write moves a machine. These gaps matter more than for any other data the 
   user (or `anonymous`), route, bridge or edge command.
 - **OPC UA write rights.** `auth.writes` says who may write from OPC UA: `anyone`,
   `authenticated` or `role` (users with role `operator` or `hub`). `auth.writes_need_encryption`
-  refuses writes on unencrypted sessions. Bridges and tags can name the roles that may write them.
+  refuses writes on unencrypted sessions. `write_tags` limits a user to tags by pattern.
 - **REST token scopes.** A token can be limited to connectors and tag patterns.
 - **Write audit.** Every write attempt, allowed or refused, as a JSON log line (`audit/write`), in
   a ring buffer at `GET /api/v1/audit/writes` (admin), and optionally as OPC UA
@@ -70,8 +70,8 @@ A PLC write moves a machine. These gaps matter more than for any other data the 
 - Config schema (`hub.audit`), OpenAPI. `write_policy` is added to the schema of every device kind
   by the runtime, so the kinds' documents do not repeat it.
 - **Delivery in slices.** The first slice has the policy, the audit (REST, log, file) and the
-  freeze. OPC UA write rights, token scopes, OPC UA audit events, four-eyes and signed edge
-  commands follow; `tasks.md` says what is done.
+  freeze, the second the OPC UA write rights and token scopes. OPC UA audit events, four-eyes and
+  signed edge commands follow; `tasks.md` says what is done.
 - **Compatibility.** Defaults keep today's behaviour (no policy: open, `auth.writes: anyone`),
   with a startup warning for each PLC connector without a write policy. The `secure` profile
   defaults to `allowlist` with an empty list (read only) and `auth.writes: role`. Signed edge

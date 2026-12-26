@@ -7,11 +7,13 @@
 
 #include "gw_audit.h"
 #include "gw_schema.h"
+#include "gw_scopes.h"
 #include "gw_test.h"
 #include "gw_util.h"
 #include "gw_value.h"
 #include "gw_write_guard.h"
 #include "gw_write_policy.h"
+#include "srv_write_rights.h"
 
 static gw_wpol *pol(const char *json) {
     cJSON *j = cJSON_Parse(json);
@@ -366,6 +368,119 @@ static void test_audit(void) {
     free(path);
 }
 
+/* ---- who may write: OPC UA sessions */
+
+static void session_as(UA_UInt32 id, const char *user, UA_MessageSecurityMode mode) {
+    UA_UserNameIdentityToken un;
+    UA_AnonymousIdentityToken an;
+    UA_UserNameIdentityToken_init(&un);
+    UA_AnonymousIdentityToken_init(&an);
+    if (user) un.userName = UA_STRING((char *)user);
+    UA_ExtensionObject t;
+    if (user) UA_ExtensionObject_setValueNoDelete(&t, &un, &UA_TYPES[UA_TYPES_USERNAMEIDENTITYTOKEN]);
+    else UA_ExtensionObject_setValueNoDelete(&t, &an, &UA_TYPES[UA_TYPES_ANONYMOUSIDENTITYTOKEN]);
+    UA_EndpointDescription e;
+    UA_EndpointDescription_init(&e);
+    e.securityMode = mode;
+    UA_NodeId s = UA_NODEID_NUMERIC(1, id);
+    srv_write_rights_activated(&s, &t, &e);
+}
+
+static bool allows(UA_UInt32 id, const char *node, bool hub) {
+    UA_NodeId s = UA_NODEID_NUMERIC(1, id), n = UA_NODEID_STRING(2, (char *)node);
+    return srv_write_rights_allow(&s, &n, hub);
+}
+
+static void test_session_rights(void) {
+    char *tags[] = {"Line1/*", "Shared"};
+    SrvUser users[] = {{.user = "op", .role = "operator"}, {.user = "hub", .role = "hub"}, {.user = "guest"},
+                       {.user = "hmi1", .role = "operator", .write_tags = tags, .write_tags_count = 2},
+                       {.user = "none", .role = "operator", .write_tags = tags, .write_tags_count = 0},
+                       {.user = "_gateway", .role = "hub"}};
+    SrvAuth a = {.users = users, .users_count = 3};
+    const UA_MessageSecurityMode none = UA_MESSAGESECURITYMODE_NONE, sign = UA_MESSAGESECURITYMODE_SIGN,
+                                 enc = UA_MESSAGESECURITYMODE_SIGNANDENCRYPT;
+    srv_write_rights_init(&a); /* nothing restricted */
+    CHECK(allows(1, "T", true));
+    a.writes = SRV_WRITES_AUTHENTICATED;
+    srv_write_rights_init(&a);
+    CHECK(!allows(1, "T", true)); /* a session nobody activated */
+    UA_NodeId n = UA_NODEID_STRING(2, "T");
+    CHECK(!srv_write_rights_allow(NULL, &n, true));
+    session_as(1, NULL, none), session_as(2, "guest", none), session_as(3, "who", none);
+    CHECK(!allows(1, "T", true) && allows(2, "T", true) && !allows(3, "T", true));
+    session_as(1, "op", none); /* the session changes its user, and back */
+    CHECK(allows(1, "T", true));
+    session_as(1, NULL, none);
+    CHECK(!allows(1, "T", true));
+    UA_NodeId two = UA_NODEID_NUMERIC(1, 2);
+    srv_write_rights_closed(&two);
+    srv_write_rights_closed(&two);
+    CHECK(!allows(2, "T", true));
+    srv_write_rights_clear();
+
+    a.writes = SRV_WRITES_ROLE;
+    a.users_count = 6;
+    srv_write_rights_init(&a);
+    for (UA_UInt32 i = 100; i < 2100; i++) session_as(i, i % 2 ? "op" : "guest", none);
+    bool ok = true;
+    for (UA_UInt32 i = 100; i < 2100; i++) ok = ok && allows(i, "T", false) == (i % 2 == 1);
+    CHECK(ok);
+    session_as(1, "hub", none), session_as(2, "hmi1", none), session_as(3, "none", none);
+    CHECK(allows(1, "T", true) && !allows(3, "Shared", true) && !allows(3, "", true));
+    CHECK(allows(2, "Line1/Speed", true) && allows(2, "Shared", true) && allows(2, "method:Line1/Reset", true));
+    CHECK(!allows(2, "Line2/Speed", true) && !allows(2, "method:Line2/Reset", true) && !allows(2, "", true));
+    CHECK(!allows(2, "Line1/Speed", false)); /* patterns name the gateway's tags, not other namespaces */
+    char *lng = malloc(5000);
+    memset(lng, 'x', 4999);
+    memcpy(lng, "Line1/", 6);
+    lng[4999] = 0;
+    CHECK(allows(2, lng, true));
+    free(lng);
+    UA_NodeId s = UA_NODEID_NUMERIC(1, 2), nul = UA_NODEID_STRING(2, "Shared"), num = UA_NODEID_NUMERIC(2, 5);
+    nul.identifier.string = (UA_String){9, (UA_Byte *)"Shared\0/x"};
+    CHECK(!srv_write_rights_allow(&s, &nul, true) && !srv_write_rights_allow(&s, &num, true));
+    srv_write_rights_clear();
+
+    a.writes = SRV_WRITES_ANYONE;
+    a.writes_need_encryption = true;
+    srv_write_rights_init(&a);
+    session_as(1, "op", none), session_as(2, "op", sign), session_as(3, NULL, enc), session_as(4, "_gateway", none);
+    CHECK(!allows(1, "T", true) && !allows(2, "T", true) && allows(3, "T", true));
+    CHECK(allows(4, "T", true)); /* the gateway's own session never leaves the server */
+    srv_write_rights_clear();
+}
+
+/* ---- API tokens with scopes */
+
+static bool tokens_ok(const char *tokens, const char *why) {
+    char *s = gw_printf("{\"hub\":{\"auth\":{\"tokens\":%s}}}", tokens);
+    cJSON *doc = cJSON_Parse(s);
+    CHECK(doc != NULL);
+    gw_config c = {0};
+    gw_err err = {0};
+    bool ok = gw_config_parse(doc, NULL, &c, &err);
+    if (why) CHECK(!ok && err.message && strstr(err.message, why));
+    gw_config_clear(&c);
+    gw_err_clear(&err);
+    cJSON_Delete(doc);
+    free(s);
+    return ok;
+}
+
+static void test_scopes(void) {
+#define TOK(name, role, scopes) "{\"name\":\"" name "\",\"role\":\"" role "\",\"token\":\"t-" name role "\"" scopes "}"
+    CHECK(tokens_ok("[" TOK("a", "operator", ",\"scopes\":{\"connectors\":[\"line1*\"]}") "," TOK("b", "admin", "") "]", NULL));
+    tokens_ok("[" TOK("a", "admin", ",\"scopes\":{\"tags\":[\"x\"]}") "]", "only operator");
+    tokens_ok("[" TOK("a", "operator", ",\"scopes\":{\"tags\":[\"x\"]}") "," TOK("a", "admin", "") "]", "two tokens");
+    static const char *const BAD[] = {"[]", "\"*\"", "null", "{\"tag\":[]}", "{\"tags\":\"*\"}", "{\"tags\":[1]}", "{\"tags\":[\"\"]}"};
+    for (size_t i = 0; i < sizeof BAD / sizeof *BAD; i++) {
+        cJSON *j = cJSON_Parse(BAD[i]);
+        CHECK(gw_scopes_invalid(j) != NULL);
+        cJSON_Delete(j);
+    }
+}
+
 int main(void) {
     RUN(test_patterns);
     RUN(test_modes);
@@ -374,5 +489,7 @@ int main(void) {
     RUN(test_schema);
     RUN(test_guard);
     RUN(test_audit);
+    RUN(test_session_rights);
+    RUN(test_scopes);
     TEST_MAIN_END();
 }

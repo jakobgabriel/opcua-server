@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gw_scopes.h"
 #include "gw_api.h"
 #include "gw_bus.h"
 #include "gw_conn.h"
@@ -273,7 +274,7 @@ static void op_write(ws_client *c, const cJSON *id, const cJSON *msg) {
         send_error(c, id, &err);
         return;
     }
-    if (!gw_api_record(msg, c->token, &rec, &err)) {
+    if (!gw_scope_tag_ok(c->gw, c->token, name, &err) || !gw_api_record(msg, c->token, &rec, &err)) {
         send_error(c, id, &err);
         return;
     }

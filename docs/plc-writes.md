@@ -126,6 +126,7 @@ default for PLC kinds is 0: a write fails at once instead of reaching the machin
 | Code | Status | |
 |---|---|---|
 | `write_refused` | 403 | the policy forbids the address or method |
+| `out_of_scope` | 403 | the token's [scopes](#token-scopes) do not include the connector or tag |
 | `writes_frozen` | 403 | writes are frozen |
 | `value_out_of_limits` | 422 | outside `min`, `max`, `max_step` or `values` |
 | `plc_state` | 409 | the PLC is in a state listed in `refuse_when` |
@@ -135,7 +136,7 @@ default for PLC kinds is 0: a write fails at once instead of reaching the machin
 For the REST API these are in the response. **OPC UA clients are not told**: writes from OPC UA are
 handed on after the server has answered, so a client gets Good, and a bridge point then shows
 the PLC's value again. Clients should read back what they wrote. Only points the policy forbids
-altogether refuse the write directly, because they are read-only nodes. A tag that a route writes
+altogether, and writes by users without [write rights](#opc-ua-write-rights), are refused directly. A tag that a route writes
 to a PLC keeps the refused value; the route shows the error.
 
 ## Audit
@@ -203,13 +204,66 @@ server: each [edge](edge-fleet.md) has its own.
 
 ## Who may write
 
-- **REST**: tokens with the role `operator` or `admin`. A token's role applies to all connectors.
-- **OPC UA**: every session that may connect can write to writable tags and points, anonymous ones
-  too. Turn `auth.anonymous` off and leave only
-  [encrypted endpoints](security.md#endpoints-and-modes) where PLCs can be written.
+- **REST and WebSocket**: tokens with the role `operator` or `admin`. An operator token can be
+  limited to connectors and tags with [scopes](#token-scopes).
+- **OPC UA**: by default every session that may connect, anonymous ones too. Limit that with
+  [`auth.writes`](#opc-ua-write-rights).
 - **Edges**: the central server's write commands travel as Sparkplug DCMDs, which are not signed.
   Whoever can publish on the broker can send them, so give each client its own credentials and
   topic rights. A `write_policy` in the edge's connector config is checked at the edge.
+
+### OPC UA write rights
+
+<!-- config: opcua-write-rights -->
+```json
+{
+  "auth": {
+    "anonymous": true,
+    "writes": "role",
+    "writes_need_encryption": true,
+    "username_password": [
+      {"user": "shift-lead", "password_env": "PW_SHIFT_LEAD", "role": "operator"},
+      {"user": "hmi-line1", "password_env": "PW_HMI1", "role": "operator", "write_tags": ["Line1/*"]},
+      {"user": "historian", "password_env": "PW_HISTORIAN"}
+    ]
+  }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `auth.writes` | `anyone` (default), `authenticated` (a user name or a user certificate) or `role` (users with the role `operator` or `hub`). |
+| `auth.writes_need_encryption` | Only sessions over `SignAndEncrypt` may write. |
+| `write_tags` of a user | The only tags, bridge points and gateway methods this user may write and call, by [pattern](#patterns). Nodes outside the gateway's namespace are then read-only for them. |
+
+These rights apply to **writing variables and calling methods**, in all namespaces; everybody may
+read. A client without the right gets `BadUserAccessDenied` for a write and `BadNotExecutable` for a
+call at once, and sees it before in `UserAccessLevel` and `UserExecutable`. These refusals are not
+in the audit. A change needs a restart of the server.
+
+### Token scopes
+
+<!-- config: token-scopes -->
+```json
+{
+  "hub": {"auth": {"tokens": [
+    {"name": "admin", "role": "admin", "token_env": "HUB_ADMIN_TOKEN"},
+    {"name": "line1-hmi", "role": "operator", "token_env": "HUB_LINE1_TOKEN",
+     "scopes": {"tags": ["Line1/*"], "connectors": ["line1-*"]}}
+  ]}}
+}
+```
+
+- `connectors`: connectors it may write to and whose methods it may call. Without the list: none.
+- `tags`: tags it may write. Without the list: none.
+
+A value written to a tag may go on to a PLC through a route or bridge. With `connectors` it gets
+there only when that connector is in the list, else the write is refused at the connector (403
+`out_of_scope` in the audit; the tag keeps the value). Without `connectors` the right to write the
+tag is enough. Through the built-in connector `local`, tags count as tags.
+
+Scopes limit writing, not reading. Only operator tokens have them, and such a token needs a name no
+other token has.
 
 ## Settings in the PLC
 

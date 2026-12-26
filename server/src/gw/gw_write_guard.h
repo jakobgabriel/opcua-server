@@ -34,8 +34,8 @@ void gw_wguard_configure(gw_wguard *g, const cJSON *config);
 const gw_wpol *gw_wguard_policy(const gw_wguard *g);
 
 /* Check a write or call before it goes to the connection. again: it was checked before it went into
- * the offline queue, so its rate is not counted a second time. false: op->err is set. Reads and the
- * operations of kinds that are not devices always pass. */
+ * the offline queue, so its rate is not counted a second time. false: op->err is set. Reads always
+ * pass; for kinds that are not devices only the scopes of an API token count. */
 bool gw_wguard_admit(gw_gateway *gw, gw_wguard *g, const char *conn_id, gw_op *op, bool again);
 /* Record how it ended. */
 void gw_wguard_done(gw_gateway *gw, gw_op *op);

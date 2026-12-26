@@ -13,7 +13,7 @@ Order of checks; the first refusal wins and is audited with its reason.
 On the gateway thread, when the write is accepted:
 
 1. write freeze;
-2. origin rights (OPC UA user role, token scope) - later slice;
+2. token scope (the rights of OPC UA users are checked before, see below);
 3. `mode`, then `deny`, then `allow`;
 4. value limits (`values`, `min`/`max`);
 5. rate limits (token bucket per connector, minimum interval per address);
@@ -37,8 +37,7 @@ Refusals are HTTP 403 (rights, policy, freeze), 422 (limits), 409 (PLC state), 4
 
 **OPC UA clients.** Client writes are applied asynchronously: the server has answered Good before
 the gateway sees the value. So a refused value, a freeze or a route to a forbidden address does not
-reach the client as a status; the bridge point goes back to the PLC's value. A synchronous status
-needs a hook in the server's access control and comes with `auth.writes`.
+reach the client as a status; the bridge point goes back to the PLC's value.
 
 ## Config
 
@@ -76,6 +75,19 @@ through tags, routes and bridges, so the audit names the person, not the route; 
 route or bridge. A write through the built-in `local` connector comes back as a client write of the
 gateway's own user; a short-lived map keeps who made it. open62541 1.4 does not pass the session to
 asynchronous methods, so a method call is known by its method only.
+
+## Rights
+
+**OPC UA.** The rights of a session are worked out once, in the access control's `activateSession`
+(user, role, security mode of the endpoint), and looked up in `getUserAccessLevel` and
+`getUserExecutable`. So the client gets the status at once and sees the node as read-only. Methods
+are included, since a method can write to a device; those of namespace 0 are not. `write_tags` is on
+the user rather than `write_roles` on tags and bridges: there are only two roles, and "this panel may
+write this line" is one entry in one place. The library asks the same hook for a read of
+`UserAccessLevel` and for a write, so these refusals cannot be told apart and are not audited.
+
+**REST.** Scopes are checked for tags in the API and for connectors in the guard, by the token named
+in `gw_value.by`, so that they also hold for values that come through a route or bridge.
 
 ## Audit
 

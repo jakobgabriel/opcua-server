@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gw_scopes.h"
 #include "gw_api.h"
 #include "gw_core.h"
 #include "gw_ua.h"
@@ -64,7 +65,7 @@ static void h_batch(gw_gateway *gw, gw_req *req, char **p) {
         const char *name = gw_json_str(it, "name", "");
         gw_value rec;
         gw_tag *t = NULL;
-        if (gw_api_record(it, gw_req_token(req), &rec, &err)) {
+        if (gw_scope_tag_ok(gw, gw_req_token(req), name, &err) && gw_api_record(it, gw_req_token(req), &rec, &err)) {
             t = gw_tags_write(gw->tags, name, &rec, &err);
             gw_value_clear(&rec);
         }
@@ -90,7 +91,8 @@ static void h_put_value(gw_gateway *gw, gw_req *req, char **p) {
     gw_err err = {0};
     cJSON *body = gw_req_json(req, &err);
     gw_value rec;
-    if (!body || !gw_api_check_body(body, "ValueIn", &err) || !gw_api_record(body, gw_req_token(req), &rec, &err)) {
+    if (!body || !gw_api_check_body(body, "ValueIn", &err) || !gw_scope_tag_ok(gw, gw_req_token(req), p[0], &err) ||
+        !gw_api_record(body, gw_req_token(req), &rec, &err)) {
         gw_http_respond_err(req, &err);
         return;
     }

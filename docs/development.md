@@ -70,7 +70,7 @@ cd server/build && ctest --output-on-failure
 | Test | What it covers |
 |---|---|
 | `gw_core` (`test_gw_core`) | values, coercion, JSON pointer, topic matching, hashing, schema validator, config parsing, the event loop, the Sparkplug B codec; every config in `config/` and `deploy/`, every bridge in `examples/bridges/`, and every `<!-- config: -->`/`<!-- example: -->` block in `docs/` validates |
-| `writes` (`test_writes`) | writing to devices: the write policy (patterns, limits, steps, methods), rates, PLC state, read-back, the audit's ring, queries and file rotation |
+| `writes` (`test_writes`) | writing to devices: the write policy (patterns, limits, steps, methods), rates, PLC state, read-back, the audit's ring, queries and file rotation, write rights of OPC UA sessions, token scopes |
 | `e2e` (`test_e2e`) | starts Mosquitto and the server per scenario: OPC UA users with `password_env`, the WebSocket API and connector, all six bridge directions with write-back, methods and events, then 1000 changes/s for `$E2E_THROUGHPUT_S` seconds (default 5, 0 skips) |
 
 `test_e2e` skips (exit code 77) without Mosquitto; point `$MOSQUITTO` at the broker binary.

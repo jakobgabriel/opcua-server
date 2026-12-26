@@ -213,12 +213,15 @@ static size_t on_body(char *p, size_t s, size_t n, void *ud) {
 }
 
 /* status code; *out (if given) the parsed body or NULL; the body sent as content_type */
+static const char *api_token = TOKEN; /* changed by tests of roles and scopes */
 static long api_ct(const char *method, const char *path, const char *body, const char *content_type, cJSON **out) {
     CURL *c = curl_easy_init();
     char url[512], ct[128];
     snprintf(url, sizeof url, "http://127.0.0.1:%d/api/v1%s", http_port, path);
     snprintf(ct, sizeof ct, "Content-Type: %s", content_type);
-    struct curl_slist *h = curl_slist_append(NULL, "Authorization: Bearer " TOKEN);
+    char au[128];
+    snprintf(au, sizeof au, "Authorization: Bearer %s", api_token);
+    struct curl_slist *h = curl_slist_append(NULL, au);
     h = curl_slist_append(h, ct);
     buf b = {0};
     curl_easy_setopt(c, CURLOPT_URL, url);
@@ -4884,7 +4887,9 @@ static UA_ByteString file_bytes(const char *path) {
 }
 
 /* Connects with an application certificate over Basic256Sha256/SignAndEncrypt. */
-static UA_StatusCode ua_connect_secure(const UA_ByteString *cert, const UA_ByteString *key, const char *app_uri) {
+/* A connected client over Basic256Sha256 (user NULL: anonymous), or NULL with *rc saying why. */
+static UA_Client *ua_open_secure(const UA_ByteString *cert, const UA_ByteString *key, const char *app_uri,
+                                 UA_MessageSecurityMode mode, const char *user, const char *password, UA_StatusCode *rc) {
     UA_ClientConfig cfg;
     memset(&cfg, 0, sizeof cfg);
     cfg.logging = UA_Log_Stdout_new(UA_LOGLEVEL_FATAL);
@@ -4892,15 +4897,23 @@ static UA_StatusCode ua_connect_secure(const UA_ByteString *cert, const UA_ByteS
     /* the client side accepts any server certificate: only the server's verdict is tested */
     if (cfg.certificateVerification.clear) cfg.certificateVerification.clear(&cfg.certificateVerification);
     UA_CertificateVerification_AcceptAll(&cfg.certificateVerification);
-    cfg.securityMode = UA_MESSAGESECURITYMODE_SIGNANDENCRYPT;
+    cfg.securityMode = mode;
     cfg.securityPolicyUri = UA_STRING_ALLOC("http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256");
     UA_String_clear(&cfg.clientDescription.applicationUri);
     cfg.clientDescription.applicationUri = UA_STRING_ALLOC(app_uri);
     UA_Client *c = UA_Client_newWithConfig(&cfg);
     char url[64];
     snprintf(url, sizeof url, "opc.tcp://127.0.0.1:%d", ua_port);
-    UA_StatusCode rc = UA_Client_connect(c, url);
+    *rc = user ? UA_Client_connectUsername(c, url, user, password) : UA_Client_connect(c, url);
+    if (*rc == UA_STATUSCODE_GOOD) return c;
     UA_Client_delete(c);
+    return NULL;
+}
+
+static UA_StatusCode ua_connect_secure(const UA_ByteString *cert, const UA_ByteString *key, const char *app_uri) {
+    UA_StatusCode rc;
+    UA_Client *c = ua_open_secure(cert, key, app_uri, UA_MESSAGESECURITYMODE_SIGNANDENCRYPT, NULL, NULL, &rc);
+    if (c) UA_Client_delete(c);
     return rc;
 }
 
@@ -5554,6 +5567,143 @@ static void audit_show(const char *query) {
         if (!_a) audit_show(q);                                            \
     } while (0)
 
+/* Who may write: OPC UA sessions by user, tag and encryption; API tokens by connector and tag. */
+static UA_StatusCode call_add(UA_Client *c) {
+    UA_UInt16 ns = ua_ns(c, "urn:opcua-server:demo");
+    UA_Double x[2] = {1, 2};
+    UA_Variant in[2];
+    for (int i = 0; i < 2; i++) UA_Variant_setScalar(&in[i], &x[i], &UA_TYPES[UA_TYPES_DOUBLE]);
+    size_t n = 0;
+    UA_Variant *out = NULL;
+    UA_StatusCode st = UA_Client_call(c, UA_NODEID_STRING(ns, "Demo"), UA_NODEID_STRING(ns, "Add"), 2, in, &n, &out);
+    UA_Array_delete(out, n, &UA_TYPES[UA_TYPES_VARIANT]);
+    return st;
+}
+
+static bool seen_writable(UA_Client *c, UA_UInt16 ns, const char *tag) {
+    UA_Byte l = 0;
+    UA_Client_readUserAccessLevelAttribute(c, UA_NODEID_STRING(ns, (char *)tag), &l);
+    return l & UA_ACCESSLEVELMASK_WRITE;
+}
+
+static void test_write_rights(void) {
+    const UA_StatusCode DENIED = UA_STATUSCODE_BADUSERACCESSDENIED, GOOD = UA_STATUSCODE_GOOD;
+    mb_server srv = {.map = modbus_mapping_new(100, 100, 200, 100)};
+    pthread_mutex_init(&srv.mu, NULL);
+    CHECKM(mb_server_start(&srv), "Modbus test server listens");
+    char *dir = gw_printf("%s/rights-pki", workdir), *mb = gw_printf("\"config\":{\"host\":\"127.0.0.1\",\"port\":%d}}", mb_port);
+    char *c = gw_printf(
+        "{\"endpoint\":{\"port\":%%1$d,\"app_uri\":\"urn:e2e:rights\"},"
+        "\"security\":{\"policies\":[\"None\"],\"auto_cert\":{\"dir\":\"%s\"}},"
+        "\"auth\":{\"anonymous\":true,\"writes\":\"role\",\"username_password\":["
+        "{\"user\":\"op\",\"password\":\"op-pw-1\",\"role\":\"operator\"},{\"user\":\"guest\",\"password\":\"guest-pw-1\"},"
+        "{\"user\":\"hmi1\",\"password\":\"hmi1-pw-1\",\"role\":\"operator\",\"write_tags\":[\"Line1/*\"]}]},"
+        "\"hub\":{\"listen\":\"127.0.0.1:%%2$d\",\"auth\":{\"tokens\":["
+        "{\"name\":\"admin\",\"role\":\"admin\",\"token\":\"" TOKEN "\"},"
+        "{\"name\":\"l1\",\"role\":\"operator\",\"token\":\"line1token\",\"scopes\":{\"connectors\":[\"line1*\",\"local\"],\"tags\":[\"Line1/*\",\"To2\"]}},"
+        "{\"name\":\"t\",\"role\":\"operator\",\"token\":\"tagtoken\",\"scopes\":{\"tags\":[\"To2\"]}}]},"
+        "\"connectors\":[{\"id\":\"line1-plc\",\"kind\":\"modbus\",%s,{\"id\":\"press2\",\"kind\":\"modbus\",%s],"
+        "\"tags\":[{\"name\":\"Line1/SP\",\"datatype\":\"double\"},{\"name\":\"Line2/SP\",\"datatype\":\"double\"},{\"name\":\"To2\",\"datatype\":\"double\"}],"
+        "\"routes\":[{\"id\":\"to2\",\"source\":\"tag:To2\",\"target\":\"press2:hr/10\"}]}}", dir, mb, mb);
+    bool up = start_server(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("press2", "running") && connector_state_is("line1-plc", "running") && connector_state_is("local", "running"), 8000), "connectors run");
+    UA_Client *an = ua_connect(), *op = ua_connect_as("op", "op-pw-1"), *gu = ua_connect_as("guest", "guest-pw-1"), *h1 = ua_connect_as("hmi1", "hmi1-pw-1");
+    CHECKM(an && op && gu && h1, "clients connect");
+    if (an && op && gu && h1) {
+        UA_UInt16 ns = ua_ns(an, "urn:opcua-server:hub");
+        CHECKM(ua_write_double(an, ns, "Line1/SP", 1) == DENIED && !seen_writable(an, ns, "Line1/SP"), "anonymous may not write, and sees that");
+        CHECKM(ua_write_double(gu, ns, "Line1/SP", 1) == DENIED, "nor a user without a role");
+        CHECKM(ua_write_double(op, ns, "Line1/SP", 2) == GOOD && ua_write_double(op, ns, "Line2/SP", 2) == GOOD && seen_writable(op, ns, "Line2/SP"), "an operator may");
+        CHECKM(ua_write_double(h1, ns, "Line1/SP", 3) == GOOD && ua_write_double(h1, ns, "Line2/SP", 3) == DENIED, "write_tags limits a user to its tags");
+        CHECKM(WAIT_FOR(tag_num("Line1/SP") == 3, 3000) && tag_num("Line2/SP") == 2, "the values say the same");
+        UA_StatusCode ca = call_add(an), co = call_add(op), ch = call_add(h1);
+        CHECKM(ca == UA_STATUSCODE_BADNOTEXECUTABLE && co == GOOD && ch == UA_STATUSCODE_BADNOTEXECUTABLE, "methods likewise (%s, %s, %s)",
+               UA_StatusCode_name(ca), UA_StatusCode_name(co), UA_StatusCode_name(ch));
+    }
+    if (an) UA_Client_delete(an);
+    if (op) UA_Client_delete(op);
+    if (gu) UA_Client_delete(gu);
+    if (h1) UA_Client_delete(h1);
+    CHECKM(api("PUT", "/tags/Line2/SP/value", "{\"value\":4}", NULL) == 200, "REST is not affected by auth.writes");
+    char code[64];
+    CHECKM(dev_write("local", "nsu=urn:opcua-server:hub;s=Line2/SP", "5", NULL) == 200 && WAIT_FOR(tag_num("Line2/SP") == 5, 3000), "nor is the gateway's own connection");
+
+    api_token = "line1token";
+    CHECKM(dev_write("line1-plc", "hr/1", "7", NULL) == 200 && mb_hr(&srv, 1) == 7, "a scoped token writes to its connector");
+    CHECKM(dev_write("press2", "hr/2", "7", code) == 403 && !strcmp(code, "out_of_scope") && mb_hr(&srv, 2) == 0, "but not to another");
+    CHECKM(api("POST", "/connectors/press2/call", "{\"method\":\"raw_request\",\"args\":{}}", NULL) == 403, "nor call its methods");
+    CHECKM(api("PUT", "/tags/Line1/SP/value", "{\"value\":6}", NULL) == 200 && api("PUT", "/tags/Line2/SP/value", "{\"value\":6}", NULL) == 403, "tags by pattern");
+    cJSON *o = NULL;
+    long st = api("POST", "/tags/values", "{\"writes\":[{\"name\":\"Line1/SP\",\"value\":8},{\"name\":\"Line2/SP\",\"value\":8}]}", &o);
+    const cJSON *rs = cJSON_GetObjectItem(o, "results");
+    CHECKM(st == 207 && cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetArrayItem(rs, 0), "ok")) &&
+               gw_str_eq(gw_json_str(cJSON_GetArrayItem(rs, 1), "code", NULL), "out_of_scope"), "in a batch, one by one");
+    cJSON_Delete(o);
+    CHECKM(dev_write("local", "nsu=urn:opcua-server:hub;s=Line2/SP", "9", code) == 403 && tag_num("Line2/SP") == 5, "local is no way around the tags");
+    CHECKM(api("PUT", "/tags/To2/value", "{\"value\":11}", NULL) == 200, "a tag that a route writes to another connector");
+    CHECKM(api("GET", "/tags/Line2/SP/value", NULL, NULL) == 200, "reading is not limited");
+    wsc *w = ws_open("/api/v1/ws?access_token=line1token");
+    CHECKM(w != NULL, "a WebSocket client with the scoped token");
+    if (w) {
+        ws_send(w, "{\"op\":\"write\",\"id\":1,\"name\":\"Line2/SP\",\"value\":21}");
+        ws_send(w, "{\"op\":\"call\",\"id\":2,\"connector\":\"press2\",\"method\":\"raw_request\",\"args\":{}}");
+        ws_send(w, "{\"op\":\"write\",\"id\":3,\"name\":\"Line1/SP\",\"value\":22}");
+        CHECKM(WAIT_FOR(tag_num("Line1/SP") == 22, 3000), "writes its tags");
+        sleep_ms(200);
+        ws_close(w);
+        CHECKM(tag_num("Line2/SP") == 5, "but not others");
+    }
+    api_token = TOKEN;
+    CHECK_AUDIT("connector=press2&address=hr/10", "api", "l1", "route:to2", "refused", "... does not get there");
+    CHECK_AUDIT("connector=press2&address=hr/2", "api", "l1", NULL, "refused", "the direct attempt is audited");
+    CHECK_AUDIT("connector=press2&address=raw_request", "api", "l1", NULL, "refused", "and the method call");
+    CHECKM(mb_hr(&srv, 10) == 0, "nothing was written");
+    /* the test device serves one connection at a time */
+    CHECKM(api("POST", "/connectors/line1-plc/stop", NULL, NULL) < 300, "the other connector stops");
+    CHECKM(WAIT_FOR(connector_state_is("press2", "running") && dev_write("press2", "hr/20", "1", NULL) == 200, 8000), "press2 has the device");
+    api_token = "tagtoken";
+    CHECKM(api("PUT", "/tags/To2/value", "{\"value\":12}", NULL) == 200 && WAIT_FOR(mb_hr(&srv, 10) == 12, 3000), "with only tags, the route carries it");
+    CHECKM(dev_write("press2", "hr/10", "13", NULL) == 403, "but nothing goes to a connector directly");
+    api_token = TOKEN;
+    stop(&server_pid);
+
+    /* encryption */
+    static const char NONE[] = "[\"None\"]", ROLE[] = "\"writes\":\"role\"";
+    char *a1 = strstr(c, NONE), *a2 = strstr(c, ROLE);
+    char *c2 = gw_printf("%.*s[\"None\",\"Basic256Sha256\"]%.*s\"writes_need_encryption\":true%s", (int)(a1 - c), c,
+                         (int)(a2 - a1 - (int)sizeof NONE + 1), a1 + sizeof NONE - 1, a2 + sizeof ROLE - 1);
+    up = start_server(c2);
+    free(c2);
+    CHECKM(up, "server starts with writes_need_encryption");
+    if (up) {
+        char *cp = gw_printf("%s/server.der", dir), *kp = gw_printf("%s/server.key.der", dir);
+        UA_ByteString cert = file_bytes(cp), key = file_bytes(kp);
+        free(cp), free(kp);
+        UA_StatusCode rs1, rs2;
+        UA_Client *plain = ua_connect(); /* a user name is not even offered without encryption */
+        UA_Client *sig = ua_open_secure(&cert, &key, "urn:e2e:rights", UA_MESSAGESECURITYMODE_SIGN, "op", "op-pw-1", &rs1);
+        UA_Client *enc = ua_open_secure(&cert, &key, "urn:e2e:rights", UA_MESSAGESECURITYMODE_SIGNANDENCRYPT, "op", "op-pw-1", &rs2);
+        CHECKM(sig && enc, "clients connect (%s, %s)", UA_StatusCode_name(rs1), UA_StatusCode_name(rs2));
+        UA_UInt16 ns = enc ? ua_ns(enc, "urn:opcua-server:hub") : 0;
+        CHECKM(plain && ua_write_double(plain, ns, "Line1/SP", 1) == DENIED, "no write without encryption");
+        CHECKM(sig && ua_write_double(sig, ns, "Line1/SP", 1) == DENIED, "nor with only a signature");
+        CHECKM(enc && ua_write_double(enc, ns, "Line1/SP", 1) == GOOD, "with encryption, yes");
+        if (plain) UA_Client_delete(plain);
+        if (sig) UA_Client_delete(sig);
+        if (enc) UA_Client_delete(enc);
+        UA_ByteString_clear(&cert), UA_ByteString_clear(&key);
+        CHECKM(WAIT_FOR(connector_state_is("local", "running"), 8000) && dev_write("local", "nsu=urn:opcua-server:hub;s=Line2/SP", "5", NULL) == 200, "the gateway's own connection still writes");
+    }
+out:
+    api_token = TOKEN;
+    stop(&server_pid);
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    free(c), free(dir), free(mb);
+}
+
 #define WP_CONN                                                                                                        \
     "{%s\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"timeout_ms\":300,\"max_queue\":10,"            \
     "\"reconnect\":{\"initial_ms\":200,\"max_ms\":400},\"write_policy\":%s}}"
@@ -5891,6 +6041,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_pccc);
     SCENARIO(test_cip);
     SCENARIO(test_write_policy);
+    SCENARIO(test_write_rights);
     SCENARIO(test_write_plc_state);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);

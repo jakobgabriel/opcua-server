@@ -53,9 +53,12 @@ the server returns its endpoints with the URL the client asked for.
 | Key | Type | Default | Meaning |
 |-----|------|---------|---------|
 | `anonymous` | bool | `true` | Offer the anonymous token. |
-| `username_password[]` | array | `[]` | `{user, password}` or `{user, password_env}`; optional `role: "hub"`. |
+| `username_password[]` | array | `[]` | `{user, password}` or `{user, password_env}`; optional `role` and `write_tags`. |
 | `username_password[].password_env` | string | — | Name of an environment variable holding the password; the server refuses to start when it is unset. |
-| `username_password[].role` | `hub` | — | May add/delete nodes in `urn:opcua-server:hub`. |
+| `username_password[].role` | `operator`, `hub` | — | `operator` may write with `writes: "role"`. `hub` may too, and adds and deletes nodes in `urn:opcua-server:hub`. |
+| `username_password[].write_tags` | array | — | The only tags and gateway methods this user may write and call, as patterns (`Line1/*`). |
+| `writes` | `anyone`, `authenticated`, `role` | `anyone` | Which sessions may write variables and call methods, see [OPC UA write rights](plc-writes.md#opc-ua-write-rights). |
+| `writes_need_encryption` | bool | `false` | Only sessions over `SignAndEncrypt` may write and call methods. |
 | `x509` | bool | `false` | Offer the X.509 certificate user token. Combine with `security.client_certificates: trust_list`, otherwise any certificate logs in. When `false` the token is not offered at all. |
 | `allow_node_management_all` | bool | `false` | Every session may call AddNodes/DeleteNodes anywhere (the library default). |
 

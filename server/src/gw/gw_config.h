@@ -16,6 +16,7 @@ typedef struct {
     char *name;
     gw_role role;
     char sha256[65];
+    cJSON *scopes; /* NULL: may write everything its role allows */
 } gw_token;
 
 typedef struct {

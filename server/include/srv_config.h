@@ -26,8 +26,12 @@ typedef struct {
 typedef struct {
     char *user;
     char *password;
-    char *role;              /* NULL or "hub" */
+    char *role;              /* NULL, "operator" or "hub" */
+    char **write_tags;       /* patterns of the tags this user may write; NULL: every one */
+    size_t write_tags_count;
 } SrvUser;
+
+typedef enum { SRV_WRITES_ANYONE = 0, SRV_WRITES_AUTHENTICATED, SRV_WRITES_ROLE } SrvWrites;
 
 typedef struct {
     bool anonymous;
@@ -35,6 +39,8 @@ typedef struct {
     size_t users_count;
     bool x509;
     bool allow_node_management_all;
+    SrvWrites writes;            /* who may write variables and call methods */
+    bool writes_need_encryption; /* ... and only over SignAndEncrypt */
 } SrvAuth;
 
 typedef struct {

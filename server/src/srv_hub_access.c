@@ -1,5 +1,6 @@
 #include "srv_log.h"
 #include "srv_hub_access.h"
+#include "srv_write_rights.h"
 
 #include <open62541/plugin/accesscontrol.h>
 #include <open62541/types.h>
@@ -194,7 +195,47 @@ static UA_Byte hub_getUserAccessLevel(UA_Server *server, UA_AccessControl *ac,
     if (nodeId && in_hub_ns(server, nodeId->namespaceIndex) && !session_is_hub(server, sessionId)) {
         level &= (UA_Byte)~UA_ACCESSLEVELMASK_HISTORYWRITE;
     }
+    if ((level & (UA_ACCESSLEVELMASK_WRITE | UA_ACCESSLEVELMASK_HISTORYWRITE)) && nodeId &&
+        !srv_write_rights_allow(sessionId, nodeId, in_hub_ns(server, nodeId->namespaceIndex))) {
+        level &= (UA_Byte)~(UA_ACCESSLEVELMASK_WRITE | UA_ACCESSLEVELMASK_HISTORYWRITE);
+    }
     return level;
+}
+
+/* Methods can write to a device as well. Those of OPC UA itself (namespace 0) only serve the session. */
+static bool may_call(UA_Server *server, const UA_NodeId *sessionId, const UA_NodeId *methodId) {
+    return !methodId->namespaceIndex ||
+           srv_write_rights_allow(sessionId, methodId, in_hub_ns(server, methodId->namespaceIndex));
+}
+
+static UA_Boolean hub_getUserExecutable(UA_Server *server, UA_AccessControl *ac, const UA_NodeId *sessionId,
+                                        void *sessionContext, const UA_NodeId *methodId, void *methodContext) {
+    return may_call(server, sessionId, methodId) &&
+           (!g_hub.inner.getUserExecutable ||
+            g_hub.inner.getUserExecutable(server, ac, sessionId, sessionContext, methodId, methodContext));
+}
+
+static UA_Boolean hub_getUserExecutableOnObject(UA_Server *server, UA_AccessControl *ac, const UA_NodeId *sessionId,
+                                                void *sessionContext, const UA_NodeId *methodId, void *methodContext,
+                                                const UA_NodeId *objectId, void *objectContext) {
+    return may_call(server, sessionId, methodId) &&
+           (!g_hub.inner.getUserExecutableOnObject ||
+            g_hub.inner.getUserExecutableOnObject(server, ac, sessionId, sessionContext, methodId, methodContext,
+                                                  objectId, objectContext));
+}
+
+static UA_StatusCode hub_activateSession(UA_Server *server, UA_AccessControl *ac,
+                                         const UA_EndpointDescription *endpoint, const UA_ByteString *certificate,
+                                         const UA_NodeId *sessionId, const UA_ExtensionObject *token,
+                                         void **sessionContext) {
+    UA_StatusCode rc = g_hub.inner.activateSession(server, ac, endpoint, certificate, sessionId, token, sessionContext);
+    if (rc == UA_STATUSCODE_GOOD) srv_write_rights_activated(sessionId, token, endpoint);
+    return rc;
+}
+
+static void hub_closeSession(UA_Server *server, UA_AccessControl *ac, const UA_NodeId *sessionId, void *sessionContext) {
+    srv_write_rights_closed(sessionId);
+    if (g_hub.inner.closeSession) g_hub.inner.closeSession(server, ac, sessionId, sessionContext);
 }
 
 static void hub_clear(UA_AccessControl *ac) {
@@ -213,6 +254,7 @@ static void hub_clear(UA_AccessControl *ac) {
     g_hub.hub_users = NULL;
     g_hub.hub_users_count = 0;
     ro_clear();
+    srv_write_rights_clear();
 }
 
 int srv_hub_access_install(UA_ServerConfig *cfg, const SrvAuth *auth) {
@@ -239,7 +281,12 @@ int srv_hub_access_install(UA_ServerConfig *cfg, const SrvAuth *auth) {
     cfg->accessControl.allowAddReference = hub_allowAddReference;
     cfg->accessControl.allowDeleteReference = hub_allowDeleteReference;
     cfg->accessControl.getUserAccessLevel = hub_getUserAccessLevel;
+    cfg->accessControl.getUserExecutable = hub_getUserExecutable;
+    cfg->accessControl.getUserExecutableOnObject = hub_getUserExecutableOnObject;
+    cfg->accessControl.activateSession = hub_activateSession;
+    cfg->accessControl.closeSession = hub_closeSession;
     cfg->accessControl.clear = hub_clear;
+    srv_write_rights_init(auth);
 
     if (g_hub.allow_all) {
         srv_printf("srv_security: auth.allow_node_management_all=true; "

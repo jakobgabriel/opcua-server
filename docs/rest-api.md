@@ -24,6 +24,9 @@ one role:
 | `operator` | as viewer, and write values (tags and connector addresses, within each connector's [write policy](plc-writes.md)) |
 | `admin` | as operator, and create, change and delete tags, connectors, routes, bridges and edges, [freeze writes](plc-writes.md#freeze-all-writes) and read the [write audit](plc-writes.md#audit) |
 
+An operator token can be limited to some connectors and tags with
+[`scopes`](plc-writes.md#token-scopes).
+
 The hub refuses to start if no tokens are configured, unless
 `hub.auth.allow_anonymous: true` is set. `/healthz`, `/readyz` and the OpenAPI
 document need no token. Connector webhooks (`/connectors/{id}/inbound/...`) use
@@ -56,6 +59,7 @@ Validation errors list each problem with a JSON pointer into the request:
 | `declared_in_config` | 409 | the object comes from the config file and persistence is off |
 | `builtin` | 409 | the `local` connector cannot be changed |
 | `capability_not_supported` | 409 | the connector kind cannot do that (e.g. browse) |
+| `out_of_scope` | 403 | the token's [scopes](plc-writes.md#token-scopes) do not include the connector or tag |
 | `write_refused` / `writes_frozen` | 403 | the connector's [write policy](plc-writes.md#write-policy) forbids it, or [writes are frozen](plc-writes.md#freeze-all-writes) |
 | `value_out_of_limits` / `rate_limited` | 422 / 429 | outside a limit of the write policy, or too many writes |
 | `plc_state` | 409 | the PLC is in a state in which the write policy refuses writes |

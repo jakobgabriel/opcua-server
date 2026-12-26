@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "gw_config.h"
+#include "gw_scopes.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -187,8 +188,21 @@ static bool load_tokens(const cJSON *auth, gw_config *c, gw_err *err) {
         const char *name = gw_json_str(t, "name", NULL);
         tk->name = name ? strdup(name) : gw_printf("token%d", i);
         c->ntokens = ++i;
+        const cJSON *sc = cJSON_GetObjectItemCaseSensitive(t, "scopes");
+        const char *bad = !sc ? NULL : tk->role != GW_ROLE_OPERATOR ? "only operator tokens have scopes" : gw_scopes_invalid(sc);
+        if (bad) {
+            ok = gw_fail_ptr(err, "invalid_config", 422, ptr, bad, "invalid scopes of token '%s': %s", tk->name, bad);
+            break;
+        }
+        tk->scopes = sc ? cJSON_Duplicate(sc, true) : NULL;
     }
     cJSON_Delete(raw);
+    /* writes are traced back to a token by its name */
+    for (int a = 0; ok && a < c->ntokens; a++)
+        for (int b = 0; ok && c->tokens[a].scopes && b < c->ntokens; b++)
+            if (a != b && !strcmp(c->tokens[a].name, c->tokens[b].name))
+                ok = gw_fail_ptr(err, "invalid_config", 422, "/hub/auth/tokens", "names must be unique with scopes",
+                                 "two tokens are named '%s': a token with scopes needs a name of its own", c->tokens[a].name);
     return ok;
 }
 
@@ -266,7 +280,10 @@ bool gw_config_load_file(const char *path, cJSON **doc_out, gw_err *err) {
 
 void gw_config_clear(gw_config *c) {
     free(c->host);
-    for (int i = 0; i < c->ntokens; i++) free(c->tokens[i].name);
+    for (int i = 0; i < c->ntokens; i++) {
+        free(c->tokens[i].name);
+        cJSON_Delete(c->tokens[i].scopes);
+    }
     free(c->tokens);
     free(c->state_file);
     free(c->source_path);

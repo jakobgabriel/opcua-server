@@ -18,6 +18,11 @@ Notable changes to opcua-server. The format follows
   - A policy change applies without a reconnect; bridge points it forbids are read-only nodes.
   - Without a policy everything stays writable as before; the server names such connectors in a
     warning at start.
+- **OPC UA write rights**: `auth.writes` (`anyone`, `authenticated`, `role`),
+  `auth.writes_need_encryption`, the user role `operator` and `write_tags` per user decide who may
+  write variables and call methods. The default stays `anyone`.
+- **Token scopes**: `scopes` limits an operator token to connectors and tags, also for values that
+  reach a PLC through a route or bridge.
 - **Write audit**: every attempt to change a device with its value, result and who made it (API
   token, OPC UA user, source address), at `GET /api/v1/audit/writes`, in the log and optionally in
   a rotated file (`hub.audit`).

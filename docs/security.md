@@ -135,5 +135,6 @@ startup.
 ## Writes to PLCs
 
 Limit what may be written to each PLC, see who wrote what and freeze all writes:
-[Writing to PLCs safely](plc-writes.md). Note that OPC UA has no write rights per user yet: every
-session that may connect can write to writable tags and bridge points.
+[Writing to PLCs safely](plc-writes.md). By default every OPC UA session that may connect can write
+to writable tags and bridge points; `auth.writes`, `auth.writes_need_encryption` and `write_tags`
+[limit that](plc-writes.md#opc-ua-write-rights).

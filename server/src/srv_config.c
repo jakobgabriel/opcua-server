@@ -131,6 +131,15 @@ static void load_security(const cJSON *root, SrvConfig *cfg) {
     if ((v = json_string_dup_or_null(sec, "revocation_list_dir"))) { free(cfg->security.revocation_list_dir); cfg->security.revocation_list_dir = v; }
 }
 
+static void load_write_tags(const cJSON *u, SrvUser *user) {
+    const cJSON *l = cJSON_GetObjectItemCaseSensitive(u, "write_tags"), *p;
+    if (!cJSON_IsArray(l)) return;
+    user->write_tags = (char **)calloc((size_t)cJSON_GetArraySize(l) + 1, sizeof(char *)); /* [] allows none */
+    cJSON_ArrayForEach(p, l) {
+        if (cJSON_IsString(p)) user->write_tags[user->write_tags_count++] = dup_or_null(p->valuestring);
+    }
+}
+
 /* Returns -1 when a user's password_env names a variable that is not set: a
  * user without a password must not be able to log in with an empty one. */
 static int load_auth(const cJSON *root, SrvConfig *cfg) {
@@ -140,6 +149,12 @@ static int load_auth(const cJSON *root, SrvConfig *cfg) {
     cfg->auth.x509 = json_bool(auth, "x509", cfg->auth.x509);
     cfg->auth.allow_node_management_all =
         json_bool(auth, "allow_node_management_all", cfg->auth.allow_node_management_all);
+    cfg->auth.writes_need_encryption = json_bool(auth, "writes_need_encryption", false);
+    const cJSON *w = cJSON_GetObjectItemCaseSensitive(auth, "writes");
+    if (cJSON_IsString(w))
+        cfg->auth.writes = !strcmp(w->valuestring, "role")            ? SRV_WRITES_ROLE
+                           : !strcmp(w->valuestring, "authenticated") ? SRV_WRITES_AUTHENTICATED
+                                                                      : SRV_WRITES_ANYONE;
 
     const cJSON *users = cJSON_GetObjectItemCaseSensitive(auth, "username_password");
     if (cJSON_IsArray(users)) {
@@ -151,6 +166,7 @@ static int load_auth(const cJSON *root, SrvConfig *cfg) {
             if (cJSON_IsObject(u)) {
                 cfg->auth.users[i].user = json_string_dup(u, "user", "");
                 cfg->auth.users[i].role = json_string_dup_or_null(u, "role");
+                load_write_tags(u, &cfg->auth.users[i]);
                 const cJSON *env = cJSON_GetObjectItemCaseSensitive(u, "password_env");
                 if (cJSON_IsString(env)) {
                     const char *val = getenv(env->valuestring);
@@ -374,6 +390,8 @@ void srv_config_free(SrvConfig *cfg) {
         free(cfg->auth.users[i].user);
         free(cfg->auth.users[i].password);
         free(cfg->auth.users[i].role);
+        for (size_t k = 0; k < cfg->auth.users[i].write_tags_count; k++) free(cfg->auth.users[i].write_tags[k]);
+        free(cfg->auth.users[i].write_tags);
     }
     free(cfg->auth.users);
 
