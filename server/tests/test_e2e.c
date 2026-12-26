@@ -3187,6 +3187,7 @@ static void test_config_layering(void) {
  * edge-registry, uns-namespace) */
 
 #include "gw_edge.h"
+#include "gw_cmd_auth.h"
 #include "gw_sign.h"
 
 static int edge_base;
@@ -3195,6 +3196,7 @@ static pid_t edge_pid[3];
 static int edge_http(int n) { return edge_base + 2 * n + 1; }
 
 /* Starts edge n (its own OPC UA and API ports) from a bootstrap with the central key. */
+static const char *edge_extra = ""; /* further keys of hub.edge */
 static bool start_edge(int n, const char *id, const char *pub_key) {
     char path[340], log[340], file[340];
     snprintf(path, sizeof path, "%s/edge-%s.json", workdir, id);
@@ -3207,8 +3209,8 @@ static bool start_edge(int n, const char *id, const char *pub_key) {
             "[{\"name\":\"admin\",\"role\":\"admin\",\"token\":\"" TOKEN "\"}]},"
             "\"edge\":{\"id\":\"%s\",\"broker\":{\"broker_url\":\"mqtt://127.0.0.1:%d\"},"
             "\"central\":{\"public_key\":\"%s\",\"host_id\":\"central\"},\"config_file\":\"%s\","
-            "\"secrets\":{\"plc_password\":\"1\"}}}}",
-            edge_base + 2 * n, edge_http(n), id, mq_port, pub_key, file);
+            "\"secrets\":{\"plc_password\":\"1\"}%s}}}",
+            edge_base + 2 * n, edge_http(n), id, mq_port, pub_key, file, edge_extra);
     fclose(f);
     char *argv[] = {(char *)server_bin, "--config", path, NULL};
     edge_pid[n] = spawn(argv, log);
@@ -3313,6 +3315,64 @@ static bool start_central(void) { return start_central_with(""); }
 
 #define MB_POINTS                                                                                                     \
     "[{\"name\":\"Pressure\",\"address\":\"hr/0\"},{\"name\":\"Setpoint\",\"address\":\"hr/1\",\"writable\":true}%s]"
+
+#define EDGE_DCMD "spBv1.0/Plant1/DCMD/cell2-mb/PLC"
+#define EDGE_SP "/tags/UNS/Acme/Plant1/Line1/Cell2/Setpoint/value"
+
+static double edge_refused(int n) {
+    cJSON *o = NULL;
+    edge_api(n, "GET", "/edge", NULL, &o);
+    double r = gw_json_num(cJSON_GetObjectItem(o, "commands"), "refused", -1);
+    cJSON_Delete(o);
+    return r;
+}
+
+/* What somebody with access to the broker can and cannot do with an edge's write commands. */
+static void check_signed_commands(peer *p, mb_server *srv) {
+    int64_t t = now_ms();
+    msg m = {0};
+    CHECKM(api("PUT", EDGE_SP, "{\"value\":60}", NULL) == 200 && WAIT_FOR(mb_hr(srv, 1) == 60, 4000) &&
+               wait_msg(p, EDGE_DCMD, t, NULL, NULL, 2000, &m),
+           "a write from the central server, recorded on the broker");
+    size_t body = gw_cmd_auth_body(m.payload, (size_t)m.len);
+    CHECKM(body + GW_CMD_SIG_LEN == (size_t)m.len, "it is signed");
+    CHECKM(api("PUT", EDGE_SP, "{\"value\":61}", NULL) == 200 && WAIT_FOR(mb_hr(srv, 1) == 61, 4000), "another write");
+    double before = edge_refused(1);
+    pub(p, EDGE_DCMD, m.payload, m.len, false);
+    CHECKM(WAIT_FOR(edge_refused(1) == before + 1, 3000), "the recorded command sent again is refused");
+    pub(p, EDGE_DCMD, m.payload, (int)body, false);
+    CHECKM(WAIT_FOR(edge_refused(1) == before + 2, 3000), "without the signature too");
+    char *key = gw_sign_keygen();
+    gw_cmd_auth *own = gw_cmd_auth_new();
+    gw_cmd_auth_key(own, key);
+    gw_cmd_auth_edge(own, "cell2-mb", true);
+    uint8_t *f = malloc(body);
+    memcpy(f, m.payload, body);
+    size_t fl = body;
+    CHECK(gw_cmd_auth_sign(own, "cell2-mb", EDGE_DCMD, &f, &fl, now_ms()));
+    pub(p, EDGE_DCMD, f, (int)fl, false);
+    CHECKM(WAIT_FOR(edge_refused(1) == before + 3, 3000), "and signed with another key");
+    CHECKM(WAIT_FOR(fleet_status_is("cell2-mb", "writes", "\"on\""), 3000), "the registry knows the edge's switch");
+    cJSON *o = NULL;
+    CHECKM(WAIT_FOR((cJSON_Delete(o), o = NULL, api("GET", "/edges/cell2-mb", NULL, &o)) == 200 &&
+                        gw_json_num(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "status"), "commands"), "refused", 0) == before + 3,
+                    4000),
+           "and the refusals");
+    cJSON_Delete(o);
+    o = NULL;
+    CHECKM(edge_api(1, "GET", "/audit/writes?result=refused&limit=1", NULL, &o) == 200 &&
+               gw_str_eq(gw_json_str(cJSON_GetArrayItem(cJSON_GetObjectItem(o, "items"), 0), "address", NULL), EDGE_DCMD),
+           "they are in the edge's audit");
+    cJSON_Delete(o);
+    CHECKM(mb_hr(srv, 1) == 61, "none of them reached the PLC");
+    CHECKM(api("PUT", EDGE_SP, "{\"value\":62}", NULL) == 200 && WAIT_FOR(mb_hr(srv, 1) == 62, 4000),
+           "the central server can still write");
+    free(f);
+    gw_cmd_auth_free(own);
+    free(key);
+    free(m.topic);
+    free(m.payload);
+}
 
 static void test_edge_fleet(void) {
     if (access("/usr/bin/python3", X_OK)) {
@@ -3439,7 +3499,7 @@ static void test_edge_fleet(void) {
     CHECKM(edge_state_is(0, "running", 1), "the other edge is untouched");
 
     /* configs the edge must not apply */
-    const char *subs[] = {"uns/$edge/+/status", NULL};
+    const char *subs[] = {"uns/$edge/+/status", EDGE_DCMD, NULL};
     p = peer_new("e2e-fleet", NULL, subs);
     pubs(p, "uns/$edge/cell2-mb/config", v1); /* replayed version 1 */
     sleep_ms(700);
@@ -3468,6 +3528,24 @@ static void test_edge_fleet(void) {
     CHECKM(tag_num("UNS/Acme/Plant1/Line1/Cell2/Pressure") == 812, "data still flows");
     free(other);
     cJSON_Delete(forged);
+
+    check_signed_commands(p, &srv);
+
+    /* the site switches writing off at the edge: neither config nor commands can switch it on */
+    stop(&edge_pid[1]);
+    edge_extra = ",\"writes\":\"off\"";
+    CHECKM(start_edge(1, "cell2-mb", pub_key), "the edge restarts with writes off");
+    edge_extra = "";
+    CHECKM(WAIT_FOR(edge_state_is(1, "running", 2) && fleet_status_is("cell2-mb", "writes", "\"off\""), 6000),
+           "the registry shows it");
+    CHECKM(WAIT_FOR(fleet_status_is("cell2-mb", "online", "true") &&
+                        tag_field_is("UNS/Acme/Plant1/Line1/Cell2/Pressure", "quality", "good"), 6000),
+           "reading goes on");
+    api("PUT", "/tags/UNS/Acme/Plant1/Line1/Cell2/Setpoint/value", "{\"value\":99}", NULL);
+    sleep_ms(1000);
+    CHECKM(mb_hr(&srv, 1) == 62, "nothing is written");
+    stop(&edge_pid[1]);
+    CHECKM(start_edge(1, "cell2-mb", pub_key) && WAIT_FOR(edge_state_is(1, "running", 2), 6000), "and on again");
 
     /* the machine moves: a new UNS path, the same NodeIds rule */
     char *moved = gw_printf("{\"uns_path\":\"Acme/Plant1/Line2/Cell2\",\"group_id\":\"Plant1\",\"connector\":{\"kind\":\"modbus\","

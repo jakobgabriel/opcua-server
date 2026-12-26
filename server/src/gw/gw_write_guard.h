@@ -17,6 +17,8 @@ cJSON *gw_writes_status(gw_gateway *gw);
 /* by: "api:<token>". Saved at once when the gateway persists its state. */
 void gw_writes_set_frozen(gw_gateway *gw, bool frozen, const char *by, const char *reason);
 void gw_writes_snapshot(gw_gateway *gw, cJSON *extra);
+/* An edge refused commands from the broker: one audit record for them. */
+void gw_writes_refused_command(gw_gateway *gw, const char *conn_id, const char *topic, const char *why);
 cJSON *gw_writes_audit(gw_gateway *gw, const gw_audit_query *q);
 /* Log which device connectors accept every write (once, after loading). */
 void gw_writes_warn_open(gw_gateway *gw);

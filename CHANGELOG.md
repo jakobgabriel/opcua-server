@@ -23,6 +23,11 @@ Notable changes to opcua-server. The format follows
   write variables and call methods. The default stays `anyone`.
 - **Token scopes**: `scopes` limits an operator token to connectors and tags, also for values that
   reach a PLC through a route or bridge.
+- **Signed write commands to edges**: the central server signs each DCMD to a registered edge and the
+  edge refuses unsigned, forged, changed, expired and replayed ones, so broker access alone no longer
+  lets anybody write to an edge's PLC. Refusals are in the edge's status, log and audit.
+  **Upgrade the central server before the edges**, or set `hub.edge.accept_unsigned_commands` meanwhile.
+- **`hub.edge.writes: "off"`** switches writing to an edge's PLC off at the edge itself.
 - **Write audit**: every attempt to change a device with its value, result and who made it (API
   token, OPC UA user, source address), at `GET /api/v1/audit/writes`, in the log and optionally in
   a rotated file (`hub.audit`).

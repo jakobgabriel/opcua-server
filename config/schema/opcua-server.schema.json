@@ -833,6 +833,26 @@
                 "type": "string"
               },
               "description": "Values for ${secret:<name>} in the received config (use ${ENV} references here)"
+            },
+            "writes": {
+              "enum": [
+                "on",
+                "off"
+              ],
+              "default": "on",
+              "description": "off: nothing is written to this edge's PLC, whatever config and commands arrive"
+            },
+            "command_max_age_ms": {
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 3600000,
+              "default": 30000,
+              "description": "How far the time of a signed write command may be from this edge's clock"
+            },
+            "accept_unsigned_commands": {
+              "type": "boolean",
+              "default": false,
+              "description": "Accept write commands without the central server's signature (a central server before signed commands, or another Sparkplug host)"
             }
           }
         },

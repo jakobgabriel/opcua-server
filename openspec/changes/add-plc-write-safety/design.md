@@ -101,19 +101,31 @@ sequence number. Later: OPC UA `AuditWriteUpdateEventType` events (`hub.audit.op
 
 ## Signed edge commands
 
-The edge-fleet key already signs configs. For a write the central server adds a metric
-`$cmd_sig` to the DCMD: an Ed25519 signature over a canonical text
-`<edge id>\n<device>\n<timestamp ms>\n<nonce>\n<metric>=<JSON value>...` (metrics sorted by
-name), plus metrics `$cmd_ts` and `$cmd_nonce`. The edge verifies with the public key from its
-bootstrap file, refuses a timestamp more than `hub.edge.command_max_age_ms` (default 30000)
-away from its clock and a nonce it has seen in that window (bounded set). Refusals are
-reported in the edge status and audited at the edge. Clock skew is the main risk: the edge
-status reports its offset to the central clock, and the docs require NTP.
+The edge-fleet key already signs configs. The central server appends one metric, `$cmd_sig`, to a
+DCMD or NCMD for a registered edge: `v1:<time ms>:<nonce>:<Ed25519 signature>`. The signature is over
+a purpose line, the topic (group, edge, device), time and nonce, and **the exact payload bytes before
+the metric**. The metric has a fixed length and is always last, so the edge cuts it off and checks the
+bytes it received. A canonical text of names and values was the first idea; it needs both sides to
+print every datatype alike (float32, 64-bit integers), and a difference would refuse a good command
+or, worse, let two payloads share a signature.
 
-The edge's local file may hold `hub.edge.writes: "off"` and a `write_policy`; the effective
-policy at the edge is the intersection of local and central: local `deny`, limits and
-`refuse_when` always apply, and the central config cannot switch a locally read-only edge to
-writable.
+The edge checks form, time (`hub.edge.command_max_age_ms`, default 30000), "not before this edge
+started" and nonce before the signature, because anybody on the broker can send. Nonces are kept in
+two generations of twice the maximum age; only correctly signed commands add one. They are not kept
+over a restart, hence the start-time rule; what remains is a command signed by a central clock running
+ahead of the edge's, replayed right after an edge restart, within that offset.
+
+A rebirth request writes nothing and stays open to every Sparkplug host. Commands to nodes outside
+the registry are not signed. Old edges ignore the extra metric; new edges refuse an old central
+server, hence "central first" and `accept_unsigned_commands`.
+
+Refusals are counted and reported once per second (log, audit, status), so a flood of forged commands
+cannot push everything else out of the audit. The status has the offset between the clocks.
+
+`hub.edge.writes: "off"` replaces the write policy of the edge's PLC connector with read-only before
+it is built, so the points are read-only nodes and nothing gets through by another way. Later: a local
+`write_policy`, intersected with the central one (local `deny`, limits and `refuse_when` always
+apply).
 
 ## Four-eyes
 

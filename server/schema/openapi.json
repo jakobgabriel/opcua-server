@@ -8373,6 +8373,34 @@
       "type": "string",
       "description": "State of the edge's PLC connector"
      },
+     "writes": {
+      "enum": [
+       "on",
+       "off"
+      ],
+      "description": "off: hub.edge.writes switched writing to its PLC off at the edge"
+     },
+     "commands": {
+      "type": "object",
+      "description": "Write commands from the broker, as the edge reports them",
+      "properties": {
+       "refused": {
+        "type": "integer",
+        "description": "Commands refused since the edge started: unsigned, forged, expired or replayed"
+       },
+       "last_refusal": {
+        "type": "string"
+       },
+       "clock_offset_ms": {
+        "type": "integer",
+        "description": "Time of the last accepted command minus the edge's clock"
+       },
+       "unsigned_accepted": {
+        "type": "boolean",
+        "description": "hub.edge.accept_unsigned_commands is on"
+       }
+      }
+     },
      "last_seen": {
       "type": [
        "string",
@@ -8517,6 +8545,7 @@
       "enum": [
        "write",
        "call",
+       "command",
        "freeze",
        "unfreeze"
       ]

@@ -164,6 +164,7 @@ curl -s "$HUB/api/v1/audit/writes?connector=press1&limit=1" -H "$AUTH"
 | `connector` | address the value came from, e.g. `broker1:plant/line1/setpoint` |
 | `method` | the gateway method. OPC UA users are not known for method calls |
 | `bridge` | the bridge itself |
+| `edge_command` | `unverified`: commands an edge [refused](edge-fleet.md#signed-write-commands) (`op` is `command`) |
 
 `result` is `written`, `verified` (read back), `queued` (a second record follows when it is sent),
 `refused`, `failed` (the PLC or the connection; `code` and `message` say why) or `mismatch`
@@ -208,9 +209,13 @@ server: each [edge](edge-fleet.md) has its own.
   limited to connectors and tags with [scopes](#token-scopes).
 - **OPC UA**: by default every session that may connect, anonymous ones too. Limit that with
   [`auth.writes`](#opc-ua-write-rights).
-- **Edges**: the central server's write commands travel as Sparkplug DCMDs, which are not signed.
-  Whoever can publish on the broker can send them, so give each client its own credentials and
-  topic rights. A `write_policy` in the edge's connector config is checked at the edge.
+- **Edges**: only the central server. Its write commands are
+  [signed](edge-fleet.md#signed-write-commands); an edge refuses all others. A `write_policy` in the
+  edge's connector config is checked at the edge, and `hub.edge.writes: "off"` there switches writing
+  off whatever the central server says.
+- **Other Sparkplug edge nodes** (a `sparkplug` connector with role `edge`): whoever can publish on
+  the broker, since Sparkplug itself has no signatures. Give each client its own credentials and topic
+  rights.
 
 ### OPC UA write rights
 

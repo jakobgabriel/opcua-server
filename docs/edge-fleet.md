@@ -80,6 +80,33 @@ does not happen within `timeout_ms`, the write fails and the node shows the old 
 (see [Bridges](bridges.md#write-back)). A `write_policy` in the edge's connector config is checked
 at the edge, right in front of the PLC; see [Writing to PLCs safely](plc-writes.md).
 
+### Signed write commands
+
+The central server signs each command to a registered edge with the key that also signs the configs,
+and the edge carries out only commands signed with it. Access to the broker is therefore not enough to
+write to a PLC. The edge refuses a command that
+
+- is not signed, is signed with another key or was changed on the way;
+- was meant for another edge or device;
+- was signed more than `command_max_age_ms` (30 s) before or after the edge's present time;
+- it has already received, or that was signed before the edge started (it no longer knows which of
+  those it had received).
+
+Refused commands are counted in the edge's status (`commands.refused`, `commands.last_refusal`), which
+`GET /api/v1/edges/<id>` shows at the central server, and are in the edge's log and
+[audit](plc-writes.md#audit), one entry per second at most.
+
+- **Clocks**: synchronise the central server and the edges with NTP. `commands.clock_offset_ms` is how
+  far apart they were at the last command.
+- **Upgrade the central server first.** An edge with this version refuses the unsigned commands of an
+  older central server; older edges carry out signed commands as before. If an edge has to go first, set
+  `accept_unsigned_commands` there until the central server follows.
+- **What is not covered**: the values an edge publishes are not signed, and any Sparkplug host may ask
+  for a rebirth, which writes nothing. Somebody who controls the broker can also hold commands back.
+
+The signature is the last metric of the DCMD, `$cmd_sig` (a String), so the message stays valid
+Sparkplug B. Commands to nodes that are not in the registry are sent without it.
+
 ## Registering edges
 
 The registry is managed through the REST API (role `admin` for changes, `viewer` to read):
@@ -213,6 +240,9 @@ tag table: that comes from the registry.
 | `central.host_id` | | Sparkplug primary host id of the central server: the edge publishes NBIRTH only while that host is online |
 | `config_file` | `<dir of hub.state_file>/edge-config.json`, else `/data/edge-config.json` | Where the last applied config is kept (put it on a volume) |
 | `secrets` | | Values for `${secret:<name>}` in the config; use `${ENV}` references here |
+| `writes` | `on` | `off`: nothing is written to this PLC, whatever config and commands arrive; all points are read-only |
+| `command_max_age_ms` | `30000` | How far the time of a [signed write command](#signed-write-commands) may be from this edge's clock |
+| `accept_unsigned_commands` | `false` | Accept commands without a signature: anybody who can publish on the broker can then write to the PLC |
 
 What the edge does:
 
@@ -237,7 +267,7 @@ What the edge does:
    `config_file` (atomically) once it runs.
 4. It publishes its status retained on `uns/$edge/<id>/status`: `state` (`waiting_for_config`,
    `running`, `rejected`, `offline`), `applied`, `rejected` and `errors`, the PLC connector's
-   state. The same topic carries the last will `offline`.
+   state, whether `writes` are on, and the refused `commands`. The same topic carries the last will `offline`.
 
 How a change of the tag table reaches the PLC:
 

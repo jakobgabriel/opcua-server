@@ -137,6 +137,12 @@ void gw_writes_warn_open(gw_gateway *gw) {
     cJSON_Delete(a);
 }
 
+void gw_writes_refused_command(gw_gateway *gw, const char *conn_id, const char *topic, const char *why) {
+    gw_audit_rec r = {.op = "command", .connector = conn_id, .address = topic, .by = "edge_command:unverified",
+                      .result = "refused", .code = "command_refused", .message = why};
+    gw_audit_add(gw->writes->audit, &r);
+}
+
 void gw_writes_set_frozen(gw_gateway *gw, bool frozen, const char *by, const char *reason) {
     struct gw_writes *w = gw->writes;
     atomic_store(&w->frozen, frozen);

@@ -1,20 +1,21 @@
 #define _GNU_SOURCE
 #include "gw_edge.h"
+#include "gw_edge_specs.h"
 
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "gw_cmd_auth.h"
 #include "gw_conn.h"
 #include "gw_core.h"
 #include "gw_link.h"
 #include "gw_schema.h"
 #include "gw_sign.h"
 #include "gw_state.h"
+#include "gw_write_guard.h"
 
-#define MAX_MESSAGE (16 * 1024 * 1024)
-#define DEFAULT_DEVICE "PLC"
 
 struct gw_edge {
     gw_gateway *gw;
@@ -31,258 +32,15 @@ struct gw_edge {
     char *topic_config, *topic_status;
     uint64_t watch_timer;
     char *plc_state; /* as last reported */
+    bool writes_off;         /* hub.edge.writes "off": whatever the registry says */
+    uint64_t refused;        /* commands, as last reported */
 };
-
-/* ------------------------------------------------------------ helpers (no gateway state) */
-
-bool gw_edge_valid_id(const char *s) {
-    if (!s || !*s || strlen(s) > 128) return false;
-    for (const char *p = s; *p; p++)
-        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '-' ||
-              *p == '_' || *p == '.'))
-            return false;
-    return true;
-}
-
-char *gw_edge_topic(const char *edge_id, const char *leaf) { return gw_printf(GW_EDGE_TOPIC_PREFIX "%s/%s", edge_id, leaf); }
-
-const char *gw_edge_bridge_type(const char *kind) {
-    static const char *const MAP[][2] = {{"ads", "ads-to-opcua"},       {"bacnet", "bacnet-to-opcua"},
-                                         {"fins", "fins-to-opcua"},     {"cip", "cip-to-opcua"},
-                                         {"melsec", "melsec-to-opcua"}, {"modbus", "modbus-to-opcua"},
-                                         {"pccc", "pccc-to-opcua"},     {"s7", "s7-to-opcua"},
-                                         {"s7plus", "s7plus-to-opcua"}};
-    for (size_t i = 0; kind && i < sizeof MAP / sizeof MAP[0]; i++)
-        if (!strcmp(kind, MAP[i][0])) return MAP[i][1];
-    return NULL;
-}
-
-cJSON *gw_edge_open_envelope(const char *payload, size_t len, const char *pub, const char *edge_id, char **why) {
-    *why = NULL;
-    if (len > MAX_MESSAGE) {
-        *why = strdup("the config message is too large");
-        return NULL;
-    }
-    cJSON *env = cJSON_ParseWithLength(payload, len);
-    const cJSON *text = cJSON_GetObjectItem(env, "config"), *sig = cJSON_GetObjectItem(env, "signature");
-    if (!cJSON_IsObject(env) || !cJSON_IsString(text) || !cJSON_IsString(sig)) {
-        cJSON_Delete(env);
-        *why = strdup("the config message is not {\"config\": \"...\", \"signature\": \"...\"}");
-        return NULL;
-    }
-    if (!gw_sign_verify(pub, text->valuestring, strlen(text->valuestring), sig->valuestring)) {
-        cJSON_Delete(env);
-        *why = strdup("the signature does not verify with the central part's public key");
-        return NULL;
-    }
-    cJSON *doc = cJSON_Parse(text->valuestring);
-    cJSON_Delete(env);
-    const cJSON *v = cJSON_GetObjectItem(doc, "version");
-    if (!cJSON_IsObject(doc) || !gw_json_is_int(v) || v->valuedouble < 1 || v->valuedouble > 9007199254740991.0) {
-        cJSON_Delete(doc);
-        *why = strdup("the config is not an object with an integer version >= 1");
-        return NULL;
-    }
-    if (!gw_str_eq(gw_json_str(doc, "edge_id", NULL), edge_id)) {
-        *why = gw_printf("the config is for edge '%s', not '%s'", gw_json_str(doc, "edge_id", "?"), edge_id);
-        cJSON_Delete(doc);
-        return NULL;
-    }
-    return doc;
-}
-
-char *gw_edge_seal(const cJSON *config, const char *priv) {
-    char *text = gw_json_print(config);
-    char *sig = gw_sign(priv, text, strlen(text));
-    char *out = NULL;
-    if (sig) {
-        cJSON *env = cJSON_CreateObject();
-        cJSON_AddStringToObject(env, "config", text);
-        cJSON_AddStringToObject(env, "signature", sig);
-        out = gw_json_print(env);
-        cJSON_Delete(env);
-    }
-    free(sig);
-    free(text);
-    return out;
-}
-
-#define SECRET_OPEN "${secret:"
-
-static char *resolve(const char *s, const cJSON *secrets, gw_strv *missing) {
-    gw_sb sb = {0};
-    const char *p = s;
-    for (;;) {
-        const char *a = strstr(p, SECRET_OPEN);
-        const char *b = a ? strchr(a, '}') : NULL;
-        if (!a || !b) break;
-        gw_sb_addn(&sb, p, (size_t)(a - p));
-        char *name = strndup(a + strlen(SECRET_OPEN), (size_t)(b - a - strlen(SECRET_OPEN)));
-        const cJSON *v = cJSON_GetObjectItem(secrets, name);
-        if (cJSON_IsString(v)) gw_sb_add(&sb, v->valuestring);
-        else if (missing) gw_strv_push(missing, name);
-        free(name);
-        p = b + 1;
-    }
-    gw_sb_add(&sb, p);
-    return gw_sb_take(&sb);
-}
-
-void gw_edge_resolve_secrets(cJSON *doc, const cJSON *secrets, gw_strv *missing) {
-    cJSON *it;
-    cJSON_ArrayForEach(it, doc) {
-        if (cJSON_IsString(it) && strstr(it->valuestring, SECRET_OPEN)) {
-            char *r = resolve(it->valuestring, secrets, missing);
-            cJSON_SetValuestring(it, r);
-            free(r);
-        } else if (cJSON_IsObject(it) || cJSON_IsArray(it)) {
-            gw_edge_resolve_secrets(it, secrets, missing);
-        }
-    }
-}
-
-/* A secret field must be exactly one reference. */
-static bool is_reference(const char *s) {
-    size_t n = strlen(s);
-    if (!gw_starts_with(s, SECRET_OPEN) || n < strlen(SECRET_OPEN) + 2 || s[n - 1] != '}') return false;
-    for (const char *p = s + strlen(SECRET_OPEN); p < s + n - 1; p++)
-        if (*p == '}' || *p == '{' || *p == '$') return false;
-    return true;
-}
 
 /* ------------------------------------------------------------ checks and specs */
 
-static void add_error(cJSON *errors, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static void add_error(cJSON *errors, const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    char *m = NULL;
-    if (vasprintf(&m, fmt, ap) < 0) m = NULL;
-    va_end(ap);
-    cJSON_AddItemToArray(errors, cJSON_CreateString(m ? m : "error"));
-    free(m);
-}
-
-static void add_err(cJSON *errors, const char *what, gw_err *e) {
-    gw_sb sb = {0};
-    gw_sb_addf(&sb, "%s: %s", what, e->message ? e->message : "invalid");
-    const cJSON *x;
-    cJSON_ArrayForEach(x, e->errors) {
-        const char *ptr = gw_json_str(x, "pointer", ""), *msg = gw_json_str(x, "message", "");
-        gw_sb_addf(&sb, "; %s %s", ptr, msg);
-    }
-    char *s = gw_sb_take(&sb);
-    cJSON_AddItemToArray(errors, cJSON_CreateString(s));
-    free(s);
-}
-
-typedef struct {
-    cJSON *plc, *points, *uns, *publish;
-} edge_specs;
-
-static void specs_free(edge_specs *s) {
-    cJSON_Delete(s->plc);
-    cJSON_Delete(s->points);
-    cJSON_Delete(s->uns);
-    cJSON_Delete(s->publish);
-    memset(s, 0, sizeof *s);
-}
-
-static const char *device_of(const cJSON *doc) {
-    return gw_json_str(cJSON_GetObjectItem(doc, "sparkplug"), "device_id", DEFAULT_DEVICE);
-}
-
-/* The four objects of a config document; NULL entries for what cannot be built (errors say why). */
-static void build_specs(gw_edge *e, const cJSON *doc, edge_specs *out, cJSON *errors) {
-    memset(out, 0, sizeof *out);
-    const cJSON *conn = cJSON_GetObjectItem(doc, "connector");
-    const char *kind = gw_json_str(conn, "kind", "");
-    const char *btype = gw_edge_bridge_type(kind);
-    if (!btype) {
-        add_error(errors, "connector kind '%s' cannot run at an edge (ads, bacnet, cip, fins, melsec, modbus, pccc, s7, s7plus)", kind);
-        return;
-    }
-    const char *device = device_of(doc);
-
-    out->plc = cJSON_CreateObject();
-    cJSON_AddStringToObject(out->plc, "id", "plc");
-    cJSON_AddStringToObject(out->plc, "kind", kind);
-    cJSON *cfg = cJSON_Duplicate(cJSON_GetObjectItem(conn, "config"), true);
-    if (!cJSON_IsObject(cfg)) {
-        cJSON_Delete(cfg);
-        cfg = cJSON_CreateObject();
-    }
-    gw_strv missing = {0};
-    if (e->secrets) gw_edge_resolve_secrets(cfg, e->secrets, &missing);
-    for (size_t i = 0; i < missing.n; i++)
-        add_error(errors, "secret '%s' is not in this edge's bootstrap (hub.edge.secrets)", missing.v[i]);
-    gw_strv_free(&missing);
-    cJSON_AddItemToObject(out->plc, "config", cfg);
-
-    out->points = cJSON_CreateObject();
-    cJSON_AddStringToObject(out->points, "id", "points");
-    cJSON_AddStringToObject(out->points, "type", btype);
-    cJSON *src = cJSON_Duplicate(cJSON_GetObjectItem(doc, "source"), true);
-    if (!cJSON_IsObject(src)) {
-        cJSON_Delete(src);
-        src = cJSON_CreateObject();
-    }
-    cJSON_DeleteItemFromObject(src, "connector");
-    cJSON_DeleteItemFromObject(src, "points");
-    cJSON_AddStringToObject(src, "connector", "plc");
-    const cJSON *points = cJSON_GetObjectItem(doc, "points");
-    cJSON_AddItemToObject(src, "points", cJSON_IsArray(points) ? cJSON_Duplicate(points, true) : cJSON_CreateArray());
-    cJSON_AddItemToObject(out->points, "source", src);
-    cJSON *tgt = cJSON_AddObjectToObject(out->points, "target");
-    cJSON_AddStringToObject(tgt, "root", device);
-    cJSON_AddStringToObject(tgt, "name_template", "{root}/{name}");
-    const cJSON *opts = cJSON_GetObjectItem(doc, "options");
-    cJSON_AddItemToObject(out->points, "options", cJSON_IsObject(opts) ? cJSON_Duplicate(opts, true) : cJSON_CreateObject());
-
-    out->uns = cJSON_CreateObject();
-    cJSON_AddStringToObject(out->uns, "id", "uns");
-    cJSON_AddStringToObject(out->uns, "kind", "sparkplug");
-    cJSON *sc = cJSON_AddObjectToObject(out->uns, "config");
-    static const char *const BROKER_KEYS[] = {"broker_url", "username", "password", "tls",
-                                              "keepalive_s", "connect_timeout_s", "protocol_version"};
-    for (size_t i = 0; i < sizeof BROKER_KEYS / sizeof BROKER_KEYS[0]; i++) {
-        const cJSON *v = cJSON_GetObjectItem(e->broker, BROKER_KEYS[i]);
-        if (v) cJSON_AddItemToObject(sc, BROKER_KEYS[i], cJSON_Duplicate(v, true));
-    }
-    cJSON_AddStringToObject(sc, "role", "edge");
-    char *cid = gw_printf("%s-sparkplug", e->id); /* unique on the broker: one per edge */
-    cJSON_AddStringToObject(sc, "client_id", cid);
-    free(cid);
-    cJSON_AddStringToObject(sc, "group_id", gw_json_str(cJSON_GetObjectItem(doc, "sparkplug"), "group_id", ""));
-    cJSON_AddStringToObject(sc, "edge_node_id", e->id);
-    if (e->host_id) cJSON_AddStringToObject(sc, "primary_host_id", e->host_id);
-
-    out->publish = cJSON_CreateObject();
-    cJSON_AddStringToObject(out->publish, "id", "publish");
-    cJSON_AddStringToObject(out->publish, "type", "opcua-to-sparkplug");
-    cJSON *ps = cJSON_AddObjectToObject(out->publish, "source");
-    cJSON_AddStringToObject(ps, "connector", "local");
-    cJSON *roots = cJSON_AddArrayToObject(ps, "roots");
-    char *root = gw_printf("nsu=" GW_HUB_NS_URI ";s=folder:%s", device);
-    cJSON_AddItemToArray(roots, cJSON_CreateString(root));
-    free(root);
-    cJSON *pt = cJSON_AddObjectToObject(out->publish, "target");
-    cJSON_AddStringToObject(pt, "connector", "uns");
-    cJSON_AddStringToObject(pt, "devices", "per_root");
-    cJSON *po = cJSON_AddObjectToObject(out->publish, "options");
-    cJSON *allow = cJSON_CreateArray();
-    const cJSON *p;
-    cJSON_ArrayForEach(p, points) if (gw_json_bool(p, "writable", false)) {
-        const char *name = gw_json_str(p, "name", "");
-        char *a = gw_printf("%s/%s", device, name), *b = gw_printf("%s/%s/*", device, name);
-        cJSON_AddItemToArray(allow, cJSON_CreateString(a));
-        cJSON_AddItemToArray(allow, cJSON_CreateString(b));
-        free(a);
-        free(b);
-    }
-    cJSON *wb = cJSON_AddObjectToObject(po, "write_back");
-    cJSON_AddBoolToObject(wb, "enabled", cJSON_GetArraySize(allow) > 0);
-    cJSON_AddItemToObject(wb, "allow", allow);
+static void build(const gw_edge *e, const cJSON *doc, gw_edge_specs *out, cJSON *errors) {
+    gw_edge_local l = {.id = e->id, .host_id = e->host_id, .broker = e->broker, .secrets = e->secrets, .writes_off = e->writes_off};
+    gw_edge_specs_build(&l, doc, out, errors);
 }
 
 /* Everything that can be checked before anything is changed. */
@@ -290,7 +48,7 @@ static void check_doc(gw_edge *e, const cJSON *doc, cJSON *errors) {
     const cJSON *def = gw_json_pointer((cJSON *)gw_main_schema(), "/$defs/edge_config");
     cJSON *serr = gw_schema_validate(gw_main_schema(), def, doc, "");
     const cJSON *x;
-    cJSON_ArrayForEach(x, serr) add_error(errors, "%s: %s", gw_json_str(x, "pointer", ""), gw_json_str(x, "message", ""));
+    cJSON_ArrayForEach(x, serr) gw_edge_add_error(errors, "%s: %s", gw_json_str(x, "pointer", ""), gw_json_str(x, "message", ""));
     cJSON_Delete(serr);
     if (cJSON_GetArraySize(errors)) return;
     const cJSON *conn = cJSON_GetObjectItem(doc, "connector");
@@ -298,23 +56,23 @@ static void check_doc(gw_edge *e, const cJSON *doc, cJSON *errors) {
     if (gw_conn_kind_get(kind)) {
         cJSON *schema = gw_conn_full_schema(kind);
         cJSON *vals = gw_schema_secret_values(cJSON_GetObjectItem(conn, "config"), schema);
-        cJSON_ArrayForEach(x, vals) if (cJSON_IsString(x) && !is_reference(x->valuestring)) {
-            add_error(errors, "/connector/config holds a secret value; reference it as ${secret:<name>}");
+        cJSON_ArrayForEach(x, vals) if (cJSON_IsString(x) && !gw_edge_is_reference(x->valuestring)) {
+            gw_edge_add_error(errors, "/connector/config holds a secret value; reference it as ${secret:<name>}");
             break;
         }
         cJSON_Delete(vals);
         cJSON_Delete(schema);
     }
-    edge_specs s;
-    build_specs(e, doc, &s, errors);
+    gw_edge_specs s;
+    build(e, doc, &s, errors);
     gw_err ge = {0};
-    if (s.plc && !gw_conns_check(e->gw, s.plc, &ge)) add_err(errors, "connector", &ge);
+    if (s.plc && !gw_conns_check(e->gw, s.plc, &ge)) gw_edge_add_err(errors, "connector", &ge);
     gw_err_clear(&ge);
-    if (s.uns && !gw_conns_check(e->gw, s.uns, &ge)) add_err(errors, "sparkplug connector", &ge);
+    if (s.uns && !gw_conns_check(e->gw, s.uns, &ge)) gw_edge_add_err(errors, "sparkplug connector", &ge);
     gw_err_clear(&ge);
-    if (s.points && !gw_bridges_check(e->gw, s.points, &ge)) add_err(errors, "points", &ge);
+    if (s.points && !gw_bridges_check(e->gw, s.points, &ge)) gw_edge_add_err(errors, "points", &ge);
     gw_err_clear(&ge);
-    specs_free(&s);
+    gw_edge_specs_free(&s);
 }
 
 cJSON *gw_edge_check_config(gw_gateway *gw, const cJSON *doc) {
@@ -329,20 +87,20 @@ cJSON *gw_edge_check_config(gw_gateway *gw, const cJSON *doc) {
 }
 
 static bool put_all(gw_edge *e, const cJSON *doc, cJSON *errors) {
-    edge_specs s;
-    build_specs(e, doc, &s, errors);
+    gw_edge_specs s;
+    build(e, doc, &s, errors);
     gw_gateway *gw = e->gw;
     gw_err ge = {0};
     bool ok = s.plc != NULL;
-    if (ok && !(ok = gw_conns_put(gw, s.plc, GW_ORIGIN_EDGE, &ge) != NULL)) add_err(errors, "connector", &ge);
+    if (ok && !(ok = gw_conns_put(gw, s.plc, GW_ORIGIN_EDGE, &ge) != NULL)) gw_edge_add_err(errors, "connector", &ge);
     gw_err_clear(&ge);
-    if (ok && !(ok = gw_bridges_put(gw, s.points, GW_ORIGIN_EDGE, &ge))) add_err(errors, "points", &ge);
+    if (ok && !(ok = gw_bridges_put(gw, s.points, GW_ORIGIN_EDGE, &ge))) gw_edge_add_err(errors, "points", &ge);
     gw_err_clear(&ge);
-    if (ok && !(ok = gw_conns_put(gw, s.uns, GW_ORIGIN_EDGE, &ge) != NULL)) add_err(errors, "sparkplug connector", &ge);
+    if (ok && !(ok = gw_conns_put(gw, s.uns, GW_ORIGIN_EDGE, &ge) != NULL)) gw_edge_add_err(errors, "sparkplug connector", &ge);
     gw_err_clear(&ge);
-    if (ok && !(ok = gw_bridges_put(gw, s.publish, GW_ORIGIN_EDGE, &ge))) add_err(errors, "publish", &ge);
+    if (ok && !(ok = gw_bridges_put(gw, s.publish, GW_ORIGIN_EDGE, &ge))) gw_edge_add_err(errors, "publish", &ge);
     gw_err_clear(&ge);
-    specs_free(&s);
+    gw_edge_specs_free(&s);
     return ok;
 }
 
@@ -368,6 +126,16 @@ static cJSON *status_json(gw_edge *e, bool offline) {
         if (conn) cJSON_AddStringToObject(o, "kind", gw_json_str(conn, "kind", ""));
         gw_conn *plc = gw_conn_find(e->gw, "plc");
         if (plc) cJSON_AddStringToObject(o, "plc", gw_conn_state_name(gw_conn_get_state(plc)));
+        cJSON_AddStringToObject(o, "writes", e->writes_off ? "off" : "on");
+        gw_cmd_stats st;
+        gw_cmd_auth_stats(e->gw->cmd_auth, &st);
+        cJSON *cmd = cJSON_AddObjectToObject(o, "commands");
+        cJSON_AddNumberToObject(cmd, "refused", (double)st.refused);
+        if (st.accept_unsigned) cJSON_AddTrueToObject(cmd, "unsigned_accepted");
+        if (st.why) cJSON_AddStringToObject(cmd, "last_refusal", st.why);
+        if (st.has_offset) cJSON_AddNumberToObject(cmd, "clock_offset_ms", (double)st.offset_ms);
+        free(st.why);
+        free(st.topic);
         char ts[32];
         cJSON_AddStringToObject(o, "since", gw_ts_format(e->since, ts));
     }
@@ -421,7 +189,7 @@ static bool take(gw_edge *e, cJSON *env, cJSON *doc, bool from_file) {
         return false;
     }
     if (!from_file && !gw_write_atomic(e->config_file, env))
-        add_error(errors, "cannot write %s: %s", e->config_file, strerror(errno));
+        gw_edge_add_error(errors, "cannot write %s: %s", e->config_file, strerror(errno));
     cJSON_Delete(e->applied);
     cJSON_Delete(e->applied_doc);
     e->applied = cJSON_Duplicate(env, true);
@@ -469,7 +237,7 @@ static void load_file(gw_edge *e) {
     gw_sb sb = {0};
     char buf[65536];
     size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0 && sb.len <= MAX_MESSAGE) gw_sb_addn(&sb, buf, n);
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0 && sb.len <= GW_EDGE_MAX_MESSAGE) gw_sb_addn(&sb, buf, n);
     fclose(f);
     char *why = NULL;
     cJSON *doc = gw_edge_open_envelope(sb.buf ? sb.buf : "", sb.len, e->pub, e->id, &why);
@@ -485,12 +253,31 @@ static void load_file(gw_edge *e) {
     gw_sb_free(&sb);
 }
 
-/* The PLC connector's state is part of the status: report its changes. */
+/* Refused commands get one log line, audit record and status per second, however many there are:
+ * anybody on the broker can send them. */
+static bool report_refused(gw_edge *e) {
+    gw_cmd_stats st;
+    gw_cmd_auth_stats(e->gw->cmd_auth, &st);
+    uint64_t n = st.refused - e->refused;
+    e->refused = st.refused;
+    if (n) {
+        char *msg = n == 1 ? strdup(st.why) : gw_printf("%llu commands refused, the last one: %s", (unsigned long long)n, st.why);
+        GW_WARN("edge: refused a command on %s: %s", st.topic, msg);
+        gw_writes_refused_command(e->gw, "uns", st.topic, msg);
+        free(msg);
+    }
+    free(st.why);
+    free(st.topic);
+    return n > 0;
+}
+
+/* The PLC connector's state and refused commands are part of the status: report changes. */
 static void watch(void *arg) {
     gw_edge *e = arg;
+    bool refused = report_refused(e);
     gw_conn *plc = gw_conn_find(e->gw, "plc");
     const char *now = plc ? gw_conn_state_name(gw_conn_get_state(plc)) : NULL;
-    if (!gw_str_eq(now, e->plc_state)) publish_status(e);
+    if (refused || !gw_str_eq(now, e->plc_state)) publish_status(e);
 }
 
 /* ------------------------------------------------------------ link */
@@ -526,6 +313,14 @@ bool gw_edge_start(gw_gateway *gw, gw_err *err) {
     e->id = strdup(id);
     e->pub = strdup(pub);
     e->host_id = gw_strdup(gw_json_str(central, "host_id", NULL));
+    e->writes_off = gw_str_eq(gw_json_str(cfg, "writes", "on"), "off");
+    gw_cmd_expect x = {.id = id, .pub = pub, .since = gw_now_ms(),
+                       .max_age_ms = (int64_t)gw_json_num(cfg, "command_max_age_ms", GW_CMD_MAX_AGE_MS),
+                       .accept_unsigned = gw_json_bool(cfg, "accept_unsigned_commands", false)};
+    gw_cmd_auth_expect(gw->cmd_auth, &x);
+    if (x.accept_unsigned)
+        GW_WARN("edge: unsigned write commands are accepted (hub.edge.accept_unsigned_commands): anybody who can "
+                "publish on the broker can write to the PLC");
     /* default: next to the hub state file (a volume in the image and the Helm chart), else /data */
     char *dflt = NULL;
     const char *sf = gw->cfg.state_file, *slash = sf ? strrchr(sf, '/') : NULL;

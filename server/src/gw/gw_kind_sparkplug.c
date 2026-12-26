@@ -19,79 +19,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gw_cmd_auth.h"
 #include "gw_conn.h"
 #include "gw_mqtt.h"
+#include "gw_sp_addr.h"
 #include "gw_sp_codec.h"
 
 #define STALE "stale"
 #define STOP_WAIT_MS 2000
 #define CMD_WAIT_MS 5000
-
-/* ---------------------------------------------------------------- addresses */
-
-typedef struct {
-    char *group, *node, *device, *metric; /* device NULL: node level */
-} sp_addr;
-
-static void addr_clear(sp_addr *a) {
-    free(a->group);
-    free(a->node);
-    free(a->device);
-    free(a->metric);
-    memset(a, 0, sizeof *a);
-}
-
-static bool addr_parse(const char *address, sp_addr *a, const char **why) {
-    memset(a, 0, sizeof *a);
-    const char *colon = strchr(address, ':');
-    if (!colon || !colon[1]) {
-        *why = "expected <group>/<node>[/<device>]:<metric>";
-        return false;
-    }
-    char *head = strndup(address, (size_t)(colon - address));
-    gw_strv ids = gw_split(head, '/', false);
-    free(head);
-    bool ok = ids.n == 2 || ids.n == 3;
-    for (size_t i = 0; ok && i < ids.n; i++) ok = *ids.v[i] != 0;
-    if (!ok) {
-        gw_strv_free(&ids);
-        *why = "expected <group>/<node>[/<device>] before ':'";
-        return false;
-    }
-    a->group = strdup(ids.v[0]);
-    a->node = strdup(ids.v[1]);
-    a->device = ids.n == 3 ? strdup(ids.v[2]) : NULL;
-    a->metric = strdup(colon + 1);
-    gw_strv_free(&ids);
-    return true;
-}
-
-static char *addr_str(const char *group, const char *node, const char *device, const char *metric) {
-    return device ? gw_printf("%s/%s/%s:%s", group, node, device, metric) : gw_printf("%s/%s:%s", group, node, metric);
-}
-
-static bool metric_wild(const char *m) { return !strcmp(m, "#") || gw_ends_with(m, "/#"); }
-
-static bool addr_wild(const sp_addr *a) {
-    return !strcmp(a->group, "+") || !strcmp(a->node, "+") || (a->device && !strcmp(a->device, "+")) ||
-           metric_wild(a->metric);
-}
-
-static bool id_match(const char *p, const char *v) {
-    if (!p || !v) return !p && !v;
-    return !strcmp(p, "+") || !strcmp(p, v);
-}
-
-static bool metric_match(const char *p, const char *name) {
-    if (!strcmp(p, "#")) return true;
-    if (gw_ends_with(p, "/#")) return !strncmp(name, p, strlen(p) - 1);
-    return !strcmp(p, name);
-}
-
-static bool addr_match(const sp_addr *p, const char *group, const char *node, const char *device, const char *metric) {
-    return id_match(p->group, group) && id_match(p->node, node) && id_match(p->device, device) &&
-           metric_match(p->metric, metric);
-}
 
 /* ---------------------------------------------------------------- state */
 
@@ -168,7 +104,7 @@ typedef struct {
 
 typedef struct {
     uint64_t key;
-    sp_addr pattern;
+    gw_sp_addr pattern;
     bool events; /* format "events": births, data and deaths of every scope, for bridges */
     bool commands; /* format "commands": only NCMD/DCMD to this edge node (no host data) */
 } sp_sub;
@@ -301,8 +237,8 @@ static void deliver_to(sp *s, bool command, const char *group, const char *node,
                        const char *metric, const gw_value *rec) {
     char *addr = NULL;
     for (size_t i = 0; i < s->nsubs; i++) {
-        if (s->subs[i].events || (s->subs[i].commands && !command) || !addr_match(&s->subs[i].pattern, group, node, device, metric)) continue;
-        if (!addr) addr = addr_str(group, node, device, metric);
+        if (s->subs[i].events || (s->subs[i].commands && !command) || !gw_sp_addr_match(&s->subs[i].pattern, group, node, device, metric)) continue;
+        if (!addr) addr = gw_sp_addr_str(group, node, device, metric);
         gw_value v;
         gw_value_copy(&v, rec);
         gw_conn_deliver(s->x, s->subs[i].key, addr, &v);
@@ -325,7 +261,7 @@ static void ev_send(sp *s, const char *group, const char *node, const char *devi
     char *addr = device ? gw_printf("%s/%s/%s", group, node, device) : gw_printf("%s/%s", group, node);
     for (size_t i = 0; i < s->nsubs; i++) {
         sp_sub *sb = &s->subs[i];
-        if (!sb->events || !id_match(sb->pattern.group, group) || !id_match(sb->pattern.node, node)) continue;
+        if (!sb->events || !gw_sp_id_match(sb->pattern.group, group) || !gw_sp_id_match(sb->pattern.node, node)) continue;
         gw_value v;
         gw_value_init(&v, cJSON_Duplicate(ev, true), GW_Q_GOOD);
         gw_conn_deliver(s->x, sb->key, addr, &v);
@@ -389,10 +325,10 @@ static void ev_death(sp *s, sp_node *n, const char *device) {
 }
 
 /* Replays what the session knows to a new events subscription. */
-static void ev_replay(sp *s, uint64_t key, const sp_addr *pattern) {
+static void ev_replay(sp *s, uint64_t key, const gw_sp_addr *pattern) {
     for (size_t i = 0; i < s->nnodes; i++) {
         sp_node *n = s->nodes[i];
-        if (!id_match(pattern->group, n->group) || !id_match(pattern->node, n->node)) continue;
+        if (!gw_sp_id_match(pattern->group, n->group) || !gw_sp_id_match(pattern->node, n->node)) continue;
         char *addr = gw_printf("%s/%s", n->group, n->node);
         gw_value v;
         if (n->online || n->m.n) {
@@ -425,6 +361,11 @@ static bool host_send(sp *s, const char *group, const char *node, const char *de
         return r;
     }
     char *topic = gw_sp_topic_str(mt, group, node, device);
+    if (!gw_cmd_auth_sign(gw_conn_ctx_gw(s->x)->cmd_auth, node, topic, &payload, &len, gw_now_ms())) {
+        free(topic);
+        free(payload);
+        return gw_fail(err, "internal", 500, "cannot sign the %s for edge %s", mt, node);
+    }
     bool ok = qos ? gw_mqtt_publish_wait(s->host.cl, topic, payload, (int)len, qos, false, CMD_WAIT_MS, err)
                   : gw_mqtt_publish(s->host.cl, topic, payload, (int)len, 0, false, NULL, err);
     if (!ok && err) {
@@ -914,7 +855,7 @@ static void emetric_init(sp *s, sp_emetric *m, const char *device, const char *n
 
 /* A value for one of the gateway's own edge metrics; a new metric is born first
  * (node level: a full rebirth; device level: its DBIRTH). */
-static bool publish_own(sp *s, const sp_addr *a, const gw_value *value, gw_err *err) {
+static bool publish_own(sp *s, const gw_sp_addr *a, const gw_value *value, gw_err *err) {
     gw_value rec;
     gw_value_copy(&rec, value);
     if (!rec.server_ts) gw_value_stamp(&rec);
@@ -953,9 +894,12 @@ static bool publish_own(sp *s, const sp_addr *a, const gw_value *value, gw_err *
     return edge_dbirth(s, d, err);
 }
 
-static void edge_on_command(sp *s, const char *device, const uint8_t *payload, size_t len) {
+/* At an edge of a fleet a command must be signed by the central server (gw_cmd_auth.h); only a rebirth,
+ * which changes nothing, may come from any Sparkplug host. */
+static void edge_on_command(sp *s, const char *topic, const char *device, const uint8_t *payload, size_t len) {
     sp_eset *scope = edge_scope(s, device);
     if (!scope) return;
+    bool checked = false;
     /* the datatype of metrics sent without one (by alias, or by name) */
     sp_hset types = {0};
     types.v = calloc(scope->n + 2, sizeof *types.v);
@@ -964,7 +908,7 @@ static void edge_on_command(sp *s, const char *device, const uint8_t *payload, s
                                           .has_alias = true, .alias = scope->v[i].alias};
     if (!device) types.v[types.n++] = (sp_hmetric){.name = GW_SP_REBIRTH, .datatype = GW_SP_BOOLEAN};
     gw_sp_payload p;
-    bool ok = gw_sp_decode(payload, len, lookup_type, &types, &p);
+    bool ok = gw_sp_decode(payload, gw_cmd_auth_body(payload, len), lookup_type, &types, &p);
     free(types.v);
     if (!ok) return;
     for (size_t i = 0; i < p.n; i++) {
@@ -978,6 +922,8 @@ static void edge_on_command(sp *s, const char *device, const uint8_t *payload, s
             }
             continue;
         }
+        if (!checked && !gw_cmd_auth_ok(gw_conn_ctx_gw(s->x)->cmd_auth, s->node, topic, payload, len, gw_now_ms())) break;
+        checked = true;
         sp_emetric *em = mv->name ? eset_find(scope, mv->name) : mv->has_alias ? eset_alias(scope, mv->alias) : NULL;
         if (!em) {
             if (mv->name) gw_conn_log(s->x, GW_LOG_WARN, "command for unknown metric %s/%s", device ? device : "", mv->name);
@@ -1036,7 +982,7 @@ static void edge_dispatch(sp *s, const char *topic, const uint8_t *payload, size
         if (s->primary && !strcmp(t.host_id, s->primary)) edge_on_primary_state(s, payload, len);
     } else if ((!strcmp(t.type, "NCMD") || !strcmp(t.type, "DCMD")) && !strcmp(t.group, s->group) &&
                !strcmp(t.node, s->node)) {
-        edge_on_command(s, t.device, payload, len);
+        edge_on_command(s, topic, t.device, payload, len);
     }
     gw_sp_topic_clear(&t);
 }
@@ -1299,40 +1245,40 @@ static unsigned caps(const cJSON *config) {
 }
 
 static bool validate_address(const cJSON *config, const char *address, gw_addr_role role, gw_err *err) {
-    sp_addr a;
+    gw_sp_addr a;
     const char *why;
-    if (!addr_parse(address, &a, &why)) return gw_invalid_address(err, address, "%s", why);
+    if (!gw_sp_addr_parse(address, &a, &why)) return gw_invalid_address(err, address, "%s", why);
     const char *ids[3] = {a.group, a.node, a.device};
     bool ok = true;
     for (int i = 0; ok && i < 3; i++) {
         if (!ids[i] || (!strcmp(ids[i], "+") && role == GW_ADDR_SOURCE)) continue;
         if ((why = gw_sp_check_id(ids[i]))) ok = gw_invalid_address(err, address, "id '%s' %s", ids[i], why);
     }
-    if (ok && role == GW_ADDR_TARGET && addr_wild(&a))
+    if (ok && role == GW_ADDR_TARGET && gw_sp_addr_wild(&a))
         ok = gw_invalid_address(err, address, "wildcards are only allowed in source addresses");
-    addr_clear(&a);
+    gw_sp_addr_clear(&a);
     return ok;
 }
 
 static bool has_wildcards(const cJSON *config, const char *address) {
-    sp_addr a;
+    gw_sp_addr a;
     const char *why;
-    if (!addr_parse(address, &a, &why)) return false;
-    bool w = addr_wild(&a);
-    addr_clear(&a);
+    if (!gw_sp_addr_parse(address, &a, &why)) return false;
+    bool w = gw_sp_addr_wild(&a);
+    gw_sp_addr_clear(&a);
     return w;
 }
 
 static bool matches(const cJSON *config, const char *pattern, const char *address) {
-    sp_addr p, a;
+    gw_sp_addr p, a;
     const char *why;
-    if (!addr_parse(pattern, &p, &why)) return false;
+    if (!gw_sp_addr_parse(pattern, &p, &why)) return false;
     bool m = false;
-    if (addr_parse(address, &a, &why)) {
-        m = addr_match(&p, a.group, a.node, a.device, a.metric);
-        addr_clear(&a);
+    if (gw_sp_addr_parse(address, &a, &why)) {
+        m = gw_sp_addr_match(&p, a.group, a.node, a.device, a.metric);
+        gw_sp_addr_clear(&a);
     }
-    addr_clear(&p);
+    gw_sp_addr_clear(&p);
     return m;
 }
 
@@ -1344,22 +1290,22 @@ static void push_levels(gw_strv *out, const char *s) {
 
 static gw_strv wildcard_parts(const cJSON *config, const char *pattern, const char *address) {
     gw_strv out = {0};
-    sp_addr p, a;
+    gw_sp_addr p, a;
     const char *why;
-    if (!addr_parse(pattern, &p, &why)) return out;
-    if (!addr_parse(address, &a, &why)) {
-        addr_clear(&p);
+    if (!gw_sp_addr_parse(pattern, &p, &why)) return out;
+    if (!gw_sp_addr_parse(address, &a, &why)) {
+        gw_sp_addr_clear(&p);
         return out;
     }
-    if (addr_wild(&p) && addr_match(&p, a.group, a.node, a.device, a.metric)) {
+    if (gw_sp_addr_wild(&p) && gw_sp_addr_match(&p, a.group, a.node, a.device, a.metric)) {
         if (!strcmp(p.group, "+")) gw_strv_push(&out, a.group);
         if (!strcmp(p.node, "+")) gw_strv_push(&out, a.node);
         if (p.device && !strcmp(p.device, "+")) gw_strv_push(&out, a.device);
         if (!strcmp(p.metric, "#")) push_levels(&out, a.metric);
         else if (gw_ends_with(p.metric, "/#")) push_levels(&out, a.metric + strlen(p.metric) - 1);
     }
-    addr_clear(&p);
-    addr_clear(&a);
+    gw_sp_addr_clear(&p);
+    gw_sp_addr_clear(&a);
     return out;
 }
 
@@ -1376,7 +1322,7 @@ static void instance_free(void *arg) {
         eset_clear(&s->devs[i].m);
     }
     free(s->devs);
-    for (size_t i = 0; i < s->nsubs; i++) addr_clear(&s->subs[i].pattern);
+    for (size_t i = 0; i < s->nsubs; i++) gw_sp_addr_clear(&s->subs[i].pattern);
     free(s->subs);
     gw_strv_free(&s->groups);
     free(s->host_id);
@@ -1438,29 +1384,29 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
 
 /* ---------------------------------------------------------------- operations */
 
-static bool is_own(sp *s, const sp_addr *a) {
+static bool is_own(sp *s, const gw_sp_addr *a) {
     return s->edge_role && !strcmp(a->group, s->group) && !strcmp(a->node, s->node);
 }
 
 static bool subscribe(void *d, uint64_t key, const char *address, const cJSON *options, gw_err *err) {
     sp *s = d;
-    sp_addr a;
+    gw_sp_addr a;
     const char *why;
-    if (!addr_parse(address, &a, &why)) return gw_invalid_address(err, address, "%s", why);
+    if (!gw_sp_addr_parse(address, &a, &why)) return gw_invalid_address(err, address, "%s", why);
     s->subs = realloc(s->subs, (s->nsubs + 1) * sizeof *s->subs);
     const char *fmt = gw_json_str(options, "format", NULL);
     bool events = gw_str_eq(fmt, "events"), commands = gw_str_eq(fmt, "commands");
     s->subs[s->nsubs++] = (sp_sub){key, a, events, commands};
     if (commands) {
         if (!s->edge_role) {
-            addr_clear(&s->subs[--s->nsubs].pattern);
+            gw_sp_addr_clear(&s->subs[--s->nsubs].pattern);
             return gw_fail(err, "invalid_options", 422, "commands need a sparkplug connector with role edge or both");
         }
         return true;
     }
     if (events) {
         if (!s->host_role) {
-            addr_clear(&s->subs[--s->nsubs].pattern);
+            gw_sp_addr_clear(&s->subs[--s->nsubs].pattern);
             return gw_fail(err, "invalid_options", 422, "events need a sparkplug connector with role host or both");
         }
         ev_replay(s, key, &a);
@@ -1470,8 +1416,8 @@ static bool subscribe(void *d, uint64_t key, const char *address, const cJSON *o
     for (size_t i = 0; i < s->nnodes; i++) {
         sp_node *n = s->nodes[i];
         for (size_t j = 0; j < n->m.n; j++)
-            if (addr_match(&a, n->group, n->node, NULL, n->m.v[j].name)) {
-                char *addr = addr_str(n->group, n->node, NULL, n->m.v[j].name);
+            if (gw_sp_addr_match(&a, n->group, n->node, NULL, n->m.v[j].name)) {
+                char *addr = gw_sp_addr_str(n->group, n->node, NULL, n->m.v[j].name);
                 gw_value v;
                 gw_value_copy(&v, &n->m.v[j].rec);
                 gw_conn_deliver(s->x, key, addr, &v);
@@ -1479,8 +1425,8 @@ static bool subscribe(void *d, uint64_t key, const char *address, const cJSON *o
             }
         for (size_t k = 0; k < n->ndev; k++)
             for (size_t j = 0; j < n->dev[k].m.n; j++)
-                if (addr_match(&a, n->group, n->node, n->dev[k].name, n->dev[k].m.v[j].name)) {
-                    char *addr = addr_str(n->group, n->node, n->dev[k].name, n->dev[k].m.v[j].name);
+                if (gw_sp_addr_match(&a, n->group, n->node, n->dev[k].name, n->dev[k].m.v[j].name)) {
+                    char *addr = gw_sp_addr_str(n->group, n->node, n->dev[k].name, n->dev[k].m.v[j].name);
                     gw_value v;
                     gw_value_copy(&v, &n->dev[k].m.v[j].rec);
                     gw_conn_deliver(s->x, key, addr, &v);
@@ -1494,7 +1440,7 @@ static void unsubscribe(void *d, uint64_t key) {
     sp *s = d;
     for (size_t i = 0; i < s->nsubs; i++)
         if (s->subs[i].key == key) {
-            addr_clear(&s->subs[i].pattern);
+            gw_sp_addr_clear(&s->subs[i].pattern);
             s->subs[i] = s->subs[--s->nsubs];
             return;
         }
@@ -1503,9 +1449,9 @@ static void unsubscribe(void *d, uint64_t key) {
 static bool read_values(void *d, const char *const *addresses, size_t n, gw_value *out, gw_err *err) {
     sp *s = d;
     for (size_t i = 0; i < n; i++) {
-        sp_addr a;
+        gw_sp_addr a;
         const char *why;
-        if (!addr_parse(addresses[i], &a, &why)) return gw_invalid_address(err, addresses[i], "%s", why);
+        if (!gw_sp_addr_parse(addresses[i], &a, &why)) return gw_invalid_address(err, addresses[i], "%s", why);
         const gw_value *rec = NULL;
         if (is_own(s, &a)) {
             sp_emetric *em = eset_find(edge_scope(s, a.device), a.metric);
@@ -1522,7 +1468,7 @@ static bool read_values(void *d, const char *const *addresses, size_t n, gw_valu
             gw_value_init(&out[i], NULL, GW_Q_BAD);
             out[i].status_detail = strdup("BadNodeIdUnknown");
         }
-        addr_clear(&a);
+        gw_sp_addr_clear(&a);
     }
     return true;
 }
@@ -1534,7 +1480,7 @@ static bool truthy_json(const cJSON *v) {
     return false;
 }
 
-static bool host_command(sp *s, const sp_addr *a, const cJSON *value, gw_err *err) {
+static bool host_command(sp *s, const gw_sp_addr *a, const cJSON *value, gw_err *err) {
     const char *dev = a->device;
     if (!dev && !strcmp(a->metric, GW_SP_REBIRTH)) {
         cJSON *b = cJSON_CreateBool(truthy_json(value));
@@ -1562,15 +1508,15 @@ static bool host_command(sp *s, const sp_addr *a, const cJSON *value, gw_err *er
 
 static bool write_value(void *d, const char *address, const gw_value *v, const cJSON *options, gw_err *err) {
     sp *s = d;
-    sp_addr a;
+    gw_sp_addr a;
     const char *why;
-    if (!addr_parse(address, &a, &why)) return gw_invalid_address(err, address, "%s", why);
+    if (!gw_sp_addr_parse(address, &a, &why)) return gw_invalid_address(err, address, "%s", why);
     bool ok;
     if (is_own(s, &a)) ok = publish_own(s, &a, v, err);
     else if (!s->host_role)
         ok = gw_fail(err, GW_E_IO, 0, "'%s' is not this edge node and the connector has no host role", address);
     else ok = host_command(s, &a, v->value, err);
-    addr_clear(&a);
+    gw_sp_addr_clear(&a);
     return ok;
 }
 
@@ -1633,7 +1579,7 @@ static cJSON *browse(void *d, const char *node, gw_err *err) {
             qsort(ms, set->n, sizeof *ms, cmp_str);
             for (size_t i = 0; i < set->n; i++) {
                 sp_hmetric *hm = hset_find(set, ms[i]);
-                char *addr = addr_str(n->group, n->node, device, hm->name);
+                char *addr = gw_sp_addr_str(n->group, n->node, device, hm->name);
                 const char *tdt = gw_sp_tag_datatype(hm->datatype);
                 cJSON *it = gw_browse_item(addr, hm->name, NULL, "Metric", tdt ? tdt : gw_sp_type_name(hm->datatype),
                                            false);

@@ -6,8 +6,11 @@
 #include <unistd.h>
 
 #include "gw_audit.h"
+#include "gw_cmd_auth.h"
 #include "gw_schema.h"
 #include "gw_scopes.h"
+#include "gw_sign.h"
+#include "gw_sp_codec.h"
 #include "gw_test.h"
 #include "gw_util.h"
 #include "gw_value.h"
@@ -481,6 +484,117 @@ static void test_scopes(void) {
     }
 }
 
+#define T0 1800000000000LL
+#define CMD_TOPIC "spBv1.0/G/DCMD/e1/PLC"
+
+static uint8_t *cmd_payload(size_t *len) {
+    cJSON *v = cJSON_CreateNumber(12.5);
+    gw_sp_out m = {.name = "Setpoint", .datatype = GW_SP_FLOAT, .value = v};
+    uint8_t *p = gw_sp_encode(&m, 1, -1, T0, len, NULL);
+    cJSON_Delete(v);
+    return p;
+}
+
+/* Whether e takes the command; the last refusal must contain why otherwise. */
+static bool takes(gw_cmd_auth *e, const char *topic, const uint8_t *p, size_t n, int64_t now, const char *why) {
+    bool ok = gw_cmd_auth_ok(e, "e1", topic, p, n, now);
+    gw_cmd_stats st;
+    gw_cmd_auth_stats(e, &st);
+    if (!ok && (!why || !strstr(st.why, why))) fprintf(stderr, "    refused: %s\n", st.why);
+    if (why) CHECK(!ok && strstr(st.why, why));
+    free(st.why);
+    free(st.topic);
+    return ok;
+}
+
+static void test_signed_commands(void) {
+    char *priv = gw_sign_keygen(), *pub = gw_sign_public(priv), *other = gw_sign_keygen();
+    gw_cmd_auth *c = gw_cmd_auth_new(), *x = gw_cmd_auth_new(), *e = gw_cmd_auth_new();
+    size_t n, plain;
+    uint8_t *p = cmd_payload(&n);
+    plain = n;
+    CHECK(gw_cmd_auth_sign(c, "e1", CMD_TOPIC, &p, &n, T0) && n == plain); /* no registry */
+    gw_cmd_auth_key(c, priv);
+    CHECK(gw_cmd_auth_sign(c, "e1", CMD_TOPIC, &p, &n, T0) && n == plain); /* not one of its edges */
+    CHECK(gw_cmd_auth_ok(e, "e1", CMD_TOPIC, p, n, T0));                   /* not an edge of a fleet */
+    gw_cmd_auth_edge(c, "e1", true);
+    CHECK(gw_cmd_auth_sign(c, "e1", CMD_TOPIC, &p, &n, T0) && n == plain + GW_CMD_SIG_LEN);
+    CHECK(gw_cmd_auth_body(p, n) == plain && gw_cmd_auth_body(p, plain) == plain && gw_cmd_auth_body(NULL, 0) == 0);
+
+    /* it stays a valid Sparkplug payload, with one more metric */
+    gw_sp_payload sp;
+    CHECK(gw_sp_decode(p, n, NULL, NULL, &sp) && sp.n == 2 && !strcmp(sp.m[1].name, GW_CMD_SIG) &&
+          sp.m[1].datatype == GW_SP_STRING && strlen(sp.m[1].value->valuestring) == 138);
+    gw_sp_payload_clear(&sp);
+
+    gw_cmd_expect want = {.id = "e1", .pub = pub, .max_age_ms = 30000, .since = T0 - 60000};
+    gw_cmd_auth_expect(e, &want);
+    takes(e, CMD_TOPIC, p, plain, T0, "not signed");
+    takes(e, CMD_TOPIC, p, n, T0 + 30001, "clock");
+    takes(e, CMD_TOPIC, p, n, T0 - 30001, "clock");
+    takes(e, "spBv1.0/G/DCMD/e1/Other", p, n, T0, "does not verify");
+    int refused_flips = 0;
+    for (size_t i = 0; i < n; i++) {
+        p[i] ^= 1;
+        refused_flips += !gw_cmd_auth_ok(e, "e1", CMD_TOPIC, p, n, T0);
+        p[i] ^= 1;
+    }
+    CHECK(refused_flips == (int)n); /* whatever byte is changed */
+    CHECK(takes(e, CMD_TOPIC, p, n, T0 + 400, NULL)); /* and none of that used up the command */
+    takes(e, CMD_TOPIC, p, n, T0 + 500, "replay");
+    takes(e, CMD_TOPIC, p, n, T0 + 29000, "replay");
+    gw_cmd_stats st;
+    gw_cmd_auth_stats(e, &st);
+    CHECK(st.has_offset && st.offset_ms == -400 && st.refused == n + 6 && !strcmp(st.topic, CMD_TOPIC));
+    free(st.why);
+    free(st.topic);
+    CHECK(gw_cmd_auth_ok(e, "e2", CMD_TOPIC, p, plain, T0)); /* another edge node on the same gateway */
+
+    /* nonces are kept as long as a command is valid, however the generations turn */
+    for (int64_t t = T0 + 1000; t < T0 + 400000; t += 7000) {
+        size_t len;
+        uint8_t *q = cmd_payload(&len);
+        CHECK(gw_cmd_auth_sign(c, "e1", CMD_TOPIC, &q, &len, t));
+        CHECK(takes(e, CMD_TOPIC, q, len, t - 30000 < T0 ? t : t - 30000, NULL));
+        takes(e, CMD_TOPIC, q, len, t + 30000, "replay");
+        free(q);
+    }
+
+    /* another key */
+    size_t fn;
+    uint8_t *f = cmd_payload(&fn);
+    gw_cmd_auth_key(x, other);
+    gw_cmd_auth_edge(x, "e1", true);
+    CHECK(gw_cmd_auth_sign(x, "e1", CMD_TOPIC, &f, &fn, T0));
+    takes(e, CMD_TOPIC, f, fn, T0, "does not verify");
+    /* after a restart the nonces are gone: what was signed before it is refused */
+    gw_cmd_auth *r = gw_cmd_auth_new();
+    want.since = T0 + 1;
+    gw_cmd_auth_expect(r, &want);
+    takes(r, CMD_TOPIC, p, n, T0 + 1000, "before this edge started");
+    /* accept_unsigned lets unsigned commands pass, not forged ones */
+    want.since = 0;
+    want.accept_unsigned = true;
+    gw_cmd_auth_expect(r, &want);
+    CHECK(takes(r, CMD_TOPIC, p, plain, T0, NULL));
+    takes(r, CMD_TOPIC, f, fn, T0, "does not verify");
+    /* an edge taken out of the registry gets no signed commands any more */
+    gw_cmd_auth_edge(c, "e1", false);
+    size_t un;
+    uint8_t *u = cmd_payload(&un);
+    CHECK(gw_cmd_auth_sign(c, "e1", CMD_TOPIC, &u, &un, T0) && un == plain);
+    free(u);
+    free(f);
+    free(p);
+    gw_cmd_auth_free(c);
+    gw_cmd_auth_free(x);
+    gw_cmd_auth_free(e);
+    gw_cmd_auth_free(r);
+    free(priv);
+    free(pub);
+    free(other);
+}
+
 int main(void) {
     RUN(test_patterns);
     RUN(test_modes);
@@ -491,5 +605,6 @@ int main(void) {
     RUN(test_audit);
     RUN(test_session_rights);
     RUN(test_scopes);
+    RUN(test_signed_commands);
     TEST_MAIN_END();
 }

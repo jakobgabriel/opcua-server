@@ -21,9 +21,10 @@
 - [ ] 3.5 Four-eyes holds (REST)
 
 ## 4. Edges
-- [ ] 4.1 Signed write commands at the central server
-- [ ] 4.2 Verification at the edge: signature, age, nonce; status and audit of refusals
-- [ ] 4.3 Local write switch and policy at the edge, intersected with the central one
+- [x] 4.1 Signed write commands at the central server
+- [x] 4.2 Verification at the edge: signature, age, nonce; status and audit of refusals
+- [x] 4.3 Local write switch at the edge (`hub.edge.writes`)
+- [ ] 4.4 Local write policy at the edge, intersected with the central one
 
 ## 5. Tests
 - [x] 5.1 Unit tests: patterns, limits, steps, rate limiter, state, read-back, audit (`test_writes`)
@@ -31,12 +32,13 @@
       over a restart; live policy change; queued writes; PLC state of seven kinds
 - [x] 5.3 Fuzz the policy config (`fuzz_write_policy`); chaos: policies, freeze and audit
 - [x] 5.4 Unit tests and e2e of OPC UA write rights and token scopes
-- [ ] 5.5 Unit tests and e2e for the later slices: canonical command text, signatures, four-eyes,
-      forged, unsigned, expired and replayed edge commands; fuzz the signed command parser;
-      chaos: forged DCMDs
+- [x] 5.5 Signed commands: unit tests (every byte changed, expired, replayed, another key, unsigned),
+      e2e with commands recorded on the broker, fuzzing of the check, chaos with forged DCMDs
+- [ ] 5.6 Unit tests and e2e of four-eyes writes and the local policy
 
 ## 6. Docs
 - [x] 6.1 `docs/plc-writes.md` ("Writing to PLCs safely") with PLC-side settings per kind
 - [x] 6.2 security.md, rest-api.md, bridges.md, edge-fleet.md, connectors.md, connector
       reference, config schema, OpenAPI, CHANGELOG for the first slice
-- [ ] 6.3 The same for the later slices
+- [x] 6.3 The same for write rights, token scopes and signed edge commands
+- [ ] 6.4 The same for the later slices

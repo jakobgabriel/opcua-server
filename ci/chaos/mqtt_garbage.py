@@ -33,6 +33,13 @@ def pub(c, topic, payload, retain=False):
     body = s(topic.encode()) + payload
     c.sendall(bytes([0x30 | (1 if retain else 0)]) + rl(len(body)) + body)
 
+def forged_sig():
+    """The signature metric of a write command (gw_cmd_auth.h), in form, but not by the registry's key."""
+    now = int(time.time() * 1000) + rnd.choice([0, 0, 0, -10**6, 10**6])
+    text = b"v1:%013d:%s:%s==" % (now, os.urandom(16).hex().encode(), bytes(rnd.choices(b"ABCDwxyz0189+/", k=86)))
+    if rnd.random() < 0.2: text = bytes(rnd.choices(range(256), k=len(text)))
+    return b"\x12\x99\x01\x0a\x08$cmd_sig\x20\x0c\x7a\x8a\x01" + text
+
 def sp_payload():
     # protobuf-ish: mostly valid field tags with random/oversized lengths and values
     out = b""
@@ -50,6 +57,7 @@ def sp_payload():
 
 TOPICS = [lambda: f"spBv1.0/G1/{rnd.choice(['NBIRTH','DBIRTH','NDATA','DDATA','NDEATH','DDEATH','NCMD','DCMD'])}/N{rnd.randrange(3)}" + rnd.choice(["", "/D1", "/D2"]),
           lambda: f"spBv1.0/GE/{rnd.choice(['NCMD','DCMD'])}/E1" + rnd.choice(["", "/Line1"]),
+          lambda: "spBv1.0/G1/" + rnd.choice(["NCMD/chaos-edge", "DCMD/chaos-edge/PLC", "DCMD/chaos-edge/PLC"]),
           lambda: "spBv1.0/STATE/" + rnd.choice(["H1", "x", ""]),
           lambda: "factory/line2/" + "/".join(rnd.choice(["a", "b", "", "+", "x" * 300]) for _ in range(rnd.randint(1, 6))),
           lambda: "factory/cmd/line2/reset/ack",
@@ -72,6 +80,7 @@ while time.time() < END:
                 p = REPLAY if REPLAY and rnd.random() < 0.2 else rnd.choice(CONFIGS + JSONS)
             else:
                 p = sp_payload() if t.startswith("spBv1.0") and rnd.random() < 0.8 else rnd.choice(JSONS + [os.urandom(rnd.randint(0, 500))])
+            if "CMD/" in t and rnd.random() < 0.5: p += forged_sig()
             pub(c, t, p, retain=rnd.random() < 0.05); sent += 1
         c.close()
     except OSError:

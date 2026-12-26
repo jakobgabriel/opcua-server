@@ -51,6 +51,7 @@ typedef struct gw_gateway {
     gw_edge *edge;         /* edge mode (hub.edge), or NULL */
     gw_fleet *fleet;       /* central edge registry (hub.fleet), or NULL */
     struct gw_writes *writes;
+    struct gw_cmd_auth *cmd_auth; /* signed commands between central and edges */
     int64_t started_ms;
     volatile bool stopping;
     /* The builtin "local" connector: this server's own endpoint and the

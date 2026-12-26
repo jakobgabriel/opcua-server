@@ -79,6 +79,10 @@ set(GW_SRC
     src/gw/gw_fleet_deploy.c
     src/gw/gw_link.c
     src/gw/gw_edge.c
+    src/gw/gw_edge_msg.c
+    src/gw/gw_edge_specs.c
+    src/gw/gw_cmd_auth.c
+    src/gw/gw_sp_addr.c
     src/gw/gw_fleet.c
     src/gw/gw.c
     src/gw/gw_api.c

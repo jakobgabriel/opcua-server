@@ -1,6 +1,7 @@
 /* Edge fleet messages from the broker: config envelopes (signed or not), the config
  * documents inside them, secret references, and the edges' status messages. */
 #include "fuzz_common.h"
+#include "gw_cmd_auth.h"
 #include "gw_edge.h"
 #include "gw_fleet.h"
 #include "gw_sign.h"
@@ -43,5 +44,29 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     (void)gw_edge_valid_id(text);
     (void)gw_edge_bridge_type(text);
     free(text);
+    /* the input as a write command: as it came, as an attacker's signature text, and signed */
+    static gw_cmd_auth *a;
+    if (!a) {
+        a = gw_cmd_auth_new();
+        gw_cmd_expect x = {.id = "e1", .pub = pub, .max_age_ms = 30000};
+        gw_cmd_auth_expect(a, &x);
+        gw_cmd_auth_key(a, PRIV);
+        gw_cmd_auth_edge(a, "e1", true);
+    }
+    static int64_t now = 1800000000000LL;
+    now += 1000;
+    if (gw_cmd_auth_ok(a, "e1", "t", data, size, now)) abort();
+    uint8_t *p = malloc(size ? size : 1);
+    if (size) memcpy(p, data, size);
+    size_t n = size;
+    if (!gw_cmd_auth_sign(a, "e1", "t", &p, &n, now) || gw_cmd_auth_body(p, n) != size) abort();
+    size_t k = size < 138 ? size : 138;
+    uint8_t *q = malloc(n);
+    memcpy(q, p, n);
+    if (k) memcpy(q + n - 138, data, k);
+    if (k && memcmp(p, q, n) && gw_cmd_auth_ok(a, "e1", "t", q, n, now)) abort();
+    if (!gw_cmd_auth_ok(a, "e1", "t", p, n, now) || gw_cmd_auth_ok(a, "e1", "t", p, n, now)) abort();
+    free(q);
+    free(p);
     return 0;
 }
