@@ -37,6 +37,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     gw_err_clear(&err);
     if (v) gw_wpol_same(v, v);
     gw_wpol_free(p);
+    /* as at an edge: whatever the central policy is, its own one counts */
+    cJSON *local = cJSON_Parse("{\"mode\":\"allowlist\",\"allow\":[\"a*\"],\"limits\":{\"*\":{\"max\":5}}}"), *both = gw_wpol_both(j, local);
+    p = gw_wpol_new(both);
+    if (p && gw_wpol_may_write(p, address, NULL) && *address != 'a' && *address != 'A') abort();
+    if (p && cJSON_IsNumber(v) && !(v->valuedouble <= 5) && gw_wpol_value_ok(p, address, v, &err)) abort();
+    gw_err_clear(&err);
+    gw_wpol_free(p);
+    cJSON_Delete(local);
+    cJSON_Delete(both);
     cJSON_Delete(s);
     cJSON_Delete(j);
     cJSON_Delete(v);

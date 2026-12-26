@@ -30,7 +30,8 @@ Notable changes to opcua-server. The format follows
   edge refuses unsigned, forged, changed, expired and replayed ones, so broker access alone no longer
   lets anybody write to an edge's PLC. Refusals are in the edge's status, log and audit.
   **Upgrade the central server before the edges**, or set `hub.edge.accept_unsigned_commands` meanwhile.
-- **`hub.edge.writes: "off"`** switches writing to an edge's PLC off at the edge itself.
+- **`hub.edge.writes: "off"`** switches writing to an edge's PLC off at the edge itself, and
+  **`hub.edge.write_policy`** sets limits there that the central server can only tighten.
 - **Write audit**: every attempt to change a device with its value, result and who made it (API
   token, OPC UA user, source address), at `GET /api/v1/audit/writes`, in the log and optionally in
   a rotated file (`hub.audit`).

@@ -3545,6 +3545,19 @@ static void test_edge_fleet(void) {
     sleep_ms(1000);
     CHECKM(mb_hr(&srv, 1) == 62, "nothing is written");
     stop(&edge_pid[1]);
+    /* or it sets limits, which the central server can only tighten */
+    edge_extra = ",\"write_policy\":{\"mode\":\"allowlist\",\"allow\":[\"hr/1\"],\"limits\":{\"hr/1\":{\"max\":80}}}";
+    CHECKM(start_edge(1, "cell2-mb", pub_key), "the edge restarts with a write policy of its own");
+    edge_extra = "";
+    CHECKM(WAIT_FOR(edge_state_is(1, "running", 2) && fleet_status_is("cell2-mb", "writes", "\"limited\"") &&
+                        fleet_status_is("cell2-mb", "online", "true") &&
+                        tag_field_is("UNS/Acme/Plant1/Line1/Cell2/Pressure", "quality", "good"), 8000), "the registry shows that too");
+    CHECKM(WAIT_FOR((api("PUT", "/tags/UNS/Acme/Plant1/Line1/Cell2/Setpoint/value", "{\"value\":70}", NULL), sleep_ms(300), mb_hr(&srv, 1) == 70), 5000),
+           "within its limits it is written");
+    api("PUT", "/tags/UNS/Acme/Plant1/Line1/Cell2/Setpoint/value", "{\"value\":99}", NULL);
+    sleep_ms(1000);
+    CHECKM(mb_hr(&srv, 1) == 70, "beyond them it is not (%d)", mb_hr(&srv, 1));
+    stop(&edge_pid[1]);
     CHECKM(start_edge(1, "cell2-mb", pub_key) && WAIT_FOR(edge_state_is(1, "running", 2), 6000), "and on again");
 
     /* the machine moves: a new UNS path, the same NodeIds rule */

@@ -842,6 +842,11 @@
               "default": "on",
               "description": "off: nothing is written to this edge's PLC, whatever config and commands arrive"
             },
+            "write_policy": {
+              "type": "object",
+              "required": ["mode"],
+              "description": "What may be written to this PLC, whatever the central server configures: the same keys as write_policy of a connector. A write has to pass both"
+            },
             "command_max_age_ms": {
               "type": "integer",
               "minimum": 1000,

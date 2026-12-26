@@ -8,6 +8,7 @@
 
 #include "gw_core.h"
 #include "gw_edge.h"
+#include "gw_write_policy.h"
 
 #define DEFAULT_DEVICE "PLC"
 
@@ -46,6 +47,11 @@ static const char *device_of(const cJSON *doc) {
     return gw_json_str(cJSON_GetObjectItem(doc, "sparkplug"), "device_id", DEFAULT_DEVICE);
 }
 
+/* All of them: JSON may name a key twice, and one left over would win over the edge's own. */
+static void remove_policy(cJSON *cfg) {
+    while (cJSON_GetObjectItem(cfg, "write_policy")) cJSON_DeleteItemFromObject(cfg, "write_policy");
+}
+
 /* The four objects of a config document; NULL entries for what cannot be built (errors say why). */
 void gw_edge_specs_build(const gw_edge_local *e, const cJSON *doc, gw_edge_specs *out, cJSON *errors) {
     memset(out, 0, sizeof *out);
@@ -72,8 +78,12 @@ void gw_edge_specs_build(const gw_edge_local *e, const cJSON *doc, gw_edge_specs
         gw_edge_add_error(errors, "secret '%s' is not in this edge's bootstrap (hub.edge.secrets)", missing.v[i]);
     gw_strv_free(&missing);
     if (e->writes_off) {
-        cJSON_DeleteItemFromObject(cfg, "write_policy");
+        remove_policy(cfg);
         cJSON_AddStringToObject(cJSON_AddObjectToObject(cfg, "write_policy"), "mode", "read_only");
+    } else if (e->write_policy) {
+        cJSON *both = gw_wpol_both(cJSON_GetObjectItemCaseSensitive(cfg, "write_policy"), e->write_policy);
+        remove_policy(cfg);
+        cJSON_AddItemToObject(cfg, "write_policy", both);
     }
     cJSON_AddItemToObject(out->plc, "config", cfg);
 

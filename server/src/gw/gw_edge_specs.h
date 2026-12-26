@@ -11,6 +11,7 @@ typedef struct {
     const char *id, *host_id; /* host_id or NULL */
     const cJSON *broker, *secrets; /* secrets NULL: leave the references as they are */
     bool writes_off; /* the PLC connector gets a read-only write policy */
+    const cJSON *write_policy; /* NULL, or what a write to the PLC has to pass besides the document's policy */
 } gw_edge_local;
 
 typedef struct {

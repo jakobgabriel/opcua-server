@@ -33,13 +33,15 @@ struct gw_edge {
     uint64_t watch_timer;
     char *plc_state; /* as last reported */
     bool writes_off;         /* hub.edge.writes "off": whatever the registry says */
+    cJSON *write_policy;     /* hub.edge.write_policy: the central one can only add to it; or NULL */
     uint64_t refused;        /* commands, as last reported */
 };
 
 /* ------------------------------------------------------------ checks and specs */
 
 static void build(const gw_edge *e, const cJSON *doc, gw_edge_specs *out, cJSON *errors) {
-    gw_edge_local l = {.id = e->id, .host_id = e->host_id, .broker = e->broker, .secrets = e->secrets, .writes_off = e->writes_off};
+    gw_edge_local l = {.id = e->id, .host_id = e->host_id, .broker = e->broker, .secrets = e->secrets, .writes_off = e->writes_off,
+                       .write_policy = e->write_policy};
     gw_edge_specs_build(&l, doc, out, errors);
 }
 
@@ -126,7 +128,7 @@ static cJSON *status_json(gw_edge *e, bool offline) {
         if (conn) cJSON_AddStringToObject(o, "kind", gw_json_str(conn, "kind", ""));
         gw_conn *plc = gw_conn_find(e->gw, "plc");
         if (plc) cJSON_AddStringToObject(o, "plc", gw_conn_state_name(gw_conn_get_state(plc)));
-        cJSON_AddStringToObject(o, "writes", e->writes_off ? "off" : "on");
+        cJSON_AddStringToObject(o, "writes", e->writes_off ? "off" : e->write_policy ? "limited" : "on");
         gw_cmd_stats st;
         gw_cmd_auth_stats(e->gw->cmd_auth, &st);
         cJSON *cmd = cJSON_AddObjectToObject(o, "commands");
@@ -308,8 +310,16 @@ bool gw_edge_start(gw_gateway *gw, gw_err *err) {
     if (!gw_sign_is_key(pub))
         return gw_fail_ptr(err, "invalid_config", 422, "/hub/edge/central/public_key", "invalid key",
                            "hub.edge.central.public_key must be ed25519:<base64 of 32 bytes>");
+    const cJSON *policy = cJSON_GetObjectItem(cfg, "write_policy");
+    char *bad = policy ? gw_wpol_invalid(policy) : NULL;
+    if (bad) {
+        gw_fail_ptr(err, "invalid_config", 422, "/hub/edge/write_policy", bad, "hub.edge.write_policy: %s", bad);
+        free(bad);
+        return false;
+    }
     gw_edge *e = calloc(1, sizeof *e);
     e->gw = gw;
+    e->write_policy = policy ? cJSON_Duplicate(policy, true) : NULL;
     e->id = strdup(id);
     e->pub = strdup(pub);
     e->host_id = gw_strdup(gw_json_str(central, "host_id", NULL));
@@ -379,6 +389,7 @@ void gw_edge_free(gw_gateway *gw) {
     free(e->config_file);
     cJSON_Delete(e->broker);
     cJSON_Delete(e->secrets);
+    cJSON_Delete(e->write_policy);
     cJSON_Delete(e->applied);
     cJSON_Delete(e->applied_doc);
     cJSON_Delete(e->errors);

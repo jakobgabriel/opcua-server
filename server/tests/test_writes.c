@@ -16,6 +16,7 @@
 #include "gw_value.h"
 #include "gw_write_guard.h"
 #include "gw_write_holds.h"
+#include "gw_edge_specs.h"
 #include "gw_write_policy.h"
 #include "srv_write_rights.h"
 
@@ -311,6 +312,66 @@ static int lines(const char *path) {
     free(l);
     fclose(f);
     return n;
+}
+
+static void test_two_layers(void) {
+    /* the second key of the same name must not get past the edge's own policy */
+    cJSON *central = cJSON_Parse("{\"mode\":\"open\",\"allow\":[\"call:stop\"],\"limits\":{\"a\":{\"min\":1,\"max\":100,\"max_step\":3}},"
+                                 "\"rate\":{\"per_second\":9},\"also\":{\"mode\":\"open\"},\"also\":{\"mode\":\"open\"}}");
+    cJSON *local = cJSON_Parse("{\"mode\":\"allowlist\",\"allow\":[\"a\",\"b\"],\"limits\":{\"a\":{\"max\":10,\"max_step\":5,\"four_eyes\":true}},"
+                               "\"rate\":{\"per_second\":2,\"per_address_ms\":50},\"refuse_when\":[\"fault\"],\"verify\":true,\"confirm_within_s\":30}");
+    cJSON *both = gw_wpol_both(central, local), *alone = gw_wpol_both(NULL, local);
+    CHECK(gw_wpol_both(NULL, NULL) == NULL && cJSON_Compare(alone, local, true));
+    char *text = cJSON_PrintUnformatted(both);
+    CHECK(schema_ok(text, true) && !schema_ok(text, false)); /* refuse_when counts in the second layer too */
+    free(text);
+    gw_wpol *p = gw_wpol_new(both);
+    const char *why = NULL;
+    CHECK(gw_wpol_may_write(p, "a", &why) && !gw_wpol_may_write(p, "c", &why) && why);
+    CHECK(!gw_wpol_may_call(p, "stop", &why)); /* only the central one allows it */
+    gw_err err = {0};
+    cJSON *n50 = cJSON_CreateNumber(50), *n0 = cJSON_CreateNumber(0), *n5 = cJSON_CreateNumber(5);
+    CHECK(!gw_wpol_value_ok(p, "a", n50, &err));
+    gw_err_clear(&err);
+    CHECK(!gw_wpol_value_ok(p, "a", n0, &err));
+    gw_err_clear(&err);
+    CHECK(gw_wpol_value_ok(p, "a", n5, &err));
+    gw_wpol_io io = gw_wpol_io_for(p, "a");
+    CHECK(io.step && io.max_step == 3 && io.verify && io.refuse_when == GW_PLC_FAULT);
+    CHECK(gw_wpol_four_eyes(p, "a", NULL) && !gw_wpol_four_eyes(p, "b", NULL) && gw_wpol_confirm_within(p) == 30);
+    CHECK(gw_wpol_per_second(p) == 2 && gw_wpol_per_address_ms(p) == 50);
+    gw_wpol_free(p);
+
+    char *bad = gw_wpol_invalid(local);
+    CHECK(!bad);
+    static const char *const WRONG[] = {"{}", "3", "{\"mode\":\"open\",\"also\":{\"mode\":\"open\"}}", "{\"mode\":\"open\",\"limits\":{\"a\":{\"min\":2,\"max\":1}}}"};
+    for (size_t i = 0; i < sizeof WRONG / sizeof WRONG[0]; i++) {
+        cJSON *j = cJSON_Parse(WRONG[i]);
+        bad = gw_wpol_invalid(j);
+        CHECK(bad != NULL);
+        free(bad);
+        cJSON_Delete(j);
+    }
+
+    /* in the config an edge builds from the central document */
+    cJSON *doc = cJSON_Parse("{\"connector\":{\"kind\":\"modbus\",\"config\":{\"host\":\"x\",\"write_policy\":{\"mode\":\"open\"},"
+                             "\"write_policy\":{\"mode\":\"open\"}}},\"points\":[]}");
+    for (int off = 0; off < 2; off++) {
+        gw_edge_local l = {.id = "e", .writes_off = off, .write_policy = local};
+        gw_edge_specs s;
+        cJSON *errors = cJSON_CreateArray();
+        gw_edge_specs_build(&l, doc, &s, errors);
+        const cJSON *cfg = cJSON_GetObjectItem(s.plc, "config");
+        CHECK(cJSON_GetArraySize(errors) == 0 && cJSON_GetArraySize(cfg) == 2); /* host and one policy */
+        p = gw_wpol_new(cJSON_GetObjectItem(cfg, "write_policy"));
+        CHECK(gw_wpol_may_write(p, "a", NULL) == !off && !gw_wpol_may_write(p, "c", NULL));
+        gw_wpol_free(p);
+        gw_edge_specs_free(&s);
+        cJSON_Delete(errors);
+    }
+    cJSON_Delete(doc);
+    cJSON_Delete(n50), cJSON_Delete(n0), cJSON_Delete(n5);
+    cJSON_Delete(central), cJSON_Delete(local), cJSON_Delete(both), cJSON_Delete(alone);
 }
 
 static bool eyes(const char *policy, const char *address, const char *value) {
@@ -694,6 +755,7 @@ int main(void) {
     RUN(test_step_and_same);
     RUN(test_schema);
     RUN(test_guard);
+    RUN(test_two_layers);
     RUN(test_four_eyes);
     RUN(test_audit);
     RUN(test_session_rights);

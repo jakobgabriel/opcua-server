@@ -241,8 +241,44 @@ tag table: that comes from the registry.
 | `config_file` | `<dir of hub.state_file>/edge-config.json`, else `/data/edge-config.json` | Where the last applied config is kept (put it on a volume) |
 | `secrets` | | Values for `${secret:<name>}` in the config; use `${ENV}` references here |
 | `writes` | `on` | `off`: nothing is written to this PLC, whatever config and commands arrive; all points are read-only |
+| `write_policy` | | What may be written to this PLC whatever the central server configures, see [below](#limits-set-at-the-edge) |
 | `command_max_age_ms` | `30000` | How far the time of a [signed write command](#signed-write-commands) may be from this edge's clock |
 | `accept_unsigned_commands` | `false` | Accept commands without a signature: anybody who can publish on the broker can then write to the PLC |
+
+### Limits set at the edge
+
+`write_policy` takes the keys of a connector's [write policy](plc-writes.md#write-policy). It lives in the
+edge's own file, so only the plant can change it:
+
+<!-- config: edge-write-policy -->
+```json
+{
+  "hub": {
+    "edge": {
+      "id": "press-1",
+      "broker": {"broker_url": "mqtt://broker.example.com:1883"},
+      "central": {"public_key": "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
+      "write_policy": {
+        "mode": "allowlist",
+        "allow": ["DB10.DBD0:real"],
+        "limits": {"DB10.DBD0:real": {"min": 0, "max": 180}},
+        "refuse_when": ["fault"]
+      }
+    }
+  }
+}
+```
+
+A write has to pass this policy **and** the one in the config from the central server, which can only
+tighten it. If both have a rate or a largest step, the stricter one counts. Points that the edge does not
+allow are read-only everywhere; the edge's status says `"writes": "limited"`. The two show up as
+one policy of the connector `plc` at the edge, with the edge's own under `also`.
+
+- An invalid policy stops the edge's start.
+- `refuse_when` works only for [kinds that report a state](plc-writes.md#plc-state). For others the edge
+  rejects the config, with the reason in its status.
+- `four_eyes` here means that nobody can write the address through the central server: a write is
+  confirmed in the REST API of the server the PLC connector runs on, the edge.
 
 What the edge does:
 

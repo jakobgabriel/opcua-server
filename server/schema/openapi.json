@@ -8552,9 +8552,10 @@
      "writes": {
       "enum": [
        "on",
+       "limited",
        "off"
       ],
-      "description": "off: hub.edge.writes switched writing to its PLC off at the edge"
+      "description": "off: hub.edge.writes switched writing to its PLC off at the edge; limited: the edge has a hub.edge.write_policy of its own"
      },
      "commands": {
       "type": "object",

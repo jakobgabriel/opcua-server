@@ -16,6 +16,11 @@ typedef struct gw_wpol gw_wpol;
 cJSON *gw_wpol_schema(bool run_state);
 /* What the schema cannot express: [{pointer, message}] or NULL. */
 cJSON *gw_wpol_check(const cJSON *policy);
+/* Checks a policy that is not part of a connector config, against schema and gw_wpol_check: NULL or what
+ * is wrong with it. */
+char *gw_wpol_invalid(const cJSON *policy);
+/* Two layers: {central policy, also: local}; a write has to pass both. Either may be NULL. */
+cJSON *gw_wpol_both(const cJSON *policy, const cJSON *also);
 /* From a validated policy; NULL for no policy (every write is allowed). */
 gw_wpol *gw_wpol_new(const cJSON *policy);
 void gw_wpol_free(gw_wpol *p);

@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gw_schema.h"
 #include "gw_util.h"
 
 #define MAX_DEPTH 16 /* nesting of a written value that is looked into */
@@ -29,6 +30,7 @@ struct gw_wpol {
     double per_second, per_address_ms, confirm_within;
     unsigned refuse_when;
     bool verify, previous, has_four_eyes;
+    gw_wpol *also; /* a write has to pass this one too */
 };
 
 /* ----------------------------------------------------------------- config */
@@ -69,6 +71,10 @@ cJSON *gw_wpol_schema(bool run_state) {
             cJSON_GetObjectItem(s, "properties"), "refuse_when",
             cJSON_Parse("{\"type\":\"array\",\"items\":{\"enum\":[\"program\",\"fault\",\"unknown\"]},"
                         "\"description\":\"PLC states in which writes are refused; unknown: the state was not read\"}"));
+    cJSON *also = cJSON_Duplicate(s, true);
+    cJSON_DeleteItemFromObject(also, "description");
+    cJSON_AddStringToObject(also, "description", "A second policy: a write has to pass both. An edge puts its hub.edge.write_policy here");
+    cJSON_AddItemToObject(cJSON_GetObjectItem(s, "properties"), "also", also);
     return s;
 }
 
@@ -79,28 +85,58 @@ static bool has_num(const cJSON *o, const char *k, double *v) {
     return true;
 }
 
-static void add_error(cJSON **errors, const char *pattern, const char *text) {
+static void add_error(cJSON **errors, const char *pointer, const char *pattern, const char *text) {
     if (!*errors) *errors = cJSON_CreateArray();
     cJSON *e = cJSON_CreateObject();
-    cJSON_AddStringToObject(e, "pointer", "/write_policy/limits");
+    cJSON_AddStringToObject(e, "pointer", pointer);
     char *m = gw_printf("%s: %s", pattern, text);
     cJSON_AddStringToObject(e, "message", m);
     free(m);
     cJSON_AddItemToArray(*errors, e);
 }
 
-cJSON *gw_wpol_check(const cJSON *policy) {
-    cJSON *errors = NULL;
+static void check_limits(cJSON **errors, const cJSON *policy, const char *pointer) {
     const cJSON *l;
     cJSON_ArrayForEach(l, cJSON_GetObjectItemCaseSensitive(policy, "limits")) {
         double lo, hi;
         if (has_num(l, "min", &lo) && has_num(l, "max", &hi) && lo > hi)
-            add_error(&errors, l->string, "min is greater than max");
+            add_error(errors, pointer, l->string, "min is greater than max");
         /* it would look protected without being it */
         if (gw_json_bool(l, "four_eyes", false) && !strncasecmp(l->string, "call:", 5))
-            add_error(&errors, l->string, "four_eyes is for addresses; a method is allowed or not");
+            add_error(errors, pointer, l->string, "four_eyes is for addresses; a method is allowed or not");
     }
+}
+
+cJSON *gw_wpol_check(const cJSON *policy) {
+    cJSON *errors = NULL;
+    check_limits(&errors, policy, "/write_policy/limits");
+    check_limits(&errors, cJSON_GetObjectItemCaseSensitive(policy, "also"), "/write_policy/also/limits");
     return errors;
+}
+
+char *gw_wpol_invalid(const cJSON *policy) {
+    cJSON *schema = gw_wpol_schema(true);
+    cJSON_DeleteItemFromObject(cJSON_GetObjectItem(schema, "properties"), "also");
+    cJSON *errors = gw_schema_validate(schema, schema, policy, "");
+    if (!cJSON_GetArraySize(errors)) {
+        cJSON_Delete(errors);
+        errors = gw_wpol_check(policy);
+    }
+    const cJSON *e = cJSON_GetArrayItem(errors, 0);
+    char *text = e ? gw_printf("%s %s", gw_json_str(e, "pointer", ""), gw_json_str(e, "message", "invalid")) : NULL;
+    cJSON_Delete(errors);
+    cJSON_Delete(schema);
+    return text;
+}
+
+cJSON *gw_wpol_both(const cJSON *policy, const cJSON *also) {
+    if (!policy) return also ? cJSON_Duplicate(also, true) : NULL;
+    cJSON *p = cJSON_Duplicate(policy, true);
+    if (!also || !cJSON_IsObject(p)) return p; /* not an object: refused by the schema */
+    /* there are two layers and this one wins, also over a key that is there twice */
+    while (cJSON_GetObjectItem(p, "also")) cJSON_DeleteItemFromObject(p, "also");
+    cJSON_AddItemToObject(p, "also", cJSON_Duplicate(also, true));
+    return p;
 }
 
 static void patterns(gw_strv *out, const cJSON *a) {
@@ -108,8 +144,7 @@ static void patterns(gw_strv *out, const cJSON *a) {
     cJSON_ArrayForEach(it, a) if (cJSON_IsString(it)) gw_strv_push(out, it->valuestring);
 }
 
-gw_wpol *gw_wpol_new(const cJSON *policy) {
-    if (!cJSON_IsObject(policy)) return NULL;
+static gw_wpol *layer(const cJSON *policy) {
     gw_wpol *p = calloc(1, sizeof *p);
     const char *m = gw_json_str(policy, "mode", "read_only"); /* the schema requires it; nothing gives away a write */
     p->mode = !strcmp(m, "open") ? M_OPEN : !strcmp(m, "allowlist") ? M_ALLOWLIST : M_READ_ONLY;
@@ -147,6 +182,14 @@ gw_wpol *gw_wpol_new(const cJSON *policy) {
     return p;
 }
 
+gw_wpol *gw_wpol_new(const cJSON *policy) {
+    if (!cJSON_IsObject(policy)) return NULL;
+    gw_wpol *p = layer(policy);
+    const cJSON *also = cJSON_GetObjectItemCaseSensitive(policy, "also");
+    if (also) p->also = layer(also); /* whatever it is: nothing gives away a write */
+    return p;
+}
+
 void gw_wpol_free(gw_wpol *p) {
     if (!p) return;
     gw_strv_free(&p->allow);
@@ -156,12 +199,23 @@ void gw_wpol_free(gw_wpol *p) {
         cJSON_Delete(p->limits[i].values);
     }
     free(p->limits);
+    gw_wpol_free(p->also);
     free(p);
 }
 
-double gw_wpol_confirm_within(const gw_wpol *p) { return p ? p->confirm_within : 0; }
-double gw_wpol_per_second(const gw_wpol *p) { return p ? p->per_second : 0; }
-double gw_wpol_per_address_ms(const gw_wpol *p) { return p ? p->per_address_ms : 0; }
+/* The stricter one of both layers. */
+double gw_wpol_confirm_within(const gw_wpol *p) {
+    if (!p) return 0;
+    return p->also ? fmin(p->confirm_within, p->also->confirm_within) : p->confirm_within;
+}
+double gw_wpol_per_second(const gw_wpol *p) {
+    if (!p) return 0;
+    double other = gw_wpol_per_second(p->also);
+    return p->per_second > 0 && other > 0 ? fmin(p->per_second, other) : fmax(p->per_second, other);
+}
+double gw_wpol_per_address_ms(const gw_wpol *p) {
+    return p ? fmax(p->per_address_ms, gw_wpol_per_address_ms(p->also)) : 0;
+}
 
 /* --------------------------------------------------------------- addresses */
 
@@ -201,7 +255,7 @@ bool gw_wpol_may_write(const gw_wpol *p, const char *address, const char **why) 
     if (p->mode == M_READ_ONLY) return no(why, "the connector is read-only");
     if (any(&p->deny, address)) return no(why, "the address is denied");
     if (p->mode == M_ALLOWLIST && !any(&p->allow, address)) return no(why, "the address is not in the allowlist");
-    return true;
+    return gw_wpol_may_write(p->also, address, why);
 }
 
 bool gw_wpol_may_call(const gw_wpol *p, const char *method, const char **why) {
@@ -214,7 +268,8 @@ bool gw_wpol_may_call(const gw_wpol *p, const char *method, const char **why) {
         allowed = !strncasecmp(p->allow.v[i], "call:", 5) && gw_wpol_match(p->allow.v[i], a);
     free(a);
     if (denied) return no(why, "the method is denied");
-    return allowed ? true : no(why, "the method changes the device and allow has no call: entry for it");
+    if (!allowed) return no(why, "the method changes the device and allow has no call: entry for it");
+    return gw_wpol_may_call(p->also, method, why);
 }
 
 /* ------------------------------------------------------------------ values */
@@ -269,7 +324,7 @@ static bool value_ok(const gw_wpol *p, const char *address, const cJSON *v, int 
 }
 
 bool gw_wpol_value_ok(const gw_wpol *p, const char *address, const cJSON *v, gw_err *err) {
-    return !p || value_ok(p, address, v, 0, err);
+    return !p || (value_ok(p, address, v, 0, err) && gw_wpol_value_ok(p->also, address, v, err));
 }
 
 static bool four_eyes(const gw_wpol *p, const char *address, const cJSON *v, int depth) {
@@ -288,7 +343,7 @@ static bool four_eyes(const gw_wpol *p, const char *address, const cJSON *v, int
 }
 
 bool gw_wpol_four_eyes(const gw_wpol *p, const char *address, const cJSON *v) {
-    return p && p->has_four_eyes && four_eyes(p, address, v, 0);
+    return p && ((p->has_four_eyes && four_eyes(p, address, v, 0)) || gw_wpol_four_eyes(p->also, address, v));
 }
 
 gw_wpol_io gw_wpol_io_for(const gw_wpol *p, const char *address) {
@@ -306,6 +361,13 @@ gw_wpol_io gw_wpol_io_for(const gw_wpol *p, const char *address) {
         }
         if (l->has_verify) io.verify = l->verify;
     }
+    if (!p->also) return io;
+    gw_wpol_io b = gw_wpol_io_for(p->also, address);
+    if (b.step) io.max_step = io.step ? fmin(io.max_step, b.max_step) : b.max_step;
+    io.step |= b.step;
+    io.verify |= b.verify;
+    io.previous |= b.previous;
+    io.refuse_when |= b.refuse_when;
     return io;
 }
 

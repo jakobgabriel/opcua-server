@@ -60,6 +60,7 @@ or the machine, and emergency stops belong in the PLC and the safety controller.
 | `rate.per_address_ms` | Shortest time between two writes to the same address. |
 | `refuse_when` | Refuse writes while the PLC is stopped or in program mode (`program`), reports a fault (`fault`), or does not report its state (`unknown`). |
 | `verify` | Read the address back after the write. If the PLC holds another value the write fails with `verify_failed`. |
+| `also` | A second policy with the same keys: a write has to pass both. An [edge](edge-fleet.md#limits-set-at-the-edge) puts its own there. |
 | `record_previous` | Read the address before each write, so that the [audit](#audit) has the old value. |
 
 **Without a `write_policy` a connector accepts every write**, as in earlier versions. The server
@@ -273,8 +274,9 @@ server: each [edge](edge-fleet.md) has its own.
   [`auth.writes`](#opc-ua-write-rights).
 - **Edges**: only the central server. Its write commands are
   [signed](edge-fleet.md#signed-write-commands); an edge refuses all others. A `write_policy` in the
-  edge's connector config is checked at the edge, and `hub.edge.writes: "off"` there switches writing
-  off whatever the central server says.
+  edge's connector config is checked at the edge. The edge's own file can set
+  [limits](edge-fleet.md#limits-set-at-the-edge) that the central server can only tighten
+  (`hub.edge.write_policy`), or switch writing off (`hub.edge.writes: "off"`).
 - **Other Sparkplug edge nodes** (a `sparkplug` connector with role `edge`): whoever can publish on
   the broker, since Sparkplug itself has no signatures. Give each client its own credentials and topic
   rights.

@@ -123,9 +123,12 @@ Refusals are counted and reported once per second (log, audit, status), so a flo
 cannot push everything else out of the audit. The status has the offset between the clocks.
 
 `hub.edge.writes: "off"` replaces the write policy of the edge's PLC connector with read-only before
-it is built, so the points are read-only nodes and nothing gets through by another way. Later: a local
-`write_policy`, intersected with the central one (local `deny`, limits and `refuse_when` always
-apply).
+it is built, so the points are read-only nodes and nothing gets through by another way.
+`hub.edge.write_policy` is intersected with the central one. Two allowlists of patterns cannot be
+written as one, so a policy can have a second layer, `also`: every question to the policy is asked to
+both, and the stricter answer counts (smallest step and rate, longest pause, either `verify`,
+`refuse_when` or `four_eyes`). The edge puts its own policy there while it builds the connector, over
+anything the central document has under that name, however often it has it.
 
 ## Four-eyes
 

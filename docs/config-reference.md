@@ -162,6 +162,7 @@ one PLC with the config it receives. Both are described in [Edge fleet](edge-fle
 | `hub.edge.central.host_id` | | Sparkplug primary host id of the central server. |
 | `hub.edge.config_file` | `<dir of hub.state_file>/edge-config.json`, else `/data/edge-config.json` | The last applied config. |
 | `hub.edge.secrets` | | Values for `${secret:<name>}` in the config. |
+| `hub.edge.write_policy` | | What may be written to this edge's PLC whatever the central server configures; see [Edge fleet](edge-fleet.md#limits-set-at-the-edge). |
 | `hub.edge.writes` | `on` | `off`: nothing is written to this edge's PLC, whatever config and commands arrive. |
 | `hub.edge.command_max_age_ms` | `30000` | How far the time of a [signed write command](edge-fleet.md#signed-write-commands) may be from the edge's clock. |
 | `hub.edge.accept_unsigned_commands` | `false` | Accept write commands without the central server's signature. |

@@ -32,8 +32,12 @@ An edge SHALL accept unsigned write commands only with `hub.edge.accept_unsigned
 - **THEN** it writes the value and its status says unsigned commands are accepted
 
 ### Requirement: Local write ceiling at the edge
-An edge's local config SHALL accept `hub.edge.writes: "off"`. A config from the central server SHALL never make an edge writable that is locally read-only.
+An edge's local config SHALL accept `hub.edge.writes: "off"` and `hub.edge.write_policy`. A write SHALL have to pass both that policy and the one from the central server. A config from the central server SHALL never make an edge writable that is locally read-only.
 
 #### Scenario: A read-only edge
 - **WHEN** an edge's local file has `writes: "off"` and the central config marks a point writable
 - **THEN** the point is read-only at the central server and writes to it are refused
+
+#### Scenario: Limits set by the plant
+- **WHEN** an edge's local policy limits an address to 180 and the central config allows 500
+- **THEN** a write of 200 from the central server is refused at the edge
