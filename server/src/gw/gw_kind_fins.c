@@ -66,25 +66,19 @@ static bool validate_address(const cJSON *config, const char *address, gw_addr_r
 typedef struct {
     gw_conn_ctx *x;
     cJSON *config;
-    char *where;
+    char *where, *host;
+    char *degraded_for; /* the reason reported, or NULL */
     const char *order;
-    int fd;
-    bool udp;
     fins_route r;
     uint8_t sid;
-    int timeout_ms, max_words, max_gap;
-    int timeouts, reconnect_after;
-    int status_interval_ms;
-    int64_t status_at; /* monotonic ms of the last status read */
-    bool status_unsupported;
+    int fd, port, timeout_ms, max_words, max_gap;
+    int timeouts, reconnect_after, status_interval_ms;
+    int64_t status_at, reopened_at; /* monotonic ms of the last status read and transparent reconnect */
+    bool udp, status_unsupported;
     bool starting; /* in start(): failures are returned, not reported as a lost connection */
     bool lost;     /* the connection was given up; nothing more is sent */
     int mode;           /* the CPU's mode: 0 PROGRAM, 2 MONITOR, 4 RUN, -1 unknown */
     int fatal;          /* the CPU's fatal error flags (0: none) */
-    char *host;
-    int port;
-    int64_t reopened_at; /* monotonic ms of the last transparent reconnect */
-    char *degraded_for; /* the reason reported, or NULL */
     uint8_t rx[FINS_TCP_HDR + FINS_MAX_FRAME];
 } finsc;
 
@@ -367,13 +361,13 @@ static int request(finsc *f, uint16_t cmd, const uint8_t *params, size_t plen, f
     return ECONNABORTED;
 }
 
-static void read_status(finsc *f) {
-    if (f->status_unsupported || f->status_interval_ms <= 0) return;
-    int64_t now = gw_mono_ms();
-    if (f->status_at && now - f->status_at < f->status_interval_ms) return;
-    f->status_at = now;
+/* false: no answer; a controller that does not report it counts as answered. */
+static bool read_status(finsc *f, bool now) {
+    if (f->status_unsupported) return true;
+    if (!now && (f->status_interval_ms <= 0 || (f->status_at && gw_mono_ms() - f->status_at < f->status_interval_ms))) return true;
+    f->status_at = gw_mono_ms();
     fins_response rsp;
-    if (request(f, FINS_CPU_STATUS, NULL, 0, &rsp)) return;
+    if (request(f, FINS_CPU_STATUS, NULL, 0, &rsp)) return false;
     if (rsp.end) {
         gw_conn_log(f->x, GW_LOG_INFO, "the PLC does not report its mode (%s); taken as running", fins_end_text(rsp.end));
         f->status_unsupported = true;
@@ -387,6 +381,12 @@ static void read_status(finsc *f) {
         f->fatal = fatal > 0 ? fatal : 0;
     }
     update_state(f);
+    return true;
+}
+
+static int plc_state(void *p) {
+    finsc *f = p;
+    return !read_status(f, true) ? -1 : (f->fatal ? GW_PLC_FAULT : 0) | (f->mode == 0 ? GW_PLC_PROGRAM : f->mode < 0 ? GW_PLC_UNKNOWN : 0);
 }
 
 /* The FINS/TCP node address handshake. */
@@ -501,7 +501,7 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     gw_conn_log(x, GW_LOG_INFO, "connected to %s (FINS/%s, node %u to node %u)%s%s%s%s", f->where,
                 f->udp ? "UDP" : "TCP", f->r.sa1, f->r.da1, *model ? ", CPU " : "", model, *version ? " version " : "",
                 version);
-    read_status(f);
+    read_status(f, false);
     if (f->lost) {
         gw_fail(err, GW_E_IO, 0, "%s: the PLC stopped answering", f->where);
         stop(f);
@@ -590,7 +590,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
         items[i].start = fins_read_word(&items[i].a);
         items[i].count = fins_count(&items[i].a);
     }
-    read_status(f);
+    read_status(f, false);
     if (f->lost) {
         free(items);
         return gw_fail(err, GW_E_IO, 0, "the connection to the PLC was lost");
@@ -666,7 +666,7 @@ static bool write_value(void *p, const char *address, const gw_value *v, const c
 }
 
 const gw_conn_kind gw_kind_fins = {
-    .kind = "fins",
+    .kind = "fins", .device = true, .plc_state = plc_state,
     .offline_queue_key = "max_queue",
     .offline_queue_default = 0,
     .check_config = check_config,

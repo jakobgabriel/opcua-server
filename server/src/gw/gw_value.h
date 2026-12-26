@@ -22,6 +22,7 @@ typedef struct {
     int64_t server_ts;
     char *status_detail;
     char *origin;
+    char *by; /* who wrote it, for the write audit: "api:<token>", "opcua:<user>", ...; NULL: nobody (a read value) */
 } gw_value;
 
 void gw_value_init(gw_value *v, cJSON *value, gw_quality q); /* takes ownership of value */
@@ -30,6 +31,7 @@ void gw_value_copy(gw_value *dst, const gw_value *src);    /* deep copy into an 
 void gw_value_stamp(gw_value *v);                          /* server_ts = now; source_ts defaults to it */
 void gw_value_set(gw_value *v, cJSON *value);              /* replace the value, takes ownership */
 void gw_value_set_origin(gw_value *v, const char *origin);
+void gw_value_set_by(gw_value *v, const char *kind, const char *name); /* "<kind>:<name>" */
 cJSON *gw_value_to_json(const gw_value *v);                 /* {value, quality, source_ts, server_ts[, status_detail]} */
 void gw_value_add_json(cJSON *obj, const gw_value *v);     /* adds those keys to obj */
 

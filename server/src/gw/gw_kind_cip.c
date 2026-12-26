@@ -94,27 +94,21 @@ typedef struct {
 typedef struct {
     gw_conn_ctx *x;
     cJSON *config;
-    char *host, *where;
-    int port, fd;
+    char *host, *where, *degraded_for;
     uint32_t session;
     uint64_t context;
-    int timeout_ms, max_packet;
+    int port, fd, timeout_ms, max_packet;
     uint8_t route[64];
-    size_t rlen;
-    int timeouts, reconnect_after;
-    int status_interval_ms;
+    size_t rlen, ntpl, ntags;
+    int timeouts, reconnect_after, status_interval_ms;
     int64_t status_at, reopened_at;
-    bool status_unsupported, starting, lost;
+    bool status_unsupported, starting, lost, tags_loaded;
     uint16_t vendor;
     int program;   /* 1 PROGRAM, 0 RUN, -1 unknown */
     bool fault;    /* major fault */
-    char *degraded_for;
     gw_map *seen;  /* address -> seen */
     cip_template **tpl; /* pointers: a template stays where it is while others are loaded */
-    size_t ntpl;
-    bool tags_loaded;
     tag *tags;
-    size_t ntags;
     gw_map *tag_index; /* lower-case name -> index + 1 */
     uint8_t rx[CIP_ENCAP_HDR + CIP_MAX_FRAME];
 } cipc;
@@ -409,13 +403,13 @@ static int class_request(cipc *c, uint8_t service, uint16_t cls, uint32_t inst, 
     return request(c, req, n, rep);
 }
 
-static void read_status(cipc *c) {
-    if (c->status_unsupported || c->status_interval_ms <= 0) return;
-    int64_t now = gw_mono_ms();
-    if (c->status_at && now - c->status_at < c->status_interval_ms) return;
-    c->status_at = now;
+/* false: no answer; a controller that does not report it counts as answered. */
+static bool read_status(cipc *c, bool now) {
+    if (c->status_unsupported) return true;
+    if (!now && (c->status_interval_ms <= 0 || (c->status_at && gw_mono_ms() - c->status_at < c->status_interval_ms))) return true;
+    c->status_at = gw_mono_ms();
     cip_reply rep;
-    if (class_request(c, CIP_GET_ATTRIBUTE_SINGLE, CLASS_IDENTITY, 1, 5, NULL, 0, &rep)) return;
+    if (class_request(c, CIP_GET_ATTRIBUTE_SINGLE, CLASS_IDENTITY, 1, 5, NULL, 0, &rep)) return false;
     if (rep.status || rep.len < 2) {
         gw_conn_log(c->x, GW_LOG_INFO, "the controller does not report its status (%s); taken as running",
                     rep.status ? cip_status_text(rep.status, rep.ext) : "no data");
@@ -433,6 +427,12 @@ static void read_status(cipc *c) {
         c->fault = fault;
     }
     update_state(c);
+    return true;
+}
+
+static int plc_state(void *p) {
+    cipc *c = p;
+    return !read_status(c, true) ? -1 : (c->fault ? GW_PLC_FAULT : 0) | (c->program == 1 ? GW_PLC_PROGRAM : c->program < 0 ? GW_PLC_UNKNOWN : 0);
 }
 
 static bool register_session(cipc *c, gw_err *err) {
@@ -524,7 +524,7 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     } else {
         gw_conn_log(x, GW_LOG_INFO, "connected to %s", c->where);
     }
-    read_status(c);
+    read_status(c, false);
     if (c->lost) {
         gw_fail(err, GW_E_IO, 0, "%s: the controller stopped answering", c->where);
         stop(c);
@@ -862,7 +862,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
                                     cnt, 2);
         items[i].expect = expect_of(c, &items[i]);
     }
-    read_status(c);
+    read_status(c, false);
     if (c->lost) {
         free(items);
         return gw_fail(err, GW_E_IO, 0, "the connection to the controller was lost");
@@ -1239,7 +1239,7 @@ static cJSON *browse(void *p, const char *node, gw_err *err) {
 }
 
 const gw_conn_kind gw_kind_cip = {
-    .kind = "cip",
+    .kind = "cip", .device = true, .plc_state = plc_state,
     .offline_queue_key = "max_queue",
     .offline_queue_default = 0,
     .check_config = check_config,

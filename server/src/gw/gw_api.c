@@ -11,18 +11,23 @@
 #include "gw_schema.h"
 #include "gw_ua.h"
 #include "gw_util.h"
+#include "gw_write_guard.h"
 
 #define PREFIX "/api/v1"
 
 /* ------------------------------------------------------------------ helpers */
 
-int gw_api_role_of(gw_gateway *gw, const char *bearer, gw_err *err) {
+int gw_api_role_of(gw_gateway *gw, const char *bearer, const char **name, gw_err *err) {
+    *name = "anonymous";
     if (bearer) {
         char hex[65];
         gw_sha256_hex(bearer, hex);
         int role = GW_ROLE_NONE;
         for (int i = 0; i < gw->cfg.ntokens; i++)
-            if (gw_consttime_eq(gw->cfg.tokens[i].sha256, hex)) role = gw->cfg.tokens[i].role;
+            if (gw_consttime_eq(gw->cfg.tokens[i].sha256, hex)) {
+                role = gw->cfg.tokens[i].role;
+                *name = gw->cfg.tokens[i].name;
+            }
         if (role) return role;
         gw_fail(err, "unauthorized", 401, "invalid token");
         return GW_ROLE_NONE;
@@ -44,13 +49,14 @@ bool gw_api_need(gw_gateway *gw, gw_req *req, int role) {
     gw_err err = {0};
     int have = gw_req_role(req);
     if (!have) {
-        have = gw_api_role_of(gw, bearer_of(req), &err);
+        const char *name;
+        have = gw_api_role_of(gw, bearer_of(req), &name, &err);
         if (!have) {
             gw_http_add_header(req, "www-authenticate", "Bearer");
             gw_http_respond_err(req, &err);
             return false;
         }
-        gw_req_set_role(req, have);
+        gw_req_set_auth(req, have, name);
     }
     if (have < role) {
         gw_fail(&err, "forbidden", 403, "this needs the %s role", gw_role_name((gw_role)role));
@@ -142,7 +148,7 @@ void gw_api_list(gw_req *req, const char *const *names, size_t n, cJSON *(*to_js
     gw_http_respond_json(req, 200, out);
 }
 
-bool gw_api_record(const cJSON *body, gw_value *out, gw_err *err) {
+bool gw_api_record(const cJSON *body, const char *token, gw_value *out, gw_err *err) {
     gw_quality q = GW_Q_GOOD;
     const char *qs = gw_json_str(body, "quality", NULL);
     if (qs && !gw_quality_parse(qs, &q))
@@ -158,6 +164,7 @@ bool gw_api_record(const cJSON *body, gw_value *out, gw_err *err) {
     }
     out->source_ts = ts;
     out->origin = strdup("api");
+    gw_value_set_by(out, "api", token);
     gw_value_stamp(out);
     return true;
 }
@@ -165,7 +172,10 @@ bool gw_api_record(const cJSON *body, gw_value *out, gw_err *err) {
 /* ------------------------------------------------------------------ health */
 
 static void h_healthz(gw_gateway *gw, gw_req *req, char **p) {
-    gw_http_respond_json(req, 200, cJSON_Parse("{\"status\":\"ok\"}"));
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "status", "ok");
+    if (gw_writes_frozen(gw)) cJSON_AddTrueToObject(o, "writes_frozen");
+    gw_http_respond_json(req, 200, o);
 }
 
 static void h_readyz(gw_gateway *gw, gw_req *req, char **p) {
@@ -264,7 +274,8 @@ static const gw_api_route BASE_ROUTES[] = {
     {NULL, NULL, 0, NULL},
 };
 
-static const gw_api_route *TABLES[8];
+#define NTABLES 9
+static const gw_api_route *TABLES[NTABLES];
 
 /* Match pattern against path; fills params (malloc'd) on success. */
 static bool match(const char *pattern, const char *path, char **params, int *np) {
@@ -314,9 +325,10 @@ void gw_api_handle(gw_gateway *gw, gw_req *req) {
     TABLES[5] = gw_api_nodeset_routes;
     TABLES[6] = gw_api_binding_routes;
     TABLES[7] = gw_api_fleet_routes;
+    TABLES[8] = gw_api_write_routes;
     const char *path = gw_req_path(req), *method = gw_req_method(req);
     bool path_matched = false;
-    for (size_t t = 0; t < 8; t++)
+    for (size_t t = 0; t < NTABLES; t++)
         for (const gw_api_route *r = TABLES[t]; r && r->method; r++) {
             char *params[8];
             int np;

@@ -8,6 +8,21 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Write policy for PLC connectors**: `write_policy` in the config of `modbus`, `s7`, `s7plus`,
+  `ads`, `fins`, `melsec`, `cip`, `pccc` and `bacnet` connectors, checked for every write whatever
+  its way (REST, route, bridge, method).
+  - `mode` (`read_only`, `allowlist`, `open`) with `allow` and `deny` address patterns; limits per
+    address (`min`, `max`, `max_step`, `values`); rates; `refuse_when` the PLC is stopped or
+    reports a fault, asked right before the write; `verify` reads the value back.
+  - Methods that change a device need a `call:<method>` entry in `allow` once there is a policy.
+  - A policy change applies without a reconnect; bridge points it forbids are read-only nodes.
+  - Without a policy everything stays writable as before; the server names such connectors in a
+    warning at start.
+- **Write audit**: every attempt to change a device with its value, result and who made it (API
+  token, OPC UA user, source address), at `GET /api/v1/audit/writes`, in the log and optionally in
+  a rotated file (`hub.audit`).
+- **Write freeze**: `POST /api/v1/writes/freeze` and `/unfreeze` refuse and allow all writes to
+  devices; kept over a restart with `hub.persist`. See `docs/plc-writes.md`.
 - **Allen-Bradley SLC 500 / MicroLogix (PCCC)**: the `pccc` connector kind, an own C
   implementation of PCCC sent with Execute PCCC on EtherNet/IP, over a CIP connection (Forward
   Open, the default) or as unconnected messages (`connected: false`). For SLC 5/05, MicroLogix
@@ -285,6 +300,9 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- **REST: a POST without `Content-Length`** (as `curl -X POST …/stop` sends it) left the connection
+  open in a state in which the next request on it was never answered. The connection is now closed
+  after the response.
 - **MQTT 5 confirmed publishes** (Sparkplug and edge-link writes that wait for the broker's
   acknowledgement) no longer fail when the broker answers "no matching subscribers" (reason
   0x10): reason codes below 0x80 are success.

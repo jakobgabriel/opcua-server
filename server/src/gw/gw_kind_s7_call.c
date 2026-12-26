@@ -184,6 +184,11 @@ static bool parse_time(const char *s, s7c_time *t) {
 
 /* ---- the call */
 
+bool s7k_call_writes(const char *method) {
+    int m = method_of(method);
+    return m < 0 || m >= M_SET_CLOCK;
+}
+
 cJSON *s7k_call(void *p, const char *method, const char *object, const cJSON *args, const cJSON *options,
                 gw_err *err) {
     (void)object, (void)options;

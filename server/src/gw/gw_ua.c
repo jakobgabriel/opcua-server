@@ -72,6 +72,7 @@ UA_NodeId gw_ua_folder_id(gw_ua *ua, const char *path) {
 }
 
 UA_NodeId gw_ua_tag_id(gw_ua *ua, const char *name) { return sid(ua, name); }
+gw_gateway *gw_ua_gateway(const gw_ua *ua) { return ua->gw; }
 
 /* ------------------------------------------------------------ server jobs */
 
@@ -112,67 +113,6 @@ void gw_run_in_server(gw_gateway *gw, void (*fn)(UA_Server *, void *), void *arg
     ua->jobs = &job;
     while (!job.done && !gw->stopping) pthread_cond_wait(&ua->cv, &ua->mu);
     pthread_mutex_unlock(&ua->mu);
-}
-
-/* ------------------------------------------------------------- client writes */
-
-typedef struct {
-    gw_gateway *gw;
-    char *name;
-    cJSON *value;
-    gw_quality quality;
-    int64_t source_ts;
-} client_write;
-
-static void apply_client_write(void *arg) {
-    client_write *w = arg;
-    gw_tag *tag = gw_tags_find(w->gw->tags, w->name);
-    if (tag) {
-        cJSON *v = w->value;
-        if (tag->dt.scalar == GW_DT_JSON) { /* json tags hold JSON text on the server */
-            cJSON *parsed = cJSON_IsString(v) ? cJSON_Parse(v->valuestring) : NULL;
-            if (parsed) {
-                cJSON_Delete(v);
-                v = parsed;
-            }
-        }
-        gw_value rec;
-        gw_value_init(&rec, v, w->quality);
-        rec.source_ts = w->source_ts;
-        rec.origin = strdup(GW_ORIGIN_OPCUA_CLIENT);
-        gw_err err = {0};
-        if (!gw_tags_write(w->gw->tags, w->name, &rec, &err))
-            GW_WARN("OPC UA client wrote incompatible value to %s: %s", w->name, err.message);
-        gw_err_clear(&err);
-        gw_value_clear(&rec);
-    } else {
-        cJSON_Delete(w->value);
-    }
-    free(w->name);
-    free(w);
-}
-
-static bool is_admin_session(const UA_NodeId *sessionId) {
-    /* open62541's internal admin session: GUID ns0 with data1 = 1 */
-    return !sessionId || (sessionId->namespaceIndex == 0 && sessionId->identifierType == UA_NODEIDTYPE_GUID &&
-                          sessionId->identifier.guid.data1 == 1 && sessionId->identifier.guid.data2 == 0);
-}
-
-static void on_client_write(UA_Server *server, const UA_NodeId *sessionId, void *sessionContext,
-                            const UA_NodeId *nodeId, void *nodeContext, const UA_NumericRange *range,
-                            const UA_DataValue *data) {
-    gw_ua *ua = nodeContext;
-    if (is_admin_session(sessionId) || !ua || nodeId->identifierType != UA_NODEIDTYPE_STRING) return;
-    if (!data->hasValue || !data->value.type) return;
-    client_write *w = calloc(1, sizeof *w);
-    w->gw = ua->gw;
-    w->name = gw_bytes_str((const char *)nodeId->identifier.string.data, nodeId->identifier.string.length);
-    w->value = gw_ua_jsonable(&data->value);
-    w->quality = gw_ua_quality(data->hasStatus ? data->status : UA_STATUSCODE_GOOD);
-    w->source_ts = data->hasSourceTimestamp ? gw_ua_ms(data->sourceTimestamp)
-                   : data->hasServerTimestamp ? gw_ua_ms(data->serverTimestamp)
-                                               : 0;
-    gw_loop_post(ua->gw->loop, apply_client_write, w);
 }
 
 /* ------------------------------------------------------------- folder properties */
@@ -300,7 +240,7 @@ static void create_node(gw_ua *ua, gw_tag *tag) {
     if (rc != UA_STATUSCODE_GOOD) {
         GW_ERROR("cannot create node for tag %s: %s", tag->name, UA_StatusCode_name(rc));
     } else {
-        UA_ValueCallback cb = {.onRead = NULL, .onWrite = on_client_write};
+        UA_ValueCallback cb = {.onRead = NULL, .onWrite = gw_ua_on_client_write};
         UA_Server_setVariableNode_valueCallback(ua->gw->server, id, cb);
         if (tag->unit) {
             UA_EUInformation eu;

@@ -378,6 +378,7 @@ static bool write_value(void *p, const char *address, const gw_value *v, const c
 
 const gw_conn_kind gw_kind_modbus = {
     .kind = "modbus",
+    .device = true, .call_writes = mbk_call_writes,
     .offline_queue_key = "max_queue",
     .offline_queue_default = 0,
     .check_config = check_config,

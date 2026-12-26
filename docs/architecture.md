@@ -67,9 +67,10 @@ sequenceDiagram
 | `srv_demo_*.c`, `srv_simulators.c`, `srv_nodeset_loader.c`, `srv_historizing.c`, `srv_pubsub.c` | Demo nodes, methods and events, simulators, NodeSet2 import, in-memory history, PubSub |
 | `server/src/gw/gw.c`, `gw_loop.c`, `gw_state.c` | The gateway, its loop thread, the state file |
 | `gw_http.c`, `gw_api*.c` | REST, SSE and WebSocket API |
-| `gw_tags.c`, `gw_ua.c`, `gw_routes.c` | Tags as nodes in `urn:opcua-server:hub`, batched writes, routes |
-| `gw_bridges.c`, `gw_bridge_*.c` | The bridge runtime and each bridge type |
-| `gw_conns.c`, `gw_kinds.c`, `gw_kind_*.c` | The connector runtime and each kind: `opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`, `fins`, `cip` |
+| `gw_tags.c`, `gw_ua.c`, `gw_ua_writes.c`, `gw_routes.c` | Tags as nodes in `urn:opcua-server:hub`, batched writes, routes |
+| `gw_bridges.c`, `gw_bridge_ops.c`, `gw_bridge_*.c` | The bridge runtime and each bridge type |
+| `gw_write_guard.c`, `gw_write_policy.c`, `gw_audit.c`, `gw_api_writes.c` | Every write to a device: freeze, policy, rates, PLC state, audit ([Writing to PLCs safely](plc-writes.md)) |
+| `gw_conns.c`, `gw_conn_kinds.c`, `gw_kinds.c`, `gw_kind_*.c` | The connector runtime and each kind: `opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`, `fins`, `cip` |
 | `gw_mqtt.c`, `gw_sp_codec.c`, `gw_modbus.c` (with the Modbus client `gw_mbclient*.c`), `gw_s7*.c` (with the S7comm client `gw_s7comm.c`), `gw_ads.c` | Protocol code, each used only by its own kind and bridge |
 | `gw_fleet.c`, `gw_edge.c`, `gw_link.c`, `gw_sign.c` | Edge fleet: the central registry, edge mode, the MQTT link, Ed25519 signing |
 | `gw_fleet_deploy.c`, `gw_kube.c` | Deploy on click: Kubernetes objects and the API client |

@@ -53,4 +53,10 @@ UA_NodeId gw_ua_folder_id(gw_ua *ua, const char *path); /* s=folder:<path> */
 void gw_ua_set_folder_props(gw_ua *ua, const char *path, const cJSON *props);
 UA_NodeId gw_ua_tag_id(gw_ua *ua, const char *name);    /* s=<name> */
 
+/* gw_ua_writes.c: the onWrite callback of the tag variables (server thread; nodeContext: the gw_ua) */
+void gw_ua_on_client_write(UA_Server *server, const UA_NodeId *sessionId, void *sessionContext,
+                           const UA_NodeId *nodeId, void *nodeContext, const UA_NumericRange *range,
+                           const UA_DataValue *data);
+gw_gateway *gw_ua_gateway(const gw_ua *ua);
+
 #endif

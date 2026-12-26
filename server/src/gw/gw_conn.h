@@ -47,6 +47,12 @@ typedef enum { GW_ADDR_SOURCE, GW_ADDR_TARGET, GW_ADDR_METHOD } gw_addr_role;
 #define GW_E_IO "io"
 #define GW_E_PERMANENT "permanent"
 
+/* What a kind reports about its PLC (plc_state), and refuse_when. */
+enum { GW_PLC_UNKNOWN = 1, GW_PLC_PROGRAM = 2, GW_PLC_FAULT = 4 }; /* 0: running, no fault */
+
+struct gw_wpol;                          /* gw_write_policy.h */
+typedef struct gw_op_guard gw_op_guard;  /* gw_write_guard.h */
+
 /* --------------------------------------------------- what a kind sees (io) */
 
 typedef struct gw_conn_ctx gw_conn_ctx;
@@ -80,6 +86,13 @@ typedef struct gw_conn_kind {
      * while reconnecting fail with 503). */
     const char *offline_queue_key;
     int offline_queue_default;
+    /* The other end is a PLC or another device: writes and calls go through the write guard
+     * (gw_write_guard.h) and the config takes a write_policy. */
+    bool device;
+    /* Ask the PLC for its state now (I/O thread): 0 (running, no fault) or GW_PLC_* bits, -1: no answer.
+     * NULL: it has none to report. Used right before a write when write_policy.refuse_when is set. */
+    int (*plc_state)(void *d);
+    bool (*call_writes)(const char *method);  /* whether a method changes the device; NULL: all do */
 
     /* ---- pure functions of the (validated) config; gateway thread */
     unsigned (*caps)(const cJSON *config); /* NULL: the kind's declared capabilities */
@@ -142,6 +155,9 @@ void gw_conn_register_kind(const gw_conn_kind *k);
  * "reconnect" settings added to the schema. */
 cJSON *gw_conn_kind_describe(const char *kind);
 cJSON *gw_conn_full_schema(const char *kind); /* new document */
+/* A config against its kind's full schema, then what the schema cannot express: [{pointer, message}]. */
+cJSON *gw_conn_config_errors(const gw_conn_kind *k, const cJSON *schema, const cJSON *config, const char *prefix);
+unsigned gw_conn_declared_caps(const char *kind); /* of its document */
 
 /* -------------------------------------------- the runtime (gateway thread) */
 
@@ -169,6 +185,8 @@ bool gw_conn_has(const gw_conn *c, unsigned cap);
 cJSON *gw_conn_to_json(const gw_conn *c);
 cJSON *gw_conn_status(const gw_conn *c);
 const char *gw_conn_last_error(const gw_conn *c);
+bool gw_conn_is_device(const gw_conn *c);
+const struct gw_wpol *gw_conn_write_policy(const gw_conn *c); /* NULL: none */
 
 /* Address helpers (pure, no connection needed). */
 bool gw_conn_validate_address(gw_conn *c, const char *address, gw_addr_role role, gw_err *err);
@@ -201,7 +219,8 @@ struct gw_op {
     gw_strv addresses;          /* read */
     char *address;              /* write, history, describe, browse node (NULL = root), call method, inbound path, control action */
     char *object;               /* call */
-    gw_value value;             /* write */
+    gw_value value;             /* write; for a call only who made it (by, origin) */
+    char *via;                  /* write, call: route:<id>, bridge:<id>, method:<id> that carried it, or NULL */
     cJSON *options;             /* write, call */
     cJSON *args;                /* call; select: the request; control */
     cJSON *body, *headers;      /* inbound */
@@ -219,11 +238,14 @@ struct gw_op {
     gw_op_done done;
     void *ctx;
     /* runtime */
+    gw_op_guard *guard;         /* write, call on a device */
     uint64_t conn_uid, gen;
     gw_gateway *gw;
 };
 gw_op *gw_op_new(gw_op_type type, gw_op_done done, void *ctx);
 void gw_op_free(gw_op *op);
+gw_op *gw_op_write(const char *address, const gw_value *v /* copied */, const char *via, const char *via_id,
+                   gw_op_done done, void *ctx);
 /* Run op on connector c; `done` is always called (possibly before this returns). */
 void gw_conn_run(gw_conn *c, gw_op *op);
 

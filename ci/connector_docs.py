@@ -131,6 +131,8 @@ def generate(missing):
         "  ±`jitter`. A successful connect starts again at `initial_ms`.",
         "- `max_queue` — writes held while the connector is not connected. For PLC kinds the default",
         "  is 0: a write fails at once with 503 instead of reaching the machine later.",
+        "- `write_policy` — for PLCs and other devices: which addresses may be written, limits, rates and",
+        "  the PLC states in which nothing is written. See [Writing to PLCs safely](plc-writes.md).",
         "- `poll_interval_ms` — for kinds without subscriptions, how often routes and bridges that",
         "  set no interval of their own read.",
         "",

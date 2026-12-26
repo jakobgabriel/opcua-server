@@ -19,6 +19,7 @@
 #include "gw_bridge.h"
 #include "gw_bacnet.h"
 #include "gw_tags.h"
+#include "gw_write_guard.h"
 
 static const char *const PLACEHOLDERS[] = {"root", "connector", "name", NULL};
 #define DEFAULT_TEMPLATE "{root}/{connector}/{name}"
@@ -173,14 +174,13 @@ static cJSON *tag_spec(gw_bridge *b, const cJSON *p, const bn_addr *a) {
     cJSON *spec = cJSON_CreateObject();
     const char *dt = datatype_of(p, a);
     cJSON_AddStringToObject(spec, "datatype", dt ? dt : "double");
-    bool w = gw_json_bool(p, "writable", false) && bn_write_type(a) != BN_W_NONE;
+    bool w = gw_bridge_point_writable(b, p, true) && bn_write_type(a) != BN_W_NONE;
     cJSON_AddStringToObject(spec, "access", w ? "readwrite" : "read");
     static const char *const COPY[] = {"unit", "description", "eu_range", NULL};
     for (size_t i = 0; COPY[i]; i++) {
         const cJSON *v = cJSON_GetObjectItem(p, COPY[i]);
         if (v) cJSON_AddItemToObject(spec, COPY[i], cJSON_Duplicate(v, true));
     }
-    (void)b;
     return spec;
 }
 
@@ -192,7 +192,7 @@ static bool add_item(gw_bridge *b, gw_bitem *it, const cJSON *p, gw_err *err) {
     mp->transform = transformed(p);
     mp->scale = gw_json_num(p, "scale", 1);
     mp->offset = gw_json_num(p, "offset", 0);
-    mp->writable = gw_json_bool(p, "writable", false);
+    mp->writable = gw_bridge_point_writable(b, p, false);
     const char *dt = datatype_of(p, &a);
     mp->integral = dt && (strstr(dt, "int") != NULL);
     it->data = mp;

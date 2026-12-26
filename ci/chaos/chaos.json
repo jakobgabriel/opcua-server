@@ -38,7 +38,28 @@
     "kind": "modbus",
     "config": {
      "host": "127.0.0.1",
-     "port": 15020
+     "port": 15020,
+     "write_policy": {
+      "mode": "open",
+      "verify": true,
+      "record_previous": true,
+      "limits": {
+       "*": {
+        "max_step": 1000
+       },
+       "*0": {
+        "min": -1000,
+        "max": 100000
+       }
+      },
+      "rate": {
+       "per_second": 50,
+       "per_address_ms": 20
+      },
+      "allow": [
+       "call:*"
+      ]
+     }
     }
    },
    {
@@ -127,7 +148,32 @@
        }
       }
      },
-     "allow_plc_control": true
+     "allow_plc_control": true,
+     "write_policy": {
+      "mode": "open",
+      "verify": true,
+      "record_previous": true,
+      "limits": {
+       "*": {
+        "max_step": 1000
+       },
+       "*0": {
+        "min": -1000,
+        "max": 100000
+       }
+      },
+      "rate": {
+       "per_second": 50,
+       "per_address_ms": 20
+      },
+      "refuse_when": [
+       "program",
+       "fault"
+      ],
+      "allow": [
+       "call:*"
+      ]
+     }
     }
    },
    {
@@ -142,6 +188,24 @@
      "reconnect": {
       "initial_ms": 100,
       "max_ms": 500
+     },
+     "write_policy": {
+      "mode": "open",
+      "verify": true,
+      "record_previous": true,
+      "limits": {
+       "*": {
+        "max_step": 1000
+       },
+       "*0": {
+        "min": -1000,
+        "max": 100000
+       }
+      },
+      "rate": {
+       "per_second": 50,
+       "per_address_ms": 20
+      }
      }
     }
    },
@@ -158,6 +222,28 @@
      "reconnect": {
       "initial_ms": 100,
       "max_ms": 500
+     },
+     "write_policy": {
+      "mode": "open",
+      "verify": true,
+      "record_previous": true,
+      "limits": {
+       "*": {
+        "max_step": 1000
+       },
+       "*0": {
+        "min": -1000,
+        "max": 100000
+       }
+      },
+      "rate": {
+       "per_second": 50,
+       "per_address_ms": 20
+      },
+      "refuse_when": [
+       "program",
+       "fault"
+      ]
      }
     }
    },
@@ -190,6 +276,28 @@
      "reconnect": {
       "initial_ms": 100,
       "max_ms": 500
+     },
+     "write_policy": {
+      "mode": "open",
+      "verify": true,
+      "record_previous": true,
+      "limits": {
+       "*": {
+        "max_step": 1000
+       },
+       "*0": {
+        "min": -1000,
+        "max": 100000
+       }
+      },
+      "rate": {
+       "per_second": 50,
+       "per_address_ms": 20
+      },
+      "refuse_when": [
+       "program",
+       "fault"
+      ]
      }
     }
    },
@@ -236,6 +344,28 @@
      "reconnect": {
       "initial_ms": 100,
       "max_ms": 500
+     },
+     "write_policy": {
+      "mode": "open",
+      "verify": true,
+      "record_previous": true,
+      "limits": {
+       "*": {
+        "max_step": 1000
+       },
+       "*0": {
+        "min": -1000,
+        "max": 100000
+       }
+      },
+      "rate": {
+       "per_second": 50,
+       "per_address_ms": 20
+      },
+      "refuse_when": [
+       "program",
+       "fault"
+      ]
      }
     }
    },
@@ -312,6 +442,28 @@
      "reconnect": {
       "initial_ms": 100,
       "max_ms": 500
+     },
+     "write_policy": {
+      "mode": "open",
+      "verify": true,
+      "record_previous": true,
+      "limits": {
+       "*": {
+        "max_step": 1000
+       },
+       "*0": {
+        "min": -1000,
+        "max": 100000
+       }
+      },
+      "rate": {
+       "per_second": 50,
+       "per_address_ms": 20
+      },
+      "refuse_when": [
+       "program",
+       "fault"
+      ]
      }
     }
    },
@@ -376,6 +528,28 @@
      "reconnect": {
       "initial_ms": 100,
       "max_ms": 500
+     },
+     "write_policy": {
+      "mode": "open",
+      "verify": true,
+      "record_previous": true,
+      "limits": {
+       "*": {
+        "max_step": 1000
+       },
+       "*0": {
+        "min": -1000,
+        "max": 100000
+       }
+      },
+      "rate": {
+       "per_second": 50,
+       "per_address_ms": 20
+      },
+      "refuse_when": [
+       "program",
+       "fault"
+      ]
      }
     }
    },
@@ -440,6 +614,28 @@
      "reconnect": {
       "initial_ms": 100,
       "max_ms": 500
+     },
+     "write_policy": {
+      "mode": "open",
+      "verify": true,
+      "record_previous": true,
+      "limits": {
+       "*": {
+        "max_step": 1000
+       },
+       "*0": {
+        "min": -1000,
+        "max": 100000
+       }
+      },
+      "rate": {
+       "per_second": 50,
+       "per_address_ms": 20
+      },
+      "refuse_when": [
+       "program",
+       "fault"
+      ]
      }
     }
    },
@@ -1838,6 +2034,10 @@
    "secrets": {
     "route_password": "1"
    }
+  },
+  "audit": {
+   "max_records": 500,
+   "log": "off"
   }
  }
 }

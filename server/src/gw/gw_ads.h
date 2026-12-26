@@ -62,6 +62,7 @@ enum {
 /* ADS states (ReadState) */
 #define ADS_STATE_RUN 5
 #define ADS_STATE_STOP 6
+#define ADS_STATE_ERROR 11
 #define ADS_STATE_CONFIG 15
 
 /* transmission modes */

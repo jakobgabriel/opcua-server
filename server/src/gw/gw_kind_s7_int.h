@@ -27,6 +27,7 @@ bool s7k_tc(s7_area a);
 cJSON *s7k_browse(void *p, const char *node, gw_err *err);
 cJSON *s7k_describe(void *p, const char *address, gw_err *err);
 bool s7k_valid_method(const char *name, gw_err *err);
+bool s7k_call_writes(const char *method); /* it changes the PLC */
 cJSON *s7k_call(void *p, const char *method, const char *object, const cJSON *args, const cJSON *options,
                 gw_err *err);
 void s7k_reconfigure(void *p, const cJSON *config);

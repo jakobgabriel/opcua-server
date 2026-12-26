@@ -14,6 +14,7 @@
 #include "gw_state.h"
 #include "gw_ua.h"
 #include "gw_util.h"
+#include "gw_write_guard.h"
 
 /* ------------------------------------------------------------------ events */
 
@@ -97,6 +98,7 @@ static void start_on_loop(void *arg) {
     load_all(gw);
     gw_nodesets_start(gw);
     s->ok = gw_fleet_start(gw, s->err) && gw_edge_start(gw, s->err);
+    gw_writes_warn_open(gw);
 }
 
 bool gw_start(gw_gateway *gw, gw_err *err) {
@@ -104,6 +106,7 @@ bool gw_start(gw_gateway *gw, gw_err *err) {
         return gw_fail_ptr(err, "invalid_config", 422, "/hub/auth", "no tokens configured",
                            "the API needs hub.auth.tokens (or hub.auth.allow_anonymous: true)");
     if (gw->cfg.allow_anonymous) GW_WARN("hub.auth.allow_anonymous is true: the API accepts requests without a token");
+    if (!gw_writes_init(gw, err)) return false;
     gw->started_ms = gw_now_ms();
     if (!gw_loop_start(gw->loop)) return gw_fail(err, "internal", 500, "cannot start the gateway thread");
     start_ctx s = {.gw = gw, .err = err};
@@ -140,6 +143,7 @@ void gw_free(gw_gateway *gw) {
     gw_fleet_free(gw);
     gw_bindings_free(gw->bindings);
     gw_nodesets_free(gw->nodesets);
+    gw_writes_free(gw);
     gw_state_free(gw->state);
     gw_ua_free(gw->ua);
     gw_tags_free(gw->tags);
@@ -251,6 +255,7 @@ cJSON *gw_snapshot(gw_gateway *gw) {
         }
     }
     cJSON *extra = cJSON_AddObjectToObject(doc, "extra");
+    gw_writes_snapshot(gw, extra);
     cJSON *cs = cJSON_AddObjectToObject(extra, "connector_state");
     const cJSON *it;
     cJSON_ArrayForEach(it, gw->state->connector_store) if (cJSON_GetArraySize(it) > 0)

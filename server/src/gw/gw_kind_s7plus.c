@@ -364,6 +364,7 @@ sym *s7pk_resolve(s7pc *c, const char *address, char **why, bool *lost_conn, gw_
 
 const gw_conn_kind gw_kind_s7plus = {
     .kind = "s7plus",
+    .device = true,
     .offline_queue_key = "max_queue",
     .offline_queue_default = 0,
     .check_config = check_config,

@@ -224,6 +224,20 @@ EDGE = {"id": "fz", "uns_path": "A/B", "group_id": "G1", "connector": {"kind": "
         "points": [{"name": "P", "address": "hr/0"}, {"name": "S", "address": "hr/1", "writable": True}]}
 
 
+# connectors with a write policy, and an address of each
+PLC_WRITES = [("mb", "hr/1"), ("s7bad", "DB1.DBW4"), ("adsbad", "GVL.setpoint"), ("finsbad", "D10"), ("cipbad", "Setpoint"),
+              ("melsecbad", "D10"), ("bacnetbad", "av:1"), ("pcccbad", "N7:5"), ("s7pbad", "DB1.x")]
+
+
+def policy_change():
+    """The mb connector with another write policy: applied live, its bridges' writable points change."""
+    cfg = next((c.get("config", {}) for c in templates()["connectors"] if c.get("id") == "mb"), {})
+    cfg["write_policy"] = {"mode": rnd.choice(["open", "allowlist", "read_only"]), "allow": rnd.sample(["hr/*", "coil/?", "call:*", "*"], 2),
+                           "deny": [rnd.choice(NASTY_STR[:12]) or "x"], "verify": rnd.random() < 0.5,
+                           "limits": {rnd.choice(["*", "hr/1"]): {"max": rnd.choice([5, 1e400, -1]), "values": [1, "a", None]}}}
+    return {"kind": "modbus", "config": cfg}
+
+
 def phase_api(until):
     t = templates()
     cids, tags = ids(t, "connectors", "id"), ids(t, "tags", "name")
@@ -248,6 +262,13 @@ def phase_api(until):
             ("POST", f"/api/v1/connectors/{cid}/write", lambda: mutate({"node": "ns=2;s=Demo.Setpoint", "value": 1, "datatype": "double"})),
             ("POST", f"/api/v1/connectors/{cid}/call", lambda: mutate({"object": "ns=2;s=Demo", "method": "ns=2;s=Demo.Add", "args": [1, 2]})),
             ("POST", f"/api/v1/connectors/{rnd.choice(PLC_CONNECTORS)}/call", lambda: mutate(plc_call())),
+            ("POST", f"/api/v1/connectors/{rnd.choice(PLC_WRITES)[0]}/write", lambda: mutate({"address": rnd.choice(PLC_WRITES)[1], "value": rnd.randint(-5, 500)})),
+            ("PUT", "/api/v1/connectors/mb", lambda: mutate(policy_change())),
+            ("GET", "/api/v1/writes", None),
+            ("POST", "/api/v1/writes/freeze", lambda: mutate({"reason": "chaos"})),
+            ("POST", "/api/v1/writes/unfreeze", None),
+            ("POST", "/api/v1/writes/unfreeze", None),
+            ("GET", f"/api/v1/audit/writes?limit={rnd.choice(['5', '1000', '-1', 'x'])}&origin={rnd.choice(['api:*', '*', '%00', '*a' * 200])}&address={rnd.choice(['*', 'hr/?', 'x'])}&cursor={rnd.choice(['', '7', '99999999999999999999', '-1'])}", None),
             ("GET", f"/api/v1/connectors/{cid}/browse?node={rnd.choice(NASTY_STR[:12])}", None),
             ("GET", f"/api/v1/connectors/{cid}/node?node={rnd.choice(NASTY_STR[:12])}", None),
             ("GET", f"/api/v1/connectors/{cid}/history?node=x&start={rnd.choice(['', '-1', '1e400', 'now'])}&max={rnd.choice(['-1', '0', '99999999999'])}", None),

@@ -154,6 +154,13 @@ set(GW_SRC
     src/gw/gw_api_connectors.c
     src/gw/gw_routes.c
     src/gw/gw_bridges.c
+    src/gw/gw_bridge_ops.c
+    src/gw/gw_write_policy.c
+    src/gw/gw_write_guard.c
+    src/gw/gw_audit.c
+    src/gw/gw_api_writes.c
+    src/gw/gw_conn_kinds.c
+    src/gw/gw_ua_writes.c
     src/gw/gw_bridge_topic_in.c
     src/gw/gw_bridge_sp_in.c
     src/gw/gw_bridge_ua_src.c
@@ -249,6 +256,10 @@ if(OPCUA_SERVER_TESTS)
     target_link_libraries(test_gw_core PRIVATE gw_core)
     target_compile_definitions(test_gw_core PRIVATE SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     add_test(NAME gw_core COMMAND test_gw_core)
+    add_executable(test_writes tests/test_writes.c)
+    target_include_directories(test_writes PRIVATE tests)
+    target_link_libraries(test_writes PRIVATE gw_core)
+    add_test(NAME writes COMMAND test_writes)
 
     # libmosquitto is a test peer only too: an independent MQTT client that checks ours interoperates.
     pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)
@@ -277,7 +288,7 @@ if(OPCUA_SERVER_FUZZ)
     target_compile_options(cjson_local PRIVATE ${FUZZ_FLAGS})
     # gw_core is instrumented for the fuzzer here: the server binaries are not built in this tree
     set_target_properties(opcua-server PROPERTIES EXCLUDE_FROM_ALL ON)
-    foreach(t sp_decode sp_topic mqtt nodeset_scan value parsers config s7 s7comm s7plus modbus ads fins cip melsec bacnet pccc edge kube)
+    foreach(t sp_decode sp_topic mqtt nodeset_scan value parsers config s7 s7comm s7plus modbus ads fins cip melsec bacnet pccc edge kube write_policy)
         add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.c)
         target_compile_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
         target_link_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined)

@@ -121,6 +121,11 @@ whether a command arrived should read the value back. Sparkplug commands are con
 a write completes only when DATA brings the written metric back; if none arrives within
 `timeout_ms`, the write fails and the node is restored.
 
+For bridges from PLCs and other devices (`writable: true` on a point) the connector's
+[write policy](plc-writes.md) decides as well. A writable point it forbids is a read-only node, with
+a `read_only` warning in the bridge; a value outside its limits is not written and the node goes
+back to the PLC's value.
+
 **Out of OPC UA, writes are synchronous.** `opcua-to-mqtt` accepts `<topic>/set` (a JSON value, an
 envelope `{"value": ...}` or text) for allow-listed items, writes the node converted to its
 DataType, and answers on `<topic>/set/result` with `{"ok": true|false, "status": "<StatusCode>"}`.

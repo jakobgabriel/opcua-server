@@ -33,6 +33,7 @@ void gw_value_clear(gw_value *v) {
     cJSON_Delete(v->value);
     free(v->status_detail);
     free(v->origin);
+    free(v->by);
     memset(v, 0, sizeof *v);
 }
 
@@ -41,6 +42,7 @@ void gw_value_copy(gw_value *dst, const gw_value *src) {
     dst->value = gw_json_dup(src->value);
     dst->status_detail = gw_strdup(src->status_detail);
     dst->origin = gw_strdup(src->origin);
+    dst->by = gw_strdup(src->by);
 }
 
 void gw_value_stamp(gw_value *v) {
@@ -56,6 +58,11 @@ void gw_value_set(gw_value *v, cJSON *value) {
 void gw_value_set_origin(gw_value *v, const char *origin) {
     free(v->origin);
     v->origin = gw_strdup(origin);
+}
+
+void gw_value_set_by(gw_value *v, const char *kind, const char *name) {
+    free(v->by);
+    v->by = gw_printf("%s:%s", kind, name ? name : "");
 }
 
 static void add_ts(cJSON *obj, const char *key, int64_t ms) {

@@ -11,126 +11,7 @@
 #include "gw_core.h"
 #include "gw_schema.h"
 #include "gw_state.h"
-
-/* ------------------------------------------------------------ capabilities */
-
-static const char *const CAP_NAMES[] = {"read", "write", "subscribe", "publish", "browse",
-                                        "inbound", "call", "events", "history"};
-#define NCAPS (sizeof CAP_NAMES / sizeof *CAP_NAMES)
-
-unsigned gw_cap_parse(const char *s) {
-    for (size_t i = 0; i < NCAPS; i++)
-        if (gw_str_eq(s, CAP_NAMES[i])) return 1u << i;
-    return 0;
-}
-
-cJSON *gw_caps_json(unsigned caps) {
-    /* sorted by name */
-    const char *names[NCAPS];
-    size_t n = 0;
-    for (size_t i = 0; i < NCAPS; i++)
-        if (caps & (1u << i)) names[n++] = CAP_NAMES[i];
-    for (size_t i = 1; i < n; i++)
-        for (size_t j = i; j > 0 && strcmp(names[j - 1], names[j]) > 0; j--) {
-            const char *t = names[j];
-            names[j] = names[j - 1];
-            names[j - 1] = t;
-        }
-    cJSON *a = cJSON_CreateArray();
-    for (size_t i = 0; i < n; i++) cJSON_AddItemToArray(a, cJSON_CreateString(names[i]));
-    return a;
-}
-
-char *gw_caps_names(unsigned caps) {
-    gw_sb sb = {0};
-    for (size_t i = 0; i < NCAPS; i++)
-        if (caps & (1u << i)) {
-            if (sb.len) gw_sb_addc(&sb, '/');
-            gw_sb_add(&sb, CAP_NAMES[i]);
-        }
-    return gw_sb_take(&sb);
-}
-
-/* ------------------------------------------------------------------ kinds */
-
-/* gw_kinds.c: the kinds compiled in, NULL-terminated. */
-extern const gw_conn_kind *const gw_builtin_kinds[];
-
-#define MAX_KINDS 16
-static const gw_conn_kind *g_extra_kinds[MAX_KINDS];
-static size_t g_nextra;
-
-const gw_conn_kind *gw_conn_kind_get(const char *kind) {
-    for (const gw_conn_kind *const *k = gw_builtin_kinds; *k; k++)
-        if (gw_str_eq((*k)->kind, kind)) return *k;
-    for (size_t i = 0; i < g_nextra; i++)
-        if (gw_str_eq(g_extra_kinds[i]->kind, kind)) return g_extra_kinds[i];
-    return NULL;
-}
-
-void gw_conn_register_kind(const gw_conn_kind *k) {
-    for (size_t i = 0; i < g_nextra; i++)
-        if (gw_str_eq(g_extra_kinds[i]->kind, k->kind)) {
-            g_extra_kinds[i] = k;
-            return;
-        }
-    if (g_nextra < MAX_KINDS) g_extra_kinds[g_nextra++] = k;
-}
-
-static cJSON *reconnect_schema(void) {
-    return cJSON_Parse("{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{"
-                       "\"initial_ms\":{\"type\":\"integer\",\"minimum\":10,\"default\":1000},"
-                       "\"factor\":{\"type\":\"number\",\"minimum\":1,\"default\":2},"
-                       "\"max_ms\":{\"type\":\"integer\",\"minimum\":10,\"default\":60000},"
-                       "\"jitter\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1,\"default\":0.2}}}");
-}
-
-/* Registered test kinds have no embedded document. */
-static cJSON *kind_doc(const char *kind) {
-    const cJSON *doc = gw_connector_kind_doc(kind);
-    if (doc) return cJSON_Duplicate(doc, true);
-    const gw_conn_kind *k = gw_conn_kind_get(kind);
-    if (!k) return NULL;
-    cJSON *d = cJSON_CreateObject();
-    cJSON_AddStringToObject(d, "id", kind);
-    cJSON_AddStringToObject(d, "title", kind);
-    cJSON_AddStringToObject(d, "version", "1.0.0");
-    cJSON_AddItemToObject(d, "capabilities", gw_caps_json(k->caps ? k->caps(NULL) : 0));
-    cJSON_AddStringToObject(d, "address_syntax", "");
-    cJSON_AddItemToObject(d, "config_schema", cJSON_Parse("{\"type\":\"object\"}"));
-    return d;
-}
-
-cJSON *gw_conn_kind_describe(const char *kind) {
-    if (!gw_conn_kind_get(kind)) return NULL;
-    cJSON *d = kind_doc(kind);
-    cJSON *schema = cJSON_GetObjectItem(d, "config_schema");
-    if (!cJSON_IsObject(schema)) {
-        cJSON_DeleteItemFromObject(d, "config_schema");
-        schema = cJSON_AddObjectToObject(d, "config_schema");
-    }
-    cJSON *props = cJSON_GetObjectItem(schema, "properties");
-    if (!props) props = cJSON_AddObjectToObject(schema, "properties");
-    if (!cJSON_GetObjectItem(props, "reconnect")) cJSON_AddItemToObject(props, "reconnect", reconnect_schema());
-    if (!cJSON_GetObjectItem(schema, "type")) cJSON_AddStringToObject(schema, "type", "object");
-    return d;
-}
-
-cJSON *gw_conn_full_schema(const char *kind) {
-    cJSON *d = gw_conn_kind_describe(kind);
-    if (!d) return NULL;
-    cJSON *s = cJSON_DetachItemFromObject(d, "config_schema");
-    cJSON_Delete(d);
-    return s;
-}
-
-static unsigned declared_caps(const char *kind) {
-    const cJSON *doc = gw_connector_kind_doc(kind);
-    unsigned caps = 0;
-    const cJSON *it;
-    cJSON_ArrayForEach(it, cJSON_GetObjectItem(doc, "capabilities")) caps |= gw_cap_parse(it->valuestring);
-    return caps;
-}
+#include "gw_write_guard.h"
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -198,6 +79,7 @@ typedef struct {
     char *address;
     gw_value v;
     cJSON *options;
+    char *via;
 } queued_write;
 
 struct gw_conn_ctx {
@@ -226,6 +108,7 @@ struct gw_conn {
     uint64_t values_in, values_out, errors, dropped;
     char *degraded;
     char *lost_early; /* the instance starting now reported a loss before its start completed */
+    gw_wguard *guard;
     sub *subs;
     queued_write *outbox; /* ring */
     size_t ob_head, ob_len, ob_cap;
@@ -291,13 +174,15 @@ const char *gw_conn_origin(const gw_conn *c) { return c->origin; }
 const cJSON *gw_conn_config(const gw_conn *c) { return c->config; }
 gw_conn_state gw_conn_get_state(const gw_conn *c) { return c->state; }
 bool gw_conn_enabled(const gw_conn *c) { return c->enabled; }
+bool gw_conn_is_device(const gw_conn *c) { return c->kind->device; }
+const struct gw_wpol *gw_conn_write_policy(const gw_conn *c) { return gw_wguard_policy(c->guard); }
 const char *gw_conn_last_error(const gw_conn *c) { return c->last_error; }
 bool gw_conn_active(const gw_conn *c) {
     return c->connected && (c->state == GW_CS_RUNNING || c->state == GW_CS_DEGRADED);
 }
 
 unsigned gw_conn_caps(const gw_conn *c) {
-    return c->kind->caps ? c->kind->caps(c->config) : declared_caps(c->kind->kind);
+    return c->kind->caps ? c->kind->caps(c->config) : gw_conn_declared_caps(c->kind->kind);
 }
 bool gw_conn_has(const gw_conn *c, unsigned cap) { return (gw_conn_caps(c) & cap) != 0; }
 
@@ -876,8 +761,19 @@ gw_op *gw_op_new(gw_op_type type, gw_op_done done, void *ctx) {
     return op;
 }
 
+gw_op *gw_op_write(const char *address, const gw_value *v, const char *via, const char *via_id, gw_op_done done,
+                   void *ctx) {
+    gw_op *op = gw_op_new(GW_OP_WRITE, done, ctx);
+    op->address = strdup(address);
+    gw_value_copy(&op->value, v);
+    op->via = via ? gw_printf("%s:%s", via, via_id) : NULL;
+    return op;
+}
+
 void gw_op_free(gw_op *op) {
     if (!op) return;
+    gw_op_guard_free(op->guard);
+    free(op->via);
     gw_strv_free(&op->addresses);
     free(op->address);
     free(op->object);
@@ -900,6 +796,7 @@ static const char *op_name(gw_op_type t) {
 }
 
 static void finish(gw_gateway *gw, gw_op *op) {
+    gw_wguard_done(gw, op); /* first: done may take the error or the value */
     if (op->done) op->done(gw, op);
     gw_op_free(op);
 }
@@ -1011,8 +908,7 @@ static void io_run(void *arg) {
             break;
         case GW_OP_WRITE:
             if (!k->write) gw_fail(err, "capability_not_supported", 409, "write is not implemented");
-            else if (!k->write(d, op->address, &op->value, op->options, err) && !err->code)
-                gw_fail(err, GW_E_IO, 502, "write failed");
+            else gw_wguard_io_write(k, d, op);
             break;
         case GW_OP_BROWSE:
             if (k->browse_page) {
@@ -1027,7 +923,7 @@ static void io_run(void *arg) {
             break;
         case GW_OP_CALL:
             if (!k->call) gw_fail(err, "capability_not_supported", 409, "call is not implemented");
-            else if (!(op->result = k->call(d, op->address, op->object, op->args, op->options, err)) && !err->code)
+            else if (gw_wguard_io_call_ok(op) && !(op->result = k->call(d, op->address, op->object, op->args, op->options, err)) && !err->code)
                 gw_fail(err, GW_E_IO, 502, "call failed");
             break;
         case GW_OP_HISTORY:
@@ -1078,6 +974,7 @@ static void outbox_push(gw_conn *c, gw_op *op, size_t limit) {
                 free(q->address);
                 gw_value_clear(&q->v);
                 cJSON_Delete(q->options);
+                free(q->via);
             }
         }
         free(c->outbox);
@@ -1091,17 +988,17 @@ static void outbox_push(gw_conn *c, gw_op *op, size_t limit) {
         free(old->address);
         gw_value_clear(&old->v);
         cJSON_Delete(old->options);
+        free(old->via);
         c->ob_head = (c->ob_head + 1) % c->ob_cap;
         c->ob_len--;
         c->dropped++;
     }
     queued_write *q = &c->outbox[(c->ob_head + c->ob_len) % c->ob_cap];
-    q->address = op->address;
-    op->address = NULL;
-    q->v = op->value;
-    memset(&op->value, 0, sizeof op->value);
+    q->address = strdup(op->address);
+    gw_value_copy(&q->v, &op->value);
     q->options = op->options;
     op->options = NULL;
+    q->via = gw_strdup(op->via);
     c->ob_len++;
 }
 
@@ -1130,10 +1027,13 @@ static void flush_outbox(gw_conn *c) {
         op->address = q->address;
         op->value = q->v;
         op->options = q->options;
+        op->via = q->via;
         op->gw = c->gw;
         op->conn_uid = c->uid;
         op->gen = c->gen;
-        post_op(c, op);
+        /* the policy, the freeze or the PLC may have changed while it waited */
+        if (gw_wguard_admit(c->gw, c->guard, c->id, op, true)) post_op(c, op);
+        else finish(c->gw, op);
     }
 }
 
@@ -1147,7 +1047,12 @@ void gw_conn_run(gw_conn *c, gw_op *op) {
         finish(c->gw, op);
         return;
     }
+    if (!gw_wguard_admit(c->gw, c->guard, c->id, op, false)) {
+        finish(c->gw, op);
+        return;
+    }
     if (op->type == GW_OP_WRITE) {
+        if (gw_str_eq(c->origin, "builtin")) gw_writes_local_put(c->gw, op->address, op);
         size_t limit = queue_limit(c);
         bool queue = !cJSON_IsFalse(cJSON_GetObjectItem(op->options, "queue"));
         if (limit && c->state == GW_CS_RECONNECTING && queue) {
@@ -1184,20 +1089,7 @@ static bool validate_spec(gw_gateway *gw, const cJSON *spec, const gw_conn *exis
         cJSON_Delete(config);
         config = m;
     }
-    cJSON *errors = gw_schema_validate(schema, schema, config, "/config");
-    if (cJSON_GetArraySize(errors) == 0 && k->check_config) {
-        cJSON *extra = k->check_config(config);
-        const cJSON *e;
-        cJSON_ArrayForEach(e, extra) {
-            char *p = gw_printf("/config%s", gw_json_str(e, "pointer", ""));
-            cJSON *o = cJSON_CreateObject();
-            cJSON_AddStringToObject(o, "pointer", p);
-            cJSON_AddStringToObject(o, "message", gw_json_str(e, "message", ""));
-            cJSON_AddItemToArray(errors, o);
-            free(p);
-        }
-        cJSON_Delete(extra);
-    }
+    cJSON *errors = gw_conn_config_errors(k, schema, config, "/config");
     if (cJSON_GetArraySize(errors) > 0) {
         gw_fail(err, "invalid_config", 422, "invalid config for kind '%s'", kind);
         cJSON_Delete(err->errors);
@@ -1248,6 +1140,7 @@ gw_conn *gw_conns_create(gw_gateway *gw, const cJSON *spec, const char *origin, 
     c->origin = strdup(origin);
     c->state = GW_CS_STOPPED;
     c->since = gw_now_ms();
+    c->guard = gw_wguard_new(k, config);
     c->io = gw_loop_new();
     gw_loop_start(c->io);
     insert_sorted(mgr(gw), c);
@@ -1266,18 +1159,22 @@ static bool editable(gw_conn *c, gw_err *err) {
     return ok;
 }
 
-/* True when the two configs differ only in the kind's live keys. */
+/* True when the two configs differ only in the kind's live keys and the write policy. */
 static bool only_live_change(const gw_conn_kind *k, const cJSON *a, const cJSON *b) {
-    if (!k->live_keys || !k->reconfigure) return false;
+    if (cJSON_Compare(a, b, true)) return false;
     cJSON *x = cJSON_Duplicate(a, true), *y = cJSON_Duplicate(b, true);
-    for (size_t i = 0; k->live_keys[i]; i++) {
+    if (k->device) {
+        cJSON_DeleteItemFromObject(x, "write_policy");
+        cJSON_DeleteItemFromObject(y, "write_policy");
+    }
+    for (size_t i = 0; k->live_keys && k->reconfigure && k->live_keys[i]; i++) {
         cJSON_DeleteItemFromObject(x, k->live_keys[i]);
         cJSON_DeleteItemFromObject(y, k->live_keys[i]);
     }
     bool same = cJSON_Compare(x, y, true);
     cJSON_Delete(x);
     cJSON_Delete(y);
-    return same && !cJSON_Compare(a, b, true);
+    return same;
 }
 
 typedef struct {
@@ -1287,7 +1184,7 @@ typedef struct {
 
 static void io_reconfigure(void *arg) {
     reconf_task *t = arg;
-    if (t->c->d) t->c->kind->reconfigure(t->c->d, t->config); /* not running: the next start takes the config */
+    if (t->c->d && t->c->kind->reconfigure) t->c->kind->reconfigure(t->c->d, t->config); /* not running: the next start takes the config */
     cJSON_Delete(t->config);
     free(t);
 }
@@ -1307,6 +1204,7 @@ static gw_conn *replace(gw_gateway *gw, gw_conn *c, const cJSON *spec_in, gw_err
     cJSON *config, *schema;
     bool ok = validate_spec(gw, spec, c, &k, &config, &schema, err);
     bool enabled = gw_json_bool(spec, "enabled", true);
+    gw_wpol *was = ok ? gw_wpol_new(cJSON_GetObjectItem(c->config, "write_policy")) : NULL;
     if (ok && enabled && c->enabled && only_live_change(k, c->config, config)) {
         /* applied to the running instance: no reconnect */
         cJSON_Delete(c->config);
@@ -1320,6 +1218,7 @@ static gw_conn *replace(gw_gateway *gw, gw_conn *c, const cJSON *spec_in, gw_err
         t->c = c;
         t->config = cJSON_Duplicate(config, true);
         gw_loop_post(c->io, io_reconfigure, t);
+        gw_wguard_configure(c->guard, c->config);
     } else if (ok) {
         conn_stop(c);
         cJSON_Delete(c->config);
@@ -1332,8 +1231,11 @@ static gw_conn *replace(gw_gateway *gw, gw_conn *c, const cJSON *spec_in, gw_err
         c->description = desc ? strdup(desc) : NULL;
         free(c->degraded);
         c->degraded = NULL;
+        gw_wguard_configure(c->guard, c->config);
         if (c->enabled) conn_start(c);
     }
+    if (ok) gw_bridges_policy_changed(gw, c->id, was, gw_wguard_policy(c->guard));
+    gw_wpol_free(was);
     cJSON_Delete(spec);
     return ok ? c : NULL;
 }
@@ -1451,6 +1353,7 @@ static void destroy(gw_conn *c) {
         free(q->address);
         gw_value_clear(&q->v);
         cJSON_Delete(q->options);
+        free(q->via);
     }
     free(c->outbox);
     free(c->id);
@@ -1461,6 +1364,7 @@ static void destroy(gw_conn *c) {
     free(c->last_error);
     free(c->degraded);
     free(c->lost_early);
+    gw_wguard_free(c->guard);
     free(c);
 }
 

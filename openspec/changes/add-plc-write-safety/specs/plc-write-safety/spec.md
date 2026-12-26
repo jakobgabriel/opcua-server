@@ -3,22 +3,50 @@
 ## ADDED Requirements
 
 ### Requirement: Write policy per PLC connector
-Every PLC connector (`modbus`, `s7`, `s7plus`, `ads`, `fins`, `cip`) SHALL accept a `write_policy` with `mode` (`read_only`, `allowlist`, `open`), `allow` and `deny` address patterns. The runtime SHALL check the policy for every write before the kind sends anything to the PLC, whatever the path (API, route, bridge, edge command). `deny` SHALL win over `allow`.
+Every PLC and device connector (`modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`, `cip`, `pccc`, `bacnet`) SHALL accept a `write_policy` with `mode` (`read_only`, `allowlist`, `open`), `allow` and `deny` address patterns. The runtime SHALL check the policy for every write before the kind sends anything to the PLC, whatever the path (API, route, bridge, edge command). `deny` SHALL win over `allow`.
 
 #### Scenario: An address outside the allowlist
 - **WHEN** connector `press1` has `mode: allowlist` and `allow: ["DB10.*"]` and the API writes `DB20.DBW0`
 - **THEN** the write is refused with 403, nothing is sent to the PLC, and the audit names the policy
 
 #### Scenario: A read-only connector behind a route
-- **WHEN** a route writes tag `Line1/Out` to `press1:DB10.DBW0` and `press1` has `mode: read_only`
-- **THEN** an OPC UA write to `Line1/Out` is refused with `BadUserAccessDenied`
+- **WHEN** a route writes tag `Line1/Out` to `press1:DB10.DBW0`, `press1` has `mode: read_only` and an OPC UA client writes `Line1/Out`
+- **THEN** nothing is sent to the PLC, the route reports the error and the audit names the OPC UA user and the route
 
 #### Scenario: Bridge points the policy forbids
 - **WHEN** a bridge point with `writable: true` has an address the policy forbids
 - **THEN** its OPC UA node is read-only and the bridge logs why
 
+### Requirement: Address patterns
+Patterns SHALL know `*` and `?`, ignore case and match the address as written.
+
+#### Scenario: An array index
+- **WHEN** `allow` is `["MAIN.a[1]"]` and a client writes `main.a[1]`
+- **THEN** the pattern matches, and `MAIN.a1` does not
+
+### Requirement: Connectors without a policy
+A connector without a `write_policy` SHALL accept every write, and the server SHALL log a warning at start that names it.
+
+#### Scenario: An existing configuration
+- **WHEN** the server starts with a `modbus` connector that has no `write_policy`
+- **THEN** writes work as before, the log names the connector, and `GET /api/v1/writes` lists it in `without_policy`
+
+### Requirement: Live policy changes
+A changed policy SHALL take effect without a reconnect.
+
+#### Scenario: Taking a point out of the allowlist
+- **WHEN** an address is removed from `allow` while a bridge has a writable point for it
+- **THEN** the point becomes a read-only node and the connection to the PLC stays up
+
+### Requirement: Methods that change a device
+A connector method that changes the device SHALL, once the connector has a write policy, be refused with 403 unless `allow` has a matching `call:<method>` entry; `*` SHALL NOT cover methods. Methods that only read SHALL not be affected.
+
+#### Scenario: A raw request under an open policy
+- **WHEN** a `modbus` connector has `mode: open` and a client calls `raw_request`
+- **THEN** the call is refused with 403 and audited
+
 ### Requirement: Value limits
-A write policy SHALL accept limits per address pattern: `min`, `max`, `max_step` (largest change from the last value read) and `values` (allowed values). A value outside a limit SHALL be refused with 422 (`BadOutOfRange` in OPC UA). `max_step` SHALL refuse a write to an address with no value read yet.
+A write policy SHALL accept limits per address pattern: `min`, `max`, `max_step` (largest change from the value in the PLC, read just before the write) and `values` (allowed values). A value outside a limit SHALL be refused with 422. When the present value for `max_step` cannot be read, nothing SHALL be written. A bridge point whose write is refused SHALL show the PLC's value again.
 
 #### Scenario: A step too large
 - **WHEN** `Motor1.Setpoint` reads 1000, its limit has `max_step: 200`, and a client writes 1400
@@ -32,11 +60,11 @@ A write policy SHALL accept `rate.per_second` per connector and `rate.per_addres
 - **THEN** at most four writes per second reach the PLC and the others are refused with 429
 
 ### Requirement: PLC state interlock
-`refuse_when` SHALL accept `program` and `fault`. While the connector reports that state, writes SHALL be refused with 409 (`BadInvalidState`).
+`refuse_when` SHALL accept `program`, `fault` and `unknown` for kinds that can read the state of the PLC. The state SHALL be read from the PLC right before each write. In a listed state the write SHALL be refused with 409; when the PLC does not answer, nothing SHALL be written.
 
 #### Scenario: A Logix controller in PROGRAM mode
 - **WHEN** a `cip` connector has `refuse_when: ["program"]` and the controller is in PROGRAM mode
-- **THEN** writes are refused with 409 until it is back in RUN
+- **THEN** writes are refused with 409 until it is back in RUN, also when nothing else reads from the connector
 
 ### Requirement: Verified writes
 With `verify: true` the runtime SHALL read the address back after a successful write and report a mismatch as a failed write in the response and the audit.
@@ -60,11 +88,11 @@ An API token SHALL accept `scopes` with `connectors` and `tags` patterns. A writ
 - **THEN** the write is refused with 403
 
 ### Requirement: Write audit
-Every write attempt to a PLC SHALL be recorded with time, connector, address, value, previous value if known, origin (token name, OPC UA user and session, route, bridge or edge command) and result. Recording SHALL never block or fail a write.
+Every write attempt to a PLC SHALL be recorded with time, connector, address, value, previous value if it was read, origin (token name, OPC UA user, source address of a connector, gateway method), the route or bridge that carried it, and result. Recording SHALL never block or fail a write.
 
 #### Scenario: Who changed the setpoint
 - **WHEN** OPC UA user `alice` writes 1200 to bridge point `Line1/Motor/Setpoint`
-- **THEN** the audit holds a record with user `alice`, the connector, the PLC address, 1200, the previous value and `written`
+- **THEN** the audit holds a record with user `alice`, the connector, the PLC address, 1200, the bridge and `written`, and with `record_previous` the previous value
 
 ### Requirement: Audit outputs
 Audit records SHALL be logged as JSON lines and kept in a bounded ring buffer readable at `GET /api/v1/audit/writes` (role `admin`, paged, filtered by connector, address pattern, origin and time). A rotated file and OPC UA `AuditWriteUpdateEventType` events SHALL be optional outputs.
@@ -74,11 +102,11 @@ Audit records SHALL be logged as JSON lines and kept in a bounded ring buffer re
 - **THEN** the newest 50 records of `press1` come back with a cursor for the next page
 
 ### Requirement: Write freeze
-`POST /api/v1/writes/freeze` (role `admin`, with a reason) SHALL refuse every PLC write until `POST /api/v1/writes/unfreeze`. The state SHALL survive a restart and show in the health nodes and `/healthz` details.
+`POST /api/v1/writes/freeze` (role `admin`, with a reason) SHALL refuse every PLC write until `POST /api/v1/writes/unfreeze`. The state SHALL survive a restart when `hub.persist` is on, and show in `/healthz` and the health nodes.
 
 #### Scenario: Freeze during an incident
 - **WHEN** an admin freezes writes and an OPC UA client writes a bridge point
-- **THEN** the write is refused with `BadUserAccessDenied`, and after a restart writes are still frozen
+- **THEN** nothing is sent to the PLC, the point shows the PLC's value again, the refusal is audited, and after a restart writes are still frozen
 
 ### Requirement: Four-eyes writes
 A limit with `four_eyes: true` SHALL hold an API write and answer 202 with a hold id and expiry. Only a different token with role `operator` SHALL be able to confirm it; an expired or rejected hold SHALL not be written. OPC UA writes to such addresses SHALL be refused.

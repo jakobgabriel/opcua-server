@@ -1,21 +1,24 @@
 # Tasks
 
 ## 1. Runtime
-- [ ] 1.1 Origin on write requests through API, routes, bridges and edge commands
-- [ ] 1.2 `write_policy` schema (shared definition in every PLC kind's schema) and config checks
-- [ ] 1.3 Policy check in `gw_conn_write`: mode, allow/deny, limits, refuse_when, rate, verify
-- [ ] 1.4 Run state from each PLC kind for `refuse_when` (status the kinds already read)
-- [ ] 1.5 Bridges: points the policy forbids are read-only nodes
+- [x] 1.1 Origin on writes through API, OPC UA, routes, bridges, methods and edge commands
+- [x] 1.2 `write_policy` schema (added by the runtime to every device kind) and config checks
+- [x] 1.3 Policy check in the connector runtime: mode, allow/deny, methods, limits, max_step, rate,
+      verify; again for writes from the offline queue
+- [x] 1.4 `refuse_when`: each kind asks its PLC for the state right before a write
+- [x] 1.5 Bridges: points the policy forbids are read-only nodes; a changed policy applies live
 
 ## 2. Rights
-- [ ] 2.1 OPC UA: `auth.writes`, `auth.writes_need_encryption`, roles on tags and bridges
+- [ ] 2.1 OPC UA: `auth.writes`, `auth.writes_need_encryption`, roles on tags and bridges; a
+      synchronous status for frozen writes
 - [ ] 2.2 REST: token scopes for connectors and tag patterns
 
 ## 3. Audit, freeze, four-eyes
-- [ ] 3.1 Audit records, ring buffer, `GET /api/v1/audit/writes`, log lines, optional file
+- [x] 3.1 Audit records, ring buffer, `GET /api/v1/audit/writes`, log lines, optional file
 - [ ] 3.2 OPC UA `AuditWriteUpdateEventType` events
-- [ ] 3.3 Write freeze (REST, persisted, health node)
-- [ ] 3.4 Four-eyes holds (REST)
+- [x] 3.3 Write freeze (REST, persisted, `/healthz`)
+- [ ] 3.4 Write freeze in the health nodes
+- [ ] 3.5 Four-eyes holds (REST)
 
 ## 4. Edges
 - [ ] 4.1 Signed write commands at the central server
@@ -23,12 +26,16 @@
 - [ ] 4.3 Local write switch and policy at the edge, intersected with the central one
 
 ## 5. Tests
-- [ ] 5.1 Unit tests: patterns, limits, rate limiter, canonical command text, signatures
-- [ ] 5.2 e2e: each refusal path for API, route, bridge and OPC UA writes; audit contents;
-      freeze; four-eyes; forged, unsigned, expired and replayed edge commands
-- [ ] 5.3 Fuzz the signed command parser and the policy config; chaos: forged DCMDs
+- [x] 5.1 Unit tests: patterns, limits, steps, rate limiter, state, read-back, audit (`test_writes`)
+- [x] 5.2 e2e: each refusal path for API, route, bridge and OPC UA writes; audit contents; freeze
+      over a restart; live policy change; queued writes; PLC state of seven kinds
+- [x] 5.3 Fuzz the policy config (`fuzz_write_policy`); chaos: policies, freeze and audit
+- [ ] 5.4 Unit tests and e2e for the later slices: canonical command text, signatures, four-eyes,
+      forged, unsigned, expired and replayed edge commands; fuzz the signed command parser;
+      chaos: forged DCMDs
 
 ## 6. Docs
-- [ ] 6.1 `docs/plc-writes.md` ("Writing to PLCs safely") with PLC-side settings per kind
-- [ ] 6.2 security.md, rest-api.md, bridges.md, edge-fleet.md, connector pages, connector
-      reference, config schema, OpenAPI, CHANGELOG
+- [x] 6.1 `docs/plc-writes.md` ("Writing to PLCs safely") with PLC-side settings per kind
+- [x] 6.2 security.md, rest-api.md, bridges.md, edge-fleet.md, connectors.md, connector
+      reference, config schema, OpenAPI, CHANGELOG for the first slice
+- [ ] 6.3 The same for the later slices

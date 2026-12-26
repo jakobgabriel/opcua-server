@@ -30,6 +30,8 @@ typedef struct gw_bindings gw_bindings;
 typedef struct gw_edge gw_edge;
 typedef struct gw_fleet gw_fleet;
 
+struct gw_writes; /* gw_write_guard.c: write freeze and audit */
+
 typedef struct gw_gateway {
     gw_loop *loop;
     UA_Server *server;
@@ -48,6 +50,7 @@ typedef struct gw_gateway {
     gw_bindings *bindings; /* implementations of nodeset methods */
     gw_edge *edge;         /* edge mode (hub.edge), or NULL */
     gw_fleet *fleet;       /* central edge registry (hub.fleet), or NULL */
+    struct gw_writes *writes;
     int64_t started_ms;
     volatile bool stopping;
     /* The builtin "local" connector: this server's own endpoint and the

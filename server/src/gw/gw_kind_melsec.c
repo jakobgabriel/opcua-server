@@ -76,15 +76,15 @@ static void stop(void *p) {
 }
 
 /* The operating status from SD203 (one word, low 4 bits). */
-static void read_status(mcc *f) {
-    if (f->status_unsupported || f->status_interval_ms <= 0) return;
-    int64_t now = gw_mono_ms();
-    if (f->status_at && now - f->status_at < f->status_interval_ms) return;
-    f->status_at = now;
+/* false: no answer; a controller that does not report it counts as answered. */
+static bool read_status(mcc *f, bool now) {
+    if (f->status_unsupported) return true;
+    if (!now && (f->status_interval_ms <= 0 || (f->status_at && gw_mono_ms() - f->status_at < f->status_interval_ms))) return true;
+    f->status_at = gw_mono_ms();
     uint8_t p[8];
     size_t n = mc_device_spec(p, f->series, 0xA9, MC_SD203, 1);
     mc_response rsp;
-    if (mcc_request(f, MC_BATCH_READ, mc_subcommand(f->series, false), p, n, &rsp)) return;
+    if (mcc_request(f, MC_BATCH_READ, mc_subcommand(f->series, false), p, n, &rsp)) return false;
     if (rsp.end || rsp.len != 2) {
         gw_conn_log(f->x, GW_LOG_INFO, "the PLC does not report its operating status (SD203: %s); taken as running",
                     rsp.end ? mc_end_text(rsp.end) : "wrong length");
@@ -96,6 +96,12 @@ static void read_status(mcc *f) {
         f->mode = mode;
     }
     mcc_update_state(f);
+    return true;
+}
+
+static int plc_state(void *p) {
+    mcc *f = p;
+    return !read_status(f, true) ? -1 : f->mode < 0 ? GW_PLC_UNKNOWN : f->mode == 2 || f->mode == 3 ? GW_PLC_PROGRAM : 0;
 }
 
 static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
@@ -151,7 +157,7 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     if (!rsp.end) mc_cpu_model(&rsp, model);
     gw_conn_log(x, GW_LOG_INFO, "connected to %s (MC protocol %s over %s)%s%s", f->where, f->r.frame4e ? "4E" : "3E",
                 f->udp ? "UDP" : "TCP", *model ? ", CPU " : "", model);
-    read_status(f);
+    read_status(f, false);
     if (f->lost) {
         gw_fail(err, GW_E_IO, 0, "%s: the PLC stopped answering", f->where);
         stop(f);
@@ -242,7 +248,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
         items[i].start = mc_read_start(&items[i].a);
         items[i].count = mc_count(&items[i].a);
     }
-    read_status(f);
+    read_status(f, false);
     if (f->lost) {
         free(items);
         return gw_fail(err, GW_E_IO, 0, "the connection to the PLC was lost");
@@ -319,6 +325,7 @@ static bool write_value(void *p, const char *address, const gw_value *v, const c
 
 const gw_conn_kind gw_kind_melsec = {
     .kind = "melsec",
+    .device = true, .plc_state = plc_state,
     .offline_queue_key = "max_queue",
     .offline_queue_default = 0,
     .check_config = check_config,

@@ -77,7 +77,8 @@ stay in place, so clients subscribed to them see no interruption.
 With `write_back.allow` and `confirm: true`, an OPC UA write to an edge's writable point is sent
 as a DCMD. The bridge waits until the edge's DATA brings the new value back from the PLC; if that
 does not happen within `timeout_ms`, the write fails and the node shows the old value again
-(see [Bridges](bridges.md#write-back)).
+(see [Bridges](bridges.md#write-back)). A `write_policy` in the edge's connector config is checked
+at the edge, right in front of the PLC; see [Writing to PLCs safely](plc-writes.md).
 
 ## Registering edges
 
