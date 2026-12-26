@@ -10,13 +10,7 @@ The central server SHALL sign every write command it sends to an edge with the f
 - **THEN** the DCMD has the metric `$cmd_sig` and the edge writes the value
 
 ### Requirement: Verification of write commands
-
-#### Scenario: A write at the central server
-- **WHEN** an OPC UA client writes an edge's writable point at the central server
-- **THEN** the DCMD has the metric `$cmd_sig` and the edge writes the value
-
-### Requirement: Verification of write commands
-An edge SHALL execute a command only when the signature verifies with the central public key, the timestamp is within `hub.edge.command_max_age_ms` of its clock it was not signed before the edge started and the nonce was not seen before. Rebirth requests need no signature. Refused commands SHALL be reported in the edge status and audited at the edge.
+An edge SHALL execute a command only when the signature verifies with the central public key, the timestamp is within `hub.edge.command_max_age_ms` of its clock, it was not signed before the edge started and the nonce was not seen before. Rebirth requests need no signature. Refused commands SHALL be reported in the edge status and audited at the edge.
 
 #### Scenario: A forged DCMD on the broker
 - **WHEN** a client with broker access publishes a DCMD for edge `cell1-ads` without a valid signature
