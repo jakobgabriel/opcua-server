@@ -1,0 +1,20 @@
+{
+  "id": "press1-points",
+  "type": "melsec-to-opcua",
+  "source": {
+    "connector": "press1",
+    "poll_interval_ms": 500,
+    "points": [
+      {"name": "Zone1/Temp", "address": "D100:float32", "unit": "°C"},
+      {"name": "Zone1/Setpoint", "address": "D102", "scale": 0.1, "unit": "°C", "writable": true},
+      {"name": "Running", "address": "M10"},
+      {"name": "Lamp", "address": "Y20", "writable": true},
+      {"name": "Cycles", "address": "D200:uint32"},
+      {"name": "Recipe", "address": "D300:string20", "writable": true},
+      {"name": "Dwell", "address": "TN5", "scale": 0.1, "unit": "s"},
+      {"name": "DwellDone", "address": "TS5"}
+    ]
+  },
+  "target": {"root": "MELSEC"},
+  "options": {"deadband": {"absolute": 0.1}}
+}

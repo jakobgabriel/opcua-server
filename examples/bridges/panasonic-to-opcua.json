@@ -1,0 +1,21 @@
+{
+  "id": "feeder1-points",
+  "type": "panasonic-to-opcua",
+  "source": {
+    "connector": "feeder1",
+    "poll_interval_ms": 1000,
+    "rates": {"fast": 100},
+    "points": [
+      {"name": "Axis/Position", "address": "DT100:float32", "unit": "mm", "rate": "fast"},
+      {"name": "Zone1/Setpoint", "address": "DT110:int16", "scale": 0.1, "unit": "°C", "writable": true},
+      {"name": "Running", "address": "R10A"},
+      {"name": "Lamp", "address": "Y5", "writable": true},
+      {"name": "Cycles", "address": "DT200:uint32"},
+      {"name": "Recipe", "address": "DT300:string20", "writable": true},
+      {"name": "Dwell", "address": "EV5"},
+      {"name": "DwellDone", "address": "T5"}
+    ]
+  },
+  "target": {"root": "Panasonic"},
+  "options": {"deadband": {"absolute": 0.1}}
+}

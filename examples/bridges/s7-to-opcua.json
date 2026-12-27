@@ -1,0 +1,18 @@
+{
+  "id": "press1-points",
+  "type": "s7-to-opcua",
+  "source": {
+    "connector": "press1",
+    "poll_interval_ms": 500,
+    "points": [
+      {"name": "Barrel/Zone1/Temp", "address": "DB10.DBD0:real", "unit": "°C"},
+      {"name": "Barrel/Zone1/Setpoint", "address": "DB10.DBD4:real", "unit": "°C", "writable": true},
+      {"name": "Screw/Speed", "address": "DB10.DBW8:int", "scale": 0.1, "unit": "rpm"},
+      {"name": "Recipe", "address": "DB10.DBB10:string[20]", "writable": true},
+      {"name": "Running", "address": "I0.0"},
+      {"name": "Heating", "address": "Q0.1", "writable": true}
+    ]
+  },
+  "target": {"root": "S7"},
+  "options": {"deadband": {"absolute": 0.1}}
+}

@@ -3,7 +3,9 @@
 # opcua-server
 
 **An open-source OPC UA server that starts with one command, with a built-in gateway to MQTT,
-Sparkplug B, Modbus, Siemens S7, Beckhoff ADS, Omron FINS, Mitsubishi MELSEC, Keyence KV, Panasonic FP, Allen-Bradley EtherNet/IP (CIP) and PCCC (SLC 500, MicroLogix), BACnet/IP, WebSocket, REST and other OPC UA servers, in both directions.**
+Sparkplug B, Modbus, Siemens S7, Beckhoff ADS, Omron FINS, Mitsubishi MELSEC, Keyence KV, Panasonic FP,
+Allen-Bradley EtherNet/IP (CIP) and PCCC (SLC 500, MicroLogix), BACnet/IP, WebSocket, REST and other
+OPC UA servers, in both directions.**
 
 [![build](https://github.com/jakobgabriel/opcua-server/actions/workflows/build.yml/badge.svg)](https://github.com/jakobgabriel/opcua-server/actions/workflows/build.yml)
 [![e2e](https://github.com/jakobgabriel/opcua-server/actions/workflows/e2e.yml/badge.svg)](https://github.com/jakobgabriel/opcua-server/actions/workflows/e2e.yml)
@@ -40,9 +42,10 @@ commercial products. opcua-server sits in between:
 - **Changes at runtime.** Tags, connectors, routes, bridges, NodeSet2 information models and the
   implementations of their methods are created and changed over a REST and WebSocket API, with
   no rebuild and no restart.
-- **A gateway in the same process.** Connect OPC UA to MQTT, Sparkplug B, Modbus TCP/RTU, Siemens S7, Beckhoff ADS, Omron FINS, Mitsubishi MELSEC, Keyence KV, Panasonic FP,
-  Allen-Bradley SLC 500 and MicroLogix (PCCC), BACnet/IP, WebSocket, HTTP and other OPC UA servers, both ways, with write-back, methods, events and
-  quality.
+- **A gateway in the same process.** Connect OPC UA to MQTT, Sparkplug B, Modbus TCP/RTU, Siemens S7,
+  Beckhoff ADS, Omron FINS, Mitsubishi MELSEC, Keyence KV, Panasonic FP, Allen-Bradley Logix
+  (EtherNet/IP), SLC 500 and MicroLogix (PCCC), BACnet/IP, WebSocket, HTTP and other OPC UA servers,
+  both ways, with write-back, methods, events and quality.
 - **Ready for production.** A small non-root Alpine image with Docker Compose files, Kubernetes
   manifests and a Helm chart. Security policies up to Aes256_Sha256_RsaPss, X.509 and username
   logins, and secrets from environment variables.
@@ -266,6 +269,7 @@ adding next: library, licence, maintenance, effort and fit.
 - [x] Allen-Bradley SLC 500 / MicroLogix ([`pccc` connector](docs/allen-bradley-pccc.md), PCCC over EtherNet/IP, connected or unconnected, `pccc-to-opcua` bridge)
 - [x] BACnet/IP ([`bacnet` connector](docs/bacnet.md), ReadPropertyMultiple, priority writes, routed devices, `bacnet-to-opcua` bridge)
 - [x] NodeSet2 models and method bindings at runtime
+- [ ] Files (CSV, JSON, XML) and old injection moulding machines with EUROMAP 63 ([investigation](docs/files-and-euromap.md))
 - [ ] Companion specifications out of the box: EUROMAP 77, 83, 84 / OPC 400xx
 - [x] Allen-Bradley EtherNet/IP ([`cip` connector](docs/allen-bradley-cip.md), Logix tags and UDTs, browse, `cip-to-opcua` bridge)
 

@@ -1,0 +1,21 @@
+{
+  "id": "cell1-points",
+  "type": "keyence-to-opcua",
+  "source": {
+    "connector": "cell1",
+    "poll_interval_ms": 1000,
+    "rates": {"fast": 100},
+    "points": [
+      {"name": "Axis/Position", "address": "DM100:float32", "unit": "mm", "rate": "fast"},
+      {"name": "Zone1/Setpoint", "address": "DM110:int16", "scale": 0.1, "unit": "°C", "writable": true},
+      {"name": "Running", "address": "MR1015"},
+      {"name": "Lamp", "address": "R500", "writable": true},
+      {"name": "Cycles", "address": "DM200:uint32"},
+      {"name": "Recipe", "address": "DM300:string20", "writable": true},
+      {"name": "Dwell", "address": "TC5"},
+      {"name": "DwellDone", "address": "T5"}
+    ]
+  },
+  "target": {"root": "Keyence"},
+  "options": {"deadband": {"absolute": 0.1}}
+}

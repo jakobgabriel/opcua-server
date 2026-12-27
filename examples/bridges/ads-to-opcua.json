@@ -1,0 +1,17 @@
+{
+  "id": "line2-symbols",
+  "type": "ads-to-opcua",
+  "source": {
+    "connector": "line2",
+    "cycle_time_ms": 50,
+    "points": [
+      {"name": "Oven/Temp", "address": "GVL.oven.actualTemp", "unit": "°C"},
+      {"name": "Oven/Setpoint", "address": "GVL.oven.setTemp", "unit": "°C", "writable": true},
+      {"name": "Oven/On", "address": "GVL.oven.heating", "datatype": "bool"},
+      {"name": "Conveyor/Speed", "address": "MAIN.speeds[1]", "datatype": "int16", "scale": 0.1},
+      {"name": "Recipe", "address": "MAIN.recipe", "datatype": "string", "writable": true}
+    ]
+  },
+  "target": {"root": "ADS"},
+  "options": {"deadband": {"absolute": 0.1}}
+}

@@ -1,0 +1,19 @@
+{
+  "id": "ahu1-points",
+  "type": "bacnet-to-opcua",
+  "source": {
+    "connector": "ahu1",
+    "poll_interval_ms": 2000,
+    "points": [
+      {"name": "SupplyAir/Temp", "address": "ai:0", "unit": "°C"},
+      {"name": "SupplyAir/Setpoint", "address": "av:0", "unit": "°C", "writable": true},
+      {"name": "Fan/Command", "address": "bo:0", "writable": true},
+      {"name": "Fan/Running", "address": "bi:0"},
+      {"name": "Mode", "address": "msv:0", "writable": true},
+      {"name": "Name", "address": "device:1234.object-name"},
+      {"name": "Fan/Speed", "address": "ao:0", "scale": 0.01, "datatype": "double"}
+    ]
+  },
+  "target": {"root": "BACnet"},
+  "options": {"deadband": {"absolute": 0.1}}
+}

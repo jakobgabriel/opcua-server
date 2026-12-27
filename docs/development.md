@@ -90,6 +90,7 @@ Scripts in `ci/`:
 | `fuzz.sh [target...]` | clang, open62541 | builds the libFuzzer targets and runs each for `$FUZZ_SECONDS` (default 60) |
 | `chaos.sh [server] [seconds]` | Mosquitto, Python 3, a `sanitize.sh` build | the server under attack and outage, see below |
 | `plc_faults.py <server> <workdir> [plc...]` | Python 3 with python-snap7 and s7commplus (not in CI) | every PLC kind through a fault proxy: cable, reset, power, slow network, restart, mode, see below |
+| `plc_scale.py <server> <workdir>` | Python 3 with python-snap7 and s7commplus, optionally asyncua; a release build (not in CI) | many PLCs of six kinds (`s7`, `s7plus`, `ads`, `fins`, `cip`, `modbus`) with about 100,000 tags on one gateway: startup time, age of the values, CPU and memory, API and OPC UA latencies; `--help` lists the sizes |
 | `modbus_interop.py <server> <workdir>` | Python 3 with pymodbus and pyserial (not in CI) | the `modbus` connector against pymodbus, an independent Modbus device, over TCP and RTU |
 | `load-fleet.sh [build dir] [out dir]` | Mosquitto, a release build with `fleet_load` | how many edges and tags one central server handles (memory, CPU, delivered rate, latency, browse), see [Edge fleet](edge-fleet.md#sizing) |
 

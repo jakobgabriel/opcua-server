@@ -1,0 +1,21 @@
+{
+  "id": "mixer1-points",
+  "type": "pccc-to-opcua",
+  "source": {
+    "connector": "mixer1",
+    "poll_interval_ms": 500,
+    "points": [
+      {"name": "Tank/Level", "address": "N7:0", "scale": 0.1, "unit": "%"},
+      {"name": "Tank/Setpoint", "address": "F8:0", "unit": "%", "writable": true},
+      {"name": "Agitator/Run", "address": "B3:0/0", "writable": true},
+      {"name": "Agitator/Hours", "address": "L9:0"},
+      {"name": "Mix/Time", "address": "T4:0.ACC", "scale": 0.01, "unit": "s"},
+      {"name": "Mix/Preset", "address": "T4:0.PRE", "writable": true},
+      {"name": "Mix/Done", "address": "T4:0/DN"},
+      {"name": "Batches", "address": "C5:0.ACC"},
+      {"name": "Recipe", "address": "ST10:0", "writable": true}
+    ]
+  },
+  "target": {"root": "PCCC"},
+  "options": {"deadband": {"absolute": 0.1}}
+}
