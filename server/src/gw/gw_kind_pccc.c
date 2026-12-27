@@ -97,6 +97,7 @@ static bool read_status(pcc *f, bool now) {
         if (f->s1 < 0 || (s1 & 0x201F) != (f->s1 & 0x201F))
             gw_conn_log(f->x, GW_LOG_INFO, "the processor is in %s%s", pc_mode_name((uint16_t)s1, m, sizeof m),
                         pc_major_fault((uint16_t)s1) ? ", faulted (major error halted)" : "");
+        if ((s1 ^ f->s1) & 0x201F) gw_conn_addresses_changed(f->x);
         f->s1 = s1;
     }
     pcc_update_state(f);
@@ -226,7 +227,10 @@ static bool read_run(pcc *f, item *it, size_t i, size_t j, uint16_t start, int s
     *refused = why && e != ETIMEDOUT && (r.cip_status || r.sts);
     if (why && *refused && j - i > 1) return true;
     for (size_t k = i; k < j; k++) {
-        if (why) bad(&out[it[k].index], "%s", why);
+        if (why) {
+            bad(&out[it[k].index], "%s", why);
+            out[it[k].index].refused = *refused && pc_no_such_address(r.sts, r.ext_sts);
+        }
         else set_value(f, &out[it[k].index], &it[k].a, &r, start);
     }
     *refused = false;

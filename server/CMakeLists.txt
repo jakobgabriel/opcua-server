@@ -102,6 +102,7 @@ set(GW_SRC
     src/gw/gw_mbclient_pdu.c
     src/gw/gw_mbclient_serial.c
     src/gw/gw_kind_modbus.c
+    src/gw/gw_kind_modbus_holes.c
     src/gw/gw_kind_modbus_call.c
     src/gw/gw_s7.c
     src/gw/gw_s7_value.c
@@ -164,6 +165,7 @@ set(GW_SRC
     src/gw/gw_write_policy.c
     src/gw/gw_scopes.c
     src/gw/gw_write_guard.c
+    src/gw/gw_quarantine.c
     src/gw/gw_write_holds.c
     src/gw/gw_device_tags.c
     src/gw/gw_audit_events.c
@@ -270,6 +272,10 @@ if(OPCUA_SERVER_TESTS)
     target_include_directories(test_writes PRIVATE tests include src)
     target_link_libraries(test_writes PRIVATE gw_core)
     add_test(NAME writes COMMAND test_writes)
+    add_executable(test_quarantine tests/test_quarantine.c)
+    target_include_directories(test_quarantine PRIVATE tests)
+    target_link_libraries(test_quarantine PRIVATE gw_core)
+    add_test(NAME quarantine COMMAND test_quarantine)
 
     # libmosquitto is a test peer only too: an independent MQTT client that checks ours interoperates.
     pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)

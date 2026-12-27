@@ -243,6 +243,7 @@ static void poll_now(gw_bridge *b) {
     pbi *t = b->st;
     if (t->inflight || !b->running || !gw_bridge_connector_active(b, gw_bridge_src_conn(b))) return;
     gw_op *op = gw_op_new(GW_OP_READ, NULL, NULL);
+    op->poll = true;
     poll_ctx *pc = calloc(1, sizeof *pc);
     gw_strv keys = gw_map_keys_sorted(b->items);
     for (size_t i = 0; i < keys.n; i++) {

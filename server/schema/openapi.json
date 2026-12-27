@@ -545,6 +545,31 @@
        "application/json": {
         "schema": {
          "type": "object",
+         "description": "state, since, last_error, the counters values_in, values_out, errors, dropped and queued, and quarantined: the addresses the device refused and the polls leave out for now",
+         "properties": {
+          "quarantined": {
+           "type": "integer"
+          },
+          "quarantined_addresses": {
+           "type": "array",
+           "description": "The first 20 of them; absent when there are none",
+           "items": {
+            "type": "object",
+            "properties": {
+             "address": {
+              "type": "string"
+             },
+             "reason": {
+              "type": "string"
+             },
+             "retry_at": {
+              "type": "string",
+              "format": "date-time"
+             }
+            }
+           }
+          }
+         },
          "additionalProperties": true,
          "title": "Response Connector Status Api V1 Connectors  Cid  Status Get"
         }

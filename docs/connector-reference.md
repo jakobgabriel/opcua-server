@@ -95,6 +95,7 @@ Settings that every kind shares:
 | `max_gap` | integer (0–512) | `16` | Unused bytes a batched read may span to join two addresses |
 | `cpu_state_check_ms` | integer (≥ 0) | `5000` | How often to check RUN/STOP while reading (0: never). In STOP the connector is degraded and values are uncertain |
 | `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
 | `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
 | `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |
@@ -121,6 +122,7 @@ Settings that every kind shares:
 | `password` | string (up to 256 characters) |  | Access level password (protection level of the CPU). Sent over TLS only |
 | `timeout_ms` | integer (100–60000) | `2000` | Connect, send and reply timeout (browsing the type information may take five times this). A reply that does not come in time ends the connection |
 | `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
 | `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
 | `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |
@@ -152,6 +154,7 @@ Settings that every kind shares:
 | `route.port` | integer (1–65535) | `48899` | UDP port of the controller's route service |
 | `timeout_ms` | integer (100–60000) | `2000` | Connect and reply timeout. A reply that does not come in time ends the connection |
 | `poll_interval_ms` | integer (≥ 10) | `1000` | Poll interval of routes and bridges from this connector that set none, and of subscriptions above max_notifications |
+| `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
 | `cycle_time_ms` | integer (≥ 0) | `100` | How often the controller checks a subscribed variable for changes (route option cycle_time_ms overrides it) |
 | `max_delay_ms` | integer (≥ 0) | `0` | How long the controller may collect changes before it sends them |
 | `max_notifications` | integer (≥ 0) | `500` | Device notifications per connection; further subscriptions are polled with sum reads |
@@ -187,6 +190,7 @@ Settings that every kind shares:
 | `reconnect_after_timeouts` | integer (≥ 0) | `3` | Reconnect after this many timeouts in a row; 0 never |
 | `status_interval_ms` | integer (≥ 0) | `5000` | How often the CPU's operating mode is read (0: never); PROGRAM mode makes values uncertain |
 | `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
 | `max_words` | integer (1–999) | `500` | Words per Memory Area Read |
 | `max_gap` | integer (0–998) | `0` | Unused words a batched read may span to join two addresses |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
@@ -219,6 +223,7 @@ Settings that every kind shares:
 | `reconnect_after_timeouts` | integer (≥ 0) | `3` | Reconnect after this many timeouts in a row; 0 never |
 | `status_interval_ms` | integer (≥ 0) | `5000` | How often the CPU's operating status (SD203) is read (0: never); STOP and PAUSE make values uncertain |
 | `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
 | `max_words` | integer (1–960) | `960` | Words per Batch Read |
 | `max_gap` | integer (0–959) | `0` | Unused words (points for timer and counter contacts) a batched read may span to join two addresses |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
@@ -250,6 +255,7 @@ Settings that every kind shares:
 | `write_priority` | integer (1–16) | `16` | Priority of present-value writes (1 highest, 16 lowest; 6 is reserved); a write's options.priority overrides it |
 | `status_interval_ms` | integer (≥ 0) | `10000` | How often the device object's system-status is read (0: never); non-operational, download-required and download-in-progress make values uncertain |
 | `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
 | `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
 | `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |
@@ -274,6 +280,7 @@ Settings that every kind shares:
 | `reconnect_after_timeouts` | integer (≥ 0) | `3` | Reconnect after this many timeouts in a row; 0 never |
 | `status_interval_ms` | integer (≥ 0) | `5000` | How often the controller's status is read (0: never); a major fault or PROGRAM mode makes values uncertain |
 | `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
 | `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
 | `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |
@@ -297,6 +304,7 @@ Settings that every kind shares:
 | `reconnect_after_timeouts` | integer (≥ 0) | `3` | Reconnect after this many timeouts in a row; 0 never |
 | `status_interval_ms` | integer (≥ 0) | `5000` | How often the processor's status word S:1 (mode, major fault) is read; 0 never |
 | `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
 | `max_bytes` | integer (2–236) | `236` | Data bytes per typed read, at most 236 |
 | `max_gap` | integer (≥ 0) | `0` | Unused elements a read may span to join two addresses of one file |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
@@ -336,6 +344,7 @@ Settings that every kind shares:
 | `request_delay_ms` | integer (0–10000) | `0` | Pause before each request, for slow devices |
 | `reconnect_after_timeouts` | integer (≥ 0) |  | Reconnect after this many timeouts in a row; 0 never. Default 3 for tcp, 0 for rtu |
 | `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
 | `max_registers` | integer (1–125) | `125` | Registers per read request |
 | `max_bits` | integer (1–2000) | `2000` | Coils or discrete inputs per read request |
 | `max_gap` | integer (0–124) | `0` | Unused registers a batched read may span to join two addresses |

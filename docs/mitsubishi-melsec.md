@@ -54,6 +54,7 @@ The PLC has no fixed MC protocol port, so `port` is required.
 | `reconnect_after_timeouts` | 3 | Reconnect after this many timeouts in a row; 0 never. |
 | `status_interval_ms` | 5000 | How often the CPU's operating status (SD203) is read; 0 never. |
 | `poll_interval_ms` | 1000 | Poll interval of routes and bridges from this connector that set none. |
+| `quarantine_s` | 60 | How long an address the device refuses is left out of the polls; doubles up to an hour. 0: never. See [Addresses a device refuses](connectors.md#addresses-a-device-refuses). |
 | `max_words` | 960 | Words per Batch Read, at most 960. |
 | `max_gap` | 0 | Unused words a read may span to join two addresses. |
 | `max_queue` | 0 | Writes held while reconnecting; with 0 they fail with 503. |

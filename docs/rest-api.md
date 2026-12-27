@@ -127,7 +127,8 @@ curl -s -X POST $HUB/api/v1/connectors -H "$AUTH" -H 'Content-Type: application/
   -d '{"id": "broker1", "kind": "mqtt", "config": {"host": "mosquitto", "port": 1883}}'
 
 curl -s $HUB/api/v1/connectors/broker1/status -H "$AUTH"
-# {"state":"running","since":"...","values_in":0,"values_out":0,"errors":0,"last_error":null}
+# {"state":"running","since":"...","values_in":0,"values_out":0,"errors":0,"last_error":null,
+#  "dropped":0,"queued":0,"quarantined":0}
 
 # one-off read, write and browse on the connector's own addresses
 curl -s -X POST $HUB/api/v1/connectors/local/read -H "$AUTH" -H 'Content-Type: application/json' \

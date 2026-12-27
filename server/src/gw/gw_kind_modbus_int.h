@@ -4,6 +4,7 @@
 
 #include "gw_conn.h"
 #include "gw_mbclient.h"
+#include "gw_kind_modbus_holes.h"
 #include "gw_modbus.h"
 
 typedef struct {
@@ -12,6 +13,7 @@ typedef struct {
     mb_defaults d;
     bool rtu;
     int max_regs, max_bits, max_gap;
+    mbh_holes holes;     /* what the device does not have: not to be spanned by a read */
     bool single_write;
     bool mask_write;     /* register bits: function 22 (false: read, change, write) */
     bool allow_raw;      /* the raw_request method */

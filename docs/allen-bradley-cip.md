@@ -36,6 +36,7 @@ tags by name. SLC 500 and MicroLogix have the [`pccc` kind](allen-bradley-pccc.m
 | `reconnect_after_timeouts` | 3 | Reconnect after this many timeouts in a row; 0 never. |
 | `status_interval_ms` | 5000 | How often the identity status (mode, faults) is read; 0 never. |
 | `poll_interval_ms` | 1000 | Poll interval of routes and bridges from this connector that set none. |
+| `quarantine_s` | 60 | How long an address the device refuses is left out of the polls; doubles up to an hour. 0: never. See [Addresses a device refuses](connectors.md#addresses-a-device-refuses). |
 | `max_queue` | 0 | Writes held while reconnecting; with 0 they fail with 503. |
 
 All settings with their types: [connector reference](connector-reference.md#cip).

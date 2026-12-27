@@ -890,6 +890,7 @@ typedef struct {
     volatile bool mute; /* receive requests, answer none */
     bool running;
     int requests[256];  /* per unit id */
+    volatile int hole;  /* a holding register the device does not have; 0: none */
 } mb_server;
 
 static void *mb_server_run(void *arg) {
@@ -912,7 +913,11 @@ static void *mb_server_run(void *arg) {
             pthread_mutex_unlock(&s->mu);
             if (s->mute) continue;
             pthread_mutex_lock(&s->mu);
-            modbus_reply(s->ctx, q, rc, s->map);
+            const uint8_t *pdu = q + modbus_get_header_length(s->ctx);
+            int at = pdu[1] << 8 | pdu[2], cnt = pdu[3] << 8 | pdu[4];
+            if (s->hole && pdu[0] == 3 && at <= s->hole && s->hole < at + cnt)
+                modbus_reply_exception(s->ctx, q, MODBUS_EXCEPTION_ILLEGAL_DATA_ADDRESS);
+            else modbus_reply(s->ctx, q, rc, s->map);
             pthread_mutex_unlock(&s->mu);
         }
         modbus_close(s->ctx);
@@ -1448,6 +1453,135 @@ static void s7_server_stop(s7_server *s) {
 static void s7_poke(s7_server *s, uint8_t *at, const void *bytes, size_t n) {
     (void)s;
     memcpy(at, bytes, n);
+}
+
+/* How often text is in the log of the running server */
+static size_t log_count(const char *text) {
+    char path[300];
+    snprintf(path, sizeof path, "%s/server%d.log", workdir, scenario_no);
+    FILE *f = fopen(path, "r");
+    char *line = NULL;
+    size_t cap = 0, n = 0;
+    while (f && getline(&line, &cap, f) > 0) n += strstr(line, text) != NULL;
+    free(line);
+    if (f) fclose(f);
+    return n;
+}
+
+static double connector_num(const char *id, const char *field) {
+    char p[128];
+    snprintf(p, sizeof p, "/connectors/%s/status", id);
+    cJSON *o = NULL;
+    api("GET", p, NULL, &o);
+    double v = gw_json_num(o, field, -1);
+    cJSON_Delete(o);
+    return v;
+}
+
+/* An address the PLC refuses, polled by a route, ends up in quarantine */
+static bool refusal_is_quarantined(const char *conn, const char *address) {
+    double before = connector_num(conn, "quarantined");
+    api("POST", "/tags", "{\"name\":\"Refused\",\"datatype\":\"json\"}", NULL);
+    char *r = gw_printf("{\"id\":\"refused\",\"source\":\"%s:%s\",\"target\":\"tag:Refused\",\"mode\":\"poll\",\"poll_interval_ms\":50}",
+                        conn, address);
+    bool ok = api("POST", "/routes", r, NULL) == 201 && WAIT_FOR(connector_num(conn, "quarantined") == before + 1, 3000);
+    free(r);
+    api("DELETE", "/routes/refused", NULL, NULL);
+    api("DELETE", "/tags/Refused", NULL, NULL);
+    return ok;
+}
+
+/* One wrong address among 1000 must not cost requests in every poll: it is left out, the others are
+ * not joined across it, and a read or an answer ends the quarantine. Modbus, where the requests are
+ * counted; then S7 with a data block that does not exist and one that ends too early. */
+static void test_quarantine(void) {
+    const char *why = NULL;
+    s7_server plc = {.api = gw_snap7(&why)};
+    if (plc.api) {
+        plc.m = mmap(NULL, sizeof *plc.m, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        plc.m->cpu = S7_CPU_RUN;
+        CHECKM(s7_server_start(&plc), "snap7 test server listens");
+    } else fprintf(stderr, "SKIP the S7 part of test_quarantine: %s\n", why);
+    mb_server srv = {.map = modbus_mapping_new(10, 10, 1000, 10), .hole = 500};
+    pthread_mutex_init(&srv.mu, NULL);
+    CHECKM(mb_server_start(&srv), "Modbus test server listens");
+    gw_sb sb = {0};
+    gw_sb_addf(&sb, "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s\"connectors\":["
+               "{\"id\":\"mb\",\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"max_gap\":4,\"timeout_ms\":1000}},"
+               "{\"id\":\"plc\",\"kind\":\"s7\",\"enabled\":%s,\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"cpu_state_check_ms\":100}}],"
+               "\"bridges\":[{\"id\":\"many\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"poll_interval_ms\":100,\"points\":[",
+               HUB_AUTH, mb_port, plc.api ? "true" : "false", s7_port);
+    for (int i = 0; i < 1000; i++) gw_sb_addf(&sb, "%s{\"name\":\"R%d\",\"address\":\"hr/%d\"}", i ? "," : "", i, i);
+    gw_sb_add(&sb, "]}},{\"id\":\"dbs\",\"type\":\"s7-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,\"points\":[");
+    for (int i = 0; i < 998; i++) gw_sb_addf(&sb, "{\"name\":\"W%d\",\"address\":\"DB3.DBW%d\"},", i, 2 * i + 52);
+    gw_sb_add(&sb, "{\"name\":\"Past\",\"address\":\"DB3.DBW2050\"},{\"name\":\"NoDb\",\"address\":\"DB9.DBW0\"}]}}]}}");
+    char *body = gw_sb_take(&sb), *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_num("mb", "quarantined") == 1, 8000), "one address is quarantined");
+    CHECKM(tag_field_is("Modbus/mb/R500", "quality", "bad"), "its value is bad");
+    sleep_ms(300); /* a second refusal of the joined neighbours would show here */
+    int r0 = mb_requests(&srv, 1);
+    int64_t t0 = now_ms();
+    sleep_ms(1500);
+    int n = mb_requests(&srv, 1) - r0, polls = (int)((now_ms() - t0) / 100) + 2;
+    /* 999 registers, at most 125 in a request: 8 requests a poll, as many as without the bad address; read
+     * one by one it would be more than 130 */
+    CHECKM(n >= 8 * 3 && n <= 8 * polls, "8 requests per poll, none for the bad address (%d in at most %d polls)", n, polls);
+    mb_set_hr(&srv, 499, 77);
+    mb_set_hr(&srv, 501, 78);
+    CHECKM(WAIT_FOR(tag_num("Modbus/mb/R499") == 77 && tag_num("Modbus/mb/R501") == 78, 3000), "its neighbours keep updating");
+    cJSON *res = NULL;
+    api("GET", "/connectors/mb/status", NULL, &res);
+    const cJSON *q = cJSON_GetArrayItem(cJSON_GetObjectItem(res, "quarantined_addresses"), 0);
+    CHECKM(gw_str_eq(gw_json_str(q, "address", ""), "hr/500") && gw_json_str(q, "reason", NULL) && gw_json_str(q, "retry_at", NULL),
+           "the status names it");
+    cJSON_Delete(res);
+    res = NULL;
+    /* the device has it now: a read asks, and its answer ends the quarantine */
+    srv.hole = 0;
+    mb_set_hr(&srv, 500, 5);
+    long st = api("POST", "/connectors/mb/read", "{\"addresses\":[\"hr/500\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "5"), "a read over the API asks the device (%ld)", st);
+    cJSON_Delete(res);
+    CHECKM(connector_num("mb", "quarantined") == 0 && WAIT_FOR(tag_num("Modbus/mb/R500") == 5, 3000), "and the polls have it again");
+    /* a register nobody asked for is missing between two (unit 2, max_gap 4): refused once, not again */
+    srv.hole = 601;
+    for (int i = 0; i < 3; i++) {
+        int m0 = mb_requests(&srv, 2);
+        res = NULL;
+        api("POST", "/connectors/mb/read", "{\"addresses\":[\"2/hr/600\",\"2/hr/602\",\"2/hr/603\"]}", &res);
+        CHECKM(read_item_is(res, 0, "good", "0") && read_item_is(res, 1, "good", "0"), "the registers around a gap are good");
+        cJSON_Delete(res);
+        int m = mb_requests(&srv, 2) - m0;
+        CHECKM(i ? m == 2 : m == 4, "read %d around a missing register: %d requests", i + 1, m);
+    }
+    if (!plc.api) goto done;
+    CHECKM(WAIT_FOR(connector_num("plc", "quarantined") == 2, 5000), "S7: both wrong addresses are quarantined (%g)",
+           connector_num("plc", "quarantined"));
+    CHECKM(tag_field_is("S7/plc/NoDb", "quality", "bad") && tag_field_is("S7/plc/Past", "quality", "bad"), "S7: they are bad");
+    s7_poke(&plc, plc.m->db3 + 52 + 2 * 997, (uint8_t[]){0, 42}, 2);
+    CHECKM(WAIT_FOR(tag_num("S7/plc/W997") == 42, 3000), "S7: the others keep updating");
+    /* STOP and RUN again, as after a download: asked again at once (and refused again) */
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running"), 3000), "S7: running");
+    size_t before = log_count("refused, left out of the polls");
+    plc.m->cpu = S7_CPU_STOP;
+    CHECKM(WAIT_FOR(connector_state_is("plc", "degraded"), 3000), "S7: STOP is seen");
+    plc.m->cpu = S7_CPU_RUN;
+    CHECKM(WAIT_FOR(log_count("refused, left out of the polls") > before, 4000), "S7: a restart ends the quarantine");
+done:
+    stop(&server_pid);
+out:
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    pthread_mutex_destroy(&srv.mu);
+    if (plc.api) {
+        s7_server_stop(&plc);
+        munmap(plc.m, sizeof *plc.m);
+    }
 }
 
 static void test_s7(void) {
@@ -2111,6 +2245,8 @@ static void s7plus_run(const char *python, bool tls) {
            "the known symbols are good");
     CHECKM(read_item_is(res, 2, "bad", NULL), "an unknown member -> bad");
     CHECKM(read_item_is(res, 4, "bad", NULL), "a symbol the PLC refuses -> bad");
+    CHECKM(refusal_is_quarantined("plc", "Data.ghost") && refusal_is_quarantined("plc", "Data.nosuch"),
+           "a refused and an unknown symbol are quarantined");
     CHECKM(read_item_is(res, 7, "bad", NULL) && read_item_is(res, 8, "bad", NULL), "out of bounds, an unknown data block -> bad");
     CHECKM(read_item_is(res, 9, "good", "{\"rpm\":1500,\"on\":false}"), "a whole struct as a JSON object");
     cJSON_Delete(res);
@@ -2395,6 +2531,7 @@ static void test_ads(void) {
                read_item_is(res, 8, "good", "12") && read_item_is(res, 9, "good", "2"),
            "arrays as JSON, elements, an element's member");
     CHECKM(read_item_is(res, 10, "bad", NULL) && read_item_is(res, 11, "bad", NULL), "unknown symbol, out of bounds -> bad");
+    CHECKM(refusal_is_quarantined("plc", "MAIN.nosuch"), "a refused address is quarantined");
     CHECKM(read_item_is(res, 12, "good", "77"), "a raw index group/offset");
     cJSON_Delete(res);
     st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"MAIN..x\"]}", NULL);
@@ -4039,6 +4176,7 @@ static void test_fins(void) {
                read_item_is(res, 2, "good", "196610") && read_item_is(res, 3, "good", "9"),
            "words and an int32 (low word first)");
     CHECKM(read_item_is(res, 4, "bad", NULL), "an address past the end of DM is bad");
+    CHECKM(refusal_is_quarantined("plc", "D40000"), "a refused address is quarantined");
     CHECKM(read_item_is(res, 5, "good", "32") && read_item_is(res, 6, "good", "777") && read_item_is(res, 7, "good", "5"),
            "CIO, EM bank 0, HR");
     CHECKM(read_item_is(res, 8, "good", "\"Line 1\"") && read_item_is(res, 10, "good", "false") &&
@@ -4249,6 +4387,7 @@ static void test_melsec(void) {
                read_item_is(res, 2, "good", "196610") && read_item_is(res, 3, "good", "9"),
            "words and an int32 (low word first)");
     CHECKM(read_item_is(res, 4, "bad", NULL), "an address past the end of D is bad");
+    CHECKM(refusal_is_quarantined("plc", "D40000"), "a refused address is quarantined");
     CHECKM(read_item_is(res, 5, "good", "0") && read_item_is(res, 6, "good", "777") && read_item_is(res, 7, "good", "5"),
            "a word of M relays, ZR (hexadecimal) and R");
     CHECKM(read_item_is(res, 8, "good", "\"Line 1\"") && read_item_is(res, 10, "good", "false") &&
@@ -4463,6 +4602,7 @@ static void test_bacnet(void) {
     CHECKM(read_item_is(res, 0, "good", "12.5") && read_item_is(res, 1, "bad", NULL) &&
                read_item_is(res, 8, "bad", NULL),
            "an unknown object and an unknown property are bad, the rest of the batch good");
+    CHECKM(refusal_is_quarantined("bn", "ai:9"), "a refused address is quarantined");
     CHECKM(read_item_is(res, 2, "good", "[\"Off\",\"Low\",\"High\"]") && read_item_is(res, 3, "good", "\"High\"") &&
                read_item_is(res, 4, "good", "[false,false,false,false]"),
            "arrays, array elements and bit strings");
@@ -4679,6 +4819,7 @@ static void test_pccc(void) {
     CHECKM(st == 200, "batched read (%ld)", st);
     CHECKM(read_item_is(res, 0, "good", "-5") && read_item_is(res, 1, "bad", NULL) && read_item_is(res, 14, "bad", NULL),
            "an element past the end and a missing file are bad, the rest of the batch good");
+    CHECKM(refusal_is_quarantined("pc", "N7:200"), "a refused address is quarantined");
     CHECKM(read_item_is(res, 2, "good", "true") && read_item_is(res, 3, "good", "100000") &&
                read_item_is(res, 4, "good", "\"Line 1\"") && read_item_is(res, 5, "good", "\"OK\""),
            "bits, long, string and ASCII");
@@ -4880,6 +5021,7 @@ static void test_cip(void) {
     CHECKM(read_item_is(res, 8, "good", "\"B\"") && read_item_is(res, 9, "good", "true"),
            "nested members in an array of structures");
     CHECKM(read_item_is(res, 10, "bad", NULL) && read_item_is(res, 13, "bad", NULL), "an unknown tag and an index past the end are bad");
+    CHECKM(refusal_is_quarantined("plc", "NoSuchTag"), "a refused address is quarantined");
     {
         cJSON *it = cJSON_GetArrayItem(cJSON_GetObjectItem(res, "items"), 11);
         cJSON *v = cJSON_GetObjectItem(it, "value");
@@ -6338,6 +6480,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_modbus_bridge);
     SCENARIO(test_modbus_rtu);
     SCENARIO(test_s7);
+    SCENARIO(test_quarantine);
     SCENARIO(test_s7plus);
     SCENARIO(test_ads);
     SCENARIO(test_fins);

@@ -56,7 +56,36 @@ direction.
   `write_policy` only is applied without a restart.
 
 `GET /api/v1/connectors/{id}/status` returns `state`, `since`, `last_error`
-and the counters `values_in`, `values_out`, `errors` (reset on hub restart).
+and the counters `values_in`, `values_out`, `errors` (reset on hub restart), and `quarantined`: how
+many addresses are left out of the polls for now (next section).
+
+## Addresses a device refuses
+
+A PLC answers a batched read that contains one wrong address with an error for the whole batch, and
+the connector then has to read that batch address by address. So that a typo or a deleted data block
+does not cost these requests in every poll, the address is put in *quarantine*:
+
+- After the device refused it, an address is left out of the polls of routes and bridges for
+  `quarantine_s` seconds (default 60). Each time it is refused again, the wait doubles, up to an hour.
+- Its value stays `bad` with the device's reason. The other addresses are read in full batches.
+- The log names it once per period, and the connector's status lists the first 20:
+
+  ```json
+  {"state": "running", "quarantined": 1, "quarantined_addresses": [
+    {"address": "DB9.DBW0", "reason": "the PLC does not have this area or data block", "retry_at": "2026-12-27T12:23:45.240Z"}]}
+  ```
+
+- It is asked for again at once when the connector reconnects or its config changes, when it was
+  written, and when the connector sees that the PLC runs again after a stop, changed its mode or has
+  a new program. **A read over the API always asks the device**; when it answers, the polls have the
+  address again. Use that after adding a data block in RUN, which most protocols do not report.
+- Only a refusal counts: the address does not exist, is out of range or may not be read. A timeout, a
+  busy device or a hardware fault does not.
+- When everything a poll wants is in quarantine, one address is still asked, so that a dead
+  connection is noticed.
+
+This holds for `s7`, `s7plus`, `ads`, `modbus`, `fins`, `melsec`, `cip`, `pccc` and `bacnet`.
+`quarantine_s: 0` in the connector's config asks for every address in every poll.
 
 ## Values
 
@@ -300,7 +329,10 @@ Strings keep their word order; only a byte swap (`badc`, `dcba`) applies to them
   Addresses that touch, or are at most `max_gap` registers apart, are read with
   one request of up to `max_registers` (125) registers or `max_bits` (2000) bits.
   If a batch draws a Modbus exception, its addresses are read one at a time, so
-  one bad address does not fail its neighbours.
+  one bad address does not fail its neighbours. The bad address is then
+  [left out of the polls](#addresses-a-device-refuses), and later batches do not span it. When every
+  address of a refused batch can be read alone, the device lacks the unused registers in between
+  (`max_gap`): the connector remembers that and does not read across them again until it reconnects.
 - **Requests in flight (TCP).** All requests of a read go out as one run. With
   `max_in_flight` > 1 the gateway sends that many before the first reply comes
   back and matches replies by transaction id, so a poll of many ranges costs

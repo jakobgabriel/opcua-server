@@ -120,6 +120,10 @@ typedef struct {
 const char *pc_parse_execute_reply(const uint8_t *msg, size_t n, pc_reply *out);
 /* "addressing problem or memory protect rungs (STS 50)", ... into buf. */
 const char *pc_sts_text(uint8_t sts, uint8_t ext, char *buf, size_t n);
+/* The status of a read says that the processor does not have or give this address. */
+static inline bool pc_no_such_address(uint8_t sts, uint8_t ext) {
+    return sts == 0x10 || sts == 0x50 || (sts == 0xF0 && (ext == 0x06 || ext == 0x07 || ext == 0x0B || ext == 0x10 || ext == 0x11 || ext == 0x13));
+}
 const char *pc_cip_status_text(uint8_t status, uint16_t ext, char *buf, size_t n);
 
 /* ------------------------------------------------- EtherNet/IP encapsulation */

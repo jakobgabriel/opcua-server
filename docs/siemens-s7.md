@@ -45,6 +45,7 @@ The gateway talks to Siemens SIMATIC controllers directly. It has two connector 
 | `max_gap` | 16 | Unused bytes a batched read may span to join two addresses. |
 | `cpu_state_check_ms` | 5000 | How often to check RUN/STOP while polling (0: never). |
 | `poll_interval_ms` | 1000 | Poll interval of the routes and bridges from this connector that set none. |
+| `quarantine_s` | 60 | How long an address the device refuses is left out of the polls; doubles up to an hour. 0: never. See [Addresses a device refuses](connectors.md#addresses-a-device-refuses). |
 | `max_queue` | 0 | Writes held while reconnecting; with 0 they fail with 503. |
 | `udts` | — | UDT layouts for addresses typed with a UDT: `files` (TIA Portal sources), `sources` (source text by UDT name, as stored by the REST endpoints) and/or `types` (explicit members). Changes apply without a reconnect. See [Arrays and UDTs](#arrays-and-udts). |
 
@@ -329,6 +330,7 @@ implementation follows the open-source analyses of it.
 | `password` | — | Password of the CPU's access level (protection), sent over TLS only. Masked in the API. |
 | `timeout_ms` | 2000 | Timeout for connect, send and reply. Loading the type information may take five times this. |
 | `poll_interval_ms` | 1000 | Poll interval of the routes and bridges from this connector that set none. |
+| `quarantine_s` | 60 | How long an address the device refuses is left out of the polls; doubles up to an hour. 0: never. See [Addresses a device refuses](connectors.md#addresses-a-device-refuses). |
 | `max_queue` | 0 | Writes held while reconnecting; with 0 they fail with 503. |
 
 ### Addresses

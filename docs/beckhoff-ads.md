@@ -40,6 +40,7 @@ reaches every symbol of the PLC program.
 | `max_notifications` | 500 | Device notifications per connection. Further subscriptions are polled with sum reads. |
 | `max_sum` | 500 | Variables per sum request. |
 | `poll_interval_ms` | 1000 | Poll interval of polled routes and bridges, and of subscriptions beyond `max_notifications`. |
+| `quarantine_s` | 60 | How long an address the device refuses is left out of the polls; doubles up to an hour. 0: never. See [Addresses a device refuses](connectors.md#addresses-a-device-refuses). |
 | `state_check_ms` | 2000 | How often the runtime state (RUN, STOP, CONFIG) is checked; 0 never. |
 | `max_queue` | 0 | Writes held while reconnecting; with 0 they fail with 503. |
 

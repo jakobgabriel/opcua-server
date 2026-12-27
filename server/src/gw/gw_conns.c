@@ -11,6 +11,7 @@
 #include "gw_core.h"
 #include "gw_schema.h"
 #include "gw_state.h"
+#include "gw_quarantine.h"
 #include "gw_write_guard.h"
 
 /* ---------------------------------------------------------------- helpers */
@@ -109,6 +110,7 @@ struct gw_conn {
     char *degraded;
     char *lost_early; /* the instance starting now reported a loss before its start completed */
     gw_wguard *guard;
+    gw_quar *quar;
     sub *subs;
     queued_write *outbox; /* ring */
     size_t ob_head, ob_len, ob_cap;
@@ -223,6 +225,7 @@ cJSON *gw_conn_status(const gw_conn *c) {
     cJSON_AddNumberToObject(o, "errors", (double)c->errors);
     cJSON_AddNumberToObject(o, "dropped", (double)c->dropped);
     cJSON_AddNumberToObject(o, "queued", (double)c->ob_len);
+    gw_quar_status(c->quar, o);
     return o;
 }
 
@@ -320,6 +323,7 @@ static void io_start(void *arg) {
     r->uid = c->uid;
     r->gen = t->gen;
     c->x = x;
+    gw_quar_start(c->quar, t->config);
     c->d = c->kind->start(x, t->config, &r->err);
     r->ok = c->d != NULL;
     if (!r->ok) {
@@ -550,27 +554,24 @@ const char *gw_conn_ctx_id(const gw_conn_ctx *x) { return x->id; }
 gw_loop *gw_conn_ctx_loop(const gw_conn_ctx *x) { return x->c->io; }
 gw_gateway *gw_conn_ctx_gw(const gw_conn_ctx *x) { return x->gw; }
 
-void gw_conn_lost(gw_conn_ctx *x, const char *fmt, ...) {
+void gw_conn_addresses_changed(gw_conn_ctx *x) { gw_quar_clear(x->c->quar); }
+
+static void post_report(gw_conn_ctx *x, char *msg, bool lost) {
     report *r = calloc(1, sizeof *r);
-    va_list ap;
-    va_start(ap, fmt);
-    if (vasprintf(&r->msg, fmt, ap) < 0) r->msg = strdup("connection lost");
-    va_end(ap);
-    r->gw = x->gw;
-    r->uid = x->uid;
-    r->gen = x->gen;
-    r->lost = true;
+    *r = (report){x->gw, x->uid, x->gen, msg, lost};
     gw_loop_post(x->gw->loop, on_report, r);
 }
 
-void gw_conn_degraded(gw_conn_ctx *x, const char *reason) {
-    report *r = calloc(1, sizeof *r);
-    r->gw = x->gw;
-    r->uid = x->uid;
-    r->gen = x->gen;
-    r->msg = reason ? strdup(reason) : NULL;
-    gw_loop_post(x->gw->loop, on_report, r);
+void gw_conn_lost(gw_conn_ctx *x, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    char *msg = NULL;
+    if (vasprintf(&msg, fmt, ap) < 0) msg = strdup("connection lost");
+    va_end(ap);
+    post_report(x, msg, true);
 }
+
+void gw_conn_degraded(gw_conn_ctx *x, const char *reason) { post_report(x, reason ? strdup(reason) : NULL, false); }
 
 typedef struct {
     gw_gateway *gw;
@@ -898,17 +899,12 @@ static void io_run(void *arg) {
                 gw_fail(err, "capability_not_supported", 409, "read is not implemented");
                 break;
             }
-            op->nvalues = op->addresses.n;
-            op->values = calloc(op->nvalues ? op->nvalues : 1, sizeof *op->values);
-            if (!k->read(d, (const char *const *)op->addresses.v, op->addresses.n, op->values, err)) {
-                for (size_t i = 0; i < op->nvalues; i++) gw_value_clear(&op->values[i]);
-                op->nvalues = 0;
-                if (!err->code) gw_fail(err, GW_E_IO, 502, "read failed");
-            }
+            gw_quar_read(c->quar, c->x, k, d, op);
             break;
         case GW_OP_WRITE:
             if (!k->write) gw_fail(err, "capability_not_supported", 409, "write is not implemented");
             else gw_wguard_io_write(k, d, op);
+            if (!err->code) gw_quar_written(c->quar, op->address);
             break;
         case GW_OP_BROWSE:
             if (k->browse_page) {
@@ -1141,6 +1137,7 @@ gw_conn *gw_conns_create(gw_gateway *gw, const cJSON *spec, const char *origin, 
     c->state = GW_CS_STOPPED;
     c->since = gw_now_ms();
     c->guard = gw_wguard_new(k, config);
+    c->quar = gw_quar_new();
     c->io = gw_loop_new();
     gw_loop_start(c->io);
     insert_sorted(mgr(gw), c);
@@ -1365,6 +1362,7 @@ static void destroy(gw_conn *c) {
     free(c->degraded);
     free(c->lost_early);
     gw_wguard_free(c->guard);
+    gw_quar_free(c->quar);
     free(c);
 }
 

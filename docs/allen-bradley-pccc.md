@@ -49,6 +49,7 @@ the module's IP address.
 | `reconnect_after_timeouts` | 3 | Reconnect after this many timeouts in a row; 0 never. |
 | `status_interval_ms` | 5000 | How often the processor's status word S:1 (mode, major fault) is read; 0 never. |
 | `poll_interval_ms` | 1000 | Poll interval of routes and bridges from this connector that set none. |
+| `quarantine_s` | 60 | How long an address the device refuses is left out of the polls; doubles up to an hour. 0: never. See [Addresses a device refuses](connectors.md#addresses-a-device-refuses). |
 | `max_bytes` | 236 | Data bytes per typed read, at most 236. |
 | `max_gap` | 0 | Unused elements a read may span to join two addresses of one file. |
 | `max_queue` | 0 | Writes held while reconnecting; with 0 they fail with 503. |

@@ -139,7 +139,11 @@ typedef struct {
 
 /* A whole response frame; false when it is not one (wrong subheader, length mismatch). */
 bool mc_parse_response(const uint8_t *buf, size_t n, bool frame4e, mc_response *out);
-const char *mc_end_text(uint16_t end); /* never NULL */
+const char *mc_end_text(uint16_t end);
+/* The end code of a read says that the PLC does not have or give this address. */
+static inline bool mc_no_such_address(uint16_t end) {
+    return end == 0xC056 || end == 0xC05A || end == 0xC05B || end == 0xC05C || end == 0x4030 || end == 0x4031;
+} /* never NULL */
 
 /* Read CPU Model Name: the model, trimmed and printable. false when too short. */
 bool mc_cpu_model(const mc_response *r, char model[17]);

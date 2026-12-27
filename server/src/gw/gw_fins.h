@@ -107,7 +107,11 @@ typedef struct {
 
 /* A response frame (ICF bit 6 set, at least header + command + end code); false otherwise. */
 bool fins_parse_response(const uint8_t *buf, size_t n, fins_response *out);
-const char *fins_end_text(uint16_t end); /* never NULL */
+const char *fins_end_text(uint16_t end);
+/* The end code of a read says that the PLC does not have or give this address. */
+static inline bool fins_no_such_address(uint16_t end) {
+    return end == 0x1101 || end == 0x1103 || end == 0x1104 || end == 0x2002;
+} /* never NULL */
 
 /* Controller Data Read: the model and version, trimmed and printable. false when too short. */
 bool fins_cpu_data(const fins_response *r, char model[21], char version[21]);

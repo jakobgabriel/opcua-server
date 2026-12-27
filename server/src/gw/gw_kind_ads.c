@@ -97,6 +97,7 @@ typedef struct {
     char *type;
     char *symbol; /* the PLC's own spelling */
     char *comment;
+    bool refused;       /* missing: the PLC does not have or give it */
     int64_t missing_at; /* > 0: the PLC did not know it (then; asked again after NEGATIVE_MS) */
     char *missing_why;
 } res;
@@ -689,6 +690,7 @@ static bool read_state(adsc *c, gw_err *err) {
     const char *st = c->ads_state == ADS_STATE_STOP ? "STOP" : c->ads_state == ADS_STATE_CONFIG ? "CONFIG" : NULL;
     if (st) snprintf(reason, sizeof reason, "the PLC is in %s", st);
     else snprintf(reason, sizeof reason, "the PLC is not in RUN (ADS state %u)", c->ads_state);
+    if (!not_running) gw_conn_addresses_changed(c->x);
     gw_conn_degraded(c->x, not_running ? reason : NULL);
     return true;
 }
@@ -862,6 +864,22 @@ static void cache_put(adsc *c, const char *address, res *r) {
     gw_map_set(c->cache, address, r);
 }
 
+/* The PLC's answer about the symbol of `address`: where it is, or that it is missing */
+static void cache_answer(adsc *c, const char *address, uint32_t code, const uint8_t *d, size_t n, int64_t now) {
+    ads_symbol s;
+    size_t used;
+    res *r;
+    if (!code && ads_parse_symbol(d, n, &s, &used)) {
+        r = res_from_symbol(&s);
+        ads_symbol_free(&s);
+    } else if ((r = calloc(1, sizeof *r))) {
+        r->missing_at = now ? now : 1;
+        r->missing_why = strdup(code ? ads_error_text(code) : "malformed symbol info");
+        r->refused = ads_no_such_address(code);
+    }
+    if (r) cache_put(c, address, r);
+}
+
 /* Resolve every address of `addrs` not in the cache (or whose negative entry is old):
  * INFOBYNAMEEX, in sum requests. false only when the connection broke. */
 static bool resolve_all(adsc *c, const char *const *addrs, size_t n, gw_err *err) {
@@ -940,42 +958,12 @@ static bool resolve_all(adsc *c, const char *const *addrs, size_t n, gw_err *err
                 data[j] = one[j].p;
                 lens[j] = (uint32_t)one[j].n;
             }
-            for (size_t j = 0; ok && one && j < m; j++) {
-                ads_symbol s;
-                size_t used;
-                res *r = NULL;
-                if (!errs[j] && ads_parse_symbol(data[j], lens[j], &s, &used)) {
-                    r = res_from_symbol(&s);
-                    ads_symbol_free(&s);
-                } else {
-                    r = calloc(1, sizeof *r);
-                    if (r) {
-                        r->missing_at = now ? now : 1;
-                        r->missing_why = strdup(errs[j] ? ads_error_text(errs[j]) : "malformed symbol info");
-                    }
-                }
-                if (r) cache_put(c, keys[at + j], r);
-            }
+            for (size_t j = 0; ok && one && j < m; j++) cache_answer(c, keys[at + j], errs[j], data[j], lens[j], now);
             if (one)
                 for (size_t j = 0; j < m; j++) ads_buf_free(&one[j]);
             free(one);
         } else if (ok) {
-            for (size_t j = 0; j < m; j++) {
-                ads_symbol s;
-                size_t used;
-                res *r = NULL;
-                if (!errs[j] && ads_parse_symbol(data[j], lens[j], &s, &used)) {
-                    r = res_from_symbol(&s);
-                    ads_symbol_free(&s);
-                } else {
-                    r = calloc(1, sizeof *r);
-                    if (r) {
-                        r->missing_at = now ? now : 1;
-                        r->missing_why = strdup(errs[j] ? ads_error_text(errs[j]) : "malformed symbol info");
-                    }
-                }
-                if (r) cache_put(c, keys[at + j], r);
-            }
+            for (size_t j = 0; j < m; j++) cache_answer(c, keys[at + j], errs[j], data[j], lens[j], now);
         }
         ads_buf_free(&out);
         free(errs);
@@ -1005,6 +993,11 @@ static void bad(gw_value *v, const char *why) {
     gw_value_clear(v);
     gw_value_init(v, NULL, GW_Q_BAD);
     v->status_detail = strdup(why);
+}
+
+static void bad_code(gw_value *v, uint32_t code) {
+    bad(v, ads_error_text(code));
+    v->refused = ads_no_such_address(code);
 }
 
 static void decode_into(adsc *c, const res *r, const uint8_t *d, size_t n, gw_value *v) {
@@ -1037,7 +1030,7 @@ static bool read_resolved(adsc *c, res *const *rs, size_t n, gw_value *out, gw_e
                 ads_buf d = {0};
                 uint32_t code = 0;
                 if (!cmd_read(c, rs[at + j]->ig, rs[at + j]->io, rs[at + j]->size, &d, &code, err)) return false;
-                if (code) bad(&out[at + j], ads_error_text(code));
+                if (code) bad_code(&out[at + j], code);
                 else decode_into(c, rs[at + j], d.p, d.n, &out[at + j]);
                 ads_buf_free(&d);
             }
@@ -1062,14 +1055,14 @@ static bool read_resolved(adsc *c, res *const *rs, size_t n, gw_value *out, gw_e
         if (ok && code == ADSERR_SRV_NOT_SUPP) {
             c->no_sum = true; /* and read this chunk again one by one */
         } else if (ok && code) {
-            for (size_t j = 0; j < m; j++) bad(&out[at + j], ads_error_text(code));
+            for (size_t j = 0; j < m; j++) bad_code(&out[at + j], code);
             at += m;
         } else if (ok) {
             if (!ads_sum_read_parse(r.p, r.n, items, m, errs, data)) {
                 ok = lost(c, err, "%s sent a malformed sum reply", c->where);
             } else {
                 for (size_t j = 0; j < m; j++) {
-                    if (errs[j]) bad(&out[at + j], ads_error_text(errs[j]));
+                    if (errs[j]) bad_code(&out[at + j], errs[j]);
                     else decode_into(c, rs[at + j], data[j], items[j].len, &out[at + j]);
                 }
                 at += m;
@@ -1101,8 +1094,10 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
     for (size_t i = 0; i < n; i++) {
         res *r = gw_map_get(c->cache, addresses[i]);
         if (!r) bad(&out[i], "out of memory");
-        else if (r->missing_at) bad(&out[i], r->missing_why ? r->missing_why : "symbol not found");
-        else {
+        else if (r->missing_at) {
+            bad(&out[i], r->missing_why ? r->missing_why : "symbol not found");
+            out[i].refused = r->refused;
+        } else {
             rs[k] = r;
             idx[k++] = i;
         }

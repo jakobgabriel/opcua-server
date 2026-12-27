@@ -354,6 +354,7 @@ static void poll_now(gw_bridge *b) {
     gw_conn *c = gw_conn_find(b->gw, gw_bridge_src_conn(b));
     if (c && gw_conn_config(c) != t->seen_config) reconcile_items(b); /* the connector's config (UDTs) changed */
     gw_op *op = gw_op_new(GW_OP_READ, NULL, NULL);
+    op->poll = true;
     poll_ctx *pc = calloc(1, sizeof *pc);
     gw_strv keys = gw_map_keys_sorted(b->items);
     for (size_t i = 0; i < keys.n; i++) {

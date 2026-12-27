@@ -727,9 +727,7 @@ static void poll_done(gw_gateway *gw, gw_op *op) {
         route_error(r, m);
         free(m);
         mark_source_loss(gw, r, "poll failed");
-        return;
-    }
-    if (op->nvalues) {
+    } else if (op->nvalues) {
         char *origin = gw_printf("%s:%s", r->src.conn, r->src.address);
         gw_value_set_origin(&op->values[0], origin);
         free(origin);
@@ -745,6 +743,7 @@ static void poll_tick(void *arg) {
     if (!c) return;
     r->poll_inflight = true;
     gw_op *op = gw_op_new(GW_OP_READ, poll_done, (void *)(uintptr_t)r->uid);
+    op->poll = true;
     gw_strv_push(&op->addresses, r->src.address);
     gw_conn_run(c, op);
 }

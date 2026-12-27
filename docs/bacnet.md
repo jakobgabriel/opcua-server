@@ -54,6 +54,7 @@ device.
 | `write_priority` | 16 | Priority of writes to present-value, 1 to 16 (6 is reserved). |
 | `status_interval_ms` | 10000 | How often the device's system-status is read; 0 never. |
 | `poll_interval_ms` | 1000 | Poll interval of routes and bridges from this connector that set none. |
+| `quarantine_s` | 60 | How long an address the device refuses is left out of the polls; doubles up to an hour. 0: never. See [Addresses a device refuses](connectors.md#addresses-a-device-refuses). |
 | `max_queue` | 0 | Writes held while the device is unreachable; with 0 they fail with 503. |
 
 **Routed devices.** For a device on another BACnet network, `host` is the router and `network`

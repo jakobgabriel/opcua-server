@@ -65,6 +65,9 @@ gw_gateway *gw_conn_ctx_gw(const gw_conn_ctx *x);
 void gw_conn_lost(gw_conn_ctx *x, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 /* Flag a partial failure (degraded) or clear it (NULL). Any thread. */
 void gw_conn_degraded(gw_conn_ctx *x, const char *reason);
+/* What the device has may be different now: its program changed, or it runs again after a stop. The
+ * addresses it refused (gw_value.refused) are asked again in the next poll. Any thread. */
+void gw_conn_addresses_changed(gw_conn_ctx *x);
 /* A value for subscription `key` from `address` (the concrete address, not the
  * pattern). Takes ownership of v's contents. Any thread. */
 void gw_conn_deliver(gw_conn_ctx *x, uint64_t key, const char *address, gw_value *v);
@@ -107,6 +110,7 @@ typedef struct gw_conn_kind {
     /* ---- instance functions; I/O thread. `d` is what start returned. */
     void *(*start)(gw_conn_ctx *x, const cJSON *config, gw_err *err); /* NULL: failed */
     void (*stop)(void *d); /* release everything; no callbacks may follow */
+    /* An address the device refuses for good is a bad value with `refused` set (gw_quarantine.h). */
     bool (*read)(void *d, const char *const *addresses, size_t n, gw_value *out /* n, initialised */, gw_err *err);
     bool (*write)(void *d, const char *address, const gw_value *v, const cJSON *options, gw_err *err);
     bool (*subscribe)(void *d, uint64_t key, const char *address, const cJSON *options, gw_err *err);
@@ -218,6 +222,7 @@ struct gw_op {
     gw_op_type type;
     /* inputs */
     gw_strv addresses;          /* read */
+    bool poll;                  /* read: a poll, repeated soon: quarantined addresses are not asked (gw_quarantine.h) */
     char *address;              /* write, history, describe, browse node (NULL = root), call method, inbound path, control action */
     char *object;               /* call */
     gw_value value;             /* write; for a call only who made it (by, origin) */

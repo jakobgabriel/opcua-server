@@ -423,6 +423,7 @@ static bool read_status(cipc *c, bool now) {
         if (program >= 0 && program != c->program)
             gw_conn_log(c->x, GW_LOG_INFO, "the controller is in %s mode", program ? "PROGRAM" : "RUN");
         if (fault && !c->fault) gw_conn_log(c->x, GW_LOG_WARN, "the controller has a major fault (status %04X)", st);
+        if (program != c->program || fault != c->fault) gw_conn_addresses_changed(c->x);
         c->program = program;
         c->fault = fault;
     }
@@ -750,10 +751,10 @@ static void set_value(cipc *c, gw_value *v, const item *it, const uint8_t *data,
 }
 
 static void status_bad(gw_value *v, const cip_reply *r) {
-    if (r->ext)
-        bad(v, "the controller refused the read: %s (status 0x%02X, extended 0x%04X)", cip_status_text(r->status, r->ext),
-            r->status, r->ext);
-    else bad(v, "the controller refused the read: %s (status 0x%02X)", cip_status_text(r->status, 0), r->status);
+    char ext[24] = "";
+    if (r->ext) snprintf(ext, sizeof ext, ", extended 0x%04X", r->ext);
+    bad(v, "the controller refused the read: %s (status 0x%02X%s)", cip_status_text(r->status, r->ext), r->status, ext);
+    v->refused = cip_no_such_tag(r->status, r->ext);
 }
 
 /* Read Tag Fragmented until the whole value is in. 0, ETIMEDOUT, ECONNABORTED or EBADMSG (r). */
@@ -929,8 +930,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
     free(lens);
     free(reqs);
     free(items);
-    if (!ok) return gw_fail(err, GW_E_IO, 0, "the connection to the controller was lost");
-    return true;
+    return ok || gw_fail(err, GW_E_IO, 0, "the connection to the controller was lost");
 }
 
 /* ------------------------------------------------------------------ writes */

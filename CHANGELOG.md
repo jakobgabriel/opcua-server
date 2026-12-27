@@ -8,6 +8,12 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Address quarantine** in all PLC connectors: an address the device refuses is left out of the polls
+  for `quarantine_s` (default 60 s, doubling up to an hour) and no longer makes the connector read its
+  whole batch address by address in every poll. Its value stays `bad` with the reason. The status has
+  `quarantined` and `quarantined_addresses`; a read over the API asks the device at once.
+- The `modbus` connector learns which unused registers a device does not have and no longer reads
+  across them (`max_gap`).
 - **Write policy for PLC connectors**: `write_policy` in the config of `modbus`, `s7`, `s7plus`,
   `ads`, `fins`, `melsec`, `cip`, `pccc` and `bacnet` connectors, checked for every write whatever
   its way (REST, route, bridge, method).
