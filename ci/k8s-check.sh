@@ -22,7 +22,21 @@ kustomize_build() {
     if command -v kustomize >/dev/null; then kustomize build "$1"; else kubectl kustomize "$1"; fi
 }
 
-conform() { kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" "$1"; }
+# The schemas come from GitHub: each is fetched once, and a failed download (not an invalid
+# manifest) is tried again.
+mkdir "$OUT/schemas"
+conform() {
+    local try out rc
+    for try in 1 2 3 4; do
+        rc=0
+        out=$(kubeconform -strict -summary -cache "$OUT/schemas" -kubernetes-version "$K8S_VERSION" "$1" 2>&1) || rc=$?
+        if [ "$rc" = 0 ] || [ "$try" = 4 ] || ! grep -q "failed downloading schema" <<<"$out"; then break; fi
+        echo "schema download failed, trying again in $((try * 15)) s" >&2
+        sleep $((try * 15))
+    done
+    printf '%s\n' "$out"
+    return "$rc"
+}
 
 # Extracts config.json, the conf.d layers (ConfigMaps named *-overrides) and the
 # OPCUA__* variables of the workload from a rendered manifest, then validates
