@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "gw_bridge.h"
+#include "gw_bridges.h"
 #include "gw_fleet.h"
 #include "gw_sp_codec.h"
 #include "gw_ua.h"

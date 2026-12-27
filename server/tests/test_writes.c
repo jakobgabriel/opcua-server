@@ -354,6 +354,7 @@ static void test_two_layers(void) {
     }
 
     /* in the config an edge builds from the central document */
+    if (!gw_conn_kind_get("modbus")) return; /* not in this build */
     cJSON *doc = cJSON_Parse("{\"connector\":{\"kind\":\"modbus\",\"config\":{\"host\":\"x\",\"write_policy\":{\"mode\":\"open\"},"
                              "\"write_policy\":{\"mode\":\"open\"}}},\"points\":[]}");
     for (int off = 0; off < 2; off++) {

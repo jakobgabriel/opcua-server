@@ -3,7 +3,7 @@
 usage: panasonic_chaos.py proxy <port> <target port> <seconds>
        panasonic_chaos.py garbage <port> <seconds>
 
-proxy    sits between the connector and the FP emulator (server/tests/fixtures/panasonic_emulator.py)
+proxy    sits between the connector and the FP emulator (server/connectors/panasonic/tests/panasonic_emulator.py)
          and corrupts what the PLC answers in MEWTOCOL-COM over TCP: too few and too many data and no
          hexadecimal digits (with a right checksum), wrong checksums, error replies, other headers,
          stations and commands, multi-frame marks, lines without an end, truncated, duplicated and

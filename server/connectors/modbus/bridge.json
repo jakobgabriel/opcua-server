@@ -1,0 +1,140 @@
+{
+  "type": "modbus-to-opcua",
+  "properties": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "connector",
+        "points"
+      ],
+      "properties": {
+        "connector": {
+          "type": "string",
+          "description": "A modbus connector"
+        },
+        "poll_interval_ms": {
+          "type": "integer",
+          "minimum": 50,
+          "description": "Default: the connector's poll_interval_ms, else 1000"
+        },
+        "rates": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 86400000
+          },
+          "description": "Named poll intervals in ms, each read on its own, e.g. {\"fast\": 100, \"slow\": 10000}; a point picks one with rate"
+        },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "address"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Tag path below the bridge's folder, '/'-separated"
+              },
+              "address": {
+                "type": "string",
+                "description": "A modbus address: [<unit>/]<table>/<offset>[:<type>[:<order>]]"
+              },
+              "rate": {
+                "type": "string",
+                "description": "One of source.rates; default: poll_interval_ms"
+              },
+              "datatype": {
+                "type": "string",
+                "description": "Tag datatype; default from the register type (double when scaled)"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "eu_range": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "low",
+                  "high"
+                ],
+                "properties": {
+                  "low": {
+                    "type": "number"
+                  },
+                  "high": {
+                    "type": "number"
+                  }
+                }
+              },
+              "scale": {
+                "type": "number",
+                "description": "value = raw * scale + offset"
+              },
+              "offset": {
+                "type": "number"
+              },
+              "writable": {
+                "type": "boolean",
+                "default": false,
+                "description": "OPC UA clients may write it (coil and hr only)"
+              }
+            }
+          }
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "default": "Modbus"
+        },
+        "name_template": {
+          "type": "string",
+          "default": "{root}/{connector}/{name}"
+        }
+      }
+    },
+    "options": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "remove_grace_s": {
+          "type": "number",
+          "minimum": 0,
+          "default": 60
+        },
+        "max_items": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10000
+        },
+        "deadband": {
+          "$ref": "#/$defs/bridge_deadband"
+        },
+        "min_interval_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        }
+      }
+    }
+  }
+}

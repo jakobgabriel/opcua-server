@@ -20,7 +20,7 @@
 #include <string.h>
 
 #include "gw_cmd_auth.h"
-#include "gw_conn.h"
+#include "gw_conns.h"
 #include "gw_mqtt.h"
 #include "gw_sp_addr.h"
 #include "gw_sp_codec.h"

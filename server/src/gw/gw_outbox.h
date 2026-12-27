@@ -3,7 +3,7 @@
 #ifndef GW_OUTBOX_H
 #define GW_OUTBOX_H
 
-#include "gw_conn.h"
+#include "gw_conns.h"
 
 typedef struct gw_outbox gw_outbox;
 

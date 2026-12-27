@@ -3,7 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "gw_conn.h"
+#include "gw_conns.h"
+#include "gw_modules.h"
 #include "gw_schema.h"
 #include "gw_util.h"
 #include "gw_wqueue.h"
@@ -50,16 +51,14 @@ char *gw_caps_names(unsigned caps) {
 
 /* ------------------------------------------------------------------ kinds */
 
-/* gw_kinds.c: the kinds compiled in, NULL-terminated. */
-extern const gw_conn_kind *const gw_builtin_kinds[];
-
 #define MAX_KINDS 16
 static const gw_conn_kind *g_extra_kinds[MAX_KINDS];
 static size_t g_nextra;
 
 const gw_conn_kind *gw_conn_kind_get(const char *kind) {
-    for (const gw_conn_kind *const *k = gw_builtin_kinds; *k; k++)
-        if (gw_str_eq((*k)->kind, kind)) return *k;
+    const gw_conn_kind *k;
+    for (size_t i = 0; (k = gw_builtin_kind_at(i)); i++)
+        if (gw_str_eq(k->kind, kind)) return k;
     for (size_t i = 0; i < g_nextra; i++)
         if (gw_str_eq(g_extra_kinds[i]->kind, kind)) return g_extra_kinds[i];
     return NULL;

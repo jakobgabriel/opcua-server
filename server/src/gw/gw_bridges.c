@@ -8,22 +8,18 @@
 #include <string.h>
 
 #include "gw_api.h"
-#include "gw_bridge.h"
+#include "gw_bridges.h"
 #include "gw_bridge_poll.h"
 #include "gw_ua.h"
 #include "gw_bus.h"
 #include "gw_core.h"
+#include "gw_modules.h"
 #include "gw_schema.h"
 #include "gw_tags.h"
 
 #define MAX_WARNINGS 20
 #define MAX_INFLIGHT (gw_limits.bridge_max_inflight)
 #define WATCH_MS 200
-
-static const gw_bridge_type *const TYPES[] = {
-    &gw_bridge_ua_mqtt, &gw_bridge_mqtt_in, &gw_bridge_sp_in, &gw_bridge_ua_sp, &gw_bridge_ua_ws, &gw_bridge_ws_in, &gw_bridge_mb_in,
-    &gw_bridge_s7_in, &gw_bridge_s7plus_in, &gw_bridge_ads_in, &gw_bridge_fins_in, &gw_bridge_cip_in, &gw_bridge_melsec_in, &gw_bridge_keyence_in, &gw_bridge_panasonic_in,
-    &gw_bridge_bacnet_in, &gw_bridge_pccc_in, NULL};
 
 struct gw_bridges {
     gw_bridge **v; /* sorted by id */
@@ -37,8 +33,9 @@ static gw_bridges *mgr(gw_gateway *gw) {
 }
 
 static const gw_bridge_type *type_of(const char *name) {
-    for (size_t i = 0; TYPES[i]; i++)
-        if (gw_str_eq(TYPES[i]->type, name)) return TYPES[i];
+    const gw_bridge_type *t;
+    for (size_t i = 0; (t = gw_bridge_type_at(i)); i++)
+        if (gw_str_eq(t->type, name)) return t;
     return NULL;
 }
 

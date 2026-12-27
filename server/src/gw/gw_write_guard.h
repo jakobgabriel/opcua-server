@@ -5,8 +5,8 @@
 #define GW_WRITE_GUARD_H
 
 #include "gw_audit.h"
-#include "gw_bridge.h"
-#include "gw_conn.h"
+#include "gw_bridges.h"
+#include "gw_conns.h"
 #include "gw_write_policy.h"
 
 /* ---- gateway-wide: the audit and the freeze (gw->writes) */
@@ -63,9 +63,6 @@ cJSON *gw_op_take_hold(gw_op *op);
 /* Before gw_conn_run: `by` ("api:<token>") has confirmed it. */
 void gw_op_confirmed(gw_op *op, const char *by, const char *hold_id);
 
-/* ---- for bridges into OPC UA: whether a point is writable: it says so and the policy allows it.
- * warn: note in the bridge's warnings that the policy forbids it. */
-bool gw_bridge_point_writable(gw_bridge *b, const cJSON *point, bool warn);
 /* The policy of a connector changed: bridges whose writable points it affects are built again. */
 void gw_bridges_policy_changed(gw_gateway *gw, const char *conn_id, const gw_wpol *was, const gw_wpol *now);
 

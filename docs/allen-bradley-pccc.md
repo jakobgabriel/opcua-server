@@ -199,7 +199,7 @@ sanitizers:
 
 ## Testing without a controller
 
-`server/tests/fixtures/pccc_emulator.py` emulates a MicroLogix 1400 with the Python standard
+`server/connectors/pccc/tests/pccc_emulator.py` emulates a MicroLogix 1400 with the Python standard
 library only:
 
 - EtherNet/IP sessions, Forward Open and Close, connected and unconnected messages, and the
@@ -223,7 +223,7 @@ The end-to-end scenario `test_pccc` in `server/tests/test_e2e.c` covers:
 To try the connector by hand:
 
 ```bash
-python3 server/tests/fixtures/pccc_emulator.py 44818 /tmp/pccc
+python3 server/connectors/pccc/tests/pccc_emulator.py 44818 /tmp/pccc
 # switch the processor to program mode and back
 echo program > /tmp/pccc/mode; rm /tmp/pccc/mode
 ```

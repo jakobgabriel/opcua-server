@@ -14,7 +14,7 @@
 #ifndef GW_QUARANTINE_H
 #define GW_QUARANTINE_H
 
-#include "gw_conn.h"
+#include "gw_conns.h"
 
 typedef struct gw_quar gw_quar;
 

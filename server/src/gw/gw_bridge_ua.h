@@ -5,7 +5,7 @@
 #ifndef GW_BRIDGE_UA_H
 #define GW_BRIDGE_UA_H
 
-#include "gw_bridge.h"
+#include "gw_bridges.h"
 
 typedef struct {
     /* the methods found by the last scan changed (or were scanned again) */

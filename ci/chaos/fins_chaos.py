@@ -3,7 +3,7 @@
 usage: fins_chaos.py proxy <port> <target port> <seconds>
        fins_chaos.py garbage <port> <seconds>
 
-proxy    sits between the connector and the FINS emulator (server/tests/fixtures/fins_emulator.py)
+proxy    sits between the connector and the FINS emulator (server/connectors/fins/tests/fins_emulator.py)
          and corrupts what the PLC answers over FINS/TCP: lengths that lie (huge, too small, off by
          a few), other FINS/TCP commands and error codes, responses without the response bit,
          foreign service ids, other command codes, end codes, data that is longer or shorter than

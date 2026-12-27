@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "gw_bridge.h"
+#include "gw_bridges.h"
 #include "gw_core.h"
 #include "gw_write_guard.h"
 

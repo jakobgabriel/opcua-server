@@ -242,7 +242,7 @@ misbehaving controllers in front of the connectors and the bridge, under the san
 
 ## Testing without a controller
 
-`server/tests/fixtures/cip_emulator.py` emulates a 1756-L83E behind an Ethernet module with the
+`server/connectors/cip/tests/cip_emulator.py` emulates a 1756-L83E behind an Ethernet module with the
 Python standard library only:
 
 - RegisterSession, SendRRData, Unconnected Send with a route path check (`--path`, default
@@ -271,7 +271,7 @@ The end-to-end scenario `test_cip` in `server/tests/test_e2e.c` covers:
 To try the connector by hand:
 
 ```bash
-python3 server/tests/fixtures/cip_emulator.py 44818 /tmp/cip
+python3 server/connectors/cip/tests/cip_emulator.py 44818 /tmp/cip
 # switch the controller to PROGRAM mode and back
 echo program > /tmp/cip/mode; rm /tmp/cip/mode
 ```

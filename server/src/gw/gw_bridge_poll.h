@@ -4,7 +4,7 @@
 #ifndef GW_BRIDGE_POLL_H
 #define GW_BRIDGE_POLL_H
 
-#include "gw_bridge.h"
+#include "gw_bridges.h"
 
 typedef struct gw_poll gw_poll;
 

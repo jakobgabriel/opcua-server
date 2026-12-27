@@ -8,7 +8,7 @@
 #include <string.h>
 
 #include "gw_cmd_auth.h"
-#include "gw_conn.h"
+#include "gw_conns.h"
 #include "gw_core.h"
 #include "gw_link.h"
 #include "gw_schema.h"

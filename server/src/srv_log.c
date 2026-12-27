@@ -1,7 +1,7 @@
 #define _GNU_SOURCE
 #include "srv_log.h"
 
-#include "gw/gw_util.h"
+#include "gw_util.h"
 
 #include <stdarg.h>
 #include <stdio.h>

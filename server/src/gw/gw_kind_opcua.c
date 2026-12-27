@@ -19,7 +19,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#include "gw_conn.h"
+#include "gw_conns.h"
 #include "gw_ua_monitor.h"
 #include "gw_uaconv.h"
 

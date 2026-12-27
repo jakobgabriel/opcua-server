@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "gw_bridge.h"
+#include "gw_bridges.h"
 
 /* ------------------------------------------------------------ naming */
 

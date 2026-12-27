@@ -9,29 +9,29 @@
 #     sparkplug connector and their bridges) and plays a broker that answers garbage (MQTT 3.1.1),
 #   - ci/chaos/modbus_garbage.py plays a Modbus device that answers wrong, short, late or not at all,
 #   - ci/chaos/s7_chaos.py plays an S7comm PLC that answers wrong, short, late or not at all, and corrupts the
-#     replies of the S7CommPlus emulator (tests/fixtures/s7plus_emulator.py, when $S7PLUS_PYTHON can run it;
+#     replies of the S7CommPlus emulator (server/connectors/s7plus/tests/s7plus_emulator.py, when $S7PLUS_PYTHON can run it;
 #     restarted now and then), for the s7 and s7plus connectors and their bridges,
-#   - ci/chaos/fins_chaos.py corrupts what the FINS emulator (tests/fixtures/fins_emulator.py; its CPU mode changes
+#   - ci/chaos/fins_chaos.py corrupts what the FINS emulator (server/connectors/fins/tests/fins_emulator.py; its CPU mode changes
 #     and it is restarted now and then) answers over FINS/TCP, and plays an Omron PLC that answers garbage over
 #     FINS/TCP and FINS/UDP, for the fins connectors (TCP and UDP) and the fins-to-opcua bridge,
-#   - ci/chaos/cip_chaos.py corrupts what the Logix emulator (tests/fixtures/cip_emulator.py; its mode, faults and
+#   - ci/chaos/cip_chaos.py corrupts what the Logix emulator (server/connectors/cip/tests/cip_emulator.py; its mode, faults and
 #     connections change and it is restarted now and then) answers over EtherNet/IP, and plays a controller that
 #     answers garbage, for the cip connectors and the cip-to-opcua bridge,
-#   - ci/chaos/melsec_chaos.py corrupts what the MELSEC emulator (tests/fixtures/melsec_emulator.py; it goes to
+#   - ci/chaos/melsec_chaos.py corrupts what the MELSEC emulator (server/connectors/melsec/tests/melsec_emulator.py; it goes to
 #     STOP and back and is restarted now and then) answers in MC protocol 3E and 4E frames, and plays a Mitsubishi
 #     PLC that answers garbage over TCP and UDP, for the melsec connectors and the melsec-to-opcua bridge,
-#   - ci/chaos/keyence_chaos.py corrupts what the KV emulator (tests/fixtures/keyence_emulator.py; it goes to
+#   - ci/chaos/keyence_chaos.py corrupts what the KV emulator (server/connectors/keyence/tests/keyence_emulator.py; it goes to
 #     PROGRAM, reports errors, answers late, hangs and is restarted now and then) answers in Host Link, and plays a
 #     PLC that answers garbage over TCP and UDP, for the keyence connectors and the keyence-to-opcua bridge,
-#   - ci/chaos/panasonic_chaos.py corrupts what the FP emulator (tests/fixtures/panasonic_emulator.py; it goes to
+#   - ci/chaos/panasonic_chaos.py corrupts what the FP emulator (server/connectors/panasonic/tests/panasonic_emulator.py; it goes to
 #     PROG, reports errors, answers late, hangs, loses its expansion frames and is restarted now and then) answers
 #     in MEWTOCOL-COM, and plays a PLC that answers garbage over TCP and UDP, for the panasonic connectors and the
 #     panasonic-to-opcua bridge,
-#   - ci/chaos/bacnet_chaos.py corrupts what the BACnet emulator (tests/fixtures/bacnet_emulator.py; its system
+#   - ci/chaos/bacnet_chaos.py corrupts what the BACnet emulator (server/connectors/bacnet/tests/bacnet_emulator.py; its system
 #     status and objects' fault flags change, it hangs and is restarted now and then) answers over BACnet/IP, and
 #     plays a device that answers garbage, for the bacnet connectors (direct and routed) and the bacnet-to-opcua
 #     bridge,
-#   - ci/chaos/pccc_chaos.py corrupts what the PCCC emulator (tests/fixtures/pccc_emulator.py; it goes to program
+#   - ci/chaos/pccc_chaos.py corrupts what the PCCC emulator (server/connectors/pccc/tests/pccc_emulator.py; it goes to program
 #     mode and faults, drops its connections, hangs and is restarted now and then) answers over EtherNet/IP, and
 #     plays an SLC 500 that answers garbage, for the pccc connectors (connected and unconnected) and the
 #     pccc-to-opcua bridge,
@@ -114,7 +114,7 @@ python3 "$ROOT/ci/chaos/s7_chaos.py" s7 11102 "$DURATION" >>"$WORK/s7_chaos.log"
 python3 "$ROOT/ci/chaos/s7_chaos.py" proxy 11104 11103 "$DURATION" >>"$WORK/s7_chaos.log" 2>&1 & PIDS+=($!)
 if [ -n "${S7PLUS_PYTHON:-}" ] && "$S7PLUS_PYTHON" -c "import s7commplus.server" 2>/dev/null; then
     start_emu() {
-        "$S7PLUS_PYTHON" "$ROOT/server/tests/fixtures/s7plus_emulator.py" 11103 "$WORK/emu" >>"$WORK/emulator.log" 2>&1 &
+        "$S7PLUS_PYTHON" "$ROOT/server/connectors/s7plus/tests/s7plus_emulator.py" 11103 "$WORK/emu" >>"$WORK/emulator.log" 2>&1 &
         echo $! >"$WORK/emu.pid"
     }
     mkdir -p "$WORK/emu"; start_emu
@@ -129,7 +129,7 @@ else
 fi
 # ADS: a mutating proxy in front of the ADS emulator (11106 -> 11105) and a garbage PLC (11107)
 start_ads() {
-    python3 "$ROOT/server/tests/fixtures/ads_emulator.py" 11105 "$WORK/ads" >>"$WORK/ads_emulator.log" 2>&1 &
+    python3 "$ROOT/server/connectors/ads/tests/ads_emulator.py" 11105 "$WORK/ads" >>"$WORK/ads_emulator.log" 2>&1 &
     echo $! >"$WORK/ads.pid"
 }
 mkdir -p "$WORK/ads"; start_ads
@@ -149,7 +149,7 @@ python3 "$ROOT/ci/chaos/ads_chaos.py" garbage 11107 "$DURATION" >>"$WORK/ads_cha
 ) & PIDS+=($!)
 # FINS: a mutating proxy in front of the FINS emulator (11110 -> 11109) and a garbage PLC (11111, TCP and UDP)
 start_fins() {
-    python3 "$ROOT/server/tests/fixtures/fins_emulator.py" 11109 "$WORK/fins" >>"$WORK/fins_emulator.log" 2>&1 &
+    python3 "$ROOT/server/connectors/fins/tests/fins_emulator.py" 11109 "$WORK/fins" >>"$WORK/fins_emulator.log" 2>&1 &
     echo $! >"$WORK/fins.pid"
 }
 mkdir -p "$WORK/fins"; start_fins
@@ -172,7 +172,7 @@ python3 "$ROOT/ci/chaos/fins_chaos.py" garbage 11111 "$DURATION" >>"$WORK/fins_c
 ) & PIDS+=($!)
 # EtherNet/IP: a mutating proxy in front of the Logix emulator (11113 -> 11112) and a garbage controller (11114)
 start_cip() {
-    python3 "$ROOT/server/tests/fixtures/cip_emulator.py" 11112 "$WORK/cip" >>"$WORK/cip_emulator.log" 2>&1 &
+    python3 "$ROOT/server/connectors/cip/tests/cip_emulator.py" 11112 "$WORK/cip" >>"$WORK/cip_emulator.log" 2>&1 &
     echo $! >"$WORK/cip.pid"
 }
 mkdir -p "$WORK/cip"; start_cip
@@ -196,7 +196,7 @@ python3 "$ROOT/ci/chaos/cip_chaos.py" garbage 11114 "$DURATION" >>"$WORK/cip_cha
 ) & PIDS+=($!)
 # MELSEC: a mutating proxy in front of the MELSEC emulator (11118 -> 11117) and a garbage PLC (11119, TCP and UDP)
 start_melsec() {
-    python3 "$ROOT/server/tests/fixtures/melsec_emulator.py" 11117 "$WORK/melsec" >>"$WORK/melsec_emulator.log" 2>&1 &
+    python3 "$ROOT/server/connectors/melsec/tests/melsec_emulator.py" 11117 "$WORK/melsec" >>"$WORK/melsec_emulator.log" 2>&1 &
     echo $! >"$WORK/melsec.pid"
 }
 mkdir -p "$WORK/melsec"; start_melsec
@@ -219,7 +219,7 @@ python3 "$ROOT/ci/chaos/melsec_chaos.py" garbage 11119 "$DURATION" >>"$WORK/mels
 ) & PIDS+=($!)
 # Keyence: a mutating proxy in front of the Keyence emulator (11127 -> 11126) and a garbage PLC (11128, TCP and UDP)
 start_keyence() {
-    python3 "$ROOT/server/tests/fixtures/keyence_emulator.py" 11126 "$WORK/keyence" >>"$WORK/keyence_emulator.log" 2>&1 &
+    python3 "$ROOT/server/connectors/keyence/tests/keyence_emulator.py" 11126 "$WORK/keyence" >>"$WORK/keyence_emulator.log" 2>&1 &
     echo $! >"$WORK/keyence.pid"
 }
 mkdir -p "$WORK/keyence"; start_keyence
@@ -244,7 +244,7 @@ python3 "$ROOT/ci/chaos/keyence_chaos.py" garbage 11128 "$DURATION" >>"$WORK/key
 ) & PIDS+=($!)
 # Panasonic: a mutating proxy in front of the Panasonic emulator (11130 -> 11129) and a garbage PLC (11131, TCP and UDP)
 start_panasonic() {
-    python3 "$ROOT/server/tests/fixtures/panasonic_emulator.py" 11129 "$WORK/panasonic" >>"$WORK/panasonic_emulator.log" 2>&1 &
+    python3 "$ROOT/server/connectors/panasonic/tests/panasonic_emulator.py" 11129 "$WORK/panasonic" >>"$WORK/panasonic_emulator.log" 2>&1 &
     echo $! >"$WORK/panasonic.pid"
 }
 mkdir -p "$WORK/panasonic"; start_panasonic
@@ -270,7 +270,7 @@ python3 "$ROOT/ci/chaos/panasonic_chaos.py" garbage 11131 "$DURATION" >>"$WORK/p
 ) & PIDS+=($!)
 # BACnet: a mutating proxy in front of the BACnet emulator (11121 -> 11120) and a garbage device (11122), UDP
 start_bacnet() {
-    python3 "$ROOT/server/tests/fixtures/bacnet_emulator.py" 11120 "$WORK/bacnet" >>"$WORK/bacnet_emulator.log" 2>&1 &
+    python3 "$ROOT/server/connectors/bacnet/tests/bacnet_emulator.py" 11120 "$WORK/bacnet" >>"$WORK/bacnet_emulator.log" 2>&1 &
     echo $! >"$WORK/bacnet.pid"
 }
 mkdir -p "$WORK/bacnet"; start_bacnet
@@ -291,7 +291,7 @@ python3 "$ROOT/ci/chaos/bacnet_chaos.py" garbage 11122 "$DURATION" >>"$WORK/bacn
 ) & PIDS+=($!)
 # PCCC: a mutating proxy in front of the PCCC emulator (11124 -> 11123) and a garbage processor (11125)
 start_pccc() {
-    python3 "$ROOT/server/tests/fixtures/pccc_emulator.py" 11123 "$WORK/pccc" >>"$WORK/pccc_emulator.log" 2>&1 &
+    python3 "$ROOT/server/connectors/pccc/tests/pccc_emulator.py" 11123 "$WORK/pccc" >>"$WORK/pccc_emulator.log" 2>&1 &
     echo $! >"$WORK/pccc.pid"
 }
 mkdir -p "$WORK/pccc"; start_pccc

@@ -25,7 +25,7 @@ usage: plc_scale.py <opcua-server binary> <workdir> [--plcs N] [--tags T] [--pol
 import argparse, json, os, random, socket, struct, subprocess, sys, threading, time, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIX = os.path.join(HERE, "..", "server", "tests", "fixtures")
+CONNECTORS = os.path.join(HERE, "..", "server", "connectors")
 API, UA, TOKEN = 16080, 16840, "scale-token"
 BASE = {"s7": 16100, "ads": 16200, "fins": 16300, "cip": 16400, "modbus": 16500, "s7plus": 16600}
 S7PLUS = [("Temperature", "Data.temperature", "float"), ("Count", "Data.count", "int16"),
@@ -127,7 +127,7 @@ class Plcs:
 
     def spawn(self, kind, name, port, extra):
         log = open(os.path.join(self.work, name + ".log"), "w")
-        self.procs.append(subprocess.Popen([sys.executable, os.path.join(FIX, f"{kind}_emulator.py"), str(port), self.sdir(name)] + extra,
+        self.procs.append(subprocess.Popen([sys.executable, os.path.join(CONNECTORS, kind, "tests", f"{kind}_emulator.py"), str(port), self.sdir(name)] + extra,
                                            stdout=subprocess.DEVNULL, stderr=log))
         self.procs[-1].plc = name
 

@@ -184,14 +184,14 @@ while it goes to PROG, reports errors, answers late, hangs and restarts, and a P
 
 ## Testing without a controller
 
-`server/tests/fixtures/panasonic_emulator.py` emulates an FP with the Python standard library only: the
+`server/connectors/panasonic/tests/panasonic_emulator.py` emulates an FP with the Python standard library only: the
 devices of the table above, in standard and expansion frames, over TCP and UDP on one port. The end-to-end
 scenario `test_panasonic` in `server/tests/test_e2e.c` runs routes, the bridge, batching, the one-by-one
 fallback, writes, PROG, PLC errors, closed connections, late replies, a PLC that hangs and one without
 expansion frames against it.
 
 ```bash
-mkdir -p /tmp/fp; python3 server/tests/fixtures/panasonic_emulator.py 9094 /tmp/fp
+mkdir -p /tmp/fp; python3 server/connectors/panasonic/tests/panasonic_emulator.py 9094 /tmp/fp
 # PROG and back
 echo 0 > /tmp/fp/mode; rm /tmp/fp/mode
 ```

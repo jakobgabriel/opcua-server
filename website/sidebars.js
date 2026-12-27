@@ -36,6 +36,7 @@ const sidebars = {
         'deployment/production',
       ],
     },
+    'connector-modules',
     'development',
     {
       type: 'category',

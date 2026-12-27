@@ -3,7 +3,7 @@
 usage: melsec_chaos.py proxy <port> <target port> <seconds>
        melsec_chaos.py garbage <port> <seconds>
 
-proxy    sits between the connector and the MELSEC emulator (server/tests/fixtures/melsec_emulator.py)
+proxy    sits between the connector and the MELSEC emulator (server/connectors/melsec/tests/melsec_emulator.py)
          and corrupts what the PLC answers (MC protocol 3E and 4E frames over TCP): data lengths that
          lie (huge, zero, off by a few), other subheaders (a 4E answer to a 3E request, ASCII, junk),
          foreign serial numbers, end codes with and without error information, data longer or

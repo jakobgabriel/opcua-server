@@ -630,7 +630,7 @@ connecting to a big program.
 The end-to-end suite (`server/tests/test_e2e.c`) has two Siemens scenarios:
 
 - `test_s7plus` runs the S7CommPlus emulator of the `s7commplus` Python package, driven by
-  `server/tests/fixtures/s7plus_emulator.py`. It runs once in clear and once over TLS with a
+  `server/connectors/s7plus/tests/s7plus_emulator.py`. It runs once in clear and once over TLS with a
   self-signed certificate. Set `S7PLUS_PYTHON` to a Python that has the package.
 - `test_s7` runs a snap7 server as an emulated CPU, with data blocks, I/Q/M areas and the
   RUN/STOP state. It covers batching and per-address errors, bit, string and DTL encoding, CPU
@@ -644,7 +644,7 @@ To build snap7 for the tests: `ci/build-snap7.sh /opt/snap7`, then set
 
 ### The S7comm client
 
-The `s7` connector speaks S7comm itself (`server/src/gw/gw_s7comm*.c`, no library): ISO-on-TCP
+The `s7` connector speaks S7comm itself (`server/connectors/s7/src/gw_s7comm*.c`, no library): ISO-on-TCP
 (RFC 1006 and COTP class 0), setup communication, read and write var (also many items in one
 request), and every client service snap7 has: system status lists, CPU and CP information,
 protection, the clock, the session password, block lists and block info, upload, download and
@@ -681,7 +681,8 @@ client; snap7's server stays as the test peer).
 
 ### Source files
 
-Both kinds are split into modules of at most 500 lines (`ci/module_size.py`). Each group has an
+`s7` and `s7plus` are two separate [connector modules](connector-modules.md), `server/connectors/s7` and
+`server/connectors/s7plus`, and share no code. No file has more than 500 lines (`ci/module_size.py`). Each group has an
 internal header (`*_int.h`) for what its files share; nothing outside the group includes it.
 
 | Files | What |
@@ -690,7 +691,7 @@ internal header (`*_int.h`) for what its files share; nothing outside the group 
 | `gw_s7comm.c`, `gw_s7comm_rw.c`, `gw_s7comm_ud.c`, `gw_s7comm_ctl.c`, `gw_s7comm_blocks.c` (`gw_s7comm.h`) | The S7comm client: connection and framing; read and write var, raw PDUs; user data (SZL, CPU, password); start, stop, clock, protection; block lists, info, upload, download, delete |
 | `gw_kind_s7.c`, `gw_kind_s7_info.c`, `gw_kind_s7_call.c`, `gw_kind_s7_udts.c` | The `s7` kind: config, connection, reads and writes; browse and describe; the PLC services as methods; UDTs over REST |
 | `gw_bridge_s7_in.c` | The `s7-to-opcua` bridge |
-| `gw_s7plus.c`, `gw_s7plus_req.c`, `gw_s7plus_resp.c`, `gw_s7plus_types.c`, `gw_s7plus_names.c`, `gw_s7plus_value.c` (`gw_s7plus.h`) | The S7CommPlus codec: encoding primitives and PValues; frames and requests; responses; program and type info; symbol names; values and legitimation |
+| `gw_s7plus.c`, `gw_s7plus_req.c`, `gw_s7plus_resp.c`, `gw_s7plus_types.c`, `gw_s7plus_names.c`, `gw_s7plus_value.c`, `gw_s7plus_plain.c` (`gw_s7plus.h`) | The S7CommPlus codec: encoding primitives and PValues; frames and requests; responses; program and type info; symbol names; values and legitimation; the elementary S7 data types |
 | `gw_s7plus_conn.c`, `gw_s7plus_session.c` (`gw_s7plus_conn.h`) | S7CommPlus transport (TCP, COTP, TLS, the frame stream) and the session |
 | `gw_kind_s7plus.c`, `gw_kind_s7plus_rw.c`, `gw_kind_s7plus_browse.c` | The `s7plus` kind: config, catalog and symbol resolution; reads and writes; structs as JSON, browse and describe |
 | `gw_bridge_s7plus_in.c`, `gw_bridge_s7plus_in_expand.c` | The `s7plus-to-opcua` bridge and its `expand` |

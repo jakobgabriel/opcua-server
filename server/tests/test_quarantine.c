@@ -5,7 +5,6 @@
 #include <pthread.h>
 #include <unistd.h>
 
-#include "gw_kind_modbus_holes.h"
 #include "gw_quarantine.h"
 #include "gw_test.h"
 #include "gw_util.h"
@@ -191,46 +190,6 @@ static void test_status_list(void) {
     gw_quar_free(q);
 }
 
-static void test_modbus_holes(void) {
-    mbh_holes h = {0};
-    CHECK(!mbh_hit(&h, 1, 0, 65536));
-    mbh_add(&h, 1, 100, 102);
-    mbh_add(&h, 1, 50, 51);
-    mbh_add(&h, 2, 7, 9);
-    mbh_add(&h, 1, 5, 5); /* empty: nothing */
-    CHECK(h.n == 3);
-    CHECK(mbh_hit(&h, 1, 101, 110) && mbh_hit(&h, 1, 0, 101) && mbh_hit(&h, 1, 50, 51));
-    CHECK(!mbh_hit(&h, 1, 102, 200) && !mbh_hit(&h, 1, 51, 100) && !mbh_hit(&h, 2, 50, 51) && !mbh_hit(&h, 1, 100, 100));
-    mbh_add(&h, 1, 51, 100); /* joins its neighbours */
-    CHECK(h.n == 2 && mbh_hit(&h, 1, 75, 76) && !mbh_hit(&h, 1, 102, 103) && !mbh_hit(&h, 1, 49, 50));
-    mbh_free(&h);
-    /* against a plain bitmap */
-    bool map[3][400] = {{0}};
-    unsigned r = 12345;
-    bool same = true;
-    for (int i = 0; i < 3000; i++) {
-        r = r * 1103515245u + 12345u;
-        int sp = (int)(r >> 16) % 3, s = (int)(r >> 8) % 390, e = s + 1 + (int)(r >> 20) % 9;
-        if (i % 10 == 0) {
-            mbh_add(&h, sp, s, e);
-            for (int k = s; k < e; k++) map[sp][k] = true;
-        }
-        bool want = false;
-        for (int k = s; k < e; k++) want |= map[sp][k];
-        same = same && mbh_hit(&h, sp, s, e) == want;
-        for (size_t k = 1; k < h.n; k++)
-            same = same && (h.v[k - 1].space < h.v[k].space || h.v[k - 1].end < h.v[k].start);
-        if (i % 1000 == 999) {
-            mbh_free(&h);
-            memset(map, 0, sizeof map);
-        }
-    }
-    CHECK(same);
-    for (int i = 0; i < 2 * MBH_MAX; i++) mbh_add(&h, 1, 3 * i, 3 * i + 1);
-    CHECK(h.n <= MBH_MAX && mbh_hit(&h, 1, 3 * (2 * MBH_MAX - 1), 3 * (2 * MBH_MAX - 1) + 1));
-    mbh_free(&h);
-}
-
 int main(void) {
     RUN(test_left_out);
     RUN(test_all_refused);
@@ -238,6 +197,5 @@ int main(void) {
     RUN(test_backoff);
     RUN(test_threads);
     RUN(test_status_list);
-    RUN(test_modbus_holes);
     TEST_MAIN_END();
 }

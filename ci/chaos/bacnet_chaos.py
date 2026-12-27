@@ -3,7 +3,7 @@
 usage: bacnet_chaos.py proxy <port> <target port> <seconds>
        bacnet_chaos.py garbage <port> <seconds>
 
-proxy    sits between the connector and the BACnet emulator (server/tests/fixtures/bacnet_emulator.py)
+proxy    sits between the connector and the BACnet emulator (server/connectors/bacnet/tests/bacnet_emulator.py)
          on UDP and corrupts what the device answers: BVLC lengths and functions that lie, NPDU
          control bits and router addresses (SNET/SADR, DNET) that run past the end, network layer
          messages, foreign invoke IDs (late answers) and services, segmented ACKs, Error, Reject and

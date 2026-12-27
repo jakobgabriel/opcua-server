@@ -8,24 +8,10 @@
 #include <stddef.h>
 
 #include "gw_err.h"
+#include "gw_tag.h"
 #include "gw_value.h"
 
 #define GW_TAG_NAME_MAX 255
-
-typedef struct gw_tag {
-    char *name;
-    char *datatype;      /* as given, e.g. "int32[]" */
-    gw_datatype dt;
-    bool writable;       /* access == "readwrite" */
-    char *unit;
-    char *description;
-    cJSON *display_path; /* array of strings or NULL */
-    bool has_eu;
-    double eu_low, eu_high;
-    char *origin;        /* "api", "config", "bridge:<id>", "route:<id>" */
-    gw_value cur;
-    int64_t created;
-} gw_tag;
 
 typedef struct {
     void *ctx;

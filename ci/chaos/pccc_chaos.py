@@ -3,7 +3,7 @@
 usage: pccc_chaos.py proxy <port> <target port> <seconds>
        pccc_chaos.py garbage <port> <seconds>
 
-proxy    sits between the connector and the PCCC emulator (server/tests/fixtures/pccc_emulator.py) and
+proxy    sits between the connector and the PCCC emulator (server/connectors/pccc/tests/pccc_emulator.py) and
          corrupts what the processor answers (EtherNet/IP encapsulation, the common packet format, CIP and
          PCCC): encapsulation lengths that lie (huge, zero, off by a few), other commands, sessions, sender
          contexts and statuses, item counts, types and lengths that lie, other connection ids and sequence

@@ -240,7 +240,7 @@ two when connecting to a big program.
 
 ## Testing without a controller
 
-`server/tests/fixtures/ads_emulator.py` emulates a TwinCAT 3 runtime with the Python standard
+`server/connectors/ads/tests/ads_emulator.py` emulates a TwinCAT 3 runtime with the Python standard
 library only. It supports:
 
 - the symbol and datatype upload, reads, writes and sum commands;
@@ -260,7 +260,7 @@ The end-to-end scenario `test_ads` in `server/tests/test_e2e.c` covers:
 To try the connector by hand:
 
 ```bash
-python3 server/tests/fixtures/ads_emulator.py 48898 /tmp/ads --udp 48899
+python3 server/connectors/ads/tests/ads_emulator.py 48898 /tmp/ads --udp 48899
 # with 100,000 extra symbols in the namespace Big:
-python3 server/tests/fixtures/ads_emulator.py 48898 /tmp/ads --bulk Big 100000
+python3 server/connectors/ads/tests/ads_emulator.py 48898 /tmp/ads --bulk Big 100000
 ```

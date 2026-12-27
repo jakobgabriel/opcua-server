@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "gw_bridge.h"
+#include "gw_bridges.h"
 #include "gw_mqtt.h"
 #include "gw_ua.h"
 #include "gw_uaconv.h"

@@ -1,25 +1,18 @@
-/* The connector kinds compiled into the gateway. */
-#include "gw_conn.h"
+/* The connector kinds and bridges of the core's own transports: edge mode, the fleet and the
+ * WebSocket API are built on them, so every build has them. Everything else is a connector module
+ * (server/connectors). */
+#include "gw_bridges.h"
+#include "gw_conns.h"
 
-extern const gw_conn_kind gw_kind_ads, gw_kind_bacnet, gw_kind_cip, gw_kind_fins, gw_kind_keyence, gw_kind_melsec, gw_kind_modbus, gw_kind_mqtt, gw_kind_rest, gw_kind_opcua, gw_kind_panasonic, gw_kind_pccc, gw_kind_sparkplug, gw_kind_websocket,
-    gw_kind_s7, gw_kind_s7plus;
+extern const gw_conn_kind gw_kind_mqtt, gw_kind_opcua, gw_kind_sparkplug, gw_kind_websocket;
+extern const char gw_res_kind_mqtt[], gw_res_kind_opcua[], gw_res_kind_sparkplug[], gw_res_kind_websocket[];
 
-const gw_conn_kind *const gw_builtin_kinds[] = {
-    &gw_kind_ads,
-    &gw_kind_bacnet,
-    &gw_kind_cip,
-    &gw_kind_fins,
-    &gw_kind_keyence,
-    &gw_kind_panasonic,
-    &gw_kind_melsec,
-    &gw_kind_modbus,
-    &gw_kind_mqtt,
-    &gw_kind_rest,
-    &gw_kind_opcua,
-    &gw_kind_pccc,
-    &gw_kind_s7,
-    &gw_kind_s7plus,
-    &gw_kind_sparkplug,
-    &gw_kind_websocket,
-    NULL,
-};
+extern const gw_conn_kind *const gw_core_kinds[];
+extern const char *const gw_core_kind_docs[];
+extern const gw_bridge_type *const gw_core_bridges[];
+
+const gw_conn_kind *const gw_core_kinds[] = {&gw_kind_mqtt, &gw_kind_opcua, &gw_kind_sparkplug, &gw_kind_websocket, NULL};
+const char *const gw_core_kind_docs[] = {gw_res_kind_mqtt, gw_res_kind_opcua, gw_res_kind_sparkplug,
+                                         gw_res_kind_websocket, NULL};
+const gw_bridge_type *const gw_core_bridges[] = {&gw_bridge_ua_mqtt, &gw_bridge_mqtt_in, &gw_bridge_sp_in,
+                                                 &gw_bridge_ua_sp,   &gw_bridge_ua_ws,   &gw_bridge_ws_in, NULL};

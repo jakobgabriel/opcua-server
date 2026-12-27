@@ -222,7 +222,7 @@ in front of 3E, 4E and UDP connectors and the bridge, under the sanitizers:
 
 ## Testing without a controller
 
-`server/tests/fixtures/melsec_emulator.py` emulates a MELSEC CPU with the Python standard
+`server/connectors/melsec/tests/melsec_emulator.py` emulates a MELSEC CPU with the Python standard
 library only:
 
 - binary 3E and 4E frames over TCP and UDP on one port, in the Q/L or the iQ-R request format
@@ -245,7 +245,7 @@ The end-to-end scenario `test_melsec` in `server/tests/test_e2e.c` covers:
 To try the connector by hand:
 
 ```bash
-python3 server/tests/fixtures/melsec_emulator.py 5000 /tmp/melsec --series fx5
+python3 server/connectors/melsec/tests/melsec_emulator.py 5000 /tmp/melsec --series fx5
 # switch the CPU to STOP and back
 echo 2 > /tmp/melsec/mode; rm /tmp/melsec/mode
 ```

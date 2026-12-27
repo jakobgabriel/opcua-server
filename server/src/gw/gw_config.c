@@ -7,17 +7,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "gw_conn.h"
+#include "gw_conns.h"
+#include "gw_modules.h"
 #include "gw_schema.h"
 #include "gw_util.h"
 
 extern const char gw_res_main_schema[];
 extern const char gw_res_openapi[];
-extern const char gw_res_kind_ads[], gw_res_kind_bacnet[], gw_res_kind_cip[], gw_res_kind_fins[], gw_res_kind_keyence[], gw_res_kind_melsec[], gw_res_kind_modbus[], gw_res_kind_opcua[], gw_res_kind_panasonic[], gw_res_kind_pccc[], gw_res_kind_mqtt[], gw_res_kind_rest[], gw_res_kind_sparkplug[],
-    gw_res_kind_websocket[], gw_res_kind_s7[], gw_res_kind_s7plus[];
 
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 static cJSON *g_main, *g_bridge, *g_kinds;
+static char *g_openapi;
 
 static void load_resources(void) {
     g_main = cJSON_Parse(gw_res_main_schema);
@@ -25,21 +25,19 @@ static void load_resources(void) {
         fprintf(stderr, "embedded config schema does not parse\n");
         abort();
     }
+    gw_modules_apply_schema(cJSON_GetObjectItem(g_main, "$defs"), "#/$defs/");
     g_bridge = cJSON_CreateObject();
     cJSON_AddItemToObject(g_bridge, "$defs", cJSON_Duplicate(cJSON_GetObjectItem(g_main, "$defs"), true));
     cJSON_AddStringToObject(g_bridge, "$ref", "#/$defs/bridge");
-    g_kinds = cJSON_CreateArray();
-    /* sorted by id */
-    const char *docs[] = {gw_res_kind_ads, gw_res_kind_bacnet, gw_res_kind_cip, gw_res_kind_fins, gw_res_kind_keyence, gw_res_kind_melsec, gw_res_kind_modbus, gw_res_kind_mqtt, gw_res_kind_opcua, gw_res_kind_panasonic, gw_res_kind_pccc, gw_res_kind_rest, gw_res_kind_s7,
-                          gw_res_kind_s7plus, gw_res_kind_sparkplug, gw_res_kind_websocket};
-    for (size_t i = 0; i < sizeof docs / sizeof *docs; i++) {
-        cJSON *d = cJSON_Parse(docs[i]);
-        if (!d) {
-            fprintf(stderr, "embedded connector kind %zu does not parse\n", i);
-            abort();
-        }
-        cJSON_AddItemToArray(g_kinds, d);
+    g_kinds = gw_modules_kind_docs();
+    cJSON *api = cJSON_Parse(gw_res_openapi);
+    if (!api) {
+        fprintf(stderr, "embedded OpenAPI document does not parse\n");
+        abort();
     }
+    gw_modules_apply_schema(cJSON_GetObjectItem(cJSON_GetObjectItem(api, "components"), "schemas"), "#/components/schemas/");
+    g_openapi = cJSON_Print(api);
+    cJSON_Delete(api);
 }
 
 const cJSON *gw_main_schema(void) {
@@ -63,7 +61,10 @@ const cJSON *gw_connector_kind_doc(const char *kind) {
     return NULL;
 }
 
-const char *gw_openapi_json(void) { return gw_res_openapi; }
+const char *gw_openapi_json(void) {
+    pthread_once(&g_once, load_resources);
+    return g_openapi;
+}
 
 static const char *ROLES[] = {"none", "viewer", "operator", "admin"};
 const char *gw_role_name(gw_role r) { return (unsigned)r < 4 ? ROLES[r] : "none"; }
@@ -87,7 +88,7 @@ cJSON *gw_config_validate(const cJSON *doc) {
             snprintf(prefix, sizeof prefix, "/hub/connectors/%d/kind", i);
             cJSON *e = cJSON_CreateObject();
             cJSON_AddStringToObject(e, "pointer", prefix);
-            char *m = gw_printf("no connector kind '%s' is registered", kind);
+            char *m = gw_no_such_kind(kind);
             cJSON_AddStringToObject(e, "message", m);
             free(m);
             cJSON_AddItemToArray(errors, e);

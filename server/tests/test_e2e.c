@@ -42,6 +42,7 @@
 #include <unistd.h>
 
 #include "snap7_peer.h"
+#include "gw_conns.h"
 #include "gw_uaconv.h"
 #include "gw_sp_codec.h"
 #include "gw_test.h"
@@ -75,6 +76,7 @@ static void sleep_ms(int ms) { usleep((useconds_t)ms * 1000); }
         _ok;                                                                 \
     })
 
+#undef CHECKM /* here every check is a line of the log */
 #define CHECKM(cond, ...)                                       \
     do {                                                        \
         gw_t_checks++;                                          \
@@ -2362,11 +2364,14 @@ out:
 }
 
 /* ---- s7plus: the S7CommPlus PLC emulator of the Python s7commplus package
- * (tests/fixtures/s7plus_emulator.py) in a child process, with symbolic data blocks.
+ * (connectors/s7plus/tests/s7plus_emulator.py) in a child process, with symbolic data blocks.
  * Its memory is reached through files: "poke" changes it, "db<n>.hex" shows it. */
 
 #ifndef FIXTURES_DIR
 #define FIXTURES_DIR "tests/fixtures"
+#endif
+#ifndef CONNECTORS_DIR
+#define CONNECTORS_DIR "connectors"
 #endif
 
 typedef struct {
@@ -2380,7 +2385,7 @@ static bool s7plus_emu_start(s7plus_emu *e) {
     char port[16], log[340];
     snprintf(port, sizeof port, "%d", s7plus_port);
     snprintf(log, sizeof log, "%s/emulator.log", e->dir);
-    char *script = gw_printf("%s/s7plus_emulator.py", FIXTURES_DIR);
+    char *script = gw_printf("%s/s7plus/tests/s7plus_emulator.py", CONNECTORS_DIR);
     char *argv[] = {(char *)e->python, script, port, e->dir, e->tls ? e->cert : NULL, e->tls ? e->key : NULL, NULL};
     e->pid = spawn(argv, log);
     free(script);
@@ -2636,7 +2641,7 @@ static void test_s7plus(void) {
     s7plus_run(python, true);
 }
 
-/* ---- ads: the TwinCAT emulator (tests/fixtures/ads_emulator.py, Python stdlib only) in a
+/* ---- ads: the TwinCAT emulator (server/connectors/ads/tests/ads_emulator.py, Python stdlib only) in a
  * child process. It answers ADS over AMS/TCP, sends device notifications, adds routes
  * over UDP and is driven through files: "poke" changes a symbol, "state" sets the ADS
  * state, "symver" is an online change; it writes "mem.json" and "stats.json". */
@@ -2651,7 +2656,7 @@ static bool ads_emu_start_with(ads_emu *e, const char *max_notes, const char *ex
     snprintf(port, sizeof port, "%d", ads_port);
     snprintf(udp, sizeof udp, "%d", ads_udp_port);
     snprintf(log, sizeof log, "%s/emulator.log", e->dir);
-    char *script = gw_printf("%s/ads_emulator.py", FIXTURES_DIR);
+    char *script = gw_printf("%s/ads/tests/ads_emulator.py", CONNECTORS_DIR);
     char *argv[] = {"/usr/bin/python3", "-I", script, port, e->dir, "--udp", udp, "--require-route",
                     "--max-notes", (char *)max_notes, (char *)extra, NULL};
     e->pid = spawn(argv, log);
@@ -4312,7 +4317,7 @@ out:
     stop(&e.pid);
 }
 
-/* ---- fins: the Omron emulator (tests/fixtures/fins_emulator.py, Python stdlib only) in a
+/* ---- fins: the Omron emulator (server/connectors/fins/tests/fins_emulator.py, Python stdlib only) in a
  * child process, FINS/TCP and FINS/UDP on one port. It is driven through files: "poke"
  * changes words, "mode" sets the CPU mode, "mute" stops answers, "refuse" refuses reads of
  * more than one word; it writes "mem.json" and "stats.json". The ads_emu helpers fit. */
@@ -4321,7 +4326,7 @@ static bool fins_emu_start(ads_emu *e, const char *max_conns) {
     char port[16], log[340];
     snprintf(port, sizeof port, "%d", fins_port);
     snprintf(log, sizeof log, "%s/emulator.log", e->dir);
-    char *script = gw_printf("%s/fins_emulator.py", FIXTURES_DIR);
+    char *script = gw_printf("%s/fins/tests/fins_emulator.py", CONNECTORS_DIR);
     char *argv[] = {"/usr/bin/python3", "-I", script, port, e->dir, "--max-conns", (char *)max_conns, NULL};
     e->pid = spawn(argv, log);
     free(script);
@@ -4527,7 +4532,7 @@ out:
     stop(&e.pid);
 }
 
-/* ---- melsec: the MELSEC emulator (tests/fixtures/melsec_emulator.py, Python stdlib only) in a
+/* ---- melsec: the MELSEC emulator (server/connectors/melsec/tests/melsec_emulator.py, Python stdlib only) in a
  * child process, MC protocol 3E and 4E over TCP and UDP on one port; a second one plays an
  * iQ-R. Driven through files ("poke", "mode", "mute", "refuse", "drop"); it writes "mem.json"
  * (words as on the wire, little-endian) and "stats.json". The ads_emu helpers fit. */
@@ -4536,7 +4541,7 @@ static bool melsec_emu_start(ads_emu *e, int port, const char *series) {
     char ps[16], log[340];
     snprintf(ps, sizeof ps, "%d", port);
     snprintf(log, sizeof log, "%s/emulator.log", e->dir);
-    char *script = gw_printf("%s/melsec_emulator.py", FIXTURES_DIR);
+    char *script = gw_printf("%s/melsec/tests/melsec_emulator.py", CONNECTORS_DIR);
     char *argv[] = {"/usr/bin/python3", "-I", script, ps, e->dir, "--series", (char *)series, NULL};
     e->pid = spawn(argv, log);
     free(script);
@@ -4732,7 +4737,7 @@ out:
     stop(&r.pid);
 }
 
-/* ---- keyence: the KV emulator (tests/fixtures/keyence_emulator.py, Python stdlib only) in a
+/* ---- keyence: the KV emulator (server/connectors/keyence/tests/keyence_emulator.py, Python stdlib only) in a
  * child process, Host Link over TCP and UDP on one port. Driven through files ("poke", "mode",
  * "error", "mute", "late", "refuse", "protect", "drop"); it writes "mem.json" and "stats.json". */
 
@@ -4740,7 +4745,7 @@ static bool keyence_emu_start(ads_emu *e) {
     char ps[16], log[340];
     snprintf(ps, sizeof ps, "%d", keyence_port);
     snprintf(log, sizeof log, "%s/emulator.log", e->dir);
-    char *script = gw_printf("%s/keyence_emulator.py", FIXTURES_DIR);
+    char *script = gw_printf("%s/keyence/tests/keyence_emulator.py", CONNECTORS_DIR);
     char *argv[] = {"/usr/bin/python3", "-I", script, ps, e->dir, NULL};
     e->pid = spawn(argv, log);
     free(script);
@@ -4902,7 +4907,7 @@ out:
     stop(&e.pid);
 }
 
-/* ---- panasonic: the FP emulator (tests/fixtures/panasonic_emulator.py, Python stdlib only) in a
+/* ---- panasonic: the FP emulator (server/connectors/panasonic/tests/panasonic_emulator.py, Python stdlib only) in a
  * child process, MEWTOCOL-COM over TCP and UDP on one port. Driven through files ("poke", "mode",
  * "error", "mute", "late", "refuse", "protect", "standard", "drop"); it writes "mem.json" and "stats.json". */
 
@@ -4910,7 +4915,7 @@ static bool panasonic_emu_start(ads_emu *e) {
     char ps[16], log[340];
     snprintf(ps, sizeof ps, "%d", panasonic_port);
     snprintf(log, sizeof log, "%s/emulator.log", e->dir);
-    char *script = gw_printf("%s/panasonic_emulator.py", FIXTURES_DIR);
+    char *script = gw_printf("%s/panasonic/tests/panasonic_emulator.py", CONNECTORS_DIR);
     char *argv[] = {"/usr/bin/python3", "-I", script, ps, e->dir, NULL};
     e->pid = spawn(argv, log);
     free(script);
@@ -5090,7 +5095,7 @@ out:
     stop(&e.pid);
 }
 
-/* ---- bacnet: the BACnet/IP device emulator (tests/fixtures/bacnet_emulator.py, Python stdlib
+/* ---- bacnet: the BACnet/IP device emulator (server/connectors/bacnet/tests/bacnet_emulator.py, Python stdlib
  * only) in a child process, plain and as a device behind a router (no ReadPropertyMultiple,
  * 480-byte APDUs, a long object-list). Driven through files ("poke", "status", "fault",
  * "mute"); it writes "mem.json" and "stats.json". */
@@ -5099,7 +5104,7 @@ static bool bacnet_emu_start(ads_emu *e, int port, char *const *extra) {
     char ps[16], log[340];
     snprintf(ps, sizeof ps, "%d", port);
     snprintf(log, sizeof log, "%s/emulator.log", e->dir);
-    char *script = gw_printf("%s/bacnet_emulator.py", FIXTURES_DIR);
+    char *script = gw_printf("%s/bacnet/tests/bacnet_emulator.py", CONNECTORS_DIR);
     char *argv[16] = {"/usr/bin/python3", "-I", script, ps, e->dir};
     int n = 5;
     for (; extra && *extra && n < 15; extra++) argv[n++] = *extra;
@@ -5302,7 +5307,7 @@ out:
     stop(&r.pid);
 }
 
-/* ---- pccc: the SLC 500 / MicroLogix emulator (tests/fixtures/pccc_emulator.py, Python stdlib
+/* ---- pccc: the SLC 500 / MicroLogix emulator (server/connectors/pccc/tests/pccc_emulator.py, Python stdlib
  * only) in a child process: PCCC over EtherNet/IP, over a CIP connection or unconnected.
  * Driven through files ("poke", "mode", "fault", "mute", "drop"); it writes "mem.json" (the
  * data files, T/C/R elements as [control, PRE, ACC]) and "stats.json". */
@@ -5311,7 +5316,7 @@ static bool pccc_emu_start(ads_emu *e, int port, char *const *extra) {
     char ps[16], log[340];
     snprintf(ps, sizeof ps, "%d", port);
     snprintf(log, sizeof log, "%s/emulator.log", e->dir);
-    char *script = gw_printf("%s/pccc_emulator.py", FIXTURES_DIR);
+    char *script = gw_printf("%s/pccc/tests/pccc_emulator.py", CONNECTORS_DIR);
     char *argv[16] = {"/usr/bin/python3", "-I", script, ps, e->dir};
     int n = 5;
     for (; extra && *extra && n < 15; extra++) argv[n++] = *extra;
@@ -5529,7 +5534,7 @@ out:
     stop(&u.pid);
 }
 
-/* ---- cip: the Logix emulator (tests/fixtures/cip_emulator.py, Python stdlib only) in a child
+/* ---- cip: the Logix emulator (server/connectors/cip/tests/cip_emulator.py, Python stdlib only) in a child
  * process: EtherNet/IP behind a route path "1,0". Driven through files ("poke", "mode",
  * "fault", "mute", "nomsp", "drop"); it writes "tags.json" and "stats.json". */
 
@@ -5537,7 +5542,7 @@ static bool cip_emu_start(ads_emu *e) {
     char port[16], log[340];
     snprintf(port, sizeof port, "%d", cip_port);
     snprintf(log, sizeof log, "%s/emulator.log", e->dir);
-    char *script = gw_printf("%s/cip_emulator.py", FIXTURES_DIR);
+    char *script = gw_printf("%s/cip/tests/cip_emulator.py", CONNECTORS_DIR);
     char *argv[] = {"/usr/bin/python3", "-I", script, port, e->dir, NULL};
     e->pid = spawn(argv, log);
     free(script);
@@ -6311,6 +6316,23 @@ static void no_server_left(const char *scenario) {
             RUN(fn);                                                         \
             no_server_left(#fn);                                             \
         }                                                                    \
+    } while (0)
+
+/* Whether the build has all of these connector modules ("modbus s7"). */
+static bool build_has(const char *kinds, const char *scenario) {
+    gw_strv v = gw_split(kinds, ' ', true);
+    bool all = true;
+    for (size_t i = 0; i < v.n; i++)
+        if (!gw_conn_kind_get(v.v[i])) {
+            fprintf(stderr, "SKIP %s: connector kind '%s' is not in this build\n", scenario, v.v[i]);
+            all = false;
+        }
+    gw_strv_free(&v);
+    return all;
+}
+#define SCENARIO_WITH(kinds, fn)            \
+    do {                                    \
+        if (build_has(kinds, #fn)) SCENARIO(fn); \
     } while (0)
 
 static void cleanup(void) {
@@ -7101,26 +7123,26 @@ int main(int argc, char **argv) {
     SCENARIO(test_hub_limits);
     SCENARIO(test_listen_and_shutdown);
     SCENARIO(test_websocket);
-    SCENARIO(test_modbus);
-    SCENARIO(test_modbus_bridge);
-    SCENARIO(test_modbus_rtu);
-    SCENARIO(test_s7);
-    SCENARIO(test_quarantine);
-    SCENARIO(test_write_burst);
-    SCENARIO(test_poll_rates);
-    SCENARIO(test_s7plus);
-    SCENARIO(test_ads);
-    SCENARIO(test_fins);
-    SCENARIO(test_melsec);
-    SCENARIO(test_keyence);
-    SCENARIO(test_panasonic);
-    SCENARIO(test_bacnet);
-    SCENARIO(test_pccc);
-    SCENARIO(test_cip);
-    SCENARIO(test_write_policy);
-    SCENARIO(test_four_eyes);
-    SCENARIO(test_write_rights);
-    SCENARIO(test_write_plc_state);
+    SCENARIO_WITH("modbus", test_modbus);
+    SCENARIO_WITH("modbus", test_modbus_bridge);
+    SCENARIO_WITH("modbus", test_modbus_rtu);
+    SCENARIO_WITH("s7", test_s7);
+    SCENARIO_WITH("modbus s7", test_quarantine);
+    SCENARIO_WITH("modbus", test_write_burst);
+    SCENARIO_WITH("modbus", test_poll_rates);
+    SCENARIO_WITH("s7plus", test_s7plus);
+    SCENARIO_WITH("ads", test_ads);
+    SCENARIO_WITH("fins", test_fins);
+    SCENARIO_WITH("melsec", test_melsec);
+    SCENARIO_WITH("keyence", test_keyence);
+    SCENARIO_WITH("panasonic", test_panasonic);
+    SCENARIO_WITH("bacnet", test_bacnet);
+    SCENARIO_WITH("pccc", test_pccc);
+    SCENARIO_WITH("cip", test_cip);
+    SCENARIO_WITH("modbus", test_write_policy);
+    SCENARIO_WITH("modbus", test_four_eyes);
+    SCENARIO_WITH("modbus", test_write_rights);
+    SCENARIO_WITH("ads bacnet cip fins keyence melsec panasonic pccc s7", test_write_plc_state);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);
         SCENARIO(test_first_values);
@@ -7128,8 +7150,8 @@ int main(int argc, char **argv) {
         SCENARIO(test_source_loss);
         SCENARIO(test_sparkplug_to_opcua);
         SCENARIO(test_opcua_to_sparkplug);
-        SCENARIO(test_edge_fleet);
-        SCENARIO(test_edge_deploy);
+        SCENARIO_WITH("ads cip fins modbus rest", test_edge_fleet);
+        SCENARIO_WITH("ads", test_edge_deploy);
         SCENARIO(test_throughput);
         if (have_tls_broker) SCENARIO(test_mqtt_tls);
         else fprintf(stderr, "SKIP MQTT over TLS: openssl could not make the test certificates\n");

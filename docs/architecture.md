@@ -71,8 +71,10 @@ sequenceDiagram
 | `gw_tags.c`, `gw_ua.c`, `gw_ua_writes.c`, `gw_routes.c` | Tags as nodes in `urn:opcua-server:hub`, batched writes, routes |
 | `gw_bridges.c`, `gw_bridge_ops.c`, `gw_bridge_*.c` | The bridge runtime and each bridge type |
 | `gw_write_guard.c`, `gw_write_policy.c`, `gw_write_holds.c`, `gw_audit.c`, `gw_audit_events.c`, `gw_device_tags.c`, `gw_scopes.c`, `gw_api_writes.c` | Every write to a device: freeze, policy, rates, PLC state, second person, audit ([Writing to PLCs safely](plc-writes.md)) |
-| `gw_conns.c`, `gw_conn_kinds.c`, `gw_kinds.c`, `gw_kind_*.c` | The connector runtime and each kind: `opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`, `keyence`, `panasonic`, `cip`, `pccc`, `bacnet` |
-| `gw_mqtt.c`, `gw_sp_codec.c`, `gw_modbus.c` (with the Modbus client `gw_mbclient*.c`), `gw_s7*.c` (with the S7comm client `gw_s7comm.c`), `gw_ads.c`, `gw_fins*.c`, `gw_melsec*.c`, `gw_keyence*.c`, `gw_panasonic*.c`, `gw_cip*.c`, `gw_pccc*.c`, `gw_bacnet*.c` | Protocol code, each used only by its own kind and bridge |
+| `gw_conns.c`, `gw_conn_kinds.c`, `gw_modules.c` | The connector runtime; the registry of kinds and bridges, and the schemas put together from the modules of the build |
+| `gw_kinds.c`, `gw_kind_*.c`, `gw_mqtt*.c`, `gw_sp_*.c` | The core's own kinds `opcua`, `mqtt`, `sparkplug` and `websocket`, with the MQTT client and the Sparkplug codec |
+| `server/connectors/<kind>/` | A [connector module](connector-modules.md) each for `s7`, `s7plus`, `ads`, `fins`, `melsec`, `keyence`, `panasonic`, `cip`, `pccc`, `bacnet`, `modbus` and `rest`: protocol codec, kind and bridge, used by nothing else |
+| `server/api/` | The connector API: the only headers a module sees |
 | `gw_fleet.c`, `gw_edge.c`, `gw_edge_specs.c`, `gw_edge_msg.c`, `gw_link.c`, `gw_sign.c`, `gw_cmd_auth.c` | Edge fleet: the central registry, edge mode, its objects and messages, the MQTT link, Ed25519 signing, signed write commands |
 | `gw_fleet_deploy.c`, `gw_kube.c` | Deploy on click: Kubernetes objects and the API client |
 | `server/src/healthprobe.c` | `opcua-healthprobe`, the container's health check |

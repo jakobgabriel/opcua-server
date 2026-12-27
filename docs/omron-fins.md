@@ -195,7 +195,7 @@ front of the TCP and UDP connectors and the bridge, under the sanitizers:
 
 ## Testing without a controller
 
-`server/tests/fixtures/fins_emulator.py` emulates a CJ2 CPU with the Python standard library
+`server/connectors/fins/tests/fins_emulator.py` emulates a CJ2 CPU with the Python standard library
 only:
 
 - FINS/TCP, with the node address handshake and a limit on connections, and FINS/UDP on the
@@ -220,7 +220,7 @@ The end-to-end scenario `test_fins` in `server/tests/test_e2e.c` covers:
 To try the connector by hand:
 
 ```bash
-python3 server/tests/fixtures/fins_emulator.py 9600 /tmp/fins
+python3 server/connectors/fins/tests/fins_emulator.py 9600 /tmp/fins
 # switch the CPU to PROGRAM mode and back
 echo 0 > /tmp/fins/mode; rm /tmp/fins/mode
 ```

@@ -21,7 +21,7 @@
 #include <time.h>
 
 #include "gw_bridge_ua.h"
-#include "gw_conn.h"
+#include "gw_conns.h"
 #include "gw_mqtt.h"
 
 static const char *const PLACEHOLDERS[] = {"prefix", "path", "root", "rel", "name", NULL};

@@ -16,7 +16,7 @@
 #include "gw_scopes.h"
 #include "gw_api.h"
 #include "gw_bus.h"
-#include "gw_conn.h"
+#include "gw_conns.h"
 #include "gw_tags.h"
 #include "gw_util.h"
 

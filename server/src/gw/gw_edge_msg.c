@@ -23,17 +23,6 @@ bool gw_edge_valid_id(const char *s) {
 
 char *gw_edge_topic(const char *edge_id, const char *leaf) { return gw_printf(GW_EDGE_TOPIC_PREFIX "%s/%s", edge_id, leaf); }
 
-const char *gw_edge_bridge_type(const char *kind) {
-    static const char *const MAP[][2] = {{"ads", "ads-to-opcua"},       {"bacnet", "bacnet-to-opcua"},
-                                         {"fins", "fins-to-opcua"},     {"cip", "cip-to-opcua"},
-                                         {"keyence", "keyence-to-opcua"}, {"panasonic", "panasonic-to-opcua"}, {"melsec", "melsec-to-opcua"}, {"modbus", "modbus-to-opcua"},
-                                         {"pccc", "pccc-to-opcua"},     {"s7", "s7-to-opcua"},
-                                         {"s7plus", "s7plus-to-opcua"}};
-    for (size_t i = 0; kind && i < sizeof MAP / sizeof MAP[0]; i++)
-        if (!strcmp(kind, MAP[i][0])) return MAP[i][1];
-    return NULL;
-}
-
 cJSON *gw_edge_open_envelope(const char *payload, size_t len, const char *pub, const char *edge_id, char **why) {
     *why = NULL;
     if (len > MAX_MESSAGE) {

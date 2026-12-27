@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "gw_conn.h"
+#include "gw_conns.h"
 #include "gw_util.h"
 
 struct gw_mqtt_io {

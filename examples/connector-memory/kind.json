@@ -1,0 +1,17 @@
+{
+  "id": "memory",
+  "title": "Memory",
+  "version": "1.0.0",
+  "capabilities": ["read", "write"],
+  "address_syntax": "<name>",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "initial": {
+        "type": "object",
+        "description": "The values at start, by address"
+      }
+    }
+  }
+}

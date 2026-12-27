@@ -9,11 +9,13 @@ sidebar_position: 90
 | Path | Contents |
 |---|---|
 | `server/src` | the server: `main.c`, `srv_*.c` (config, security, demo, simulators, nodesets, PubSub, history), `healthprobe.c` |
-| `server/src/gw` | the gateway: HTTP/WebSocket API (`gw_http.c`, `gw_api*.c`), tags, connectors (`gw_kind_*.c`), routes, bridges (`gw_bridge_*.c`), Sparkplug codec, schema validator |
-| `server/tests` | `test_gw_core.c`, `test_writes.c`, `test_quarantine.c`, `test_wqueue.c` (unit), `test_e2e.c` (end to end against Mosquitto) |
-| `server/schema` | OpenAPI document, embedded at build time |
+| `server/src/gw` | the gateway core: HTTP/WebSocket API (`gw_http.c`, `gw_api*.c`), tags, the connector and bridge runtime, routes, the `opcua`, `mqtt`, `sparkplug` and `websocket` kinds with their bridges, schema validator |
+| `server/connectors/<kind>` | one [connector module](connector-modules.md) each: codec, kind, bridge, schemas, unit tests, fuzz targets, emulator |
+| `server/api` | the headers a connector module sees; `testing/` for its tests |
+| `server/tests` | `test_gw_core.c`, `test_writes.c`, `test_quarantine.c`, `test_wqueue.c` (unit; the connector modules have their own), `test_e2e.c` (end to end against Mosquitto) |
+| `server/schema` | OpenAPI document and the schemas of the core's own connector kinds, embedded at build time |
 | `config/` | example configurations and the JSON Schema (embedded at build time) |
-| `examples/` | C client examples, bridge configurations |
+| `examples/` | C client examples, bridge configurations, a connector module (`connector-memory`) |
 | `docker/`, `compose/` | image and Compose files |
 | `deploy/` | Kubernetes (Kustomize) and Helm |
 | `ci/` | test drivers for Docker, Kubernetes and kind |
@@ -54,7 +56,9 @@ cmake --build server/build
 ./server/build/opcua-server --config config/default.json
 ```
 
-CMake options: `OPCUA_SERVER_TESTS` (default on) and `OPCUA_SERVER_EXAMPLES` (default on).
+CMake options: `OPCUA_SERVER_TESTS` (default on), `OPCUA_SERVER_EXAMPLES` (default on),
+`OPCUA_CONNECTORS` (default `all`) and `OPCUA_EXTRA_CONNECTORS`: which connectors are built in, see
+[Connector modules](connector-modules.md#choosing-the-modules-of-a-build).
 CMake checks that open62541 exports `UA_Server_loadNodeset` and then defines
 `OPCUA_HAVE_NODESETLOADER`; without it NodeSet2 files cannot be loaded (see
 [nodesets.md](nodesets.md#building-the-loader-in)).
@@ -100,7 +104,8 @@ A gateway sits between networks it does not control. Everything that reads outsi
 fuzzed, and the running server is attacked while its peers fail; both run in
 `robustness.yml` on every pull request that touches the server, with a longer run every week.
 
-**Fuzz targets** (`server/tests/fuzz`, seed inputs in `server/tests/fuzz/corpus/<target>`):
+**Fuzz targets** (`server/tests/fuzz`, seed inputs in `server/tests/fuzz/corpus/<target>`; those of a
+connector module in its `tests/`, seeds in `tests/corpus/<target>`):
 
 | Target | Input |
 |---|---|
@@ -108,13 +113,14 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 | `fuzz_sp_topic` | Sparkplug topics and ids |
 | `fuzz_mqtt` | What an MQTT broker sends the client: a stream of MQTT 3.1.1 or 5 packets (remaining lengths, CONNACK, PUBLISH, acknowledgements, SUBACK, DISCONNECT, property lists); every PUBLISH that parses is built again and must parse the same |
 | `fuzz_nodeset_scan` | NodeSet2 XML uploaded through `/api/v1/nodesets` |
-| `fuzz_value` | JSON values coerced to every datatype, envelopes, JSON pointers, Modbus encode/decode at a parsed address |
-| `fuzz_parsers` | Modbus addresses and word orders, NodeIds, MQTT topic filters, datatypes, qualities, `--set` paths and values |
+| `fuzz_value` | JSON values coerced to every datatype, envelopes, JSON pointers |
+| `fuzz_parsers` | NodeIds, MQTT topic filters, datatypes, qualities, `--set` paths and values |
 | `fuzz_config` | configuration documents: schema validation, layering (`$replace`, `$delete`), interpolation, masking, parsing |
 | `fuzz_edge` | edge-fleet messages from the broker: signed config envelopes, configs (also signed, to reach the parser behind the signature), secret references, status messages, write commands (a signature the edge accepts must be the server's own, once) |
 | `fuzz_s7` | S7 addresses, PLC memory decoded by type, values encoded for the PLC, UDT layouts (TIA sources, JSON) |
 | `fuzz_s7comm` | The S7comm client: COTP data units, setup, read/write var and user-data replies, CPU state and identification, the clock, block info, lists and images, start and stop, and the whole client (reassembly, pipelining, references, continuations, every PLC service with a hostile reply) on a socket pair |
 | `fuzz_modbus` | The Modbus client: replies to every function (with 17, 22, 23, 43 and raw requests), RTU frame lengths and CRC, MBAP headers, device identification, and the whole client (TCP with transactions in flight and auto in flight, RTU with unit and CRC checks, broadcasts) on a socket pair |
+| `fuzz_modbus_addr` | Modbus addresses and word orders, values encoded for the registers and decoded again |
 | `fuzz_s7plus` | S7CommPlus replies from a PLC (frames, PValues, Get/SetMulti, CreateObject, explore, protection), symbols, values |
 | `fuzz_ads` | ADS replies from a PLC (AMS/TCP frames, symbol and datatype uploads, sum replies, notifications, route replies), symbol paths, values |
 | `fuzz_fins` | FINS replies from a PLC (FINS/TCP stream, FINS/UDP datagrams, end codes, controller data and status), FINS addresses, values decoded and encoded |
@@ -273,19 +279,19 @@ and needs those packages.
 
 | Workflow | Runs | Does |
 |---|---|---|
-| `build.yml` | pushes to `main`, pull requests | `ci/module_size.py` (no source file over 500 lines), `lab/tools/gen_lab.py --check` (the lab's generated files match `lab/line.json`), builds the image |
+| `build.yml` | pushes to `main`, pull requests | `ci/module_size.py` (no source file over 500 lines), `ci/connector_modules.py` and `ci/connector_schemas.py --check` ([connector modules](connector-modules.md#the-rules-and-what-checks-them) stay separate), `lab/tools/gen_lab.py --check` (the lab's generated files match `lab/line.json`), builds the image |
 | `e2e.yml` | pushes to `main`, pull requests | `ci/e2e.sh` (30 s throughput), `ci/pod-smoke.sh`, `ci/k8s-check.sh`, `ci/kind-e2e.sh` |
 | `release.yml` | pushes to `main`, tags `v*.*.*` | pushes the image to GHCR; on tags also the Helm chart |
-| `robustness.yml` | pushes to `main`, pull requests that change `server/`, `config/` or `ci/`, weekly | `ci/sanitize.sh`, `ci/chaos.sh` (120 s; 15 min weekly), `ci/fuzz.sh` (60 s per target; 30 min weekly) |
+| `robustness.yml` | pushes to `main`, pull requests that change `server/`, `config/` or `ci/`, weekly | `ci/sanitize.sh`, `ci/connector_modules.sh` (the server without connector modules, and with one from outside the tree), `ci/chaos.sh` (120 s; 15 min weekly), `ci/fuzz.sh` (60 s per target; 30 min weekly) |
 | `docs.yml` | pushes to `main`, pull requests that change `docs/`, `website/` or the connector schemas | builds the site (fails on broken links and an out-of-date connector reference); on `main` deploys it to GitHub Pages |
 
 ### Module size
 
-No C file under `server/src` has more than 500 lines. `python3 ci/module_size.py` checks it; CI
+No C file of the server (`server/src`, `server/api`, `server/connectors`) has more than 500 lines. `python3 ci/module_size.py` checks it; CI
 runs it on every pull request. Split a module that would grow past the limit into files by
 concern (for example the S7comm client: connection, read/write, user data) with an internal
 header `<module>_int.h` for the types and functions they share, and add the files to `GW_SRC` in
-`server/CMakeLists.txt`. Files that were larger before the rule are listed with their size in
+`server/CMakeLists.txt` or, in a connector module, to its `connector.cmake`. Files that were larger before the rule are listed with their size in
 `ci/module_size.allow`: they may shrink, never grow, and come off the list once split
 (`python3 ci/module_size.py --update` lowers the entries).
 
@@ -301,7 +307,8 @@ npm run build      # fails on broken links, and runs ci/connector_docs.py --chec
 ```
 
 [Connector reference](connector-reference.md) is generated from the connector kinds' JSON
-Schemas (`server/schema/connectors/*.json`): after changing a schema, run
+Schemas (`server/connectors/<kind>/kind.json`, and `server/schema/connectors/*.json` for the core's own
+kinds): after changing a schema, run
 `python3 ci/connector_docs.py`. Every setting needs a `description`; `test_gw_core` and the
 check both fail on one without.
 

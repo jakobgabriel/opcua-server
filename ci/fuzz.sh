@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the libFuzzer targets (server/tests/fuzz, clang) and runs each one for FUZZ_SECONDS from the seed corpus.
+# Builds the libFuzzer targets (server/tests/fuzz and server/connectors/*/tests, clang) and runs each one for FUZZ_SECONDS from the seed corpus.
 # A crash, a sanitizer report, a leak, a timeout or running out of memory fails the run; the input that did it is
 # left in $OUT as crash-*/leak-*/timeout-*/oom-* and reproduces with: build-fuzz/fuzz_<target> <file>
 #
@@ -11,7 +11,18 @@ PREFIX="${OPEN62541_PREFIX:-/opt/open62541}"
 OUT="${OUT:-$ROOT/server/build-fuzz/findings}"
 SECONDS_EACH="${FUZZ_SECONDS:-60}"
 TARGETS=("$@")
-[ ${#TARGETS[@]} -gt 0 ] || TARGETS=(sp_decode sp_topic mqtt nodeset_scan value parsers config s7 s7comm s7plus modbus ads fins cip melsec keyence panasonic bacnet pccc edge kube write_policy)
+if [ ${#TARGETS[@]} -eq 0 ]; then # the core's targets and those of every connector module
+    for f in "$ROOT"/server/tests/fuzz/fuzz_*.c "$ROOT"/server/connectors/*/tests/fuzz_*.c; do
+        t="${f##*/fuzz_}"
+        TARGETS+=("${t%.c}")
+    done
+fi
+corpus_of() { # its seed inputs
+    local d
+    for d in "$ROOT/server/tests/fuzz/corpus/$1" "$ROOT"/server/connectors/*/tests/corpus/"$1"; do
+        [ -d "$d" ] && echo "$d" && return
+    done
+}
 
 CC="${CC:-clang}" cmake -S "$ROOT/server" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DCMAKE_PREFIX_PATH="$PREFIX" -DOPCUA_SERVER_FUZZ=ON -DOPCUA_SERVER_TESTS=OFF -DOPCUA_SERVER_EXAMPLES=OFF
@@ -24,7 +35,7 @@ for t in "${TARGETS[@]}"; do
     work="$OUT/corpus_$t"
     mkdir -p "$work"
     echo "== fuzz_$t (${SECONDS_EACH}s)"
-    if ! "$BUILD_DIR/fuzz_$t" "$work" "$ROOT/server/tests/fuzz/corpus/$t" -max_total_time="$SECONDS_EACH" \
+    if ! "$BUILD_DIR/fuzz_$t" "$work" $(corpus_of "$t") -max_total_time="$SECONDS_EACH" \
         -max_len=8192 -timeout=10 -rss_limit_mb=2048 -print_final_stats=1 -artifact_prefix="$OUT/${t}-" \
         >"$OUT/$t.log" 2>&1; then
         echo "fuzz_$t FAILED:"

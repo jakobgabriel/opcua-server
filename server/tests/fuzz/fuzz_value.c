@@ -1,7 +1,6 @@
 /* Values written through the API, routes and bridges: JSON from outside, coerced to every type. */
 #include "fuzz_common.h"
 #include "gw_err.h"
-#include "gw_modbus.h"
 #include "gw_util.h"
 #include "gw_value.h"
 
@@ -31,17 +30,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         memset(&v, 0, sizeof v);
         if (gw_value_from_json(copy, &v, &err)) gw_value_clear(&v); /* consumes copy */
         gw_err_clear(&err);
-        /* Modbus: encode the value at a parsed address, decode it again */
-        mb_defaults d = {1, 0, "abcd"};
-        mb_addr a;
-        char *why = NULL;
-        if (mb_parse_address(pointer, &d, &a, &why)) {
-            uint16_t regs[8] = {0};
-            gw_err e2 = {0};
-            if (mb_count(&a) <= 8 && mb_encode(&a, doc, regs, &e2)) cJSON_Delete(mb_decode(&a, regs));
-            gw_err_clear(&e2);
-        }
-        free(why);
         cJSON_Delete(doc);
     }
     free(doc_text);

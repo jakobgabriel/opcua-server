@@ -9,7 +9,7 @@
 
 #include "gw_mqtt.h"
 #include "gw_mqtt_io.h"
-#include "gw_conn.h"
+#include "gw_conns.h"
 #include "gw_mqtt_pkt.h"
 
 #define GW_MQTT_V3_INFLIGHT 20      /* QoS 1/2 messages in flight to an MQTT 3.1.1 broker */
