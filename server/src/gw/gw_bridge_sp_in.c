@@ -200,17 +200,17 @@ static bool spec_differs(const gw_tag *t, const cJSON *spec) {
     if (!gw_str_eq(t->unit, str_or_null(spec, "unit")) || !gw_str_eq(t->description, str_or_null(spec, "description")))
         return true;
     const cJSON *eu = cJSON_GetObjectItem(spec, "eu_range");
-    if (!eu != !t->has_eu) return true;
-    return eu && (gw_json_num(eu, "low", 0) != t->eu_low || gw_json_num(eu, "high", 0) != t->eu_high);
+    return !eu != !t->has_eu || (eu && (gw_json_num(eu, "low", 0) != t->eu_low || gw_json_num(eu, "high", 0) != t->eu_high));
 }
 
-static void replace_tag(gw_bridge *b, gw_tag *t, cJSON *spec) {
+static void replace_tag(gw_bridge *b, gw_tag *t, cJSON *spec /* taken */) {
     if (t->display_path && !cJSON_GetObjectItem(spec, "display_path"))
         cJSON_AddItemToObject(spec, "display_path", cJSON_Duplicate(t->display_path, true));
     gw_err e = {0};
     if (!gw_tags_replace(b->gw->tags, t->name, spec, &e))
         gw_bridge_warn(b, "tag_failed", t->name, "%s", e.message ? e.message : "cannot replace the tag");
     gw_err_clear(&e);
+    cJSON_Delete(spec);
 }
 
 static bool add_item(gw_bridge *b, gw_bitem *it, const cJSON *found, gw_err *err) {
