@@ -876,6 +876,7 @@ static void test_first_values(void) {
     /* counted here and not at the broker, which drops what a slow subscriber does not fetch */
     CHECKM(WAIT_FOR(bridge_num("first", "forwarded") >= FIRST_N, 20000), "every first value is forwarded (%g)",
            bridge_num("first", "forwarded"));
+    stop(&server_pid);
 }
 
 /* ---- modbus: a libmodbus TCP server (one client at a time) in a thread */
@@ -6107,11 +6108,21 @@ out:
     free(xml);
 }
 
+/* A server that is left running keeps the ports, and the next scenarios would test that one. */
+static void no_server_left(const char *scenario) {
+    if (server_pid <= 0) return;
+    CHECKM(false, "%s stops its server", scenario);
+    stop(&server_pid);
+}
+
 /* $E2E_ONLY: run only the scenarios whose name contains it */
 #define SCENARIO(fn)                                                         \
     do {                                                                     \
         const char *_only = getenv("E2E_ONLY");                             \
-        if (!_only || strstr(#fn, _only)) RUN(fn);                           \
+        if (!_only || strstr(#fn, _only)) {                                  \
+            RUN(fn);                                                         \
+            no_server_left(#fn);                                             \
+        }                                                                    \
     } while (0)
 
 static void cleanup(void) {
