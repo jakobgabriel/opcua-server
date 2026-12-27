@@ -844,6 +844,40 @@ static void test_mqtt_to_opcua(void) {
 
 static bool connector_state_is(const char *id, const char *want);
 
+/* ---- opcua-to-mqtt: the first value of every tag is forwarded, also one that comes in with the
+ * answer to the subscription */
+
+#define FIRST_N 2000
+
+static void test_first_values(void) {
+    char *c = cfg("\"demo\":{\"methods\":false,\"events\":false},\"hub\":{" HUB_AUTH
+                  "\"connectors\":[{\"id\":\"mq\",\"kind\":\"mqtt\",\"config\":{\"broker_url\":\"mqtt://127.0.0.1:%3$d\",\"reconnect\":{\"initial_ms\":200}}},"
+                  "{\"id\":\"loop\",\"kind\":\"opcua\",\"config\":{\"endpoint_url\":\"opc.tcp://127.0.0.1:%1$d\",\"publishing_interval_ms\":10}}]}}");
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) return;
+    int made = 0;
+    for (int i = 0; i < FIRST_N; i++) {
+        char *t = gw_printf("{\"name\":\"First/T%04d\",\"datatype\":\"int32\"}", i);
+        char *path = gw_printf("/tags/First%%2FT%04d/value", i), *v = gw_printf("{\"value\":%d}", i + 1);
+        made += api("POST", "/tags", t, NULL) == 201 && api("PUT", path, v, NULL) == 200;
+        free(t);
+        free(path);
+        free(v);
+    }
+    CHECKM(made == FIRST_N, "%d tags", made);
+    CHECKM(WAIT_FOR(connector_state_is("loop", "running") && connector_state_is("mq", "running"), 5000), "connectors run");
+    long st = api("POST", "/bridges",
+                  "{\"id\":\"first\",\"type\":\"opcua-to-mqtt\",\"source\":{\"connector\":\"loop\","
+                  "\"roots\":[\"nsu=urn:opcua-server:hub;s=folder:First\"]},\"target\":{\"connector\":\"mq\",\"prefix\":\"first\"},"
+                  "\"options\":{\"metadata\":false}}", NULL);
+    CHECKM(st == 201, "bridge created (%ld)", st);
+    /* counted here and not at the broker, which drops what a slow subscriber does not fetch */
+    CHECKM(WAIT_FOR(bridge_num("first", "forwarded") >= FIRST_N, 20000), "every first value is forwarded (%g)",
+           bridge_num("first", "forwarded"));
+}
+
 /* ---- modbus: a libmodbus TCP server (one client at a time) in a thread */
 
 typedef struct {
@@ -6317,6 +6351,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_write_plc_state);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);
+        SCENARIO(test_first_values);
         SCENARIO(test_opcua_to_mqtt);
         SCENARIO(test_source_loss);
         SCENARIO(test_sparkplug_to_opcua);

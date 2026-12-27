@@ -1,6 +1,6 @@
 # Files over the 500-line limit of ci/module_size.py, at most this many lines each.
 # Split a file to take it off; never add one.
- 1822 server/src/gw/gw_kind_opcua.c
+ 1814 server/src/gw/gw_kind_opcua.c
  1807 server/src/gw/gw_kind_sparkplug.c
  1647 server/src/gw/gw_kind_ads.c
  1531 server/src/gw/gw_conns.c

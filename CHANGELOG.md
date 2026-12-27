@@ -317,6 +317,9 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- **OPC UA connector: a first value could get lost.** When a server sent the first value together with
+  the answer to the subscription, it was dropped, and routes and bridges had no value until the next change.
+- **OPC UA connectors with different security policies** that started at the same moment could mix them up.
 - **Sparkplug edge nodes could stay without their devices after a reconnect** to the broker: the
   `opcua-to-sparkplug` bridge recognised a new session by a memory address, which can come again, and
   then sent no DBIRTH. The values were missing at the host until a restart.
