@@ -1,0 +1,150 @@
+{
+  "id": "panasonic",
+  "title": "Panasonic FP (MEWTOCOL-COM, TCP / UDP)",
+  "version": "1.0.0",
+  "capabilities": [
+    "read",
+    "write"
+  ],
+  "address_syntax": "<device><number>[.<bit>][:<type>[:<order>]]  device X|Y|R|L (word and one hexadecimal digit)|WX|WY|WR|WL|DT|LD|FL|T|C|SV|EV; bit .0-.F of DT, LD and FL; type bool|int16|uint16|int32|uint32|int64|uint64|float32|float64|bcd16|bcd32|string<n>; order abcd|cdab|badc|dcba  e.g. DT100, DT200:float32, R10A, WR10, DT300.A, EV5",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "host"
+    ],
+    "properties": {
+      "host": {
+        "type": "string",
+        "description": "The PLC's Ethernet port, its Ethernet unit, or a serial device server",
+        "examples": [
+          "192.168.0.10"
+        ]
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "description": "The port of the PLC's MEWTOCOL-COM connection",
+        "default": 9094
+      },
+      "transport": {
+        "enum": [
+          "tcp",
+          "udp"
+        ],
+        "default": "tcp",
+        "description": "TCP (recommended) or UDP, as the PLC's connection is set"
+      },
+      "station": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 99,
+        "default": 1,
+        "description": "The PLC's station number; 0 addresses whoever is connected (EE)"
+      },
+      "frame": {
+        "enum": [
+          "auto",
+          "standard",
+          "expansion"
+        ],
+        "default": "auto",
+        "description": "Frame length: standard up to 118 characters, expansion up to 2048; auto tries expansion frames at each connect and falls back"
+      },
+      "byte_order": {
+        "enum": [
+          "abcd",
+          "cdab",
+          "badc",
+          "dcba"
+        ],
+        "default": "cdab",
+        "description": "Order of 32- and 64-bit values: cdab low word first (FP), abcd high word first, badc and dcba with the bytes of each word swapped"
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 1000,
+        "description": "How long to wait for each reply; a command that times out makes its values bad"
+      },
+      "reconnect_after_timeouts": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 3,
+        "description": "Reconnect after this many timeouts in a row; 0 never"
+      },
+      "status_interval_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 5000,
+        "description": "How often the operating mode and the self-diagnostic error (RT) are read (0: never); PROG makes values uncertain"
+      },
+      "poll_interval_ms": {
+        "type": "integer",
+        "minimum": 50,
+        "default": 1000,
+        "description": "Poll interval of routes and bridges from this connector that set none"
+      },
+      "quarantine_s": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 3600,
+        "default": 60,
+        "description": "An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll"
+      },
+      "max_words": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 509,
+        "default": 509,
+        "description": "Words per read command; a standard frame holds 27"
+      },
+      "max_gap": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 508,
+        "default": 0,
+        "description": "Unused words a batched read may span to join two addresses"
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Writes held while reconnecting (0: they fail with 503)"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000,
+            "description": "First delay before reconnecting"
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2,
+            "description": "Each further delay is the previous one times this factor"
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000,
+            "description": "Longest delay between two attempts"
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2,
+            "description": "Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step"
+          }
+        },
+        "description": "Back-off between connection attempts after a failure or a lost connection"
+      }
+    }
+  }
+}

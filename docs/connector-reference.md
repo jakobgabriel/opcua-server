@@ -36,6 +36,7 @@ Settings that every kind shares:
 | [`fins`](#fins) | Omron FINS (TCP / UDP) | read, write |
 | [`melsec`](#melsec) | Mitsubishi MELSEC (MC protocol / SLMP, TCP / UDP) | read, write |
 | [`keyence`](#keyence) | Keyence KV (Host Link / upper link, TCP / UDP) | read, write |
+| [`panasonic`](#panasonic) | Panasonic FP (MEWTOCOL-COM, TCP / UDP) | read, write |
 | [`bacnet`](#bacnet) | BACnet/IP (ReadProperty, ReadPropertyMultiple, WriteProperty) | read, write, browse |
 | [`cip`](#cip) | EtherNet/IP (CIP): Allen-Bradley Logix, Micro800, Omron NJ/NX | read, write, browse |
 | [`pccc`](#pccc) | Allen-Bradley SLC 500 / MicroLogix (PCCC over EtherNet/IP) | read, write |
@@ -257,6 +258,35 @@ Settings that every kind shares:
 | `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
 | `max_words` | integer (1–1000) | `1000` | Words per read command |
 | `max_gap` | integer (0–999) | `0` | Unused words a batched read may span to join two addresses |
+| `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
+| `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
+| `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |
+| `reconnect.factor` | number (≥ 1) | `2` | Each further delay is the previous one times this factor |
+| `reconnect.max_ms` | integer (≥ 10) | `60000` | Longest delay between two attempts |
+| `reconnect.jitter` | number (0–1) | `0.2` | Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step |
+
+## `panasonic`
+
+**Panasonic FP (MEWTOCOL-COM, TCP / UDP).** How it works: [Panasonic FP](panasonic-fp.md).
+
+- Capabilities: `read`, `write`
+- Addresses: `<device><number>[.<bit>][:<type>[:<order>]]  device X|Y|R|L (word and one hexadecimal digit)|WX|WY|WR|WL|DT|LD|FL|T|C|SV|EV; bit .0-.F of DT, LD and FL; type bool|int16|uint16|int32|uint32|int64|uint64|float32|float64|bcd16|bcd32|string<n>; order abcd|cdab|badc|dcba  e.g. DT100, DT200:float32, R10A, WR10, DT300.A, EV5`
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `host` **required** | string |  | The PLC's Ethernet port, its Ethernet unit, or a serial device server |
+| `port` | integer (1–65535) | `9094` | The port of the PLC's MEWTOCOL-COM connection |
+| `transport` | `tcp` \| `udp` | `tcp` | TCP (recommended) or UDP, as the PLC's connection is set |
+| `station` | integer (0–99) | `1` | The PLC's station number; 0 addresses whoever is connected (EE) |
+| `frame` | `auto` \| `standard` \| `expansion` | `auto` | Frame length: standard up to 118 characters, expansion up to 2048; auto tries expansion frames at each connect and falls back |
+| `byte_order` | `abcd` \| `cdab` \| `badc` \| `dcba` | `cdab` | Order of 32- and 64-bit values: cdab low word first (FP), abcd high word first, badc and dcba with the bytes of each word swapped |
+| `timeout_ms` | integer (≥ 10) | `1000` | How long to wait for each reply; a command that times out makes its values bad |
+| `reconnect_after_timeouts` | integer (≥ 0) | `3` | Reconnect after this many timeouts in a row; 0 never |
+| `status_interval_ms` | integer (≥ 0) | `5000` | How often the operating mode and the self-diagnostic error (RT) are read (0: never); PROG makes values uncertain |
+| `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
+| `max_words` | integer (1–509) | `509` | Words per read command; a standard frame holds 27 |
+| `max_gap` | integer (0–508) | `0` | Unused words a batched read may span to join two addresses |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
 | `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
 | `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |

@@ -49,6 +49,7 @@ const CONNECTORS = [
       ['fins', 'Omron CS/CJ/CP, NJ/NX (FINS)', '/docs/omron-fins', 'fins-to-opcua'],
       ['melsec', 'Mitsubishi iQ-R, iQ-F, Q, L (MC protocol)', '/docs/mitsubishi-melsec', 'melsec-to-opcua'],
       ['keyence', 'Keyence KV (Host Link)', '/docs/keyence-kv', 'keyence-to-opcua'],
+      ['panasonic', 'Panasonic FP (MEWTOCOL-COM)', '/docs/panasonic-fp', 'panasonic-to-opcua'],
       ['bacnet', 'BACnet/IP building automation, also via routers', '/docs/bacnet', 'bacnet-to-opcua'],
       ['modbus', 'Modbus TCP and RTU devices', '/docs/connectors#modbus', 'modbus-to-opcua'],
     ],

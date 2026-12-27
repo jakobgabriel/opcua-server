@@ -1,6 +1,6 @@
 # REST API
 
-The hub (`opcua-hub`) serves a JSON API on port 8080 under `/api/v1`. The
+The gateway (the *hub*, in the server process) serves a JSON API on port 8080 under `/api/v1`. The
 OpenAPI 3.1 document is at `/api/v1/openapi.json`, and an interactive UI is at
 `/api/v1/docs` (turn it off with `hub.docs_ui: false`). Every connector kind adds
 its config schema to the document as `ConnectorConfig_<kind>`.

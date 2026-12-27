@@ -26,7 +26,7 @@ char *gw_edge_topic(const char *edge_id, const char *leaf) { return gw_printf(GW
 const char *gw_edge_bridge_type(const char *kind) {
     static const char *const MAP[][2] = {{"ads", "ads-to-opcua"},       {"bacnet", "bacnet-to-opcua"},
                                          {"fins", "fins-to-opcua"},     {"cip", "cip-to-opcua"},
-                                         {"keyence", "keyence-to-opcua"}, {"melsec", "melsec-to-opcua"}, {"modbus", "modbus-to-opcua"},
+                                         {"keyence", "keyence-to-opcua"}, {"panasonic", "panasonic-to-opcua"}, {"melsec", "melsec-to-opcua"}, {"modbus", "modbus-to-opcua"},
                                          {"pccc", "pccc-to-opcua"},     {"s7", "s7-to-opcua"},
                                          {"s7plus", "s7plus-to-opcua"}};
     for (size_t i = 0; kind && i < sizeof MAP / sizeof MAP[0]; i++)

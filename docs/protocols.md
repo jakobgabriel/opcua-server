@@ -2,7 +2,7 @@
 
 opcua-server is one C binary: an OPC UA server (open62541) with a gateway in the same process.
 The gateway speaks **OPC UA, MQTT, Sparkplug B, WebSocket, HTTP, Modbus, Siemens S7 (S7comm and
-S7CommPlus), Beckhoff ADS, EtherNet/IP, PCCC, Omron FINS, Mitsubishi MELSEC, Keyence KV and BACnet/IP**, and moves data in both
+S7CommPlus), Beckhoff ADS, EtherNet/IP, PCCC, Omron FINS, Mitsubishi MELSEC, Keyence KV, Panasonic FP and BACnet/IP**, and moves data in both
 directions between each of them and the OPC UA address space.
 
 *Inbound* means into OPC UA: values, writes and calls that arrive over another protocol show up
@@ -25,6 +25,7 @@ server) appear in the other protocol.
 | **Omron FINS** | `fins-to-opcua` bridge (point list, one batched poll); `fins` connector + routes | write-back of `writable` points; routes (tag → DM, CIO, W, H, A, EM word or bit) |
 | **Mitsubishi MELSEC** (MC protocol) | `melsec-to-opcua` bridge (point list, one batched poll); `melsec` connector + routes | write-back of `writable` points; routes (tag → D, W, R, ZR, M, Y … word or bit device) |
 | **Keyence KV** (Host Link) | `keyence-to-opcua` bridge (point list, batched reads); `keyence` connector + routes | write-back of `writable` points; routes (tag → DM, EM, W, MR, R, TC … word, relay or value) |
+| **Panasonic FP** (MEWTOCOL-COM) | `panasonic-to-opcua` bridge (point list, batched reads); `panasonic` connector + routes | write-back of `writable` points; routes (tag → DT, LD, FL, R, Y, WR, EV … word, relay or value) |
 | **BACnet/IP** | `bacnet-to-opcua` bridge (point list, ReadPropertyMultiple); `bacnet` connector + routes | write-back of `writable` points at a priority, `null` relinquishes; routes (tag → present-value or property) |
 | **HTTP / REST** | REST API (`PUT /tags/{name}/value`, batch writes); `rest` connector polling and webhooks + routes | REST API (read, history), SSE `/api/v1/stream`; `rest` connector push + routes |
 
@@ -53,7 +54,9 @@ connector kinds in [connectors.md](connectors.md) and [sparkplug.md](sparkplug.m
   tag (or a remote node); every outbound path can start at a tag or any node of any OPC UA server.
 - **Connectors** are protocol endpoints: `opcua` (the built-in `local` is this server), `mqtt`,
   `sparkplug` (role `host`, `edge` or `both`), `websocket` (mode `client` or `server`), `rest`,
-  `modbus` (TCP or RTU), `s7` (Siemens S7comm), `s7plus` (S7CommPlus, symbolic) `ads` (Beckhoff TwinCAT), `fins` (Omron) and `cip` (Allen-Bradley Logix over EtherNet/IP).
+  `modbus` (TCP or RTU), `s7` (Siemens S7comm), `s7plus` (S7CommPlus, symbolic), `ads` (Beckhoff TwinCAT),
+  `fins` (Omron), `melsec` (Mitsubishi), `keyence` (Keyence KV), `panasonic` (Panasonic FP), `cip` (Allen-Bradley
+  Logix over EtherNet/IP), `pccc` (SLC 500, MicroLogix) and `bacnet` (building automation).
 - **Routes** move single values between a tag and a connector address, with extract, scale,
   deadband and rate limit.
 - **Bridges** mirror a whole tree and follow it as items appear and disappear.

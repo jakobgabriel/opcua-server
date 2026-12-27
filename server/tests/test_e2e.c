@@ -58,7 +58,7 @@ static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
 static int mq_tls_port;
 static bool have_tls_broker;
-static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port, melsec_port, keyence_port, bacnet_port, pccc_port;
+static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port, melsec_port, keyence_port, panasonic_port, bacnet_port, pccc_port;
 static pid_t broker_pid, server_pid;
 static bool have_broker;
 static int scenario_no;
@@ -4902,6 +4902,194 @@ out:
     stop(&e.pid);
 }
 
+/* ---- panasonic: the FP emulator (tests/fixtures/panasonic_emulator.py, Python stdlib only) in a
+ * child process, MEWTOCOL-COM over TCP and UDP on one port. Driven through files ("poke", "mode",
+ * "error", "mute", "late", "refuse", "protect", "standard", "drop"); it writes "mem.json" and "stats.json". */
+
+static bool panasonic_emu_start(ads_emu *e) {
+    char ps[16], log[340];
+    snprintf(ps, sizeof ps, "%d", panasonic_port);
+    snprintf(log, sizeof log, "%s/emulator.log", e->dir);
+    char *script = gw_printf("%s/panasonic_emulator.py", FIXTURES_DIR);
+    char *argv[] = {"/usr/bin/python3", "-I", script, ps, e->dir, NULL};
+    e->pid = spawn(argv, log);
+    free(script);
+    if (e->pid <= 0) return false;
+    bool up = WAIT_FOR(port_open(panasonic_port) || waitpid(e->pid, NULL, WNOHANG) != 0, 15000) && port_open(panasonic_port);
+    if (!up) stop(&e->pid);
+    return up;
+}
+
+static void test_panasonic(void) {
+    if (access("/usr/bin/python3", X_OK)) {
+        fprintf(stderr, "SKIP test_panasonic: no /usr/bin/python3\n");
+        return;
+    }
+    ads_emu e = {0};
+    snprintf(e.dir, sizeof e.dir, "%s/panasonic", workdir);
+    mkdir(e.dir, 0755);
+    bool listening = panasonic_emu_start(&e);
+    CHECKM(listening, "the FP emulator listens on %d", panasonic_port);
+    if (!listening) return;
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"FP/Temp\",\"datatype\":\"double\"},{\"name\":\"FP/Out\",\"datatype\":\"int16\"},{\"name\":\"FP/Udp\",\"datatype\":\"int32\"}],"
+        "\"connectors\":[{\"id\":\"plc\",\"kind\":\"panasonic\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"status_interval_ms\":200,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}},"
+        "{\"id\":\"plcu\",\"kind\":\"panasonic\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"transport\":\"udp\","
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"status_interval_ms\":0,\"reconnect_after_timeouts\":0}}],"
+        "\"routes\":[{\"id\":\"temp\",\"source\":\"plc:DT100:float32\",\"target\":\"tag:FP/Temp\"},"
+        "{\"id\":\"udp\",\"source\":\"plcu:DT5\",\"target\":\"tag:FP/Udp\"},"
+        "{\"id\":\"out\",\"source\":\"tag:FP/Out\",\"target\":\"plc:DT200:int16\"}],"
+        "\"bridges\":[{\"id\":\"cell\",\"type\":\"panasonic-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,"
+        "\"rates\":{\"slow\":60000},"
+        "\"points\":[{\"name\":\"Zone1/Temp\",\"address\":\"DT100:float32\",\"unit\":\"degC\"},"
+        "{\"name\":\"Zone1/Setpoint\",\"address\":\"DT201:int16\",\"scale\":0.1,\"writable\":true,\"rate\":\"slow\"},"
+        "{\"name\":\"Lamp\",\"address\":\"RA\",\"writable\":true},{\"name\":\"Input\",\"address\":\"X1F\"},"
+        "{\"name\":\"Timer\",\"address\":\"EV0\"},{\"name\":\"Done\",\"address\":\"T0\"},"
+        "{\"name\":\"Label\",\"address\":\"DT302:string6\"}]}}]}}",
+        HUB_AUTH, panasonic_port, panasonic_port);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && connector_state_is("plcu", "running"), 10000), "panasonic connectors connect over TCP and UDP");
+    CHECKM(WAIT_FOR(tag_num("FP/Temp") == 12.5, 4000), "float32 in DT, low word first -> tag (%g)", tag_num("FP/Temp"));
+    CHECKM(WAIT_FOR(tag_num("FP/Udp") == 5 && ads_stat(&e, "udp") > 0, 2000), "a word over UDP");
+    CHECKM(WAIT_FOR(tag_num("Panasonic/plc/Zone1/Temp") == 12.5 && tag_num("Panasonic/plc/Timer") == 100 && tag_value_json("Panasonic/plc/Done", "true") &&
+                        tag_value_json("Panasonic/plc/Input", "true") && tag_value_json("Panasonic/plc/Lamp", "false") &&
+                        tag_value_json("Panasonic/plc/Label", "\"Line 1\""),
+                    3000),
+           "bridge points: float, timer value and contact, relays and a string");
+    CHECKM(tag_field_is("Panasonic/plc/Zone1/Temp", "unit", "degC") && tag_field_is("Panasonic/plc/Zone1/Temp", "datatype", "float") &&
+               tag_field_is("Panasonic/plc/Done", "access", "read") && tag_field_is("Panasonic/plc/Lamp", "access", "readwrite"),
+           "their unit, datatype and access");
+    ads_file(&e, "poke", "D100 0 16752\nD5 7\nD350 171\n"); /* 15.0, 7, not BCD */
+    CHECKM(WAIT_FOR(tag_num("FP/Temp") == 15 && tag_num("FP/Udp") == 7, 3000), "PLC changes are polled");
+
+    cJSON *res = NULL;
+    double r0 = ads_stat(&e, "read");
+    long st = api("POST", "/connectors/plc/read",
+                  "{\"addresses\":[\"DT0\",\"DT1\",\"DT2:int32\",\"DT9\",\"DT40000\",\"WR0\",\"FL5\",\"DT300:bcd16\",\"DT350:bcd16\","
+                  "\"C1008\",\"EV1008\",\"SV1008:int16\",\"X1F\",\"DT10.1\",\"LD16\",\"T0\"]}",
+                  &res);
+    CHECKM(st == 200, "batched read (%ld)", st);
+    CHECKM(read_item_is(res, 0, "good", "0") && read_item_is(res, 1, "good", "1") && read_item_is(res, 2, "good", "196610") && read_item_is(res, 3, "good", "9"),
+           "words and an int32 (low word first)");
+    CHECKM(read_item_is(res, 4, "bad", NULL), "an address past the end of DT is bad");
+    CHECKM(refusal_is_quarantined("plc", "DT40000"), "a refused address is quarantined");
+    CHECKM(read_item_is(res, 5, "good", "32") && read_item_is(res, 6, "good", "5") && read_item_is(res, 7, "good", "1234") && read_item_is(res, 8, "bad", NULL),
+           "a word of relays, FL, BCD and an invalid BCD digit");
+    CHECKM(read_item_is(res, 9, "good", "false") && read_item_is(res, 10, "good", "7") && read_item_is(res, 11, "good", "10"), "a counter's contact, value and preset");
+    CHECKM(read_item_is(res, 12, "good", "true") && read_item_is(res, 13, "good", "true") && read_item_is(res, 14, "good", "1") && read_item_is(res, 15, "good", "true"),
+           "an input, a bit of a word (DT10 = 10), LD and a timer's contact");
+    cJSON_Delete(res);
+    CHECKM(WAIT_FOR(ads_stat(&e, "max_read") == 4 && ads_stat(&e, "read") > r0, 2000), "neighbours in one command (largest read %g)", ads_stat(&e, "max_read"));
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"DT0\",\"R100000\"]}", NULL);
+    CHECKM(st == 422, "a relay that does not exist is refused (%ld)", st);
+    CHECKM(ads_stat(&e, "expansion") > 0, "it found out that the PLC takes expansion frames");
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"T0\",\"T1\",\"T2\",\"T3\",\"T4\",\"T5\",\"T6\",\"T7\",\"T8\",\"T2000\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "true") && read_item_is(res, 8, "good", "false") && read_item_is(res, 9, "bad", NULL) &&
+               WAIT_FOR(ads_stat(&e, "max_contacts") == 8, 1000),
+           "contacts are read eight at a time, a missing one is bad alone");
+    cJSON_Delete(res);
+    ads_file(&e, "refuse", "");
+    sleep_ms(150);
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"DT0\",\"DT1\",\"DT2\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "0") && read_item_is(res, 2, "good", "2"), "a refused batch is read address by address (%ld)", st);
+    cJSON_Delete(res);
+    unlink_in(e.dir, "refuse");
+
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"RA\",\"value\":true}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(ads_mem_is(&e, "RA", "1") && ads_mem_is(&e, "RB", "0"), 2000), "a relay is written (%ld)", st);
+    CHECKM(WAIT_FOR(tag_value_json("Panasonic/plc/Lamp", "true"), 2000), "the bridge reads it back");
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"DT10:float32\",\"value\":-2.5}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(ads_mem_is(&e, "DT10", "0") && ads_mem_is(&e, "DT11", "49184"), 2000), "float32, low word first (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"T0\",\"value\":true}", NULL);
+    CHECKM(st == 422, "a timer's contact is read-only (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"DT1\",\"value\":70000}", NULL);
+    CHECKM(st == 422, "an out-of-range value is refused (%ld)", st);
+    ads_file(&e, "protect", "");
+    sleep_ms(150);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"DT1\",\"value\":5}", NULL);
+    CHECKM(st >= 500 && ads_mem_is(&e, "DT1", "1"), "a write-protected PLC: the write fails (%ld)", st);
+    unlink_in(e.dir, "protect");
+    sleep_ms(150);
+    put_value("FP/Out", "-12");
+    CHECKM(WAIT_FOR(ads_mem_is(&e, "DT200", "65524"), 3000), "tag write -> DT200");
+    UA_Client *ua = ua_connect();
+    CHECKM(ua != NULL, "OPC UA client connects");
+    if (ua) {
+        UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:hub");
+        CHECKM(ua_write_double(ua, ns, "Panasonic/plc/Zone1/Setpoint", 4) == UA_STATUSCODE_GOOD && WAIT_FOR(ads_mem_is(&e, "DT201", "40"), 3000),
+               "OPC UA write to a point, unscaled into DT201");
+        CHECKM(ua_write_double(ua, ns, "Panasonic/plc/Timer", 1) != UA_STATUSCODE_GOOD, "a read-only point refuses writes");
+        UA_Client_disconnect(ua);
+        UA_Client_delete(ua);
+    }
+    st = api("POST", "/bridges", "{\"id\":\"b1\",\"type\":\"panasonic-to-opcua\",\"source\":{\"connector\":\"plc\",\"points\":[{\"name\":\"X\",\"address\":\"T1\",\"writable\":true}]}}", NULL);
+    CHECKM(st == 422, "a writable contact point is refused (%ld)", st);
+
+    /* PROGRAM: degraded and uncertain; an error: degraded, values good */
+    ads_file(&e, "mode", "0");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "degraded") && tag_field_is("FP/Temp", "quality", "uncertain"), 3000), "PROGRAM: degraded, values uncertain");
+    unlink_in(e.dir, "mode");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("FP/Temp", "quality", "good"), 3000), "RUN: running and good again");
+    ads_file(&e, "error", "12");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "degraded"), 3000) && tag_field_is("FP/Temp", "quality", "good"), "an error of the PLC: degraded, values good");
+    unlink_in(e.dir, "error");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running"), 3000), "the error is cleared");
+
+    double conns = ads_stat(&e, "connections");
+    ads_file(&e, "drop", "");
+    CHECKM(WAIT_FOR(ads_stat(&e, "dropped") >= 1 && ads_stat(&e, "connections") > conns, 3000), "a closed connection is opened again");
+    bool good = true;
+    for (int i = 0; i < 10; i++) {
+        good = good && tag_field_is("FP/Temp", "quality", "good");
+        usleep(50000);
+    }
+    CHECKM(good && connector_state_is("plc", "running"), "without a gap");
+
+    /* late replies: with no number in them, one must not pass for the answer to another read */
+    ads_file(&e, "late", "");
+    sleep_ms(150);
+    bool wrong = false, timed_out = false;
+    for (int i = 0; i < 6; i++) {
+        char *q = gw_printf("{\"addresses\":[\"DT%d\"]}", 20 + i), want[16];
+        snprintf(want, sizeof want, "%d", 20 + i);
+        st = api("POST", "/connectors/plcu/read", q, &res);
+        free(q);
+        bool is_good = !read_item_is(res, 0, "bad", NULL);
+        timed_out = timed_out || !is_good;
+        wrong = wrong || (st == 200 && is_good && !read_item_is(res, 0, "good", want));
+        cJSON_Delete(res);
+    }
+    CHECKM(!wrong && timed_out, "a late reply is not taken for the next one (UDP)");
+    unlink_in(e.dir, "late");
+
+    ads_file(&e, "mute", "");
+    CHECKM(WAIT_FOR(connector_error_has("plc", "timed out") || connector_state_is("plc", "reconnecting"), 6000), "a PLC that hangs: after 3 timeouts it reconnects");
+    unlink_in(e.dir, "mute");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("FP/Temp", "quality", "good"), 6000), "the PLC answers again: running and good");
+
+    /* a PLC that knows standard frames only: found out at the next connect */
+    ads_file(&e, "standard", "");
+    sleep_ms(150);
+    st = api("PATCH", "/connectors/plc", "{\"config\":{\"max_gap\":100}}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(connector_state_is("plc", "running"), 6000), "a PLC without expansion frames (%ld)", st);
+    double seen = ads_stat(&e, "expansion");
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"DT0\",\"DT60\",\"DT99\",\"DT0:string60\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "0") && read_item_is(res, 1, "good", "60") && read_item_is(res, 2, "good", "99") &&
+               read_item_is(res, 3, "bad", NULL) && ads_stat(&e, "expansion") == seen,
+           "reads are split to fit standard frames; a value longer than one is bad");
+    cJSON_Delete(res);
+    stop(&server_pid);
+out:
+    stop(&e.pid);
+}
+
 /* ---- bacnet: the BACnet/IP device emulator (tests/fixtures/bacnet_emulator.py, Python stdlib
  * only) in a child process, plain and as a device behind a router (no ReadPropertyMultiple,
  * 480-byte APDUs, a long object-list). Driven through files ("poke", "status", "fault",
@@ -6784,7 +6972,7 @@ static void test_write_plc_state(void) {
         fprintf(stderr, "SKIP test_write_plc_state: no /usr/bin/python3\n");
         return;
     }
-    enum { ADS, FINS, MELSEC, KEYENCE, BACNET, PCCC, CIP, S7, N };
+    enum { ADS, FINS, MELSEC, KEYENCE, PANASONIC, BACNET, PCCC, CIP, S7, N };
     static const struct {
         const char *id, *address, *value, *file, *stop, *run; /* the emulator's file and what it takes to stop and run */
         const char *fault_file, *fault;                       /* NULL: no fault */
@@ -6793,6 +6981,7 @@ static void test_write_plc_state(void) {
         [FINS] = {"fins", "D10", "7", "mode", "0", "4", NULL, NULL},
         [MELSEC] = {"melsec", "D10", "7", "mode", "2", "0", NULL, NULL},
         [KEYENCE] = {"keyence", "DM10", "7", "mode", "0", "1", NULL, NULL},
+        [PANASONIC] = {"panasonic", "DT10", "7", "mode", "0", "1", NULL, NULL},
         [BACNET] = {"bacnet", "av:1", "2.5", "status", "3", "0", "status", "4"},
         [PCCC] = {"pccc", "N7:5", "7", "mode", "program", "run", "fault", ""},
         [CIP] = {"cip", "Setpoint", "7", "mode", "program", "run", "fault", ""},
@@ -6804,7 +6993,7 @@ static void test_write_plc_state(void) {
         mkdir(e[k].dir, 0755);
     }
     bool ok = ads_emu_start(&e[ADS], "4") && fins_emu_start(&e[FINS], "0") && melsec_emu_start(&e[MELSEC], melsec_port, "ql") &&
-              keyence_emu_start(&e[KEYENCE]) &&
+              keyence_emu_start(&e[KEYENCE]) && panasonic_emu_start(&e[PANASONIC]) &&
               bacnet_emu_start(&e[BACNET], bacnet_port, NULL) && pccc_emu_start(&e[PCCC], pccc_port, NULL) &&
               cip_emu_start(&e[CIP]);
     CHECKM(ok, "emulators listen");
@@ -6823,11 +7012,12 @@ static void test_write_plc_state(void) {
         "{\"id\":\"fins\",\"kind\":\"fins\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"melsec\",\"kind\":\"melsec\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"keyence\",\"kind\":\"keyence\"," LO "\"status_interval_ms\":0," WP ","
+        "{\"id\":\"panasonic\",\"kind\":\"panasonic\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"bacnet\",\"kind\":\"bacnet\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"pccc\",\"kind\":\"pccc\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"cip\",\"kind\":\"cip\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"s7\",\"kind\":\"s7\"," LO "\"rack\":0,\"slot\":2,\"cpu_state_check_ms\":0," WP "]}}",
-        HUB_AUTH, ads_port, ads_udp_port, fins_port, melsec_port, keyence_port, bacnet_port, pccc_port, cip_port, s7_port);
+        HUB_AUTH, ads_port, ads_udp_port, fins_port, melsec_port, keyence_port, panasonic_port, bacnet_port, pccc_port, cip_port, s7_port);
     char *c = cfg(body);
     free(body);
     ok = ok && start_server(c);
@@ -6895,6 +7085,7 @@ int main(int argc, char **argv) {
     /* two MELSEC emulators (Q and iQ-R), above the TLS broker's ports and below the ephemeral range */
     melsec_port = 32000 + (int)(getpid() % 384) * 2;
     keyence_port = 17000 + (int)(getpid() % 384) * 2;
+    panasonic_port = 16000 + (int)(getpid() % 384) * 2;
     bacnet_port = 19000 + (int)(getpid() % 384) * 2;
     pccc_port = 18000 + (int)(getpid() % 384) * 2;
     curl_global_init(CURL_GLOBAL_DEFAULT);
@@ -6922,6 +7113,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_fins);
     SCENARIO(test_melsec);
     SCENARIO(test_keyence);
+    SCENARIO(test_panasonic);
     SCENARIO(test_bacnet);
     SCENARIO(test_pccc);
     SCENARIO(test_cip);

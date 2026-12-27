@@ -1,0 +1,14 @@
+{
+  "id": "line1-symbols",
+  "type": "s7plus-to-opcua",
+  "source": {
+    "connector": "line1",
+    "points": [
+      {"name": "Oven/Temp", "address": "\"Oven_DB\".actualTemp", "unit": "°C"},
+      {"name": "Oven/Setpoint", "address": "\"Oven_DB\".setTemp", "unit": "°C", "writable": true},
+      {"name": "Oven/On", "address": "\"Oven_DB\".heating", "datatype": "bool"},
+      {"name": "Conveyor/Speed", "address": "\"Conveyor\".speed[1]", "datatype": "int16", "scale": 0.1}
+    ]
+  },
+  "target": {"root": "S7"}
+}

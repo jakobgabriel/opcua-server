@@ -8,6 +8,9 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Panasonic FP PLCs**: the `panasonic` connector kind and the `panasonic-to-opcua` bridge, an own
+  implementation of MEWTOCOL-COM over TCP and UDP for FP7, FP0H, FP-XH and others, with standard and expansion
+  frames. Also an edge PLC kind. Tested against an emulator, not yet on a real PLC.
 - **Keyence KV PLCs**: the `keyence` connector kind and the `keyence-to-opcua` bridge, an own implementation
   of Host Link (upper link) over TCP and UDP for KV-8000, KV-7000, KV-5000/3000, KV-NANO and KV-X500. Also
   an edge PLC kind. Tested against an emulator, not yet on a real PLC.
@@ -29,7 +32,7 @@ Notable changes to opcua-server. The format follows
 - The `modbus` connector learns which unused registers a device does not have and no longer reads
   across them (`max_gap`).
 - **Write policy for PLC connectors**: `write_policy` in the config of `modbus`, `s7`, `s7plus`,
-  `ads`, `fins`, `melsec`, `cip`, `pccc` and `bacnet` connectors, checked for every write whatever
+  `ads`, `fins`, `melsec`, `keyence`, `panasonic`, `cip`, `pccc` and `bacnet` connectors, checked for every write whatever
   its way (REST, route, bridge, method).
   - `mode` (`read_only`, `allowlist`, `open`) with `allow` and `deny` address patterns; limits per
     address (`min`, `max`, `max_step`, `values`); rates; `refuse_when` the PLC is stopped or

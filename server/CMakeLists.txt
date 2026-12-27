@@ -194,6 +194,11 @@ set(GW_SRC
     src/gw/gw_bridge_fins_in.c
     src/gw/gw_bridge_cip_in.c
     src/gw/gw_bridge_keyence_in.c
+    src/gw/gw_panasonic.c
+    src/gw/gw_panasonic_frame.c
+    src/gw/gw_kind_panasonic.c
+    src/gw/gw_kind_panasonic_io.c
+    src/gw/gw_bridge_panasonic_in.c
     src/gw/gw_bridge_melsec_in.c
     src/gw/gw_bridge_pccc_in.c
     src/gw/gw_bridge_bacnet_in.c
@@ -209,6 +214,7 @@ set(GW_RESOURCES
     "kind_ads|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/ads.json"
     "kind_fins|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/fins.json"
     "kind_keyence|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/keyence.json"
+    "kind_panasonic|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/panasonic.json"
     "kind_melsec|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/melsec.json"
     "kind_pccc|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/pccc.json"
     "kind_bacnet|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/bacnet.json"
@@ -318,7 +324,7 @@ if(OPCUA_SERVER_FUZZ)
     target_compile_options(cjson_local PRIVATE ${FUZZ_FLAGS})
     # gw_core is instrumented for the fuzzer here: the server binaries are not built in this tree
     set_target_properties(opcua-server PROPERTIES EXCLUDE_FROM_ALL ON)
-    foreach(t sp_decode sp_topic mqtt nodeset_scan value parsers config s7 s7comm s7plus modbus ads fins cip melsec keyence bacnet pccc edge kube write_policy)
+    foreach(t sp_decode sp_topic mqtt nodeset_scan value parsers config s7 s7comm s7plus modbus ads fins cip melsec keyence panasonic bacnet pccc edge kube write_policy)
         add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.c)
         target_compile_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
         target_link_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined)

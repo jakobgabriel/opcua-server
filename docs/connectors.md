@@ -2,10 +2,11 @@
 
 A **connector** links the hub to one external system: another OPC UA server,
 an MQTT broker, a Sparkplug B network, a WebSocket endpoint, an HTTP API, a
-Modbus device. Every
+PLC or another device. Every
 connector kind implements the same contract, so the REST API, routes, bridges
 and the tag registry work with any of them the same way. Built-in kinds:
-`opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus`, `s7`, `s7plus` (all in C, in the server
+`opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`,
+`keyence`, `panasonic`, `cip`, `pccc` and `bacnet` (all in C, in the server
 binary). See [protocols.md](protocols.md) for what each one carries in which
 direction.
 
@@ -85,7 +86,7 @@ does not cost these requests in every poll, the address is put in *quarantine*:
 - When everything a poll wants is in quarantine, one address is still asked, so that a dead
   connection is noticed.
 
-This holds for `s7`, `s7plus`, `ads`, `modbus`, `fins`, `melsec`, `keyence`, `cip`, `pccc` and `bacnet`.
+This holds for `s7`, `s7plus`, `ads`, `modbus`, `fins`, `melsec`, `keyence`, `panasonic`, `cip`, `pccc` and `bacnet`.
 `quarantine_s: 0` in the connector's config asks for every address in every poll.
 
 ## Values
@@ -152,7 +153,12 @@ kind, with its type, default and meaning, is listed in the
 | [`s7plus`](#s7plus) | Siemens S7-1200/1500, optimized DBs | ✓ | ✓ | polled | symbols | TLS, access-level password |
 | [`ads`](#ads) | Beckhoff TwinCAT 2/3 | ✓ sum reads | ✓ | device notifications | symbol table | structs, arrays, route setup |
 | [`fins`](#fins) | Omron CS/CJ/CP, NJ/NX | ✓ batched | ✓ | polled | — | CPU mode and errors |
+| [`melsec`](#melsec) | Mitsubishi iQ-R, iQ-F, Q, L (MC protocol) | ✓ batched | ✓ | polled | — | CPU status |
+| [`keyence`](#keyence) | Keyence KV (Host Link) | ✓ batched | ✓ | polled | — | operating mode, error number |
+| [`panasonic`](#panasonic) | Panasonic FP (MEWTOCOL-COM) | ✓ batched | ✓ | polled | — | operating mode, self-diagnostic error |
 | [`cip`](#cip) | Allen-Bradley ControlLogix, CompactLogix, Micro800 (EtherNet/IP) | ✓ Multiple Service Packets | ✓ | polled | tag list, UDT members | UDTs, arrays, mode and faults |
+| [`pccc`](#pccc) | Allen-Bradley SLC 500, MicroLogix (PCCC) | ✓ batched | ✓ | polled | — | mode and faults |
+| [`bacnet`](#bacnet) | Building automation (BACnet/IP) | ✓ ReadPropertyMultiple | ✓ | polled | object list | write priorities |
 | [`modbus`](#modbus) | Modbus TCP and RTU devices | ✓ batched | ✓ | polled | — | broadcast, RS-485 |
 | [`mqtt`](#mqtt) | MQTT brokers | — | publish | topics, wildcards | — | MQTT 5, last will |
 | [`sparkplug`](#sparkplug) | Sparkplug B 3.0 | ✓ (cached) | commands | BIRTH/DATA | nodes, metrics | host and edge roles |
@@ -221,7 +227,7 @@ values uncertain. See [Omron FINS](omron-fins.md).
 
 All settings: [connector reference](connector-reference.md#fins).
 
-## melsec
+### `melsec`
 
 ```json
 {"id": "press2", "kind": "melsec", "config": {"host": "192.168.3.39", "port": 5000, "series": "fx5"}}
@@ -238,7 +244,7 @@ STOP and PAUSE make the connector degraded and values uncertain. See
 
 All settings: [connector reference](connector-reference.md#melsec).
 
-## keyence
+### `keyence`
 
 ```json
 {"id": "cell1", "kind": "keyence", "config": {"host": "192.168.0.10"}}
@@ -252,7 +258,22 @@ degraded and values uncertain. See [Keyence KV](keyence-kv.md).
 
 All settings: [connector reference](connector-reference.md#keyence).
 
-## bacnet
+### `panasonic`
+
+```json
+{"id": "feeder1", "kind": "panasonic", "config": {"host": "192.168.1.5"}}
+```
+
+Panasonic FP controllers (FP7, FP0H, FP-XH and others with Ethernet, older ones through a serial device
+server) over MEWTOCOL-COM, over TCP or UDP, with an own C implementation. Addresses are the PLC's devices:
+`DT100`, `DT100:float32`, `R10A`, `X1F`, `WR10`, `DT10.A`, `EV5`. Reads are batched into commands of up to
+509 words, 27 for a PLC without expansion frames, which the connector finds out; a refused batch is read
+address by address. PROG makes the connector degraded and values uncertain. See
+[Panasonic FP](panasonic-fp.md).
+
+All settings: [connector reference](connector-reference.md#panasonic).
+
+### `bacnet`
 
 ```json
 {"id": "ahu1", "kind": "bacnet", "config": {"host": "192.168.10.50", "device_instance": 1234}}
@@ -269,7 +290,7 @@ device's object-list with the object names. See [BACnet/IP](bacnet.md).
 
 All settings: [connector reference](connector-reference.md#bacnet).
 
-## pccc
+### `pccc`
 
 ```json
 {"id": "mixer1", "kind": "pccc", "config": {"host": "192.168.1.20"}}
