@@ -618,6 +618,92 @@
     }
    },
    {
+    "id": "panasonicbad",
+    "kind": "panasonic",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11130,
+     "max_gap": 20,
+     "write_policy": {
+      "mode": "open",
+      "verify": true,
+      "record_previous": true,
+      "limits": {
+       "*": {
+        "max_step": 1000
+       },
+       "*0": {
+        "min": -1000,
+        "max": 100000
+       }
+      },
+      "rate": {
+       "per_second": 50,
+       "per_address_ms": 20
+      },
+      "refuse_when": [
+       "program",
+       "fault"
+      ]
+     }
+    }
+   },
+   {
+    "id": "panasonicudp",
+    "kind": "panasonic",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11129,
+     "transport": "udp",
+     "frame": "standard"
+    }
+   },
+   {
+    "id": "panasonicjunk",
+    "kind": "panasonic",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11131
+    }
+   },
+   {
+    "id": "panasonicjunkudp",
+    "kind": "panasonic",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11131,
+     "transport": "udp"
+    }
+   },
+   {
     "id": "bacnetbad",
     "kind": "bacnet",
     "config": {
@@ -975,6 +1061,30 @@
     "datatype": "double"
    },
    {
+    "name": "FP/Temp",
+    "datatype": "double"
+   },
+   {
+    "name": "FP/Label",
+    "datatype": "string"
+   },
+   {
+    "name": "FP/Out",
+    "datatype": "int16"
+   },
+   {
+    "name": "FP/Junk",
+    "datatype": "double"
+   },
+   {
+    "name": "FP/JunkUdp",
+    "datatype": "double"
+   },
+   {
+    "name": "FP/Udp",
+    "datatype": "double"
+   },
+   {
     "name": "BN/Temp",
     "datatype": "double"
    },
@@ -1265,6 +1375,36 @@
     "id": "kv-junk-udp",
     "source": "keyencejunkudp:MR0:bcd32",
     "target": "tag:KV/JunkUdp"
+   },
+   {
+    "id": "fp-temp",
+    "source": "panasonicbad:DT100:float32",
+    "target": "tag:FP/Temp"
+   },
+   {
+    "id": "fp-label",
+    "source": "panasonicbad:DT302:string6",
+    "target": "tag:FP/Label"
+   },
+   {
+    "id": "fp-out",
+    "source": "tag:FP/Out",
+    "target": "panasonicbad:DT200"
+   },
+   {
+    "id": "fp-udp",
+    "source": "panasonicudp:DT0:int64",
+    "target": "tag:FP/Udp"
+   },
+   {
+    "id": "fp-junk",
+    "source": "panasonicjunk:DT100:float64",
+    "target": "tag:FP/Junk"
+   },
+   {
+    "id": "fp-junk-udp",
+    "source": "panasonicjunkudp:WR0:bcd32",
+    "target": "tag:FP/JunkUdp"
    },
    {
     "id": "bn-temp",
@@ -2038,6 +2178,130 @@
       {
        "name": "Far",
        "address": "DM40000"
+      }
+     ]
+    }
+   },
+   {
+    "id": "panasonicbad-points",
+    "type": "panasonic-to-opcua",
+    "source": {
+     "connector": "panasonicbad",
+     "poll_interval_ms": 200,
+     "rates": {
+      "fast": 50
+     },
+     "points": [
+      {
+       "name": "Temp",
+       "address": "DT100:float32",
+       "writable": true,
+       "rate": "fast"
+      },
+      {
+       "name": "Words",
+       "address": "DT0:uint64"
+      },
+      {
+       "name": "Relay",
+       "address": "R5",
+       "writable": true
+      },
+      {
+       "name": "Input",
+       "address": "X1F"
+      },
+      {
+       "name": "T",
+       "address": "EV0",
+       "writable": true
+      },
+      {
+       "name": "Done",
+       "address": "T0"
+      },
+      {
+       "name": "CountDone",
+       "address": "C1008"
+      },
+      {
+       "name": "File",
+       "address": "FL100",
+       "scale": 0.5
+      },
+      {
+       "name": "Bit",
+       "address": "DT10.A"
+      },
+      {
+       "name": "Link",
+       "address": "LD1"
+      },
+      {
+       "name": "Far",
+       "address": "DT40000"
+      }
+     ]
+    }
+   },
+   {
+    "id": "panasonicjunk-points",
+    "type": "panasonic-to-opcua",
+    "source": {
+     "connector": "panasonicjunk",
+     "poll_interval_ms": 200,
+     "rates": {
+      "fast": 50
+     },
+     "points": [
+      {
+       "name": "Temp",
+       "address": "DT100:float32",
+       "writable": true,
+       "rate": "fast"
+      },
+      {
+       "name": "Words",
+       "address": "DT0:uint64"
+      },
+      {
+       "name": "Relay",
+       "address": "R5",
+       "writable": true
+      },
+      {
+       "name": "Input",
+       "address": "X1F"
+      },
+      {
+       "name": "T",
+       "address": "EV0",
+       "writable": true
+      },
+      {
+       "name": "Done",
+       "address": "T0"
+      },
+      {
+       "name": "CountDone",
+       "address": "C1008"
+      },
+      {
+       "name": "File",
+       "address": "FL100",
+       "scale": 0.5
+      },
+      {
+       "name": "Bit",
+       "address": "DT10.A"
+      },
+      {
+       "name": "Link",
+       "address": "LD1"
+      },
+      {
+       "name": "Far",
+       "address": "DT40000"
       }
      ]
     }

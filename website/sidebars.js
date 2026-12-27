@@ -15,7 +15,7 @@ const sidebars = {
       type: 'category',
       label: 'Gateway',
       collapsed: false,
-      items: ['bridges', 'connectors', 'connector-reference', 'plc-writes', 'siemens-s7', 'beckhoff-ads', 'omron-fins', 'mitsubishi-melsec', 'keyence-kv', 'allen-bradley-cip', 'allen-bradley-pccc', 'bacnet', 'sparkplug', 'edge-fleet', 'pubsub'],
+      items: ['bridges', 'connectors', 'connector-reference', 'plc-writes', 'siemens-s7', 'beckhoff-ads', 'omron-fins', 'mitsubishi-melsec', 'keyence-kv', 'panasonic-fp', 'allen-bradley-cip', 'allen-bradley-pccc', 'bacnet', 'sparkplug', 'edge-fleet', 'pubsub'],
     },
     {
       type: 'category',

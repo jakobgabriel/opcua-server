@@ -142,6 +142,23 @@ Server-wide limits; unset keys keep the open62541 default.
   `hub.method_timeout_ms` (default 15000) bounds a call of a gateway method before
   the server answers `BadTimeout` (see [methods](methods.md#gateway-methods)).
 
+### `hub`
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `hub.enabled` | `true` | `false`: the OPC UA server only, without the gateway. |
+| `hub.listen` | `0.0.0.0:8080` | Address and port of the HTTP and WebSocket API. |
+| `hub.docs_ui` | `true` | The interactive API page at `/api/v1/docs`. |
+| `hub.auth.tokens` | | API tokens with their roles and scopes, see [REST API](rest-api.md#authentication-and-roles). |
+| `hub.auth.tokens_file` | | A JSON file with more tokens: an array, or `{"tokens": [...]}`, in the same form. |
+| `hub.auth.allow_anonymous` | `false` | Serve the API without tokens. |
+| `hub.persist` | `false` | Save objects created through the API to `hub.state_file` and load them at the next start, see [Persistence](rest-api.md#persistence). |
+| `hub.state_file` | | The state file. |
+| `hub.write_batch_ms` | `20` | How often changed tag values are written into the address space, 1 to 1000. |
+| `hub.method_timeout_ms` | `15000` | How long a call of a gateway method may take before the server answers `BadTimeout`. |
+| `hub.connectors`, `hub.tags`, `hub.routes`, `hub.bridges` | `[]` | Objects declared in the config: [connectors](connectors.md), [tags and routes](rest-api.md), [bridges](bridges.md). |
+| `hub.server` | | Ignored, with a warning: from the time when the gateway was a separate process. Only `hub.server.write_batch_ms` is still read when `hub.write_batch_ms` is not set. |
+
 ### `hub.fleet` and `hub.edge`
 
 `hub.fleet` makes this server the central edge registry; `hub.edge` makes it an edge that runs

@@ -23,6 +23,10 @@
 #   - ci/chaos/keyence_chaos.py corrupts what the KV emulator (tests/fixtures/keyence_emulator.py; it goes to
 #     PROGRAM, reports errors, answers late, hangs and is restarted now and then) answers in Host Link, and plays a
 #     PLC that answers garbage over TCP and UDP, for the keyence connectors and the keyence-to-opcua bridge,
+#   - ci/chaos/panasonic_chaos.py corrupts what the FP emulator (tests/fixtures/panasonic_emulator.py; it goes to
+#     PROG, reports errors, answers late, hangs, loses its expansion frames and is restarted now and then) answers
+#     in MEWTOCOL-COM, and plays a PLC that answers garbage over TCP and UDP, for the panasonic connectors and the
+#     panasonic-to-opcua bridge,
 #   - ci/chaos/bacnet_chaos.py corrupts what the BACnet emulator (tests/fixtures/bacnet_emulator.py; its system
 #     status and objects' fault flags change, it hangs and is restarted now and then) answers over BACnet/IP, and
 #     plays a device that answers garbage, for the bacnet connectors (direct and routed) and the bacnet-to-opcua
@@ -44,7 +48,8 @@
 # emulator/proxy/garbage, TCP and UDP), 11112/11113/11114 (EtherNet/IP emulator/proxy/garbage), 11115/11116
 # (MQTT proxy/garbage broker), 11117/11118/11119 (MELSEC emulator/proxy/garbage, TCP and UDP), 11120/11121/11122
 # (BACnet emulator/proxy/garbage, UDP), 11123/11124/11125 (PCCC emulator/proxy/garbage),
-# 11126/11127/11128 (Keyence emulator/proxy/garbage, TCP and UDP), 18510 (OPC UA),
+# 11126/11127/11128 (Keyence emulator/proxy/garbage, TCP and UDP),
+# 11129/11130/11131 (Panasonic emulator/proxy/garbage, TCP and UDP), 18510 (OPC UA),
 # 18180 (hub API).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -54,7 +59,7 @@ WORK="$(mktemp -d)"
 PIDS=()
 cleanup() {
     for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
-    for f in mosq emu ads fins cip melsec keyence bacnet pccc; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
+    for f in mosq emu ads fins cip melsec keyence panasonic bacnet pccc; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
 }
 trap cleanup EXIT
 
@@ -234,6 +239,32 @@ python3 "$ROOT/ci/chaos/keyence_chaos.py" garbage 11128 "$DURATION" >>"$WORK/key
         5) touch "$WORK/keyence/late"; sleep 1; rm -f "$WORK/keyence/late" ;;
         6) echo $((RANDOM % 200)) >"$WORK/keyence/error"; sleep 1; rm -f "$WORK/keyence/error" ;;
         *) echo "DM100 $((RANDOM * 2)) $((RANDOM * 2)) $((RANDOM * 2)) $((RANDOM * 2))" >"$WORK/keyence/poke" ;;
+        esac
+    done
+) & PIDS+=($!)
+# Panasonic: a mutating proxy in front of the Panasonic emulator (11130 -> 11129) and a garbage PLC (11131, TCP and UDP)
+start_panasonic() {
+    python3 "$ROOT/server/tests/fixtures/panasonic_emulator.py" 11129 "$WORK/panasonic" >>"$WORK/panasonic_emulator.log" 2>&1 &
+    echo $! >"$WORK/panasonic.pid"
+}
+mkdir -p "$WORK/panasonic"; start_panasonic
+python3 "$ROOT/ci/chaos/panasonic_chaos.py" proxy 11130 11129 "$DURATION" >>"$WORK/panasonic_chaos.log" 2>&1 & PIDS+=($!)
+python3 "$ROOT/ci/chaos/panasonic_chaos.py" garbage 11131 "$DURATION" >>"$WORK/panasonic_chaos.log" 2>&1 & PIDS+=($!)
+(   # PROG, errors, dropped connections, a hanging PLC, refused batches, random words, and now and then the PLC
+    # goes away
+    end=$((SECONDS + DURATION))
+    while [ $SECONDS -lt "$end" ]; do
+        sleep $((2 + RANDOM % 5))
+        case $((RANDOM % 10)) in
+        0) echo 0 >"$WORK/panasonic/mode"; sleep 1; rm -f "$WORK/panasonic/mode" ;;
+        1) touch "$WORK/panasonic/drop" ;;
+        2) touch "$WORK/panasonic/mute"; sleep $((1 + RANDOM % 3)); rm -f "$WORK/panasonic/mute" ;;
+        3) kill "$(cat "$WORK/panasonic.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_panasonic ;;
+        4) touch "$WORK/panasonic/refuse"; sleep 1; rm -f "$WORK/panasonic/refuse" ;;
+        5) touch "$WORK/panasonic/late"; sleep 1; rm -f "$WORK/panasonic/late" ;;
+        6) echo $((RANDOM % 200)) >"$WORK/panasonic/error"; sleep 1; rm -f "$WORK/panasonic/error" ;;
+        7) touch "$WORK/panasonic/standard"; sleep 1; rm -f "$WORK/panasonic/standard" ;;
+        *) echo "D100 $((RANDOM * 2)) $((RANDOM * 2)) $((RANDOM * 2)) $((RANDOM * 2))" >"$WORK/panasonic/poke" ;;
         esac
     done
 ) & PIDS+=($!)

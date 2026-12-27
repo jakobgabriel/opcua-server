@@ -119,6 +119,7 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 | `fuzz_fins` | FINS replies from a PLC (FINS/TCP stream, FINS/UDP datagrams, end codes, controller data and status), FINS addresses, values decoded and encoded |
 | `fuzz_melsec` | MC protocol replies from a PLC (3E and 4E TCP streams, UDP datagrams, end codes and error information, CPU model), MELSEC addresses for every series, values decoded at any offset into a read and encoded |
 | `fuzz_keyence` | Host Link replies from a Keyence KV (values, error codes, models), KV addresses, values decoded at any point of a read and encoded and decoded again |
+| `fuzz_panasonic` | MEWTOCOL-COM replies from a Panasonic FP (checksum, station, command, words, contacts, status), FP addresses, values decoded at any point of a read and encoded and decoded again |
 | `fuzz_bacnet` | BACnet/IP datagrams from a device (BVLC, NPDU with routing, APDUs, ReadProperty and ReadPropertyMultiple answers, errors, rejects, aborts, I-Am), BACnet addresses, values decoded (nested, every tag type) and encoded and decoded again |
 | `fuzz_pccc` | EtherNet/IP packets from an SLC 500 or MicroLogix (encapsulation headers, SendRRData and SendUnitData items, Execute PCCC replies with STS and EXT STS, Forward Open replies, identity), data file addresses (also formatted and parsed again), values decoded at any element of a read and encoded and decoded again |
 | `fuzz_cip` | EtherNet/IP and CIP replies from a controller (encapsulation stream, SendRRData items, CIP replies, Multiple Service Packets, identity, tag lists, templates), structures decoded with templates, tag addresses, route paths, values encoded and decoded |
@@ -136,7 +137,7 @@ server/build-fuzz/fuzz_sp_decode crash-<hash>   # reproduce a finding
 Every input a fuzzer found becomes a case in `test_fuzz_regressions` (`test_gw_core`).
 
 **Chaos** (`ci/chaos.sh`) starts the sanitizer build with MQTT, Sparkplug host and edge, Modbus,
-S7, S7CommPlus, ADS, FINS, MELSEC, Keyence, EtherNet/IP, PCCC, BACnet, WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
+S7, S7CommPlus, ADS, FINS, MELSEC, Keyence, Panasonic, EtherNet/IP, PCCC, BACnet, WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
 same time:
 
 - sends malformed HTTP, oversized headers and bodies, hundreds of idle and half-sent connections,
@@ -181,6 +182,12 @@ same time:
   PROGRAM, reports errors, answers late, hangs, refuses reads and restarts; a second one talks to it over
   UDP, and two more to a PLC that answers garbage over TCP and UDP (`ci/chaos/keyence_chaos.py`). They run
   routes and `keyence-to-opcua` bridges;
+- sits between a `panasonic` connector and the FP emulator, corrupting the PLC's MEWTOCOL-COM replies (data
+  of the wrong length or no hexadecimal digits, wrong checksums, error codes, other stations and commands,
+  other line ends and none, truncated, split, duplicated and late replies, resets), while the emulator goes to
+  PROG, reports errors, answers late, hangs, stops taking expansion frames, refuses reads and restarts; a second
+  one talks to it over UDP, and two more to a PLC that answers garbage over TCP and UDP
+  (`ci/chaos/panasonic_chaos.py`). They run routes and `panasonic-to-opcua` bridges;
 - sits between two `bacnet` connectors and the BACnet emulator, corrupting the device's UDP
   answers (BVLC and NPDU headers, network messages, tags and lengths that lie, foreign invoke
   IDs, other PDU types, segmented answers, truncated and duplicated datagrams, silence), while
@@ -222,7 +229,7 @@ connectors behave as a shop floor needs, when a PLC fails the ways real ones do?
 
 **Setup.**
 - It starts one PLC of each kind: s7, a python-snap7 server; modbus, a small in-process server;
-  s7plus, ads, fins, cip, melsec, keyence, bacnet and pccc, the emulators.
+  s7plus, ads, fins, cip, melsec, keyence, panasonic, bacnet and pccc, the emulators.
 - Each PLC sits behind a proxy (for BACnet, a UDP one) that can pass traffic, drop it (a pulled cable), slow it, or refuse
   connections.
 - The gateway runs one connector and one bridge per PLC, reconnecting with 1 s to 60 s backoff.
@@ -237,7 +244,7 @@ connectors behave as a shop floor needs, when a PLC fails the ways real ones do?
 | `off` | connections are reset and new ones refused (6 s) |
 | `slow` | 200 ms more latency in each direction (6 s) |
 | `restart` | the PLC process is stopped and started again, its memory and sessions lost |
-| `mode` | the PLC leaves RUN (ADS state, FINS mode, CIP program mode, MELSEC STOP, Keyence PROGRAM, S7 CPU stop, BACnet non-operational, PCCC program mode) |
+| `mode` | the PLC leaves RUN (ADS state, FINS mode, CIP program mode, MELSEC STOP, Keyence PROGRAM, Panasonic PROG, S7 CPU stop, BACnet non-operational, PCCC program mode) |
 | `fault` | a major fault (CIP, PCCC) |
 
 BACnet/IP runs over UDP: under `cable` and `off` its proxy drops datagrams, and `reset` has no

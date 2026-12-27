@@ -1,8 +1,8 @@
-# Industrial protocols: what to integrate next
+# Industrial protocols: what is integrated and what is next
 
-Today the gateway speaks OPC UA, MQTT, Sparkplug B, WebSocket and HTTP. This page evaluates
-which shop-floor protocols are worth adding as new connector kinds, and which are better
-reached another way. For each candidate it covers:
+This page evaluates shop-floor protocols: which are worth a connector kind of their own, and which
+are better reached another way. Most of the list is done: the gateway speaks OPC UA, MQTT, Sparkplug B,
+WebSocket and HTTP, and eleven PLC and device protocols (see [Connectors](connectors.md)). For each candidate it covers:
 
 - what it is used for;
 - the C library and its licence;
@@ -25,7 +25,8 @@ Facts about libraries and licences were checked in December 2026; links are list
 | 6 | **Beckhoff ADS** | **Done:** the [`ads` connector kind](beckhoff-ads.md) and the `ads-to-opcua` bridge, an own C implementation | own (C) | M |
 | 7 | **BACnet/IP** | **Done:** the [`bacnet` connector kind](bacnet.md) and the `bacnet-to-opcua` bridge, an own C implementation; for facility and energy data | own (C) | M |
 | 8 | **Mitsubishi SLMP / MC**, **Omron FINS** | **Done:** the [`melsec`](mitsubishi-melsec.md) and [`fins`](omron-fins.md) connector kinds and their bridges, own C implementations | own (C) | M |
-| 9 | Kafka, AMQP | Not in the server; bridge at the broker | librdkafka | — |
+| 9 | **Keyence KV**, **Panasonic FP** | **Done:** the [`keyence`](keyence-kv.md) and [`panasonic`](panasonic-fp.md) connector kinds and their bridges, own C implementations | own (C) | S |
+| 10 | Kafka, AMQP | Not in the server; bridge at the broker | librdkafka | — |
 | — | DNP3, IEC 60870-5-104, IEC 61850 | Out of scope (utility protocols; licences don't fit) | — | — |
 | — | PROFINET, EtherCAT, PROFIBUS, IO-Link (raw) | Out of scope (real-time fieldbuses) | — | — |
 | — | Fanuc FOCAS | Out of scope (proprietary library) | — | — |
@@ -266,7 +267,7 @@ The mapping:
 Not yet: COV subscriptions (values are polled), segmented answers, BBMD registration as a
 foreign device, and BACnet/SC.
 
-## 8. Mitsubishi SLMP / MC and Omron FINS
+## 8. Mitsubishi, Keyence, Panasonic and Omron
 
 - **SLMP / MC protocol. Done:** the [`melsec` connector kind](mitsubishi-melsec.md) and the
   `melsec-to-opcua` bridge, an own C implementation of the binary 3E and 4E frames over TCP and
@@ -276,6 +277,10 @@ foreign device, and BACnet/SC.
 - **Keyence Host Link. Done:** the [`keyence` connector kind](keyence-kv.md) and the `keyence-to-opcua`
   bridge, an own C implementation over TCP and UDP for the KV series. The Python `plc-comm-kv-hostlink`
   package (MIT) served as a reference. It is tested against an emulator, not yet against a real PLC.
+- **Panasonic MEWTOCOL-COM. Done:** the [`panasonic` connector kind](panasonic-fp.md) and the
+  `panasonic-to-opcua` bridge, an own C implementation over TCP and UDP for the FP series. Two Node.js clients
+  served as references. It is tested against an emulator, not yet against a real PLC. Not yet: MEWTOCOL7 and
+  serial ports without a device server.
 - **Omron FINS. Done:** the [`fins` connector kind](omron-fins.md) and the `fins-to-opcua`
   bridge, an own C implementation of FINS/TCP and FINS/UDP. [libfins](https://github.com/lammertb/libfins)
   (MIT, C, FINS/TCP only) and the Python `fins` package served as references. Newer Omron NX/NJ
@@ -316,7 +321,7 @@ keeps the UNS the single integration point.
 3. **MTConnect recipe:** docs only.
 4. **`cip` kind (done):** an own C implementation, tested against a stdlib Logix emulator.
 5. **`s7` kind (done):** an own S7comm client (earlier snap7), with the PUT/GET caveats documented.
-6. **`melsec`, `fins`, `bacnet`, `pccc` and `keyence` kinds (done):** own C implementations, each tested
+6. **`melsec`, `fins`, `bacnet`, `pccc`, `keyence` and `panasonic` kinds (done):** own C implementations, each tested
    against a stdlib emulator.
 
 Each step is a separate OpenSpec change (`openspec/changes/add-<kind>-connector`) with its own

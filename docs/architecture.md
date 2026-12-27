@@ -6,13 +6,14 @@ Read the picture from the bottom up:
 
 | Layer | What is there |
 |---|---|
-| **Field** | PLCs and machines: TwinCAT (ADS), Omron (FINS), Mitsubishi (MC protocol), Allen-Bradley Logix (EtherNet/IP), Modbus TCP/RTU devices, Siemens S7 (300/400 with `s7`, 1200/1500 with `s7plus`), machines with their own OPC UA server |
+| **Field** | PLCs and machines: TwinCAT (ADS), Omron (FINS), Mitsubishi (MC protocol), Keyence (Host Link), Panasonic (MEWTOCOL-COM), Allen-Bradley Logix (EtherNet/IP), SLC 500 and MicroLogix (PCCC), BACnet/IP devices, Modbus TCP/RTU devices, Siemens S7 (300/400 with `s7`, 1200/1500 with `s7plus`), machines with their own OPC UA server |
 | **Edge** | One small `opcua-server` container per PLC, run by Kubernetes or Compose. It reads its PLC with a connector of the PLC's kind and publishes the values as a Sparkplug B edge node. See [Edge fleet](edge-fleet.md) |
 | **Transport** | The MQTT broker carries Sparkplug B data, UNS topics and the edges' signed configs. A machine with its own OPC UA server is read directly with the `opcua` connector |
 | **This server** | The central `opcua-server`: from the south, the `sparkplug-to-opcua` bridge places every edge's values at its UNS path, `mqtt-to-opcua` and routes bring in any topic, the `opcua` connector reads other servers. In the middle, one address space with tags, machine folders, methods, events and history. The edge fleet registry sends configs and deploys edges |
 | **North** | Who uses the data: OPC UA clients on 4840; MQTT and Sparkplug B consumers through the `opcua-to-mqtt` and `opcua-to-sparkplug` bridges; apps on the HTTP API (REST, SSE, WebSocket) on 8080; other WebSocket peers and HTTP APIs through `opcua-to-websocket` and the `rest` connector |
 
-The layers are a choice, not a rule: the PLC connectors (`ads`, `cip`, `fins`, `modbus`, `s7`, `s7plus`) also run
+The layers are a choice, not a rule: the PLC connectors (`ads`, `bacnet`, `cip`, `fins`, `keyence`, `melsec`, `modbus`, `panasonic`,
+`pccc`, `s7`, `s7plus`) also run
 directly in the central server, with their `<kind>-to-opcua` bridges, when no edge is wanted.
 
 The OPC UA server (open62541) and the gateway are one C process. The gateway works on the server
@@ -70,8 +71,8 @@ sequenceDiagram
 | `gw_tags.c`, `gw_ua.c`, `gw_ua_writes.c`, `gw_routes.c` | Tags as nodes in `urn:opcua-server:hub`, batched writes, routes |
 | `gw_bridges.c`, `gw_bridge_ops.c`, `gw_bridge_*.c` | The bridge runtime and each bridge type |
 | `gw_write_guard.c`, `gw_write_policy.c`, `gw_write_holds.c`, `gw_audit.c`, `gw_audit_events.c`, `gw_device_tags.c`, `gw_scopes.c`, `gw_api_writes.c` | Every write to a device: freeze, policy, rates, PLC state, second person, audit ([Writing to PLCs safely](plc-writes.md)) |
-| `gw_conns.c`, `gw_conn_kinds.c`, `gw_kinds.c`, `gw_kind_*.c` | The connector runtime and each kind: `opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`, `fins`, `cip` |
-| `gw_mqtt.c`, `gw_sp_codec.c`, `gw_modbus.c` (with the Modbus client `gw_mbclient*.c`), `gw_s7*.c` (with the S7comm client `gw_s7comm.c`), `gw_ads.c` | Protocol code, each used only by its own kind and bridge |
+| `gw_conns.c`, `gw_conn_kinds.c`, `gw_kinds.c`, `gw_kind_*.c` | The connector runtime and each kind: `opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`, `keyence`, `panasonic`, `cip`, `pccc`, `bacnet` |
+| `gw_mqtt.c`, `gw_sp_codec.c`, `gw_modbus.c` (with the Modbus client `gw_mbclient*.c`), `gw_s7*.c` (with the S7comm client `gw_s7comm.c`), `gw_ads.c`, `gw_fins*.c`, `gw_melsec*.c`, `gw_keyence*.c`, `gw_panasonic*.c`, `gw_cip*.c`, `gw_pccc*.c`, `gw_bacnet*.c` | Protocol code, each used only by its own kind and bridge |
 | `gw_fleet.c`, `gw_edge.c`, `gw_edge_specs.c`, `gw_edge_msg.c`, `gw_link.c`, `gw_sign.c`, `gw_cmd_auth.c` | Edge fleet: the central registry, edge mode, its objects and messages, the MQTT link, Ed25519 signing, signed write commands |
 | `gw_fleet_deploy.c`, `gw_kube.c` | Deploy on click: Kubernetes objects and the API client |
 | `server/src/healthprobe.c` | `opcua-healthprobe`, the container's health check |
@@ -94,14 +95,14 @@ open62541's server API, so there is no client session and no second process.
   Gateway values are written into the address space in batches
   (`hub.write_batch_ms`); writes by OPC UA clients come back as callbacks.
 - **Connectors** are instances of a kind (`opcua`, `mqtt`, `sparkplug`,
-  `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`, `keyence`, `cip`, `pccc`, `bacnet`). Each runs its I/O on its own thread; the runtime gives
+  `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`, `keyence`, `panasonic`, `cip`, `pccc`, `bacnet`). Each runs its I/O on its own thread; the runtime gives
   every kind the same lifecycle, reconnect backoff, re-subscription, offline
   queue, counters and secret masking. See [connectors.md](connectors.md).
 - **Routes** connect a connector address and a tag, in either direction. Each
   route has its own bounded queue, so a slow target does not hold up the others.
 - **Bridges** mirror whole trees between OPC UA and MQTT, Sparkplug B or
   WebSocket, in both directions, including write-back, methods and events, and bring
-  the declared points of Modbus, S7, ADS, FINS, MELSEC, Keyence, EtherNet/IP and PCCC PLCs and of BACnet devices into OPC UA. See
+  the declared points of Modbus, S7, ADS, FINS, MELSEC, Keyence, Panasonic, EtherNet/IP and PCCC PLCs and of BACnet devices into OPC UA. See
   [bridges.md](bridges.md), [protocols.md](protocols.md) and
   [methods.md](methods.md).
 - **Gateway methods** (bridge `commands`, Sparkplug `Rebirth()`) are

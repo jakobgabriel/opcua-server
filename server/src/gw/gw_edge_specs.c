@@ -59,7 +59,7 @@ void gw_edge_specs_build(const gw_edge_local *e, const cJSON *doc, gw_edge_specs
     const char *kind = gw_json_str(conn, "kind", "");
     const char *btype = gw_edge_bridge_type(kind);
     if (!btype) {
-        gw_edge_add_error(errors, "connector kind '%s' cannot run at an edge (ads, bacnet, cip, fins, keyence, melsec, modbus, pccc, s7, s7plus)", kind);
+        gw_edge_add_error(errors, "connector kind '%s' cannot run at an edge (ads, bacnet, cip, fins, keyence, melsec, modbus, panasonic, pccc, s7, s7plus)", kind);
         return;
     }
     const char *device = device_of(doc);
