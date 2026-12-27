@@ -85,7 +85,7 @@ does not cost these requests in every poll, the address is put in *quarantine*:
 - When everything a poll wants is in quarantine, one address is still asked, so that a dead
   connection is noticed.
 
-This holds for `s7`, `s7plus`, `ads`, `modbus`, `fins`, `melsec`, `cip`, `pccc` and `bacnet`.
+This holds for `s7`, `s7plus`, `ads`, `modbus`, `fins`, `melsec`, `keyence`, `cip`, `pccc` and `bacnet`.
 `quarantine_s: 0` in the connector's config asks for every address in every poll.
 
 ## Values
@@ -237,6 +237,20 @@ STOP and PAUSE make the connector degraded and values uncertain. See
 [Mitsubishi MELSEC](mitsubishi-melsec.md).
 
 All settings: [connector reference](connector-reference.md#melsec).
+
+## keyence
+
+```json
+{"id": "cell1", "kind": "keyence", "config": {"host": "192.168.0.10"}}
+```
+
+Keyence KV controllers (KV-8000, KV-7000, KV-5000/3000, KV-NANO, KV-X500) over Host Link, the text
+protocol of their upper link port, over TCP or UDP, with an own C implementation. Addresses are devices
+as in KV STUDIO: `DM100`, `DM100:float32`, `MR1015`, `W1F:int32`, `DM10.A`, `TC0`. Reads are batched into
+commands of up to 1000 words; a refused batch is read address by address. PROGRAM makes the connector
+degraded and values uncertain. See [Keyence KV](keyence-kv.md).
+
+All settings: [connector reference](connector-reference.md#keyence).
 
 ## bacnet
 

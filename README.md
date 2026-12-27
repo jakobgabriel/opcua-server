@@ -3,7 +3,7 @@
 # opcua-server
 
 **An open-source OPC UA server that starts with one command, with a built-in gateway to MQTT,
-Sparkplug B, Modbus, Siemens S7, Beckhoff ADS, Omron FINS, Mitsubishi MELSEC, Allen-Bradley EtherNet/IP (CIP) and PCCC (SLC 500, MicroLogix), BACnet/IP, WebSocket, REST and other OPC UA servers, in both directions.**
+Sparkplug B, Modbus, Siemens S7, Beckhoff ADS, Omron FINS, Mitsubishi MELSEC, Keyence KV, Allen-Bradley EtherNet/IP (CIP) and PCCC (SLC 500, MicroLogix), BACnet/IP, WebSocket, REST and other OPC UA servers, in both directions.**
 
 [![build](https://github.com/jakobgabriel/opcua-server/actions/workflows/build.yml/badge.svg)](https://github.com/jakobgabriel/opcua-server/actions/workflows/build.yml)
 [![e2e](https://github.com/jakobgabriel/opcua-server/actions/workflows/e2e.yml/badge.svg)](https://github.com/jakobgabriel/opcua-server/actions/workflows/e2e.yml)
@@ -40,7 +40,7 @@ commercial products. opcua-server sits in between:
 - **Changes at runtime.** Tags, connectors, routes, bridges, NodeSet2 information models and the
   implementations of their methods are created and changed over a REST and WebSocket API, with
   no rebuild and no restart.
-- **A gateway in the same process.** Connect OPC UA to MQTT, Sparkplug B, Modbus TCP/RTU, Siemens S7, Beckhoff ADS, Omron FINS, Mitsubishi MELSEC,
+- **A gateway in the same process.** Connect OPC UA to MQTT, Sparkplug B, Modbus TCP/RTU, Siemens S7, Beckhoff ADS, Omron FINS, Mitsubishi MELSEC, Keyence KV,
   Allen-Bradley SLC 500 and MicroLogix (PCCC), BACnet/IP, WebSocket, HTTP and other OPC UA servers, both ways, with write-back, methods, events and
   quality.
 - **Ready for production.** A small non-root Alpine image with Docker Compose files, Kubernetes
@@ -140,7 +140,7 @@ safely for a team.
 - **Connectors**: `opcua`, `mqtt`, `sparkplug`, `modbus`, `s7`, `s7plus`, `websocket`, `rest`, each on its own
   thread with reconnect, backoff and an offline write queue
 - **Routes**: any address to any tag and back, with transforms
-- **Bridges**: whole trees between OPC UA and MQTT, Sparkplug B, WebSocket, Modbus, Siemens S7, Beckhoff ADS, Omron FINS, Mitsubishi MELSEC, Allen-Bradley EtherNet/IP and PCCC, and BACnet/IP, with
+- **Bridges**: whole trees between OPC UA and MQTT, Sparkplug B, WebSocket, Modbus, Siemens S7, Beckhoff ADS, Omron FINS, Mitsubishi MELSEC, Keyence KV, Allen-Bradley EtherNet/IP and PCCC, and BACnet/IP, with
   write-back, methods, events, quality and metadata
 - **Method bindings**: implement nodeset methods with a connector call, a write, or tags
 - **APIs**: REST with OpenAPI, WebSocket, Server-Sent Events, health checks; bearer tokens with
@@ -161,6 +161,7 @@ safely for a team.
 | Beckhoff ADS (TwinCAT 2/3) | `ads-to-opcua` bridge (device notifications), routes | writes to symbols |
 | Omron FINS (CS/CJ/CP, NJ/NX) | `fins-to-opcua` bridge (batched polling), routes | writes to memory area words and bits |
 | Mitsubishi MELSEC (iQ-R, iQ-F, Q, L; MC protocol) | `melsec-to-opcua` bridge (batched polling), routes | writes to word and bit devices |
+| Keyence KV (Host Link) | `keyence-to-opcua` bridge (batched polling), routes | writes to words, relays and timer values |
 | Allen-Bradley SLC 500 / MicroLogix (PCCC over EtherNet/IP) | `pccc-to-opcua` bridge (batched polling), routes | writes to data file elements, members and bits |
 | BACnet/IP (building automation, also via routers) | `bacnet-to-opcua` bridge (ReadPropertyMultiple), routes | writes at a priority, relinquish |
 | Allen-Bradley EtherNet/IP (ControlLogix, CompactLogix, Micro800) | `cip-to-opcua` bridge (Multiple Service Packets, UDTs), routes | writes to tags, members, elements and bits |
@@ -258,6 +259,7 @@ adding next: library, licence, maintenance, effort and fit.
 - [x] Siemens S7 ([`s7` and `s7plus` connectors](docs/siemens-s7.md), S7CommPlus with TLS, bridges)
 - [x] Beckhoff ADS ([`ads` connector](docs/beckhoff-ads.md), device notifications, `ads-to-opcua` bridge)
 - [x] Omron FINS ([`fins` connector](docs/omron-fins.md), FINS/TCP and FINS/UDP, `fins-to-opcua` bridge)
+- [x] Keyence KV ([`keyence` connector](docs/keyence-kv.md), Host Link over TCP and UDP, `keyence-to-opcua` bridge)
 - [x] Mitsubishi MELSEC ([`melsec` connector](docs/mitsubishi-melsec.md), MC protocol 3E/4E over TCP and UDP, `melsec-to-opcua` bridge)
 - [x] Allen-Bradley SLC 500 / MicroLogix ([`pccc` connector](docs/allen-bradley-pccc.md), PCCC over EtherNet/IP, connected or unconnected, `pccc-to-opcua` bridge)
 - [x] BACnet/IP ([`bacnet` connector](docs/bacnet.md), ReadPropertyMultiple, priority writes, routed devices, `bacnet-to-opcua` bridge)

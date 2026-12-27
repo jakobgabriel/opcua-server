@@ -25,6 +25,7 @@ KINDS = [
     ("ads", "beckhoff-ads.md", "Beckhoff ADS"),
     ("fins", "omron-fins.md", "Omron FINS"),
     ("melsec", "mitsubishi-melsec.md", "Mitsubishi MELSEC"),
+    ("keyence", "keyence-kv.md", "Keyence KV"),
     ("bacnet", "bacnet.md", "BACnet/IP"),
     ("cip", "allen-bradley-cip.md", "Allen-Bradley / EtherNet/IP"),
     ("pccc", "allen-bradley-pccc.md", "Allen-Bradley SLC 500 / MicroLogix"),

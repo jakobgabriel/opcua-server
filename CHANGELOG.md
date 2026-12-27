@@ -8,6 +8,9 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Keyence KV PLCs**: the `keyence` connector kind and the `keyence-to-opcua` bridge, an own implementation
+  of Host Link (upper link) over TCP and UDP for KV-8000, KV-7000, KV-5000/3000, KV-NANO and KV-X500. Also
+  an edge PLC kind. Tested against an emulator, not yet on a real PLC.
 - **Address quarantine** in all PLC connectors: an address the device refuses is left out of the polls
   for `quarantine_s` (default 60 s, doubling up to an hour) and no longer makes the connector read its
   whole batch address by address in every poll. Its value stays `bad` with the reason. The status has

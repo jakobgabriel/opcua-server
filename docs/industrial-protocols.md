@@ -273,6 +273,9 @@ foreign device, and BACnet/SC.
   UDP for iQ-R, iQ-F (FX5), Q and L. No maintained open-source C library was found; the Python
   `pymcprotocol` package served as a reference for the framing and device codes. It is tested
   against an emulator, not yet against a plant's PLC.
+- **Keyence Host Link. Done:** the [`keyence` connector kind](keyence-kv.md) and the `keyence-to-opcua`
+  bridge, an own C implementation over TCP and UDP for the KV series. The Python `plc-comm-kv-hostlink`
+  package (MIT) served as a reference. It is tested against an emulator, not yet against a real PLC.
 - **Omron FINS. Done:** the [`fins` connector kind](omron-fins.md) and the `fins-to-opcua`
   bridge, an own C implementation of FINS/TCP and FINS/UDP. [libfins](https://github.com/lammertb/libfins)
   (MIT, C, FINS/TCP only) and the Python `fins` package served as references. Newer Omron NX/NJ
@@ -313,7 +316,7 @@ keeps the UNS the single integration point.
 3. **MTConnect recipe:** docs only.
 4. **`cip` kind (done):** an own C implementation, tested against a stdlib Logix emulator.
 5. **`s7` kind (done):** an own S7comm client (earlier snap7), with the PUT/GET caveats documented.
-6. **`melsec`, `fins`, `bacnet` and `pccc` kinds (done):** own C implementations, each tested
+6. **`melsec`, `fins`, `bacnet`, `pccc` and `keyence` kinds (done):** own C implementations, each tested
    against a stdlib emulator.
 
 Each step is a separate OpenSpec change (`openspec/changes/add-<kind>-connector`) with its own

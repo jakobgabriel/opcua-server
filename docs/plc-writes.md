@@ -2,7 +2,7 @@
 
 A write to a PLC can move a machine. This page is about limiting what the gateway may write, seeing
 who wrote what, and stopping all writes at once. It applies to every connector kind whose other end
-is a device: `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`, `cip`, `pccc` and `bacnet`.
+is a device: `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`, `keyence`, `cip`, `pccc` and `bacnet`.
 
 A write can reach a PLC on four ways: the [REST API](rest-api.md#connectors), a
 [route](rest-api.md#routes) from a tag, a [bridge](bridges.md) point with `writable: true`, and a
@@ -98,6 +98,7 @@ does not answer that, nothing is written.
 | `ads` | not in RUN | ADS state ERROR |
 | `fins` | PROGRAM mode | fatal error |
 | `melsec` | STOP or PAUSE | not reported |
+| `keyence` | PROGRAM | not reported (the PLC's error number does not tell how serious it is) |
 | `cip` | PROGRAM mode | major fault |
 | `pccc` | program or test mode | major error |
 | `bacnet` | download required or in progress | non-operational |
@@ -415,6 +416,7 @@ bypasses the gateway.
 | `ads` | An ADS route only for the gateway, with a Windows user of its own. |
 | `fins` | *FINS write protection via network* in the PLC settings, where the CPU has it, with the gateway's node as exception. |
 | `melsec` | *Enable online change* in the Ethernet settings only when writes are needed; a remote password. |
+| `keyence` | Host Link has no password: let only the gateway reach the upper link port. |
 | `cip` | *External Access* of each tag: `Read Only`, or `None`. The key switch in RUN does not stop writes to tags. |
 | `pccc` | Data file protection (*Constant* or *Static*) in RSLogix 500 for files that are only read. |
 | `bacnet` | A `write_priority` with a higher number (weaker) than the building's own logic uses; write `null` to give the value back. |

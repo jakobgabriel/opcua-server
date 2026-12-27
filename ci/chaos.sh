@@ -20,6 +20,9 @@
 #   - ci/chaos/melsec_chaos.py corrupts what the MELSEC emulator (tests/fixtures/melsec_emulator.py; it goes to
 #     STOP and back and is restarted now and then) answers in MC protocol 3E and 4E frames, and plays a Mitsubishi
 #     PLC that answers garbage over TCP and UDP, for the melsec connectors and the melsec-to-opcua bridge,
+#   - ci/chaos/keyence_chaos.py corrupts what the KV emulator (tests/fixtures/keyence_emulator.py; it goes to
+#     PROGRAM, reports errors, answers late, hangs and is restarted now and then) answers in Host Link, and plays a
+#     PLC that answers garbage over TCP and UDP, for the keyence connectors and the keyence-to-opcua bridge,
 #   - ci/chaos/bacnet_chaos.py corrupts what the BACnet emulator (tests/fixtures/bacnet_emulator.py; its system
 #     status and objects' fault flags change, it hangs and is restarted now and then) answers over BACnet/IP, and
 #     plays a device that answers garbage, for the bacnet connectors (direct and routed) and the bacnet-to-opcua
@@ -40,7 +43,8 @@
 # 11105/11106/11107 (ADS emulator/proxy/garbage), 11108 (Kubernetes API), 11109/11110/11111 (FINS
 # emulator/proxy/garbage, TCP and UDP), 11112/11113/11114 (EtherNet/IP emulator/proxy/garbage), 11115/11116
 # (MQTT proxy/garbage broker), 11117/11118/11119 (MELSEC emulator/proxy/garbage, TCP and UDP), 11120/11121/11122
-# (BACnet emulator/proxy/garbage, UDP), 11123/11124/11125 (PCCC emulator/proxy/garbage), 18510 (OPC UA),
+# (BACnet emulator/proxy/garbage, UDP), 11123/11124/11125 (PCCC emulator/proxy/garbage),
+# 11126/11127/11128 (Keyence emulator/proxy/garbage, TCP and UDP), 18510 (OPC UA),
 # 18180 (hub API).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -50,7 +54,7 @@ WORK="$(mktemp -d)"
 PIDS=()
 cleanup() {
     for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
-    for f in mosq emu ads fins cip melsec bacnet pccc; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
+    for f in mosq emu ads fins cip melsec keyence bacnet pccc; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
 }
 trap cleanup EXIT
 
@@ -205,6 +209,31 @@ python3 "$ROOT/ci/chaos/melsec_chaos.py" garbage 11119 "$DURATION" >>"$WORK/mels
         3) kill "$(cat "$WORK/melsec.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_melsec ;;
         4) touch "$WORK/melsec/refuse"; sleep 1; rm -f "$WORK/melsec/refuse" ;;
         *) echo "D100 $(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')" >"$WORK/melsec/poke" ;;
+        esac
+    done
+) & PIDS+=($!)
+# Keyence: a mutating proxy in front of the Keyence emulator (11127 -> 11126) and a garbage PLC (11128, TCP and UDP)
+start_keyence() {
+    python3 "$ROOT/server/tests/fixtures/keyence_emulator.py" 11126 "$WORK/keyence" >>"$WORK/keyence_emulator.log" 2>&1 &
+    echo $! >"$WORK/keyence.pid"
+}
+mkdir -p "$WORK/keyence"; start_keyence
+python3 "$ROOT/ci/chaos/keyence_chaos.py" proxy 11127 11126 "$DURATION" >>"$WORK/keyence_chaos.log" 2>&1 & PIDS+=($!)
+python3 "$ROOT/ci/chaos/keyence_chaos.py" garbage 11128 "$DURATION" >>"$WORK/keyence_chaos.log" 2>&1 & PIDS+=($!)
+(   # PROGRAM, errors, dropped connections, a hanging PLC, refused batches, random words, and now and then the PLC
+    # goes away
+    end=$((SECONDS + DURATION))
+    while [ $SECONDS -lt "$end" ]; do
+        sleep $((2 + RANDOM % 5))
+        case $((RANDOM % 9)) in
+        0) echo 0 >"$WORK/keyence/mode"; sleep 1; rm -f "$WORK/keyence/mode" ;;
+        1) touch "$WORK/keyence/drop" ;;
+        2) touch "$WORK/keyence/mute"; sleep $((1 + RANDOM % 3)); rm -f "$WORK/keyence/mute" ;;
+        3) kill "$(cat "$WORK/keyence.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_keyence ;;
+        4) touch "$WORK/keyence/refuse"; sleep 1; rm -f "$WORK/keyence/refuse" ;;
+        5) touch "$WORK/keyence/late"; sleep 1; rm -f "$WORK/keyence/late" ;;
+        6) echo $((RANDOM % 200)) >"$WORK/keyence/error"; sleep 1; rm -f "$WORK/keyence/error" ;;
+        *) echo "DM100 $((RANDOM * 2)) $((RANDOM * 2)) $((RANDOM * 2)) $((RANDOM * 2))" >"$WORK/keyence/poke" ;;
         esac
     done
 ) & PIDS+=($!)
