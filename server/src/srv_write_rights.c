@@ -130,3 +130,15 @@ bool srv_write_rights_allow(const UA_NodeId *session, const UA_NodeId *node, boo
     pthread_mutex_unlock(&R.mu);
     return ok && (!u || !u->write_tags || in_patterns(u, node, hub_ns));
 }
+
+static struct {
+    bool (*refused)(void *ctx, const UA_NodeId *node);
+    void *ctx;
+} now;
+
+void srv_write_rights_refuse_by(bool (*refused)(void *ctx, const UA_NodeId *node), void *ctx) {
+    now.refused = refused;
+    now.ctx = ctx;
+}
+
+bool srv_write_rights_refused(const UA_NodeId *node) { return now.refused && now.refused(now.ctx, node); }

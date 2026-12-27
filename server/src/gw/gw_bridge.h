@@ -131,6 +131,7 @@ const char *gw_bridge_src_conn(const gw_bridge *b);
 const char *gw_bridge_dst_conn(const gw_bridge *b);
 double gw_bridge_opt_num(const gw_bridge *b, const char *key, double def);
 bool gw_bridge_connector_active(gw_bridge *b, const char *id);
+gw_bridge *gw_bridge_of_tag(gw_gateway *gw, const gw_tag *tag); /* that owns it, or NULL */
 gw_bridge *gw_bridge_by_uid(gw_gateway *gw, uint64_t uid);
 cJSON *gw_bridge_store(gw_bridge *b); /* persistent per-bridge object */
 void gw_bridge_store_changed(gw_bridge *b);

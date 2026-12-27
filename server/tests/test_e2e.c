@@ -42,6 +42,7 @@
 #include <unistd.h>
 
 #include "snap7_peer.h"
+#include "gw_uaconv.h"
 #include "gw_sp_codec.h"
 #include "gw_test.h"
 #include "gw_util.h"
@@ -5922,6 +5923,59 @@ out:
     free(c);
 }
 
+/* The audit events a client saw: "<user>|<source>|<status>|<new>|<old>\n" each. */
+static void on_audit_event(UA_Client *c, UA_UInt32 sub, void *sctx, UA_UInt32 mon, void *ctx, size_t n, UA_Variant *f) {
+    (void)c, (void)sub, (void)sctx, (void)mon;
+    if (n != 5) return;
+    for (size_t i = 0; i < n; i++) {
+        cJSON *v = f[i].type ? gw_ua_jsonable(&f[i]) : cJSON_CreateNull();
+        char *s = cJSON_IsString(v) ? strdup(v->valuestring) : cJSON_PrintUnformatted(v);
+        gw_sb_addf(ctx, "%s%s", s, i + 1 < n ? "|" : "\n");
+        free(s);
+        cJSON_Delete(v);
+    }
+}
+
+static bool subscribe_audit(UA_Client *c, gw_sb *seen) {
+    static const struct { UA_UInt32 type; const char *name; } F[] = {
+        {UA_NS0ID_AUDITEVENTTYPE, "ClientUserId"}, {UA_NS0ID_BASEEVENTTYPE, "SourceName"}, {UA_NS0ID_AUDITEVENTTYPE, "Status"},
+        {UA_NS0ID_AUDITWRITEUPDATEEVENTTYPE, "NewValue"}, {UA_NS0ID_AUDITWRITEUPDATEEVENTTYPE, "OldValue"}};
+    UA_CreateSubscriptionRequest rq = UA_CreateSubscriptionRequest_default();
+    rq.requestedPublishingInterval = 50;
+    UA_CreateSubscriptionResponse rs = UA_Client_Subscriptions_create(c, rq, NULL, NULL, NULL);
+    UA_SimpleAttributeOperand so[5];
+    UA_QualifiedName qn[5];
+    for (size_t i = 0; i < 5; i++) {
+        UA_SimpleAttributeOperand_init(&so[i]);
+        qn[i] = UA_QUALIFIEDNAME(0, (char *)F[i].name);
+        so[i].typeDefinitionId = UA_NODEID_NUMERIC(0, F[i].type);
+        so[i].browsePath = &qn[i];
+        so[i].browsePathSize = 1;
+        so[i].attributeId = UA_ATTRIBUTEID_VALUE;
+    }
+    UA_EventFilter filter;
+    UA_EventFilter_init(&filter);
+    filter.selectClauses = so;
+    filter.selectClausesSize = 5;
+    UA_MonitoredItemCreateRequest item;
+    UA_MonitoredItemCreateRequest_init(&item);
+    item.itemToMonitor.nodeId = UA_NODEID_NUMERIC(0, UA_NS0ID_SERVER);
+    item.itemToMonitor.attributeId = UA_ATTRIBUTEID_EVENTNOTIFIER;
+    item.monitoringMode = UA_MONITORINGMODE_REPORTING;
+    item.requestedParameters.queueSize = 100;
+    UA_ExtensionObject_setValueNoDelete(&item.requestedParameters.filter, &filter, &UA_TYPES[UA_TYPES_EVENTFILTER]);
+    UA_MonitoredItemCreateResult r = UA_Client_MonitoredItems_createEvent(c, rs.subscriptionId, UA_TIMESTAMPSTORETURN_BOTH, item, seen,
+                                                                          on_audit_event, NULL);
+    bool ok = r.statusCode == UA_STATUSCODE_GOOD;
+    UA_MonitoredItemCreateResult_clear(&r);
+    return ok;
+}
+
+static bool saw(UA_Client *c, gw_sb *seen, const char *line) {
+    UA_Client_run_iterate(c, 10);
+    return seen->buf && strstr(seen->buf, line);
+}
+
 static void test_write_policy(void) {
     static const char *const POLICY =
         "{\"mode\":\"allowlist\",\"allow\":[\"hr/1*\",\"hr/5\",\"coil/0\"],\"deny\":[\"hr/13\"],\"record_previous\":true,"
@@ -5938,7 +5992,7 @@ static void test_write_policy(void) {
         "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{" HUB_AUTH
         "\"persist\":true,\"state_file\":\"");
     gw_sb_add(&sb, state);
-    gw_sb_add(&sb, "\",\"audit\":{\"log\":\"all\",\"file\":\"");
+    gw_sb_add(&sb, "\",\"audit\":{\"log\":\"all\",\"opcua_events\":true,\"file\":\"");
     gw_sb_add(&sb, file);
     gw_sb_add(&sb, "\"},"
         "\"tags\":[{\"name\":\"SP\",\"datatype\":\"double\"},{\"name\":\"Far\",\"datatype\":\"double\"}]}}");
@@ -6005,6 +6059,9 @@ static void test_write_policy(void) {
     UA_Client *ua = ua_connect(), *al = ua_connect_as("alice", "alice-pw-1");
     CHECKM(ua && al, "OPC UA clients connect");
     UA_UInt16 ns = ua ? ua_ns(ua, "urn:opcua-server:hub") : 0;
+    UA_Client *ev = ua_connect();
+    gw_sb events = {0};
+    CHECKM(ev && subscribe_audit(ev, &events), "a client subscribes to audit events");
     if (ua && al) {
         CHECKM(ua_write_double(al, ns, "Modbus/mb/Speed", 70) == UA_STATUSCODE_GOOD ||
                    ua_write_uint16(al, ns, "Modbus/mb/Speed", 70) == UA_STATUSCODE_GOOD,
@@ -6014,6 +6071,10 @@ static void test_write_policy(void) {
         ua_write_uint16(ua, ns, "Modbus/mb/Speed", 200);
         CHECK_AUDIT("address=hr/10", "opcua", "anonymous", "bridge:line", "refused", "above the limit: refused");
         CHECKM(mb_hr(&srv, 10) == 70 && WAIT_FOR(tag_num("Modbus/mb/Speed") == 70, 3000), "... the point shows the device's value again");
+        if (ev) {
+            CHECKM(WAIT_FOR(saw(ev, &events, "opcua:alice|mb:hr/10|true|70.0|60.0\n"), 3000), "an event says who wrote what, and the value before");
+            CHECKM(WAIT_FOR(saw(ev, &events, "opcua:anonymous|mb:hr/10|false|200.0|"), 3000), "... and what was refused (%s)", events.buf ? events.buf : "");
+        }
         CHECKM(ua_write_uint16(ua, ns, "Modbus/mb/Locked", 1) != UA_STATUSCODE_GOOD, "the forbidden point refuses the write");
     }
 
@@ -6053,10 +6114,20 @@ static void test_write_policy(void) {
     CHECKM(api("POST", "/connectors/mb/read", "{\"addresses\":[\"hr/20\"]}", NULL) == 200, "reads go on");
     CHECK_AUDIT("address=hr/20", "api", "admin", NULL, "refused", "... audited");
     if (ua) {
-        ua_write_uint16(ua, ns, "Modbus/mb/Locked", 5);
-        CHECK_AUDIT("address=hr/20&origin=opcua:*", "opcua", "anonymous", "bridge:line", "refused", "a frozen write from OPC UA");
-        CHECKM(WAIT_FOR(tag_num("Modbus/mb/Locked") == 3, 3000) && mb_hr(&srv, 20) == 3, "... the point shows the device's value again");
+        CHECKM(!seen_writable(ua, ns, "Modbus/mb/Locked") && ua_write_uint16(ua, ns, "Modbus/mb/Locked", 5) == UA_STATUSCODE_BADUSERACCESSDENIED,
+               "an OPC UA client is told at once");
+        CHECKM(ua_write_double(ua, ns, "SP", 61) == UA_STATUSCODE_GOOD, "a tag that is no point of a device can still be written");
+        dev_write("local", "nsu=urn:opcua-server:hub;s=Modbus/mb/Locked", "6", NULL);
+        CHECK_AUDIT("address=hr/20&result=refused", "api", "admin", "bridge:line", "refused", "a write through local is refused at the device, and audited");
+        CHECKM(WAIT_FOR(tag_num("Modbus/mb/Locked") == 3, 3000) && mb_hr(&srv, 20) == 3, "the point shows the device's value");
+        CHECKM(api("POST", "/writes/unfreeze", NULL, NULL) == 200 && seen_writable(ua, ns, "Modbus/mb/Locked") &&
+                   api("POST", "/writes/freeze", "{\"reason\":\"maintenance\"}", NULL) == 200, "writable again when unfrozen");
     }
+    if (ev) {
+        CHECKM(WAIT_FOR(saw(ev, &events, "api:admin|freeze|true|null|null"), 3000), "the freeze is an event too");
+        UA_Client_delete(ev);
+    }
+    free(gw_sb_take(&events));
     if (ua) UA_Client_delete(ua);
     if (al) UA_Client_delete(al);
     stop(&server_pid);

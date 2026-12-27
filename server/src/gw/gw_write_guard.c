@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "gw_write_guard.h"
 
+#include "gw_audit_events.h"
 #include "gw_scopes.h"
 
 #include <math.h>
@@ -18,6 +19,7 @@
 
 struct gw_writes {
     gw_audit *audit;
+    bool events; /* also as OPC UA events */
     atomic_bool frozen;
     int64_t since;
     char *by, *reason;
@@ -55,7 +57,9 @@ static void set_text(char **dst, const char *s) {
 bool gw_writes_init(gw_gateway *gw, gw_err *err) {
     struct gw_writes *w = gw->writes = calloc(1, sizeof *w);
     w->local = gw_map_new();
-    w->audit = gw_audit_new(cJSON_GetObjectItem(cJSON_GetObjectItem(gw->doc, "hub"), "audit"), err);
+    const cJSON *audit = cJSON_GetObjectItem(cJSON_GetObjectItem(gw->doc, "hub"), "audit");
+    w->events = gw_json_bool(audit, "opcua_events", false);
+    w->audit = gw_audit_new(audit, err);
     if (!w->audit) return false;
     const cJSON *f = cJSON_GetObjectItem(cJSON_GetObjectItem(gw->state->loaded, "extra"), "writes_frozen");
     if (!cJSON_IsObject(f)) return true;
@@ -147,7 +151,7 @@ void gw_writes_warn_open(gw_gateway *gw) {
 void gw_writes_refused_command(gw_gateway *gw, const char *conn_id, const char *topic, const char *why) {
     gw_audit_rec r = {.op = "command", .connector = conn_id, .address = topic, .by = "edge_command:unverified",
                       .result = "refused", .code = "command_refused", .message = why};
-    gw_audit_add(gw->writes->audit, &r);
+    gw_writes_record(gw, &r);
 }
 
 void gw_writes_set_frozen(gw_gateway *gw, bool frozen, const char *by, const char *reason) {
@@ -157,14 +161,16 @@ void gw_writes_set_frozen(gw_gateway *gw, bool frozen, const char *by, const cha
     set_text(&w->by, by);
     set_text(&w->reason, reason);
     gw_audit_rec r = {.op = frozen ? "freeze" : "unfreeze", .by = by, .result = "done", .message = reason};
-    gw_audit_add(w->audit, &r);
+    gw_writes_record(gw, &r);
     GW_WARN("writes to devices are %s by %s%s%s", frozen ? "frozen" : "allowed again", by, reason ? ": " : "",
             reason ? reason : "");
     gw_state_flush(gw->state); /* not debounced: it has to hold after a crash too */
 }
 
 void gw_writes_record(gw_gateway *gw, const gw_audit_rec *r) {
-    if (gw->writes) gw_audit_add(gw->writes->audit, r);
+    if (!gw->writes) return;
+    gw_audit_add(gw->writes->audit, r);
+    if (gw->writes->events) gw_audit_event(gw, r);
 }
 
 cJSON *gw_writes_audit(gw_gateway *gw, const gw_audit_query *q) { return gw_audit_find(gw->writes->audit, q); }
@@ -372,7 +378,7 @@ void gw_wguard_done(gw_gateway *gw, gw_op *op) {
         .hold_id = o->hold_id,
         .confirmed_by = o->confirmed_by,
     };
-    gw_audit_add(gw->writes->audit, &r);
+    gw_writes_record(gw, &r);
     free(by);
 }
 

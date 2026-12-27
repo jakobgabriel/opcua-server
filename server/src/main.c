@@ -10,6 +10,8 @@
 #include "srv_demo_events.h"
 #include "srv_simulators.h"
 #include "srv_nodeset_loader.h"
+#include "gw/gw_device_tags.h"
+#include "srv_write_rights.h"
 #include "gw_nodesets.h"
 #include "srv_pubsub.h"
 #include "srv_historizing.h"
@@ -372,6 +374,7 @@ int main(int argc, char **argv) {
                     free(k64);
                 }
                 gw->local_user = strdup(GW_LOCAL_USER);
+                srv_write_rights_refuse_by(gw_device_tags_refused, gw);
                 gw->local_password = local_password;
                 local_password = NULL;
             }
@@ -466,6 +469,7 @@ int main(int argc, char **argv) {
     srv_simulators_stop(server);
     errno = 0;
     UA_Server_run_shutdown(server);
+    srv_write_rights_refuse_by(NULL, NULL);
     gw_free(gw);
     UA_Server_delete(server);
     srv_config_free(&cfg);

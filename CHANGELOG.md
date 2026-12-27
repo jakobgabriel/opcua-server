@@ -35,8 +35,11 @@ Notable changes to opcua-server. The format follows
 - **Write audit**: every attempt to change a device with its value, result and who made it (API
   token, OPC UA user, source address), at `GET /api/v1/audit/writes`, in the log and optionally in
   a rotated file (`hub.audit`).
+- **Audit events**: `hub.audit.opcua_events` sends the write audit as OPC UA events
+  (`AuditWriteUpdateEventType`) of the Server object as well. Off by default.
 - **Write freeze**: `POST /api/v1/writes/freeze` and `/unfreeze` refuse and allow all writes to
-  devices; kept over a restart with `hub.persist`. See `docs/plc-writes.md`.
+  devices; kept over a restart with `hub.persist`. OPC UA clients get
+  `BadUserAccessDenied` for a point of a device at once. See `docs/plc-writes.md`.
 - **Allen-Bradley SLC 500 / MicroLogix (PCCC)**: the `pccc` connector kind, an own C
   implementation of PCCC sent with Execute PCCC on EtherNet/IP, over a CIP connection (Forward
   Open, the default) or as unconnected messages (`connected: false`). For SLC 5/05, MicroLogix

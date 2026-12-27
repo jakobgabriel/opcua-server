@@ -199,6 +199,10 @@ static UA_Byte hub_getUserAccessLevel(UA_Server *server, UA_AccessControl *ac,
         !srv_write_rights_allow(sessionId, nodeId, in_hub_ns(server, nodeId->namespaceIndex))) {
         level &= (UA_Byte)~(UA_ACCESSLEVELMASK_WRITE | UA_ACCESSLEVELMASK_HISTORYWRITE);
     }
+    /* the gateway's own session gets on to the write guard, which answers and records the refusal */
+    if ((level & UA_ACCESSLEVELMASK_WRITE) && nodeId && srv_write_rights_refused(nodeId) && !session_is_hub(server, sessionId)) {
+        level &= (UA_Byte)~UA_ACCESSLEVELMASK_WRITE;
+    }
     return level;
 }
 

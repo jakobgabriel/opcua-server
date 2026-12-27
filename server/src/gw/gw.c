@@ -8,6 +8,7 @@
 #include "gw_bus.h"
 #include "gw_cmd_auth.h"
 #include "gw_core.h"
+#include "gw_device_tags.h"
 #include "gw_edge.h"
 #include "gw_fleet.h"
 #include "gw_http.h"
@@ -45,6 +46,7 @@ gw_gateway *gw_create(UA_Server *server, cJSON *doc, const char *path, gw_err *e
     gw->bus = gw_bus_new();
     gw_tag_listener l = {.ctx = gw, .value = publish_tag};
     gw_tags_add_listener(gw->tags, &l);
+    gw->device_tags = gw_device_tags_new(gw); /* before the nodes exist */
     gw->ua = gw_ua_new(gw);
     gw->state = gw_state_new(gw);
     gw->cmd_auth = gw_cmd_auth_new();
@@ -151,6 +153,7 @@ void gw_free(gw_gateway *gw) {
     gw_ua_free(gw->ua);
     gw_tags_free(gw->tags);
     gw_bus_free(gw->bus);
+    gw_device_tags_free(gw->device_tags);
     gw_loop_free(gw->loop);
     gw_config_clear(&gw->cfg);
     cJSON_Delete(gw->doc);

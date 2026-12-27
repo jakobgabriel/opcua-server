@@ -29,6 +29,7 @@ typedef struct {
 gw_audit *gw_audit_new(const cJSON *config, gw_err *err);
 void gw_audit_free(gw_audit *a); /* writes out what is queued for the file */
 
+bool gw_audit_good(const char *result); /* not refused, failed or a mismatch */
 void gw_audit_add(gw_audit *a, const gw_audit_rec *r);
 
 typedef struct {

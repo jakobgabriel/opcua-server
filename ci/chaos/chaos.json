@@ -2045,6 +2045,7 @@
    }
   },
   "audit": {
+   "opcua_events": true,
    "max_records": 500,
    "log": "off"
   }

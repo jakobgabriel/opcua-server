@@ -1079,6 +1079,11 @@
               "type": "string",
               "description": "Also append every record to this file, one JSON object per line"
             },
+            "opcua_events": {
+              "type": "boolean",
+              "default": false,
+              "description": "Also send every record as an OPC UA event (AuditWriteUpdateEventType) of the Server object, to every client that subscribes to its events"
+            },
             "max_bytes": {
               "type": "integer",
               "minimum": 1024,

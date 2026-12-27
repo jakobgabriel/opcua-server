@@ -11,11 +11,11 @@
 ## 2. Rights
 - [x] 2.1 OPC UA: `auth.writes`, `auth.writes_need_encryption`, `write_tags` per user
 - [x] 2.2 REST and WebSocket: token scopes for connectors and tag patterns
-- [ ] 2.3 A synchronous status for OPC UA writes that a freeze refuses
+- [x] 2.3 A synchronous status for OPC UA writes that a freeze refuses
 
 ## 3. Audit, freeze, four-eyes
 - [x] 3.1 Audit records, ring buffer, `GET /api/v1/audit/writes`, log lines, optional file
-- [ ] 3.2 OPC UA `AuditWriteUpdateEventType` events
+- [x] 3.2 OPC UA `AuditWriteUpdateEventType` events
 - [x] 3.3 Write freeze (REST, persisted, `/healthz`)
 - [ ] 3.4 Write freeze in the health nodes
 - [x] 3.5 Four-eyes holds (REST)
