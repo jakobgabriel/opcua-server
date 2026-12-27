@@ -33,6 +33,18 @@ trap cleanup EXIT
 ok()   { echo "  ok   $*"; }
 fail() { echo "  FAIL $*"; FAILED=1; }
 
+# Whether the server answers an OPC UA Hello with an Acknowledge. A TCP connection says nothing:
+# docker accepts it on the published port before the server listens.
+ua_answers() {
+    local url="opc.tcp://127.0.0.1:$UA_PORT" size len
+    printf -v size '\\x%02x' $((32 + ${#url}))
+    printf -v len '\\x%02x' "${#url}"
+    # HELF, size, version 0, two 64 kB buffers, no message and chunk limit, the URL
+    [ "$( (exec 3<>"/dev/tcp/127.0.0.1/$UA_PORT" &&
+        printf "HELF${size}\\0\\0\\0\\0\\0\\0\\0\\0\\0\\x01\\0\\0\\0\\x01\\0\\0\\0\\0\\0\\0\\0\\0\\0${len}\\0\\0\\0%s" "$url" >&3 &&
+        timeout 2 head -c 3 <&3) 2>/dev/null)" = ACK ]
+}
+
 # Starts the container like the pod: $1 overlay name.
 start_pod() {
     local overlay="$1"
@@ -55,7 +67,7 @@ start_pod() {
         -p "$UA_PORT:4840" -p "$HTTP_PORT:8080" \
         "$IMAGE" >/dev/null
     for _ in $(seq 1 30); do
-        if (exec 3<>"/dev/tcp/127.0.0.1/$UA_PORT") 2>/dev/null; then return 0; fi
+        if ua_answers; then return 0; fi
         sleep 1
     done
     docker logs "$NAME" 2>&1 | tail -20
