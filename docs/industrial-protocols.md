@@ -19,6 +19,7 @@ Facts about libraries and licences were checked in December 2026; links are list
 |---|---|---|---|---|
 | 1 | **Modbus TCP / RTU** | **Done:** the [`modbus` connector kind](connectors.md#modbus) | own client (earlier libmodbus, LGPL-2.1+) | S |
 | 2 | **EUROMAP 77 / 83 / 84** (OPC 400xx) | No new protocol; support and test the companion nodesets | — (OPC UA) | S |
+| 2a | **EUROMAP 63** and **files** (CSV, JSON, XML) | Proposed: a `file` and a `euromap63` connector kind, see [Old EUROMAP interfaces and files](files-and-euromap.md) | own (C) | M |
 | 3 | **EtherNet/IP (CIP)**: Rockwell, Omron NX/NJ | **Done:** the [`cip` connector kind](allen-bradley-cip.md) and the `cip-to-opcua` bridge, an own C implementation; PCCC for SLC 500 and MicroLogix is the [`pccc` kind](allen-bradley-pccc.md), PLC-5 not yet | own (C) | M |
 | 4 | **Siemens S7** | **Done:** the [`s7` and `s7plus` connector kinds](siemens-s7.md) and their bridges; the CPU's own OPC UA server stays the first choice | own S7comm (earlier snap7, LGPL-3.0), own S7CommPlus | L |
 | 5 | **MTConnect** | No new kind; document a recipe for the `rest` and `mqtt` connectors | — | XS |
@@ -121,7 +122,8 @@ interface **is OPC UA**:
   Release 1.01 was published in 2020.
 - **EUROMAP 83 / OPC 40083** defines the general types they share.
 
-New machines that implement these appear to the gateway as ordinary OPC UA servers.
+New machines that implement these appear to the gateway as ordinary OPC UA servers. Older ones with the
+file-based EUROMAP 63 are the subject of [Old EUROMAP interfaces and files](files-and-euromap.md).
 
 **What's needed.** There is no new protocol here; the work is to support these information
 models properly:

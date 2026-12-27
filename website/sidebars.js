@@ -41,7 +41,7 @@ const sidebars = {
       type: 'category',
       label: 'Roadmap',
       collapsed: false,
-      items: ['industrial-protocols'],
+      items: ['industrial-protocols', 'files-and-euromap'],
     },
   ],
 };
