@@ -54,10 +54,13 @@ or the machine, and emergency stops belong in the PLC and the safety controller.
 | `limits.*.max_step` | Largest change from the value in the PLC, which is read just before the write. If it cannot be read, nothing is written. |
 | `limits.*.values` | The values allowed. |
 | `limits.*.verify` | Overrides `verify` for these addresses. |
+| `limits.*.four_eyes` | A second person has to [confirm](#four-eyes-writes) each write. |
+| `confirm_within_s` | How long such a write waits for its confirmation: 5 to 3600 seconds, 60 by default. |
 | `rate.per_second` | Writes per second to the device, with bursts of up to one second's worth. |
 | `rate.per_address_ms` | Shortest time between two writes to the same address. |
 | `refuse_when` | Refuse writes while the PLC is stopped or in program mode (`program`), reports a fault (`fault`), or does not report its state (`unknown`). |
 | `verify` | Read the address back after the write. If the PLC holds another value the write fails with `verify_failed`. |
+| `also` | A second policy with the same keys: a write has to pass both. An [edge](edge-fleet.md#limits-set-at-the-edge) puts its own there. |
 | `record_previous` | Read the address before each write, so that the [audit](#audit) has the old value. |
 
 **Without a `write_policy` a connector accepts every write**, as in earlier versions. The server
@@ -121,12 +124,71 @@ With `max_queue` a connector keeps writes while the PLC is away. They are checke
 accepted and again before they are sent, so a policy or a freeze set in the meantime counts. The
 default for PLC kinds is 0: a write fails at once instead of reaching the machine later.
 
+### Four-eyes writes
+
+For values where a mistake is expensive, such as a recipe or an operating mode, a limit can ask for a
+second person:
+
+<!-- config: four-eyes -->
+```json
+{
+  "hub": {
+    "connectors": [{
+      "id": "press1",
+      "kind": "s7",
+      "config": {
+        "host": "192.168.0.10",
+        "write_policy": {
+          "mode": "allowlist",
+          "allow": ["DB10.DBW4"],
+          "limits": {"DB10.DBW4": {"values": [1, 2, 3], "four_eyes": true}},
+          "confirm_within_s": 120
+        }
+      }
+    }]
+  }
+}
+```
+
+A write to `DB10.DBW4` is then not made. It answers **202** with an id:
+
+```sh
+curl -s -X POST $HUB/api/v1/connectors/press1/write -H "Authorization: Bearer $TOKEN_A" \
+  -H 'Content-Type: application/json' -d '{"address": "DB10.DBW4", "value": 2}'
+# {"hold_id":"5f0c…","connector":"press1","address":"DB10.DBW4","value":2,"by":"api:op-a",
+#  "since":"…","expires_at":"…"}
+curl -s $HUB/api/v1/writes/holds -H "Authorization: Bearer $TOKEN_B"                       # what waits
+curl -s -X POST $HUB/api/v1/writes/holds/5f0c…/confirm -H "Authorization: Bearer $TOKEN_B" # writes it
+curl -s -X POST $HUB/api/v1/writes/holds/5f0c…/reject  -H "Authorization: Bearer $TOKEN_B" # drops it
+```
+
+- The second person needs **another token**, with the role `operator` or `admin` and the connector in
+  its [scopes](#token-scopes). People who share a token count as one person, so give each their own.
+- The value is written as it was asked for. The answer to `confirm` says how the write went.
+- Everything is checked twice: when the write is asked for, and again when it is confirmed. `max_step`
+  and `refuse_when`, which need the PLC, are checked only then.
+- A confirmation counts once. If the write fails, it has to be asked for again. It is never kept for
+  a PLC that is away, whatever `max_queue` says.
+- Without a confirmation in time the write is dropped. What waits is also lost when the server
+  restarts. At most 200 writes wait, 20 of one token.
+- **Every other way is refused** (`needs_confirmation`): routes, gateway methods, commands an edge
+  receives, and OPC UA, where bridge points with such an address are read-only nodes.
+- A structure waits as a whole when one of its members needs a confirmation.
+
+This keeps operators from mistakes and from acting alone. It does not bind an `admin`, who can change
+the policy itself, and the notes on [patterns](#patterns) count here too: another spelling of the
+address is another address. Methods have no four-eyes: allow them or leave them out.
+
 ## What a refused write looks like
 
 | Code | Status | |
 |---|---|---|
 | `write_refused` | 403 | the policy forbids the address or method |
+| `out_of_scope` | 403 | the token's [scopes](#token-scopes) do not include the connector or tag |
 | `writes_frozen` | 403 | writes are frozen |
+| `needs_confirmation` | 403 | the address needs a [second person](#four-eyes-writes), so only the REST API can ask for the write |
+| `own_write` | 403 | the same token asked for the write and tries to confirm it |
+| `too_many_holds` | 429 | too many writes wait for a second person |
 | `value_out_of_limits` | 422 | outside `min`, `max`, `max_step` or `values` |
 | `plc_state` | 409 | the PLC is in a state listed in `refuse_when` |
 | `rate_limited` | 429 | too many writes |
@@ -135,7 +197,7 @@ default for PLC kinds is 0: a write fails at once instead of reaching the machin
 For the REST API these are in the response. **OPC UA clients are not told**: writes from OPC UA are
 handed on after the server has answered, so a client gets Good, and a bridge point then shows
 the PLC's value again. Clients should read back what they wrote. Only points the policy forbids
-altogether refuse the write directly, because they are read-only nodes. A tag that a route writes
+altogether, and writes by users without [write rights](#opc-ua-write-rights), are refused directly. A tag that a route writes
 to a PLC keeps the refused value; the route shows the error.
 
 ## Audit
@@ -163,10 +225,13 @@ curl -s "$HUB/api/v1/audit/writes?connector=press1&limit=1" -H "$AUTH"
 | `connector` | address the value came from, e.g. `broker1:plant/line1/setpoint` |
 | `method` | the gateway method. OPC UA users are not known for method calls |
 | `bridge` | the bridge itself |
+| `edge_command` | `unverified`: commands an edge [refused](edge-fleet.md#signed-write-commands) (`op` is `command`) |
 
 `result` is `written`, `verified` (read back), `queued` (a second record follows when it is sent),
+`held` (waits for a [second person](#four-eyes-writes)), `rejected` or `expired` (nobody confirmed it),
 `refused`, `failed` (the PLC or the connection; `code` and `message` say why) or `mismatch`
-(`verify` read another value, see `read_back`). Freezing and unfreezing are recorded too.
+(`verify` read another value, see `read_back`). The records of a four-eyes write share a `hold_id`;
+`confirmed_by` or `rejected_by` names the second person. Freezing and unfreezing are recorded too.
 
 Filters: `connector`, `address` and `origin` (patterns, e.g. `origin=opcua:*`), `result`, `from`,
 `to`. Pages go from new to old; pass `next_cursor` as `cursor`. The role `admin` is needed.
@@ -190,7 +255,7 @@ against changes: send the log or the file to another system if you need evidence
 curl -s -X POST $HUB/api/v1/writes/freeze -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"reason": "maintenance on line 1"}'
 curl -s $HUB/api/v1/writes -H "$AUTH"
-# {"frozen":true,"since":"...","by":"api:shift-lead","reason":"maintenance on line 1","survives_restart":true,"without_policy":[]}
+# {"frozen":true,"since":"...","by":"api:shift-lead","reason":"maintenance on line 1","survives_restart":true,"waiting":0,"without_policy":[]}
 curl -s -X POST $HUB/api/v1/writes/unfreeze -H "$AUTH"
 ```
 
@@ -203,13 +268,71 @@ server: each [edge](edge-fleet.md) has its own.
 
 ## Who may write
 
-- **REST**: tokens with the role `operator` or `admin`. A token's role applies to all connectors.
-- **OPC UA**: every session that may connect can write to writable tags and points, anonymous ones
-  too. Turn `auth.anonymous` off and leave only
-  [encrypted endpoints](security.md#endpoints-and-modes) where PLCs can be written.
-- **Edges**: the central server's write commands travel as Sparkplug DCMDs, which are not signed.
-  Whoever can publish on the broker can send them, so give each client its own credentials and
-  topic rights. A `write_policy` in the edge's connector config is checked at the edge.
+- **REST and WebSocket**: tokens with the role `operator` or `admin`. An operator token can be
+  limited to connectors and tags with [scopes](#token-scopes).
+- **OPC UA**: by default every session that may connect, anonymous ones too. Limit that with
+  [`auth.writes`](#opc-ua-write-rights).
+- **Edges**: only the central server. Its write commands are
+  [signed](edge-fleet.md#signed-write-commands); an edge refuses all others. A `write_policy` in the
+  edge's connector config is checked at the edge. The edge's own file can set
+  [limits](edge-fleet.md#limits-set-at-the-edge) that the central server can only tighten
+  (`hub.edge.write_policy`), or switch writing off (`hub.edge.writes: "off"`).
+- **Other Sparkplug edge nodes** (a `sparkplug` connector with role `edge`): whoever can publish on
+  the broker, since Sparkplug itself has no signatures. Give each client its own credentials and topic
+  rights.
+
+### OPC UA write rights
+
+<!-- config: opcua-write-rights -->
+```json
+{
+  "auth": {
+    "anonymous": true,
+    "writes": "role",
+    "writes_need_encryption": true,
+    "username_password": [
+      {"user": "shift-lead", "password_env": "PW_SHIFT_LEAD", "role": "operator"},
+      {"user": "hmi-line1", "password_env": "PW_HMI1", "role": "operator", "write_tags": ["Line1/*"]},
+      {"user": "historian", "password_env": "PW_HISTORIAN"}
+    ]
+  }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `auth.writes` | `anyone` (default), `authenticated` (a user name or a user certificate) or `role` (users with the role `operator` or `hub`). |
+| `auth.writes_need_encryption` | Only sessions over `SignAndEncrypt` may write. |
+| `write_tags` of a user | The only tags, bridge points and gateway methods this user may write and call, by [pattern](#patterns). Nodes outside the gateway's namespace are then read-only for them. |
+
+These rights apply to **writing variables and calling methods**, in all namespaces; everybody may
+read. A client without the right gets `BadUserAccessDenied` for a write and `BadNotExecutable` for a
+call at once, and sees it before in `UserAccessLevel` and `UserExecutable`. These refusals are not
+in the audit. A change needs a restart of the server.
+
+### Token scopes
+
+<!-- config: token-scopes -->
+```json
+{
+  "hub": {"auth": {"tokens": [
+    {"name": "admin", "role": "admin", "token_env": "HUB_ADMIN_TOKEN"},
+    {"name": "line1-hmi", "role": "operator", "token_env": "HUB_LINE1_TOKEN",
+     "scopes": {"tags": ["Line1/*"], "connectors": ["line1-*"]}}
+  ]}}
+}
+```
+
+- `connectors`: connectors it may write to and whose methods it may call. Without the list: none.
+- `tags`: tags it may write. Without the list: none.
+
+A value written to a tag may go on to a PLC through a route or bridge. With `connectors` it gets
+there only when that connector is in the list, else the write is refused at the connector (403
+`out_of_scope` in the audit; the tag keeps the value). Without `connectors` the right to write the
+tag is enough. Through the built-in connector `local`, tags count as tags.
+
+Scopes limit writing, not reading. Only operator tokens have them, and such a token needs a name no
+other token has.
 
 ## Settings in the PLC
 

@@ -18,9 +18,11 @@ typedef struct {
     const char *address;    /* the address or method; NULL: none */
     const char *by;         /* "<kind>:<name>": api:<token>, opcua:<user>, connector:<id>:<address>, ... */
     const char *via;        /* route:<id> or bridge:<id> that carried it, or NULL */
-    const char *result;     /* a literal: written, verified, queued, refused, failed, mismatch, done */
+    const char *result;     /* a literal: written, verified, queued, held, refused, rejected, expired, failed, mismatch, done */
     const char *code, *message; /* of a refusal or failure, or NULL */
     const cJSON *value, *previous, *read_back; /* or NULL */
+    const char *hold_id;    /* of a four-eyes write, or NULL */
+    const char *confirmed_by, *rejected_by; /* the second person, as by, or NULL */
 } gw_audit_rec;
 
 /* config: hub.audit or NULL. Fails when the file cannot be opened. */

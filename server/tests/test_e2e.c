@@ -213,12 +213,15 @@ static size_t on_body(char *p, size_t s, size_t n, void *ud) {
 }
 
 /* status code; *out (if given) the parsed body or NULL; the body sent as content_type */
+static const char *api_token = TOKEN; /* changed by tests of roles and scopes */
 static long api_ct(const char *method, const char *path, const char *body, const char *content_type, cJSON **out) {
     CURL *c = curl_easy_init();
     char url[512], ct[128];
     snprintf(url, sizeof url, "http://127.0.0.1:%d/api/v1%s", http_port, path);
     snprintf(ct, sizeof ct, "Content-Type: %s", content_type);
-    struct curl_slist *h = curl_slist_append(NULL, "Authorization: Bearer " TOKEN);
+    char au[128];
+    snprintf(au, sizeof au, "Authorization: Bearer %s", api_token);
+    struct curl_slist *h = curl_slist_append(NULL, au);
     h = curl_slist_append(h, ct);
     buf b = {0};
     curl_easy_setopt(c, CURLOPT_URL, url);
@@ -3184,6 +3187,7 @@ static void test_config_layering(void) {
  * edge-registry, uns-namespace) */
 
 #include "gw_edge.h"
+#include "gw_cmd_auth.h"
 #include "gw_sign.h"
 
 static int edge_base;
@@ -3192,6 +3196,7 @@ static pid_t edge_pid[3];
 static int edge_http(int n) { return edge_base + 2 * n + 1; }
 
 /* Starts edge n (its own OPC UA and API ports) from a bootstrap with the central key. */
+static const char *edge_extra = ""; /* further keys of hub.edge */
 static bool start_edge(int n, const char *id, const char *pub_key) {
     char path[340], log[340], file[340];
     snprintf(path, sizeof path, "%s/edge-%s.json", workdir, id);
@@ -3204,8 +3209,8 @@ static bool start_edge(int n, const char *id, const char *pub_key) {
             "[{\"name\":\"admin\",\"role\":\"admin\",\"token\":\"" TOKEN "\"}]},"
             "\"edge\":{\"id\":\"%s\",\"broker\":{\"broker_url\":\"mqtt://127.0.0.1:%d\"},"
             "\"central\":{\"public_key\":\"%s\",\"host_id\":\"central\"},\"config_file\":\"%s\","
-            "\"secrets\":{\"plc_password\":\"1\"}}}}",
-            edge_base + 2 * n, edge_http(n), id, mq_port, pub_key, file);
+            "\"secrets\":{\"plc_password\":\"1\"}%s}}}",
+            edge_base + 2 * n, edge_http(n), id, mq_port, pub_key, file, edge_extra);
     fclose(f);
     char *argv[] = {(char *)server_bin, "--config", path, NULL};
     edge_pid[n] = spawn(argv, log);
@@ -3310,6 +3315,64 @@ static bool start_central(void) { return start_central_with(""); }
 
 #define MB_POINTS                                                                                                     \
     "[{\"name\":\"Pressure\",\"address\":\"hr/0\"},{\"name\":\"Setpoint\",\"address\":\"hr/1\",\"writable\":true}%s]"
+
+#define EDGE_DCMD "spBv1.0/Plant1/DCMD/cell2-mb/PLC"
+#define EDGE_SP "/tags/UNS/Acme/Plant1/Line1/Cell2/Setpoint/value"
+
+static double edge_refused(int n) {
+    cJSON *o = NULL;
+    edge_api(n, "GET", "/edge", NULL, &o);
+    double r = gw_json_num(cJSON_GetObjectItem(o, "commands"), "refused", -1);
+    cJSON_Delete(o);
+    return r;
+}
+
+/* What somebody with access to the broker can and cannot do with an edge's write commands. */
+static void check_signed_commands(peer *p, mb_server *srv) {
+    int64_t t = now_ms();
+    msg m = {0};
+    CHECKM(api("PUT", EDGE_SP, "{\"value\":60}", NULL) == 200 && WAIT_FOR(mb_hr(srv, 1) == 60, 4000) &&
+               wait_msg(p, EDGE_DCMD, t, NULL, NULL, 2000, &m),
+           "a write from the central server, recorded on the broker");
+    size_t body = gw_cmd_auth_body(m.payload, (size_t)m.len);
+    CHECKM(body + GW_CMD_SIG_LEN == (size_t)m.len, "it is signed");
+    CHECKM(api("PUT", EDGE_SP, "{\"value\":61}", NULL) == 200 && WAIT_FOR(mb_hr(srv, 1) == 61, 4000), "another write");
+    double before = edge_refused(1);
+    pub(p, EDGE_DCMD, m.payload, m.len, false);
+    CHECKM(WAIT_FOR(edge_refused(1) == before + 1, 3000), "the recorded command sent again is refused");
+    pub(p, EDGE_DCMD, m.payload, (int)body, false);
+    CHECKM(WAIT_FOR(edge_refused(1) == before + 2, 3000), "without the signature too");
+    char *key = gw_sign_keygen();
+    gw_cmd_auth *own = gw_cmd_auth_new();
+    gw_cmd_auth_key(own, key);
+    gw_cmd_auth_edge(own, "cell2-mb", true);
+    uint8_t *f = malloc(body);
+    memcpy(f, m.payload, body);
+    size_t fl = body;
+    CHECK(gw_cmd_auth_sign(own, "cell2-mb", EDGE_DCMD, &f, &fl, now_ms()));
+    pub(p, EDGE_DCMD, f, (int)fl, false);
+    CHECKM(WAIT_FOR(edge_refused(1) == before + 3, 3000), "and signed with another key");
+    CHECKM(WAIT_FOR(fleet_status_is("cell2-mb", "writes", "\"on\""), 3000), "the registry knows the edge's switch");
+    cJSON *o = NULL;
+    CHECKM(WAIT_FOR((cJSON_Delete(o), o = NULL, api("GET", "/edges/cell2-mb", NULL, &o)) == 200 &&
+                        gw_json_num(cJSON_GetObjectItem(cJSON_GetObjectItem(o, "status"), "commands"), "refused", 0) == before + 3,
+                    4000),
+           "and the refusals");
+    cJSON_Delete(o);
+    o = NULL;
+    CHECKM(edge_api(1, "GET", "/audit/writes?result=refused&limit=1", NULL, &o) == 200 &&
+               gw_str_eq(gw_json_str(cJSON_GetArrayItem(cJSON_GetObjectItem(o, "items"), 0), "address", NULL), EDGE_DCMD),
+           "they are in the edge's audit");
+    cJSON_Delete(o);
+    CHECKM(mb_hr(srv, 1) == 61, "none of them reached the PLC");
+    CHECKM(api("PUT", EDGE_SP, "{\"value\":62}", NULL) == 200 && WAIT_FOR(mb_hr(srv, 1) == 62, 4000),
+           "the central server can still write");
+    free(f);
+    gw_cmd_auth_free(own);
+    free(key);
+    free(m.topic);
+    free(m.payload);
+}
 
 static void test_edge_fleet(void) {
     if (access("/usr/bin/python3", X_OK)) {
@@ -3436,7 +3499,7 @@ static void test_edge_fleet(void) {
     CHECKM(edge_state_is(0, "running", 1), "the other edge is untouched");
 
     /* configs the edge must not apply */
-    const char *subs[] = {"uns/$edge/+/status", NULL};
+    const char *subs[] = {"uns/$edge/+/status", EDGE_DCMD, NULL};
     p = peer_new("e2e-fleet", NULL, subs);
     pubs(p, "uns/$edge/cell2-mb/config", v1); /* replayed version 1 */
     sleep_ms(700);
@@ -3465,6 +3528,37 @@ static void test_edge_fleet(void) {
     CHECKM(tag_num("UNS/Acme/Plant1/Line1/Cell2/Pressure") == 812, "data still flows");
     free(other);
     cJSON_Delete(forged);
+
+    check_signed_commands(p, &srv);
+
+    /* the site switches writing off at the edge: neither config nor commands can switch it on */
+    stop(&edge_pid[1]);
+    edge_extra = ",\"writes\":\"off\"";
+    CHECKM(start_edge(1, "cell2-mb", pub_key), "the edge restarts with writes off");
+    edge_extra = "";
+    CHECKM(WAIT_FOR(edge_state_is(1, "running", 2) && fleet_status_is("cell2-mb", "writes", "\"off\""), 6000),
+           "the registry shows it");
+    CHECKM(WAIT_FOR(fleet_status_is("cell2-mb", "online", "true") &&
+                        tag_field_is("UNS/Acme/Plant1/Line1/Cell2/Pressure", "quality", "good"), 6000),
+           "reading goes on");
+    api("PUT", "/tags/UNS/Acme/Plant1/Line1/Cell2/Setpoint/value", "{\"value\":99}", NULL);
+    sleep_ms(1000);
+    CHECKM(mb_hr(&srv, 1) == 62, "nothing is written");
+    stop(&edge_pid[1]);
+    /* or it sets limits, which the central server can only tighten */
+    edge_extra = ",\"write_policy\":{\"mode\":\"allowlist\",\"allow\":[\"hr/1\"],\"limits\":{\"hr/1\":{\"max\":80}}}";
+    CHECKM(start_edge(1, "cell2-mb", pub_key), "the edge restarts with a write policy of its own");
+    edge_extra = "";
+    CHECKM(WAIT_FOR(edge_state_is(1, "running", 2) && fleet_status_is("cell2-mb", "writes", "\"limited\"") &&
+                        fleet_status_is("cell2-mb", "online", "true") &&
+                        tag_field_is("UNS/Acme/Plant1/Line1/Cell2/Pressure", "quality", "good"), 8000), "the registry shows that too");
+    CHECKM(WAIT_FOR((api("PUT", "/tags/UNS/Acme/Plant1/Line1/Cell2/Setpoint/value", "{\"value\":70}", NULL), sleep_ms(300), mb_hr(&srv, 1) == 70), 5000),
+           "within its limits it is written");
+    api("PUT", "/tags/UNS/Acme/Plant1/Line1/Cell2/Setpoint/value", "{\"value\":99}", NULL);
+    sleep_ms(1000);
+    CHECKM(mb_hr(&srv, 1) == 70, "beyond them it is not (%d)", mb_hr(&srv, 1));
+    stop(&edge_pid[1]);
+    CHECKM(start_edge(1, "cell2-mb", pub_key) && WAIT_FOR(edge_state_is(1, "running", 2), 6000), "and on again");
 
     /* the machine moves: a new UNS path, the same NodeIds rule */
     char *moved = gw_printf("{\"uns_path\":\"Acme/Plant1/Line2/Cell2\",\"group_id\":\"Plant1\",\"connector\":{\"kind\":\"modbus\","
@@ -4884,7 +4978,9 @@ static UA_ByteString file_bytes(const char *path) {
 }
 
 /* Connects with an application certificate over Basic256Sha256/SignAndEncrypt. */
-static UA_StatusCode ua_connect_secure(const UA_ByteString *cert, const UA_ByteString *key, const char *app_uri) {
+/* A connected client over Basic256Sha256 (user NULL: anonymous), or NULL with *rc saying why. */
+static UA_Client *ua_open_secure(const UA_ByteString *cert, const UA_ByteString *key, const char *app_uri,
+                                 UA_MessageSecurityMode mode, const char *user, const char *password, UA_StatusCode *rc) {
     UA_ClientConfig cfg;
     memset(&cfg, 0, sizeof cfg);
     cfg.logging = UA_Log_Stdout_new(UA_LOGLEVEL_FATAL);
@@ -4892,15 +4988,23 @@ static UA_StatusCode ua_connect_secure(const UA_ByteString *cert, const UA_ByteS
     /* the client side accepts any server certificate: only the server's verdict is tested */
     if (cfg.certificateVerification.clear) cfg.certificateVerification.clear(&cfg.certificateVerification);
     UA_CertificateVerification_AcceptAll(&cfg.certificateVerification);
-    cfg.securityMode = UA_MESSAGESECURITYMODE_SIGNANDENCRYPT;
+    cfg.securityMode = mode;
     cfg.securityPolicyUri = UA_STRING_ALLOC("http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256");
     UA_String_clear(&cfg.clientDescription.applicationUri);
     cfg.clientDescription.applicationUri = UA_STRING_ALLOC(app_uri);
     UA_Client *c = UA_Client_newWithConfig(&cfg);
     char url[64];
     snprintf(url, sizeof url, "opc.tcp://127.0.0.1:%d", ua_port);
-    UA_StatusCode rc = UA_Client_connect(c, url);
+    *rc = user ? UA_Client_connectUsername(c, url, user, password) : UA_Client_connect(c, url);
+    if (*rc == UA_STATUSCODE_GOOD) return c;
     UA_Client_delete(c);
+    return NULL;
+}
+
+static UA_StatusCode ua_connect_secure(const UA_ByteString *cert, const UA_ByteString *key, const char *app_uri) {
+    UA_StatusCode rc;
+    UA_Client *c = ua_open_secure(cert, key, app_uri, UA_MESSAGESECURITYMODE_SIGNANDENCRYPT, NULL, NULL, &rc);
+    if (c) UA_Client_delete(c);
     return rc;
 }
 
@@ -5554,6 +5658,143 @@ static void audit_show(const char *query) {
         if (!_a) audit_show(q);                                            \
     } while (0)
 
+/* Who may write: OPC UA sessions by user, tag and encryption; API tokens by connector and tag. */
+static UA_StatusCode call_add(UA_Client *c) {
+    UA_UInt16 ns = ua_ns(c, "urn:opcua-server:demo");
+    UA_Double x[2] = {1, 2};
+    UA_Variant in[2];
+    for (int i = 0; i < 2; i++) UA_Variant_setScalar(&in[i], &x[i], &UA_TYPES[UA_TYPES_DOUBLE]);
+    size_t n = 0;
+    UA_Variant *out = NULL;
+    UA_StatusCode st = UA_Client_call(c, UA_NODEID_STRING(ns, "Demo"), UA_NODEID_STRING(ns, "Add"), 2, in, &n, &out);
+    UA_Array_delete(out, n, &UA_TYPES[UA_TYPES_VARIANT]);
+    return st;
+}
+
+static bool seen_writable(UA_Client *c, UA_UInt16 ns, const char *tag) {
+    UA_Byte l = 0;
+    UA_Client_readUserAccessLevelAttribute(c, UA_NODEID_STRING(ns, (char *)tag), &l);
+    return l & UA_ACCESSLEVELMASK_WRITE;
+}
+
+static void test_write_rights(void) {
+    const UA_StatusCode DENIED = UA_STATUSCODE_BADUSERACCESSDENIED, GOOD = UA_STATUSCODE_GOOD;
+    mb_server srv = {.map = modbus_mapping_new(100, 100, 200, 100)};
+    pthread_mutex_init(&srv.mu, NULL);
+    CHECKM(mb_server_start(&srv), "Modbus test server listens");
+    char *dir = gw_printf("%s/rights-pki", workdir), *mb = gw_printf("\"config\":{\"host\":\"127.0.0.1\",\"port\":%d}}", mb_port);
+    char *c = gw_printf(
+        "{\"endpoint\":{\"port\":%%1$d,\"app_uri\":\"urn:e2e:rights\"},"
+        "\"security\":{\"policies\":[\"None\"],\"auto_cert\":{\"dir\":\"%s\"}},"
+        "\"auth\":{\"anonymous\":true,\"writes\":\"role\",\"username_password\":["
+        "{\"user\":\"op\",\"password\":\"op-pw-1\",\"role\":\"operator\"},{\"user\":\"guest\",\"password\":\"guest-pw-1\"},"
+        "{\"user\":\"hmi1\",\"password\":\"hmi1-pw-1\",\"role\":\"operator\",\"write_tags\":[\"Line1/*\"]}]},"
+        "\"hub\":{\"listen\":\"127.0.0.1:%%2$d\",\"auth\":{\"tokens\":["
+        "{\"name\":\"admin\",\"role\":\"admin\",\"token\":\"" TOKEN "\"},"
+        "{\"name\":\"l1\",\"role\":\"operator\",\"token\":\"line1token\",\"scopes\":{\"connectors\":[\"line1*\",\"local\"],\"tags\":[\"Line1/*\",\"To2\"]}},"
+        "{\"name\":\"t\",\"role\":\"operator\",\"token\":\"tagtoken\",\"scopes\":{\"tags\":[\"To2\"]}}]},"
+        "\"connectors\":[{\"id\":\"line1-plc\",\"kind\":\"modbus\",%s,{\"id\":\"press2\",\"kind\":\"modbus\",%s],"
+        "\"tags\":[{\"name\":\"Line1/SP\",\"datatype\":\"double\"},{\"name\":\"Line2/SP\",\"datatype\":\"double\"},{\"name\":\"To2\",\"datatype\":\"double\"}],"
+        "\"routes\":[{\"id\":\"to2\",\"source\":\"tag:To2\",\"target\":\"press2:hr/10\"}]}}", dir, mb, mb);
+    bool up = start_server(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("press2", "running") && connector_state_is("line1-plc", "running") && connector_state_is("local", "running"), 8000), "connectors run");
+    UA_Client *an = ua_connect(), *op = ua_connect_as("op", "op-pw-1"), *gu = ua_connect_as("guest", "guest-pw-1"), *h1 = ua_connect_as("hmi1", "hmi1-pw-1");
+    CHECKM(an && op && gu && h1, "clients connect");
+    if (an && op && gu && h1) {
+        UA_UInt16 ns = ua_ns(an, "urn:opcua-server:hub");
+        CHECKM(ua_write_double(an, ns, "Line1/SP", 1) == DENIED && !seen_writable(an, ns, "Line1/SP"), "anonymous may not write, and sees that");
+        CHECKM(ua_write_double(gu, ns, "Line1/SP", 1) == DENIED, "nor a user without a role");
+        CHECKM(ua_write_double(op, ns, "Line1/SP", 2) == GOOD && ua_write_double(op, ns, "Line2/SP", 2) == GOOD && seen_writable(op, ns, "Line2/SP"), "an operator may");
+        CHECKM(ua_write_double(h1, ns, "Line1/SP", 3) == GOOD && ua_write_double(h1, ns, "Line2/SP", 3) == DENIED, "write_tags limits a user to its tags");
+        CHECKM(WAIT_FOR(tag_num("Line1/SP") == 3, 3000) && tag_num("Line2/SP") == 2, "the values say the same");
+        UA_StatusCode ca = call_add(an), co = call_add(op), ch = call_add(h1);
+        CHECKM(ca == UA_STATUSCODE_BADNOTEXECUTABLE && co == GOOD && ch == UA_STATUSCODE_BADNOTEXECUTABLE, "methods likewise (%s, %s, %s)",
+               UA_StatusCode_name(ca), UA_StatusCode_name(co), UA_StatusCode_name(ch));
+    }
+    if (an) UA_Client_delete(an);
+    if (op) UA_Client_delete(op);
+    if (gu) UA_Client_delete(gu);
+    if (h1) UA_Client_delete(h1);
+    CHECKM(api("PUT", "/tags/Line2/SP/value", "{\"value\":4}", NULL) == 200, "REST is not affected by auth.writes");
+    char code[64];
+    CHECKM(dev_write("local", "nsu=urn:opcua-server:hub;s=Line2/SP", "5", NULL) == 200 && WAIT_FOR(tag_num("Line2/SP") == 5, 3000), "nor is the gateway's own connection");
+
+    api_token = "line1token";
+    CHECKM(dev_write("line1-plc", "hr/1", "7", NULL) == 200 && mb_hr(&srv, 1) == 7, "a scoped token writes to its connector");
+    CHECKM(dev_write("press2", "hr/2", "7", code) == 403 && !strcmp(code, "out_of_scope") && mb_hr(&srv, 2) == 0, "but not to another");
+    CHECKM(api("POST", "/connectors/press2/call", "{\"method\":\"raw_request\",\"args\":{}}", NULL) == 403, "nor call its methods");
+    CHECKM(api("PUT", "/tags/Line1/SP/value", "{\"value\":6}", NULL) == 200 && api("PUT", "/tags/Line2/SP/value", "{\"value\":6}", NULL) == 403, "tags by pattern");
+    cJSON *o = NULL;
+    long st = api("POST", "/tags/values", "{\"writes\":[{\"name\":\"Line1/SP\",\"value\":8},{\"name\":\"Line2/SP\",\"value\":8}]}", &o);
+    const cJSON *rs = cJSON_GetObjectItem(o, "results");
+    CHECKM(st == 207 && cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetArrayItem(rs, 0), "ok")) &&
+               gw_str_eq(gw_json_str(cJSON_GetArrayItem(rs, 1), "code", NULL), "out_of_scope"), "in a batch, one by one");
+    cJSON_Delete(o);
+    CHECKM(dev_write("local", "nsu=urn:opcua-server:hub;s=Line2/SP", "9", code) == 403 && tag_num("Line2/SP") == 5, "local is no way around the tags");
+    CHECKM(api("PUT", "/tags/To2/value", "{\"value\":11}", NULL) == 200, "a tag that a route writes to another connector");
+    CHECKM(api("GET", "/tags/Line2/SP/value", NULL, NULL) == 200, "reading is not limited");
+    wsc *w = ws_open("/api/v1/ws?access_token=line1token");
+    CHECKM(w != NULL, "a WebSocket client with the scoped token");
+    if (w) {
+        ws_send(w, "{\"op\":\"write\",\"id\":1,\"name\":\"Line2/SP\",\"value\":21}");
+        ws_send(w, "{\"op\":\"call\",\"id\":2,\"connector\":\"press2\",\"method\":\"raw_request\",\"args\":{}}");
+        ws_send(w, "{\"op\":\"write\",\"id\":3,\"name\":\"Line1/SP\",\"value\":22}");
+        CHECKM(WAIT_FOR(tag_num("Line1/SP") == 22, 3000), "writes its tags");
+        sleep_ms(200);
+        ws_close(w);
+        CHECKM(tag_num("Line2/SP") == 5, "but not others");
+    }
+    api_token = TOKEN;
+    CHECK_AUDIT("connector=press2&address=hr/10", "api", "l1", "route:to2", "refused", "... does not get there");
+    CHECK_AUDIT("connector=press2&address=hr/2", "api", "l1", NULL, "refused", "the direct attempt is audited");
+    CHECK_AUDIT("connector=press2&address=raw_request", "api", "l1", NULL, "refused", "and the method call");
+    CHECKM(mb_hr(&srv, 10) == 0, "nothing was written");
+    /* the test device serves one connection at a time */
+    CHECKM(api("POST", "/connectors/line1-plc/stop", NULL, NULL) < 300, "the other connector stops");
+    CHECKM(WAIT_FOR(connector_state_is("press2", "running") && dev_write("press2", "hr/20", "1", NULL) == 200, 8000), "press2 has the device");
+    api_token = "tagtoken";
+    CHECKM(api("PUT", "/tags/To2/value", "{\"value\":12}", NULL) == 200 && WAIT_FOR(mb_hr(&srv, 10) == 12, 3000), "with only tags, the route carries it");
+    CHECKM(dev_write("press2", "hr/10", "13", NULL) == 403, "but nothing goes to a connector directly");
+    api_token = TOKEN;
+    stop(&server_pid);
+
+    /* encryption */
+    static const char NONE[] = "[\"None\"]", ROLE[] = "\"writes\":\"role\"";
+    char *a1 = strstr(c, NONE), *a2 = strstr(c, ROLE);
+    char *c2 = gw_printf("%.*s[\"None\",\"Basic256Sha256\"]%.*s\"writes_need_encryption\":true%s", (int)(a1 - c), c,
+                         (int)(a2 - a1 - (int)sizeof NONE + 1), a1 + sizeof NONE - 1, a2 + sizeof ROLE - 1);
+    up = start_server(c2);
+    free(c2);
+    CHECKM(up, "server starts with writes_need_encryption");
+    if (up) {
+        char *cp = gw_printf("%s/server.der", dir), *kp = gw_printf("%s/server.key.der", dir);
+        UA_ByteString cert = file_bytes(cp), key = file_bytes(kp);
+        free(cp), free(kp);
+        UA_StatusCode rs1, rs2;
+        UA_Client *plain = ua_connect(); /* a user name is not even offered without encryption */
+        UA_Client *sig = ua_open_secure(&cert, &key, "urn:e2e:rights", UA_MESSAGESECURITYMODE_SIGN, "op", "op-pw-1", &rs1);
+        UA_Client *enc = ua_open_secure(&cert, &key, "urn:e2e:rights", UA_MESSAGESECURITYMODE_SIGNANDENCRYPT, "op", "op-pw-1", &rs2);
+        CHECKM(sig && enc, "clients connect (%s, %s)", UA_StatusCode_name(rs1), UA_StatusCode_name(rs2));
+        UA_UInt16 ns = enc ? ua_ns(enc, "urn:opcua-server:hub") : 0;
+        CHECKM(plain && ua_write_double(plain, ns, "Line1/SP", 1) == DENIED, "no write without encryption");
+        CHECKM(sig && ua_write_double(sig, ns, "Line1/SP", 1) == DENIED, "nor with only a signature");
+        CHECKM(enc && ua_write_double(enc, ns, "Line1/SP", 1) == GOOD, "with encryption, yes");
+        if (plain) UA_Client_delete(plain);
+        if (sig) UA_Client_delete(sig);
+        if (enc) UA_Client_delete(enc);
+        UA_ByteString_clear(&cert), UA_ByteString_clear(&key);
+        CHECKM(WAIT_FOR(connector_state_is("local", "running"), 8000) && dev_write("local", "nsu=urn:opcua-server:hub;s=Line2/SP", "5", NULL) == 200, "the gateway's own connection still writes");
+    }
+out:
+    api_token = TOKEN;
+    stop(&server_pid);
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    free(c), free(dir), free(mb);
+}
+
 #define WP_CONN                                                                                                        \
     "{%s\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"timeout_ms\":300,\"max_queue\":10,"            \
     "\"reconnect\":{\"initial_ms\":200,\"max_ms\":400},\"write_policy\":%s}}"
@@ -5570,6 +5811,115 @@ static char *read_file(const char *path) {
     char *s = gw_bytes_str((const char *)b.data, b.length);
     UA_ByteString_clear(&b);
     return s;
+}
+
+/* POST /writes/holds/<id>/<what> as a token; its status, the problem's code in code. */
+static long decide(const char *token, const char *id, const char *what, char code[64]) {
+    const char *was = api_token;
+    api_token = token;
+    char *p = gw_printf("/writes/holds/%s/%s", id, what);
+    cJSON *o = NULL;
+    long st = api("POST", p, NULL, &o);
+    snprintf(code, 64, "%s", gw_json_str(o, "code", ""));
+    cJSON_Delete(o);
+    free(p);
+    api_token = was;
+    return st;
+}
+
+/* Asks for a write as a token; the id of the hold, or "". */
+static void ask_write(const char *token, const char *conn, const char *address, int value, char id[64]) {
+    const char *was = api_token;
+    api_token = token;
+    char *p = gw_printf("/connectors/%s/write", conn), *b = gw_printf("{\"address\":\"%s\",\"value\":%d}", address, value);
+    cJSON *o = NULL;
+    long st = api("POST", p, b, &o);
+    snprintf(id, 64, "%s", st == 202 && gw_json_str(o, "expires_at", NULL) ? gw_json_str(o, "hold_id", "") : "");
+    if (!*id) fprintf(stderr, "    write: %ld %s\n", st, gw_json_str(o, "code", ""));
+    cJSON_Delete(o);
+    free(p);
+    free(b);
+    api_token = was;
+}
+
+static void test_four_eyes(void) {
+    mb_server srv = {.map = modbus_mapping_new(100, 100, 200, 100)};
+    pthread_mutex_init(&srv.mu, NULL);
+    CHECKM(mb_server_start(&srv), "Modbus test server listens");
+    char *c = gw_printf(
+        "{\"endpoint\":{\"port\":%%1$d},\"security\":{\"policies\":[\"None\"]},\"auth\":{\"anonymous\":true},"
+        "\"hub\":{\"listen\":\"127.0.0.1:%%2$d\",\"auth\":{\"tokens\":["
+        "{\"name\":\"admin\",\"role\":\"admin\",\"token\":\"" TOKEN "\"},"
+        "{\"name\":\"op-a\",\"role\":\"operator\",\"token\":\"token-op-a\"},{\"name\":\"op-b\",\"role\":\"operator\",\"token\":\"token-op-b\"},"
+        "{\"name\":\"other\",\"role\":\"operator\",\"token\":\"token-other\",\"scopes\":{\"connectors\":[\"press*\"],\"tags\":[]}},"
+        "{\"name\":\"eye\",\"role\":\"viewer\",\"token\":\"token-eye\"}]},"
+        "\"connectors\":[{\"id\":\"mb\",\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"max_queue\":10,"
+        "\"write_policy\":{\"mode\":\"open\",\"confirm_within_s\":5,\"limits\":{\"hr/1?\":{\"max\":100,\"four_eyes\":true}}}}}],"
+        "\"tags\":[{\"name\":\"SP\",\"datatype\":\"double\"}],\"routes\":[{\"id\":\"sp\",\"source\":\"tag:SP\",\"target\":\"mb:hr/11\"}],"
+        "\"bridges\":[{\"id\":\"line\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"poll_interval_ms\":100,\"points\":["
+        "{\"name\":\"Mode\",\"address\":\"hr/10\",\"writable\":true},{\"name\":\"Speed\",\"address\":\"hr/20\",\"writable\":true}]}}]}}", mb_port);
+    bool up = start_server(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("mb", "running"), 5000), "it connects");
+    char id[64], id2[64], code[64];
+    ask_write("token-op-a", "mb", "hr/10", 42, id);
+    CHECKM(*id && mb_hr(&srv, 10) == 0, "a write to a four-eyes address waits");
+    CHECK_AUDIT("address=hr/10", "api", "op-a", NULL, "held", "... which the audit says");
+    cJSON *o = NULL;
+    CHECKM(api("GET", "/writes/holds", NULL, &o) == 200 && cJSON_GetArraySize(cJSON_GetObjectItem(o, "items")) == 1 &&
+               gw_json_num(cJSON_GetArrayItem(cJSON_GetObjectItem(o, "items"), 0), "value", 0) == 42, "it is listed with its value");
+    cJSON_Delete(o);
+    CHECKM(decide("token-op-a", id, "confirm", code) == 403 && !strcmp(code, "own_write"), "nobody confirms their own write");
+    CHECKM(decide("token-eye", id, "confirm", code) == 403 && decide("token-other", id, "confirm", code) == 403 && !strcmp(code, "out_of_scope") &&
+               decide("token-other", id, "reject", code) == 403, "nor does a viewer, or a token of another line");
+    CHECKM(mb_hr(&srv, 10) == 0, "nothing was written so far");
+    CHECKM(decide("token-op-b", id, "confirm", code) == 200 && mb_hr(&srv, 10) == 42, "a second operator confirms it: written");
+    o = audit_one("address=hr/10");
+    CHECKM(gw_str_eq(gw_json_str(o, "result", NULL), "written") && gw_str_eq(gw_json_str(o, "confirmed_by", NULL), "api:op-b") &&
+               gw_str_eq(gw_json_str(cJSON_GetObjectItem(o, "origin"), "name", NULL), "op-a") && gw_str_eq(gw_json_str(o, "hold_id", NULL), id),
+           "the audit names both");
+    cJSON_Delete(o);
+    CHECKM(decide("token-op-b", id, "confirm", code) == 404, "once");
+
+    ask_write("token-op-a", "mb", "hr/10", 43, id);
+    CHECKM(decide("token-op-b", id, "reject", code) == 200 && decide("token-op-b", id, "confirm", code) == 404 && mb_hr(&srv, 10) == 42, "rejected: not written");
+    CHECK_AUDIT("address=hr/10", "api", "op-a", NULL, "rejected", "... audited");
+    CHECKM(refused_as("mb", "hr/10", "101", 422, "value_out_of_limits"), "a value outside the limits does not wait at all");
+    CHECKM(dev_write("mb", "hr/20", "5", NULL) == 200 && mb_hr(&srv, 20) == 5, "other addresses are written as ever");
+
+    put_value("SP", "60"); /* no way around it */
+    CHECK_AUDIT("address=hr/11", "api", "admin", "route:sp", "refused", "a route is refused");
+    UA_Client *u = ua_connect();
+    CHECKM(u != NULL, "an OPC UA client");
+    if (u) {
+        UA_UInt16 ns = ua_ns(u, "urn:opcua-server:hub");
+        CHECKM(WAIT_FOR(tag_num("Modbus/mb/Mode") == 42, 3000) && !seen_writable(u, ns, "Modbus/mb/Mode") && seen_writable(u, ns, "Modbus/mb/Speed"), "its bridge point is read-only");
+        UA_Client_delete(u);
+    }
+
+    ask_write("token-op-a", "mb", "hr/10", 44, id);
+    CHECKM(api("POST", "/writes/freeze", "{\"reason\":\"test\"}", NULL) == 200 && decide("token-op-b", id, "confirm", code) == 403 &&
+               !strcmp(code, "writes_frozen") && api("POST", "/writes/unfreeze", NULL, NULL) == 200, "a freeze counts for what waits too");
+    ask_write("token-op-a", "mb", "hr/10", 45, id);
+    CHECKM(WAIT_FOR(({ cJSON *r = audit_one("result=expired"); bool e = gw_str_eq(gw_json_str(r, "hold_id", NULL), id); cJSON_Delete(r); e; }), 9000),
+           "without an answer it expires");
+    CHECKM(decide("token-op-b", id, "confirm", code) == 404, "... and cannot be confirmed any more");
+    ask_write("token-op-a", "mb", "hr/10", 46, id);
+    mb_server_stop(&srv);
+    CHECKM(WAIT_FOR(connector_state_is("mb", "reconnecting"), 8000) && decide("token-op-b", id, "confirm", code) == 503,
+           "not queued for when the device is back (%s)", code);
+    long made = api("POST", "/connectors", "{\"id\":\"mb2\",\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":1,"
+                    "\"write_policy\":{\"mode\":\"open\",\"limits\":{\"*\":{\"four_eyes\":true}}}}}", NULL);
+    ask_write("token-op-b", "mb2", "hr/12", 47, id2);
+    long del = api("DELETE", "/connectors/mb2", NULL, NULL), st = decide("token-op-a", id2, "confirm", code);
+    CHECKM(made == 201 && *id2 && del == 204 && st == 503, "a connector that is gone (%ld, %ld %s)", del, st, code);
+    CHECKM(mb_hr(&srv, 10) == 42 && mb_hr(&srv, 11) == 0 && mb_hr(&srv, 12) == 0, "the device has only what two people wanted");
+out:
+    stop(&server_pid);
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    free(c);
 }
 
 static void test_write_policy(void) {
@@ -5891,6 +6241,8 @@ int main(int argc, char **argv) {
     SCENARIO(test_pccc);
     SCENARIO(test_cip);
     SCENARIO(test_write_policy);
+    SCENARIO(test_four_eyes);
+    SCENARIO(test_write_rights);
     SCENARIO(test_write_plc_state);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);

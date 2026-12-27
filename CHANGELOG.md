@@ -18,6 +18,20 @@ Notable changes to opcua-server. The format follows
   - A policy change applies without a reconnect; bridge points it forbids are read-only nodes.
   - Without a policy everything stays writable as before; the server names such connectors in a
     warning at start.
+- **Four-eyes writes**: a limit with `four_eyes: true` holds a REST write (202 with a `hold_id`) until
+  another token confirms it at `/api/v1/writes/holds/{hold_id}/confirm`, for `confirm_within_s` at most.
+  Routes, bridges and OPC UA cannot write such an address. The audit names both tokens.
+- **OPC UA write rights**: `auth.writes` (`anyone`, `authenticated`, `role`),
+  `auth.writes_need_encryption`, the user role `operator` and `write_tags` per user decide who may
+  write variables and call methods. The default stays `anyone`.
+- **Token scopes**: `scopes` limits an operator token to connectors and tags, also for values that
+  reach a PLC through a route or bridge.
+- **Signed write commands to edges**: the central server signs each DCMD to a registered edge and the
+  edge refuses unsigned, forged, changed, expired and replayed ones, so broker access alone no longer
+  lets anybody write to an edge's PLC. Refusals are in the edge's status, log and audit.
+  **Upgrade the central server before the edges**, or set `hub.edge.accept_unsigned_commands` meanwhile.
+- **`hub.edge.writes: "off"`** switches writing to an edge's PLC off at the edge itself, and
+  **`hub.edge.write_policy`** sets limits there that the central server can only tighten.
 - **Write audit**: every attempt to change a device with its value, result and who made it (API
   token, OPC UA user, source address), at `GET /api/v1/audit/writes`, in the log and optionally in
   a rotated file (`hub.audit`).
@@ -300,6 +314,9 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- **Sparkplug edge nodes could stay without their devices after a reconnect** to the broker: the
+  `opcua-to-sparkplug` bridge recognised a new session by a memory address, which can come again, and
+  then sent no DBIRTH. The values were missing at the host until a restart.
 - **REST: a POST without `Content-Length`** (as `curl -X POST …/stop` sends it) left the connection
   open in a state in which the next request on it was never answered. The connection is now closed
   after the response.

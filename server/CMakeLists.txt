@@ -42,6 +42,7 @@ set(SRV_SRC
     src/srv_log.c
     src/srv_security.c
     src/srv_hub_access.c
+    src/srv_write_rights.c
     src/srv_demo_nodes.c
     src/srv_demo_methods.c
     src/srv_demo_events.c
@@ -78,6 +79,10 @@ set(GW_SRC
     src/gw/gw_fleet_deploy.c
     src/gw/gw_link.c
     src/gw/gw_edge.c
+    src/gw/gw_edge_msg.c
+    src/gw/gw_edge_specs.c
+    src/gw/gw_cmd_auth.c
+    src/gw/gw_sp_addr.c
     src/gw/gw_fleet.c
     src/gw/gw.c
     src/gw/gw_api.c
@@ -156,7 +161,9 @@ set(GW_SRC
     src/gw/gw_bridges.c
     src/gw/gw_bridge_ops.c
     src/gw/gw_write_policy.c
+    src/gw/gw_scopes.c
     src/gw/gw_write_guard.c
+    src/gw/gw_write_holds.c
     src/gw/gw_audit.c
     src/gw/gw_api_writes.c
     src/gw/gw_conn_kinds.c
@@ -256,8 +263,8 @@ if(OPCUA_SERVER_TESTS)
     target_link_libraries(test_gw_core PRIVATE gw_core)
     target_compile_definitions(test_gw_core PRIVATE SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     add_test(NAME gw_core COMMAND test_gw_core)
-    add_executable(test_writes tests/test_writes.c)
-    target_include_directories(test_writes PRIVATE tests)
+    add_executable(test_writes tests/test_writes.c src/srv_write_rights.c)
+    target_include_directories(test_writes PRIVATE tests include src)
     target_link_libraries(test_writes PRIVATE gw_core)
     add_test(NAME writes COMMAND test_writes)
 

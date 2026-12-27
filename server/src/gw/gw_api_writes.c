@@ -1,10 +1,11 @@
-/* /api/v1/writes: the write freeze; /api/v1/audit/writes: who wrote what to which device. */
+/* /api/v1/writes: the write freeze and the writes that wait for a second person; /api/v1/audit/writes: who wrote what to which device. */
 #define _GNU_SOURCE
 #include <stdlib.h>
 #include <string.h>
 
 #include "gw_api.h"
 #include "gw_write_guard.h"
+#include "gw_write_holds.h"
 
 #define PREFIX "/api/v1"
 
@@ -65,10 +66,48 @@ static void h_audit(gw_gateway *gw, gw_req *req, char **p) {
     else gw_http_respond_json(req, 200, gw_writes_audit(gw, &q));
 }
 
+static void h_holds(gw_gateway *gw, gw_req *req, char **p) {
+    (void)p;
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddItemToObject(o, "items", gw_wholds_list(gw));
+    gw_http_respond_json(req, 200, o);
+}
+
+static void respond_ok(gw_req *req) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddTrueToObject(o, "ok");
+    gw_http_respond_json(req, 200, o);
+}
+
+static void confirmed_done(gw_gateway *gw, gw_op *op) {
+    (void)gw;
+    if (op->err.code) gw_http_respond_err(op->ctx, &op->err);
+    else respond_ok(op->ctx);
+}
+
+static void h_confirm(gw_gateway *gw, gw_req *req, char **p) {
+    gw_err err = {0};
+    if (!gw_wholds_confirm(gw, p[0], gw_req_token(req), confirmed_done, req, &err)) gw_http_respond_err(req, &err);
+}
+
+static void h_reject(gw_gateway *gw, gw_req *req, char **p) {
+    gw_err err = {0};
+    size_t len = 0;
+    gw_req_body(req, &len);
+    cJSON *body = len ? gw_req_json(req, &err) : NULL;
+    if (err.code || (body && !gw_api_check_body(body, "HoldRejectIn", &err)) ||
+        !gw_wholds_reject(gw, p[0], gw_req_token(req), gw_json_str(body, "reason", NULL), &err))
+        gw_http_respond_err(req, &err);
+    else respond_ok(req);
+}
+
 const gw_api_route gw_api_write_routes[] = {
     {"GET", PREFIX "/writes", GW_ROLE_VIEWER, h_status},
     {"POST", PREFIX "/writes/freeze", GW_ROLE_ADMIN, h_freeze},
     {"POST", PREFIX "/writes/unfreeze", GW_ROLE_ADMIN, h_unfreeze},
+    {"GET", PREFIX "/writes/holds", GW_ROLE_OPERATOR, h_holds},
+    {"POST", PREFIX "/writes/holds/{hold_id}/confirm", GW_ROLE_OPERATOR, h_confirm},
+    {"POST", PREFIX "/writes/holds/{hold_id}/reject", GW_ROLE_OPERATOR, h_reject},
     {"GET", PREFIX "/audit/writes", GW_ROLE_ADMIN, h_audit},
     {NULL, NULL, 0, NULL},
 };

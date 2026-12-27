@@ -31,6 +31,7 @@ typedef struct gw_edge gw_edge;
 typedef struct gw_fleet gw_fleet;
 
 struct gw_writes; /* gw_write_guard.c: write freeze and audit */
+struct gw_wholds; /* gw_write_holds.c: writes that wait for a second person */
 
 typedef struct gw_gateway {
     gw_loop *loop;
@@ -51,6 +52,8 @@ typedef struct gw_gateway {
     gw_edge *edge;         /* edge mode (hub.edge), or NULL */
     gw_fleet *fleet;       /* central edge registry (hub.fleet), or NULL */
     struct gw_writes *writes;
+    struct gw_wholds *wholds;
+    struct gw_cmd_auth *cmd_auth; /* signed commands between central and edges */
     int64_t started_ms;
     volatile bool stopping;
     /* The builtin "local" connector: this server's own endpoint and the

@@ -70,7 +70,7 @@ cd server/build && ctest --output-on-failure
 | Test | What it covers |
 |---|---|
 | `gw_core` (`test_gw_core`) | values, coercion, JSON pointer, topic matching, hashing, schema validator, config parsing, the event loop, the Sparkplug B codec; every config in `config/` and `deploy/`, every bridge in `examples/bridges/`, and every `<!-- config: -->`/`<!-- example: -->` block in `docs/` validates |
-| `writes` (`test_writes`) | writing to devices: the write policy (patterns, limits, steps, methods), rates, PLC state, read-back, the audit's ring, queries and file rotation |
+| `writes` (`test_writes`) | writing to devices: the write policy (patterns, limits, steps, methods), rates, PLC state, read-back, the audit's ring, queries and file rotation, write rights of OPC UA sessions, token scopes, signed edge commands |
 | `e2e` (`test_e2e`) | starts Mosquitto and the server per scenario: OPC UA users with `password_env`, the WebSocket API and connector, all six bridge directions with write-back, methods and events, then 1000 changes/s for `$E2E_THROUGHPUT_S` seconds (default 5, 0 skips) |
 
 `test_e2e` skips (exit code 77) without Mosquitto; point `$MOSQUITTO` at the broker binary.
@@ -108,7 +108,7 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 | `fuzz_value` | JSON values coerced to every datatype, envelopes, JSON pointers, Modbus encode/decode at a parsed address |
 | `fuzz_parsers` | Modbus addresses and word orders, NodeIds, MQTT topic filters, datatypes, qualities, `--set` paths and values |
 | `fuzz_config` | configuration documents: schema validation, layering (`$replace`, `$delete`), interpolation, masking, parsing |
-| `fuzz_edge` | edge-fleet messages from the broker: signed config envelopes, configs (also signed, to reach the parser behind the signature), secret references, status messages |
+| `fuzz_edge` | edge-fleet messages from the broker: signed config envelopes, configs (also signed, to reach the parser behind the signature), secret references, status messages, write commands (a signature the edge accepts must be the server's own, once) |
 | `fuzz_s7` | S7 addresses, PLC memory decoded by type, values encoded for the PLC, UDT layouts (TIA sources, JSON) |
 | `fuzz_s7comm` | The S7comm client: COTP data units, setup, read/write var and user-data replies, CPU state and identification, the clock, block info, lists and images, start and stop, and the whole client (reassembly, pipelining, references, continuations, every PLC service with a hostile reply) on a socket pair |
 | `fuzz_modbus` | The Modbus client: replies to every function (with 17, 22, 23, 43 and raw requests), RTU frame lengths and CRC, MBAP headers, device identification, and the whole client (TCP with transactions in flight and auto in flight, RTU with unit and CRC checks, broadcasts) on a socket pair |

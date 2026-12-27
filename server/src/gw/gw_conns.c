@@ -140,7 +140,7 @@ static gw_conns *mgr(gw_gateway *gw) {
     return gw->conns;
 }
 
-static gw_conn *by_uid(gw_gateway *gw, uint64_t uid) {
+gw_conn *gw_conn_by_uid(gw_gateway *gw, uint64_t uid) {
     /* a lookup never creates the table: late events after shutdown find nothing */
     gw_conns *m = gw->conns;
     if (!m) return NULL;
@@ -349,7 +349,7 @@ typedef struct {
 
 static void on_sub_failed(void *arg) {
     sub_fail *f = arg;
-    gw_conn *c = by_uid(f->gw, f->uid);
+    gw_conn *c = gw_conn_by_uid(f->gw, f->uid);
     if (c) {
         c->errors++;
         char *m = gw_printf("subscribe %s: %s", f->address, f->err.message ? f->err.message : "failed");
@@ -431,7 +431,7 @@ typedef struct {
 
 static void retry_fire(void *arg) {
     uid_ref *r = arg;
-    gw_conn *c = by_uid(r->gw, r->uid);
+    gw_conn *c = gw_conn_by_uid(r->gw, r->uid);
     if (c) {
         c->retry_timer = 0;
         if (c->enabled) attempt(c);
@@ -450,7 +450,7 @@ static void flush_outbox(gw_conn *c);
 
 static void on_started(void *arg) {
     start_result *r = arg;
-    gw_conn *c = by_uid(r->gw, r->uid);
+    gw_conn *c = gw_conn_by_uid(r->gw, r->uid);
     if (!c || r->gen != c->gen) goto out;
     if (r->ok && c->lost_early) {
         /* The connection broke while the start was still running (a kind's reader
@@ -518,7 +518,7 @@ typedef struct {
 
 static void on_report(void *arg) {
     report *r = arg;
-    gw_conn *c = by_uid(r->gw, r->uid);
+    gw_conn *c = gw_conn_by_uid(r->gw, r->uid);
     if (c && r->gen == c->gen && c->connected) {
         if (r->lost) {
             record_error(c, r->msg);
@@ -588,7 +588,7 @@ static sub *find_sub(gw_conn *c, uint64_t key) {
 
 static void on_delivery(void *arg) {
     delivery *d = arg;
-    gw_conn *c = by_uid(d->gw, d->uid);
+    gw_conn *c = gw_conn_by_uid(d->gw, d->uid);
     sub *s = c ? find_sub(c, d->key) : NULL;
     if (s) {
         if (d->error) {
@@ -640,7 +640,7 @@ typedef struct {
 
 static void on_store(void *arg) {
     store_update *u = arg;
-    gw_conn *c = by_uid(u->gw, u->uid);
+    gw_conn *c = gw_conn_by_uid(u->gw, u->uid);
     if (c) {
         cJSON *cs = u->gw->state->connector_store;
         cJSON_DeleteItemFromObject(cs, c->id);
@@ -803,7 +803,7 @@ static void finish(gw_gateway *gw, gw_op *op) {
 
 static void on_op_done(void *arg) {
     gw_op *op = arg;
-    gw_conn *c = by_uid(op->gw, op->conn_uid);
+    gw_conn *c = gw_conn_by_uid(op->gw, op->conn_uid);
     if (!c) {
         if (!op->err.code) {
             for (size_t i = 0; i < op->nvalues; i++) gw_value_clear(&op->values[i]);
@@ -1010,7 +1010,7 @@ static void post_op(gw_conn *c, gw_op *op) {
 }
 
 static void queued_done(gw_gateway *gw, gw_op *op) {
-    gw_conn *c = by_uid(gw, op->conn_uid);
+    gw_conn *c = gw_conn_by_uid(gw, op->conn_uid);
     if (c && op->err.code) {
         char *m = gw_printf("queued write to %s: %s", op->address, op->err.message ? op->err.message : "failed");
         record_error(c, m);

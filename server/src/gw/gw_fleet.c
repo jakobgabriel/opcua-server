@@ -12,6 +12,7 @@
 
 #include "gw_api.h"
 #include "gw_bridge.h"
+#include "gw_cmd_auth.h"
 #include "gw_conn.h"
 #include "gw_core.h"
 #include "gw_edge.h"
@@ -24,7 +25,6 @@
 #include "gw_state.h"
 #include "gw_ua.h"
 
-#define MAX_STATUS 65536
 #define DEFAULT_DEVICE "PLC"
 #define UNS_TEMPLATE "{uns}"
 
@@ -137,6 +137,7 @@ static bool load_key(gw_fleet *f, const cJSON *cfg, gw_err *err) {
     }
     f->pub = gw_sign_public(f->priv);
     if (!f->pub) return gw_fail(err, "internal", 500, "cannot derive the public key");
+    gw_cmd_auth_key(f->gw->cmd_auth, f->priv);
     return true;
 }
 
@@ -167,6 +168,7 @@ static cJSON *config_doc(const fedge *e) {
 static void seal(gw_fleet *f, fedge *e) {
     free(e->message);
     e->message = NULL;
+    gw_cmd_auth_edge(f->gw->cmd_auth, e->id, !e->deleted);
     if (e->deleted) return;
     cJSON *doc = config_doc(e);
     e->message = gw_edge_seal(doc, f->priv);
@@ -354,22 +356,6 @@ const char *gw_fleet_uns_path(gw_gateway *gw, const char *group, const char *nod
 
 /* ------------------------------------------------------------ status and drift */
 
-cJSON *gw_fleet_parse_status(const char *payload, size_t len) {
-    if (len == 0 || len > MAX_STATUS) return NULL;
-    cJSON *s = cJSON_ParseWithLength(payload, len);
-    const cJSON *st = cJSON_GetObjectItem(s, "state");
-    if (!cJSON_IsObject(s) || !cJSON_IsString(st)) {
-        cJSON_Delete(s);
-        return NULL;
-    }
-    const cJSON *a = cJSON_GetObjectItem(s, "applied");
-    if (a && !cJSON_IsNull(a) && !gw_json_is_int(a)) {
-        cJSON_Delete(s);
-        return NULL;
-    }
-    return s;
-}
-
 static cJSON *drift_json(const fedge *e) {
     if (!e->has_birth) return cJSON_CreateNull();
     cJSON *o = cJSON_CreateObject();
@@ -407,6 +393,10 @@ static cJSON *status_json(const fedge *e) {
     if (gw_json_is_int(rej)) cJSON_AddNumberToObject(o, "rejected", rej->valuedouble);
     const char *plc = gw_json_str(e->status, "plc", NULL);
     if (plc) cJSON_AddStringToObject(o, "plc", plc);
+    const char *writes = gw_json_str(e->status, "writes", NULL);
+    if (writes) cJSON_AddStringToObject(o, "writes", writes);
+    const cJSON *cmd = cJSON_GetObjectItem(e->status, "commands");
+    if (cJSON_IsObject(cmd)) cJSON_AddItemToObject(o, "commands", cJSON_Duplicate(cmd, true));
     char ts[32];
     if (e->last_seen) cJSON_AddStringToObject(o, "last_seen", gw_ts_format(e->last_seen, ts));
     else cJSON_AddNullToObject(o, "last_seen");

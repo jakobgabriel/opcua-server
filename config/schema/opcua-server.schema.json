@@ -172,6 +172,20 @@
           "type": "boolean",
           "description": "Offer the X.509 certificate user token. Combine with security.client_certificates: trust_list, otherwise any certificate logs in."
         },
+        "writes": {
+          "enum": [
+            "anyone",
+            "authenticated",
+            "role"
+          ],
+          "default": "anyone",
+          "description": "Which sessions may write variables and call methods: anyone, those that are not anonymous, or users with role operator or hub."
+        },
+        "writes_need_encryption": {
+          "type": "boolean",
+          "default": false,
+          "description": "Only sessions over SignAndEncrypt may write variables and call methods."
+        },
         "allow_node_management_all": {
           "type": "boolean",
           "description": "Let every session add/delete nodes (library default). Default false: only users with role 'hub', and only inside urn:opcua-server:hub."
@@ -211,9 +225,18 @@
               },
               "role": {
                 "enum": [
+                  "operator",
                   "hub"
                 ],
-                "description": "'hub' lets this user manage nodes in urn:opcua-server:hub."
+                "description": "'operator' may write with auth.writes: role. 'hub' may too, and manages nodes in urn:opcua-server:hub."
+              },
+              "write_tags": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "The only tags and gateway methods this user may write and call, as patterns with * and ?. Without it: all."
               }
             }
           }
@@ -616,6 +639,27 @@
                   "token_sha256": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "scopes": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "What an operator token may write, as patterns with * and ?. A list left out allows nothing directly.",
+                    "properties": {
+                      "connectors": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "tags": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -789,6 +833,31 @@
                 "type": "string"
               },
               "description": "Values for ${secret:<name>} in the received config (use ${ENV} references here)"
+            },
+            "writes": {
+              "enum": [
+                "on",
+                "off"
+              ],
+              "default": "on",
+              "description": "off: nothing is written to this edge's PLC, whatever config and commands arrive"
+            },
+            "write_policy": {
+              "type": "object",
+              "required": ["mode"],
+              "description": "What may be written to this PLC, whatever the central server configures: the same keys as write_policy of a connector. A write has to pass both"
+            },
+            "command_max_age_ms": {
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 3600000,
+              "default": 30000,
+              "description": "How far the time of a signed write command may be from this edge's clock"
+            },
+            "accept_unsigned_commands": {
+              "type": "boolean",
+              "default": false,
+              "description": "Accept write commands without the central server's signature (a central server before signed commands, or another Sparkplug host)"
             }
           }
         },

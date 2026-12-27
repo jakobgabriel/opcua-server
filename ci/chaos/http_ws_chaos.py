@@ -9,6 +9,7 @@ import base64, json, os, random, socket, struct, sys, time
 
 HOST, PORT = sys.argv[1].split(":")[0], int(sys.argv[1].split(":")[1])
 TOKEN, PID = sys.argv[2], int(sys.argv[3])
+SECOND = "chaos-second"  # another operator token of chaos.json
 DURATION = float(sys.argv[4]) if len(sys.argv) > 4 else 120
 rnd = random.Random(int(os.environ.get("SEED", "1")))
 stats = {}
@@ -234,8 +235,36 @@ def policy_change():
     cfg = next((c.get("config", {}) for c in templates()["connectors"] if c.get("id") == "mb"), {})
     cfg["write_policy"] = {"mode": rnd.choice(["open", "allowlist", "read_only"]), "allow": rnd.sample(["hr/*", "coil/?", "call:*", "*"], 2),
                            "deny": [rnd.choice(NASTY_STR[:12]) or "x"], "verify": rnd.random() < 0.5,
-                           "limits": {rnd.choice(["*", "hr/1"]): {"max": rnd.choice([5, 1e400, -1]), "values": [1, "a", None]}}}
+                           "limits": {rnd.choice(["*", "hr/1"]): {"max": rnd.choice([5, 1e400, -1]), "values": [1, "a", None]},
+                                      "hr/*": {"four_eyes": rnd.random() < 0.5}}, "confirm_within_s": rnd.choice([5, 60, 60, "x"])}
     return {"kind": "modbus", "config": cfg}
+
+
+def four_eyes():
+    """Writes that wait for a second token: confirmed, rejected, confirmed twice or left to expire, while
+    their connector changes or goes away and somebody freezes the writes."""
+    policy = {"mode": "open", "confirm_within_s": 5, "limits": {"hr/*": {"four_eyes": True}}}
+    spec = {"id": "eyes", "kind": "modbus", "config": {"host": "127.0.0.1", "port": 15020, "write_policy": policy}}
+    if req("PUT", "/api/v1/connectors/eyes", {k: v for k, v in spec.items() if k != "id"})[0] == 404:
+        req("POST", "/api/v1/connectors", spec)
+        time.sleep(0.3)  # let it connect
+    if rnd.random() < 0.7:
+        req("POST", "/api/v1/writes/unfreeze")
+    for _ in range(rnd.randint(1, 30)):
+        code, answer = req("POST", "/api/v1/connectors/eyes/write", {"address": f"hr/{rnd.randint(1, 9)}", "value": rnd.randint(0, 99)})
+        stats[f"hold_{code}"] = stats.get(f"hold_{code}", 0) + 1
+        if code != 202:
+            continue
+        url = f"/api/v1/writes/holds/{json.loads(answer)['hold_id']}"
+        if rnd.random() < 0.05:
+            req("DELETE", "/api/v1/connectors/eyes")
+        for _ in range(rnd.randint(0, 2)):
+            if rnd.random() < 0.2:
+                req("POST", f"{url}/reject", mutate({"reason": "chaos"}))
+            else:
+                who = rnd.choice([TOKEN, SECOND, SECOND])
+                k = f"confirm_{req('POST', f'{url}/confirm', headers={'Authorization': f'Bearer {who}'})[0]}"
+                stats[k] = stats.get(k, 0) + 1
 
 
 def phase_api(until):
@@ -268,6 +297,9 @@ def phase_api(until):
             ("POST", "/api/v1/writes/freeze", lambda: mutate({"reason": "chaos"})),
             ("POST", "/api/v1/writes/unfreeze", None),
             ("POST", "/api/v1/writes/unfreeze", None),
+            ("GET", "/api/v1/writes/holds", None),
+            ("POST", f"/api/v1/writes/holds/{rnd.choice(NASTY_STR[:12])}/confirm", None),
+            ("POST", f"/api/v1/writes/holds/{rnd.choice(NASTY_STR[:12])}/reject", lambda: mutate({"reason": "chaos"})),
             ("GET", f"/api/v1/audit/writes?limit={rnd.choice(['5', '1000', '-1', 'x'])}&origin={rnd.choice(['api:*', '*', '%00', '*a' * 200])}&address={rnd.choice(['*', 'hr/?', 'x'])}&cursor={rnd.choice(['', '7', '99999999999999999999', '-1'])}", None),
             ("GET", f"/api/v1/connectors/{cid}/browse?node={rnd.choice(NASTY_STR[:12])}", None),
             ("GET", f"/api/v1/connectors/{cid}/node?node={rnd.choice(NASTY_STR[:12])}", None),
@@ -316,6 +348,8 @@ def phase_api(until):
         if code == 0 or time.time() - t0 > 1:
             k = f"slow/0 {m} {p.split('?')[0][:50]} code={code} {time.time()-t0:.1f}s"
             stats[k] = stats.get(k, 0) + 1
+        if rnd.random() < 0.03:
+            four_eyes()
         if rnd.random() < 0.03:  # deletes, so creates do not just collide
             coll, lst = rnd.choice([("connectors", cids), ("tags", tags), ("routes", rids), ("bridges", bids)])
             req("DELETE", f"/api/v1/{coll}/{pick(lst)}")

@@ -210,6 +210,9 @@ void gw_audit_add(gw_audit *a, const gw_audit_rec *r) {
     add_origin(o, by);
     if (r->via) cJSON_AddStringToObject(o, "via", r->via);
     cJSON_AddStringToObject(o, "result", r->result);
+    if (r->hold_id) cJSON_AddStringToObject(o, "hold_id", r->hold_id);
+    if (r->confirmed_by) cJSON_AddStringToObject(o, "confirmed_by", r->confirmed_by);
+    if (r->rejected_by) cJSON_AddStringToObject(o, "rejected_by", r->rejected_by);
     if (r->code) cJSON_AddStringToObject(o, "code", r->code);
     if (r->message) cJSON_AddStringToObject(o, "message", r->message);
     char *json = gw_json_print(o);

@@ -74,18 +74,33 @@ With `verify: true` the runtime SHALL read the address back after a successful w
 - **THEN** the write reports a mismatch with both values
 
 ### Requirement: OPC UA write rights
-`auth.writes` SHALL decide which OPC UA sessions may write tags and bridge points: `anyone`, `authenticated` (not anonymous) or `role` (users with role `operator` or `hub`). With `auth.writes_need_encryption` a write on a session without SignAndEncrypt SHALL be refused. Tags and bridges SHALL accept `write_roles` to narrow this further.
+`auth.writes` SHALL decide which OPC UA sessions may write variables and call methods outside namespace 0: `anyone` (the default), `authenticated` (not anonymous) or `role` (users with role `operator` or `hub`). With `auth.writes_need_encryption` only sessions over SignAndEncrypt SHALL be allowed to. The refusal SHALL be the status of the write or call, and `UserAccessLevel` SHALL show it.
 
 #### Scenario: An anonymous session
 - **WHEN** `auth.writes` is `authenticated` and an anonymous session writes a writable tag
-- **THEN** the write is refused with `BadUserAccessDenied` and audited with origin `anonymous`
+- **THEN** the write is refused with `BadUserAccessDenied` and the tag keeps its value
+
+#### Scenario: A signed but not encrypted session
+- **WHEN** `auth.writes_need_encryption` is on and an operator writes over an endpoint with mode Sign
+- **THEN** the write is refused with `BadUserAccessDenied`
+
+### Requirement: Tags a user may write
+A user SHALL accept `write_tags`, patterns of the only tags and gateway methods the user may write and call.
+
+#### Scenario: A panel for one line
+- **WHEN** user `hmi-line1` has `write_tags: ["Line1/*"]` and writes `Line2/Setpoint`
+- **THEN** the write is refused with `BadUserAccessDenied`
 
 ### Requirement: Token scopes
-An API token SHALL accept `scopes` with `connectors` and `tags` patterns. A write outside them SHALL be refused with 403, also when it reaches the PLC through a route.
+An operator token SHALL accept `scopes` with `connectors` and `tags` patterns. A direct write or call outside them SHALL be refused with 403. A value written to a tag SHALL NOT reach a device through a route or bridge when `connectors` is given and does not include that connector. A scoped token whose name is not unique SHALL stop the start.
 
 #### Scenario: A token for one line
 - **WHEN** token `line1-hmi` has `scopes.connectors: ["line1*"]` and writes to `press2`
 - **THEN** the write is refused with 403
+
+#### Scenario: Through a route
+- **WHEN** that token may write tag `To2`, which a route writes to `press2`
+- **THEN** nothing is sent to `press2` and the audit has the refusal with the token's name
 
 ### Requirement: Write audit
 Every write attempt to a PLC SHALL be recorded with time, connector, address, value, previous value if it was read, origin (token name, OPC UA user, source address of a connector, gateway method), the route or bridge that carried it, and result. Recording SHALL never block or fail a write.
@@ -109,7 +124,7 @@ Audit records SHALL be logged as JSON lines and kept in a bounded ring buffer re
 - **THEN** nothing is sent to the PLC, the point shows the PLC's value again, the refusal is audited, and after a restart writes are still frozen
 
 ### Requirement: Four-eyes writes
-A limit with `four_eyes: true` SHALL hold an API write and answer 202 with a hold id and expiry. Only a different token with role `operator` SHALL be able to confirm it; an expired or rejected hold SHALL not be written. OPC UA writes to such addresses SHALL be refused.
+A limit with `four_eyes: true` SHALL hold an API write and answer 202 with a hold id and expiry. Only a different token with role `operator` SHALL be able to confirm it; an expired or rejected hold SHALL not be written.
 
 #### Scenario: Confirmed by a second person
 - **WHEN** token `op-a` writes `Recipe.Mode` = 2 and token `op-b` confirms the hold within 60 s
@@ -118,3 +133,21 @@ A limit with `four_eyes: true` SHALL hold an API write and answer 202 with a hol
 #### Scenario: Confirming one's own write
 - **WHEN** token `op-a` tries to confirm its own hold
 - **THEN** the confirmation is refused with 403
+
+#### Scenario: Nobody confirms
+- **WHEN** a hold is not confirmed before `expires_at`
+- **THEN** nothing is written, the audit has a record `expired`, and a later confirmation is refused with 404
+
+### Requirement: Checks around a four-eyes write
+Everything the write policy, the freeze and the token scopes ask SHALL be checked again at the confirmation, which SHALL be usable once and SHALL not put the write into an offline queue.
+
+#### Scenario: Frozen meanwhile
+- **WHEN** writes are frozen after a write was put on hold, and a second token confirms it
+- **THEN** the confirmation is refused with `writes_frozen` and nothing is written
+
+### Requirement: No other way to a four-eyes address
+Writes to such addresses by any other way (OPC UA, routes, bridges, methods) SHALL be refused, and bridge points of such addresses SHALL be read-only.
+
+#### Scenario: Another way to the address
+- **WHEN** a route writes a four-eyes address
+- **THEN** the write is refused with `needs_confirmation` and audited

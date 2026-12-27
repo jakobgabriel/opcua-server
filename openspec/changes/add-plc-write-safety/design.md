@@ -13,7 +13,7 @@ Order of checks; the first refusal wins and is audited with its reason.
 On the gateway thread, when the write is accepted:
 
 1. write freeze;
-2. origin rights (OPC UA user role, token scope) - later slice;
+2. token scope (the rights of OPC UA users are checked before, see below);
 3. `mode`, then `deny`, then `allow`;
 4. value limits (`values`, `min`/`max`);
 5. rate limits (token bucket per connector, minimum interval per address);
@@ -37,8 +37,7 @@ Refusals are HTTP 403 (rights, policy, freeze), 422 (limits), 409 (PLC state), 4
 
 **OPC UA clients.** Client writes are applied asynchronously: the server has answered Good before
 the gateway sees the value. So a refused value, a freeze or a route to a forbidden address does not
-reach the client as a status; the bridge point goes back to the PLC's value. A synchronous status
-needs a hook in the server's access control and comes with `auth.writes`.
+reach the client as a status; the bridge point goes back to the PLC's value.
 
 ## Config
 
@@ -77,6 +76,19 @@ route or bridge. A write through the built-in `local` connector comes back as a 
 gateway's own user; a short-lived map keeps who made it. open62541 1.4 does not pass the session to
 asynchronous methods, so a method call is known by its method only.
 
+## Rights
+
+**OPC UA.** The rights of a session are worked out once, in the access control's `activateSession`
+(user, role, security mode of the endpoint), and looked up in `getUserAccessLevel` and
+`getUserExecutable`. So the client gets the status at once and sees the node as read-only. Methods
+are included, since a method can write to a device; those of namespace 0 are not. `write_tags` is on
+the user rather than `write_roles` on tags and bridges: there are only two roles, and "this panel may
+write this line" is one entry in one place. The library asks the same hook for a read of
+`UserAccessLevel` and for a write, so these refusals cannot be told apart and are not audited.
+
+**REST.** Scopes are checked for tags in the API and for connectors in the guard, by the token named
+in `gw_value.by`, so that they also hold for values that come through a route or bridge.
+
 ## Audit
 
 One record per attempt: time, connector, address, value, previous value (when it was read),
@@ -89,26 +101,50 @@ sequence number. Later: OPC UA `AuditWriteUpdateEventType` events (`hub.audit.op
 
 ## Signed edge commands
 
-The edge-fleet key already signs configs. For a write the central server adds a metric
-`$cmd_sig` to the DCMD: an Ed25519 signature over a canonical text
-`<edge id>\n<device>\n<timestamp ms>\n<nonce>\n<metric>=<JSON value>...` (metrics sorted by
-name), plus metrics `$cmd_ts` and `$cmd_nonce`. The edge verifies with the public key from its
-bootstrap file, refuses a timestamp more than `hub.edge.command_max_age_ms` (default 30000)
-away from its clock and a nonce it has seen in that window (bounded set). Refusals are
-reported in the edge status and audited at the edge. Clock skew is the main risk: the edge
-status reports its offset to the central clock, and the docs require NTP.
+The edge-fleet key already signs configs. The central server appends one metric, `$cmd_sig`, to a
+DCMD or NCMD for a registered edge: `v1:<time ms>:<nonce>:<Ed25519 signature>`. The signature is over
+a purpose line, the topic (group, edge, device), time and nonce, and **the exact payload bytes before
+the metric**. The metric has a fixed length and is always last, so the edge cuts it off and checks the
+bytes it received. A canonical text of names and values was the first idea; it needs both sides to
+print every datatype alike (float32, 64-bit integers), and a difference would refuse a good command
+or, worse, let two payloads share a signature.
 
-The edge's local file may hold `hub.edge.writes: "off"` and a `write_policy`; the effective
-policy at the edge is the intersection of local and central: local `deny`, limits and
-`refuse_when` always apply, and the central config cannot switch a locally read-only edge to
-writable.
+The edge checks form, time (`hub.edge.command_max_age_ms`, default 30000), "not before this edge
+started" and nonce before the signature, because anybody on the broker can send. Nonces are kept in
+two generations of twice the maximum age; only correctly signed commands add one. They are not kept
+over a restart, hence the start-time rule; what remains is a command signed by a central clock running
+ahead of the edge's, replayed right after an edge restart, within that offset.
+
+A rebirth request writes nothing and stays open to every Sparkplug host. Commands to nodes outside
+the registry are not signed. Old edges ignore the extra metric; new edges refuse an old central
+server, hence "central first" and `accept_unsigned_commands`.
+
+Refusals are counted and reported once per second (log, audit, status), so a flood of forged commands
+cannot push everything else out of the audit. The status has the offset between the clocks.
+
+`hub.edge.writes: "off"` replaces the write policy of the edge's PLC connector with read-only before
+it is built, so the points are read-only nodes and nothing gets through by another way.
+`hub.edge.write_policy` is intersected with the central one. Two allowlists of patterns cannot be
+written as one, so a policy can have a second layer, `also`: every question to the policy is asked to
+both, and the stricter answer counts (smallest step and rate, longest pause, either `verify`,
+`refuse_when` or `four_eyes`). The edge puts its own policy there while it builds the connector, over
+anything the central document has under that name, however often it has it.
 
 ## Four-eyes
 
-`POST /connectors/{id}/write` on a four-eyes address returns 202 with `hold_id` and
-`expires_at` (default 60 s). `POST /api/v1/writes/holds/{hold_id}/confirm` by a different token
-(different `name`) with role `operator` executes it; `.../reject` drops it. The values are not
-changed by the confirmation. OPC UA writes to such addresses are refused.
+`POST /connectors/{id}/write` on a four-eyes address returns 202 with `hold_id` and `expires_at`
+(`confirm_within_s` of the policy, default 60 s). `POST /api/v1/writes/holds/{hold_id}/confirm` by a
+different token (different `name`) with role `operator` and the connector in its scopes executes it;
+`.../reject` drops it, one's own too. The value is not changed by the confirmation.
+
+The holds are a module of their own (`gw_write_holds.c`): in memory, at most 200, 20 per token, with a
+random id and a timer each. The guard decides: a write that needs a second person is put on hold only
+when the caller said that it can answer so (the REST write); from everywhere else, and from the offline
+queue, it is refused with `needs_confirmation`. A confirmed write runs through the whole guard again,
+with the scopes of both tokens, and is never queued offline. The confirmation is used up whatever
+comes of it, so nothing is written twice. A hold remembers the instance of the connector: one made
+anew under the same id is another. Bridge points of such an address are read-only nodes, so an OPC UA
+client is told at once. A limit on `call:` with `four_eyes` is a config error rather than ignored.
 
 ## Alternatives considered
 

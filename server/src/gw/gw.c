@@ -6,6 +6,7 @@
 
 #include "gw_api.h"
 #include "gw_bus.h"
+#include "gw_cmd_auth.h"
 #include "gw_core.h"
 #include "gw_edge.h"
 #include "gw_fleet.h"
@@ -46,6 +47,7 @@ gw_gateway *gw_create(UA_Server *server, cJSON *doc, const char *path, gw_err *e
     gw_tags_add_listener(gw->tags, &l);
     gw->ua = gw_ua_new(gw);
     gw->state = gw_state_new(gw);
+    gw->cmd_auth = gw_cmd_auth_new();
     gw->nodesets = gw_nodesets_new(gw);
     gw->bindings = gw_bindings_new(gw);
     return gw;
@@ -141,6 +143,7 @@ void gw_free(gw_gateway *gw) {
     if (!gw) return;
     gw_edge_free(gw);
     gw_fleet_free(gw);
+    gw_cmd_auth_free(gw->cmd_auth);
     gw_bindings_free(gw->bindings);
     gw_nodesets_free(gw->nodesets);
     gw_writes_free(gw);

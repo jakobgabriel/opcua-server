@@ -23,6 +23,7 @@
 #include "gw.h"
 
 #define GW_EDGE_TOPIC_PREFIX "uns/$edge/"
+#define GW_EDGE_MAX_MESSAGE (16 * 1024 * 1024)
 
 /* Gateway thread. Starts edge mode when hub.edge is set; false on an invalid bootstrap. */
 bool gw_edge_start(gw_gateway *gw, gw_err *err);
@@ -34,7 +35,7 @@ cJSON *gw_edge_status(gw_gateway *gw); /* NULL when not in edge mode */
  * and broker (the central registry runs them before it publishes). Array of messages. */
 cJSON *gw_edge_check_config(gw_gateway *gw, const cJSON *doc);
 
-/* ---- shared with the registry and the fuzzer (no gateway state) */
+/* ---- shared with the registry and the fuzzer (no gateway state): gw_edge_msg.c */
 
 /* Parse and check a config message: {"config": "<JSON text>", "signature": "ed25519:..."}.
  * Returns the config document when the signature verifies with pub and the
@@ -44,6 +45,8 @@ cJSON *gw_edge_open_envelope(const char *payload, size_t len, const char *pub, c
 char *gw_edge_seal(const cJSON *config, const char *priv);
 /* Resolve ${secret:name} in every string of doc (in place). Unknown names are listed in missing. */
 void gw_edge_resolve_secrets(cJSON *doc, const cJSON *secrets, gw_strv *missing);
+/* Whether s is exactly one reference, as a secret field must be. */
+bool gw_edge_is_reference(const char *s);
 /* The topics of an edge. */
 char *gw_edge_topic(const char *edge_id, const char *leaf); /* uns/$edge/<id>/<leaf> */
 /* Whether s may be an edge id (also a Sparkplug id and a topic level). */
