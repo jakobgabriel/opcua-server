@@ -97,7 +97,9 @@ read-back, origin, via and result (`written`, `verified`, `queued`, `refused`, `
 (`hub.audit.log`, at most 20 per second) and an optional file with rotation (`file`, `max_bytes`,
 `keep`), written on a thread of its own so that a slow disk does not hold up a write; what it cannot
 take is counted. A file that cannot be opened stops the start. The ring is paged and filtered by
-sequence number. Later: OPC UA `AuditWriteUpdateEventType` events (`hub.audit.opcua_events`).
+sequence number. `hub.audit.opcua_events` also sends
+OPC UA `AuditWriteUpdateEventType` events of the Server object, at most 50 per second. It is off by default:
+open62541 lets every session subscribe, so anybody who may connect sees who writes what.
 
 ## Signed edge commands
 

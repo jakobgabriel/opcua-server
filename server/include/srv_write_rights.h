@@ -19,5 +19,9 @@ void srv_write_rights_closed(const UA_NodeId *session);
 
 /* Whether the session may write (or call) this node; hub_ns: the node is a tag or method of the gateway. */
 bool srv_write_rights_allow(const UA_NodeId *session, const UA_NodeId *node, bool hub_ns);
+/* A check for all sessions but the hub's, e.g. while writes to devices are frozen: true refuses the
+ * write. Called on the server thread; NULL takes it away. */
+void srv_write_rights_refuse_by(bool (*refused)(void *ctx, const UA_NodeId *node), void *ctx);
+bool srv_write_rights_refused(const UA_NodeId *node);
 
 #endif

@@ -121,7 +121,7 @@ Audit records SHALL be logged as JSON lines and kept in a bounded ring buffer re
 
 #### Scenario: Freeze during an incident
 - **WHEN** an admin freezes writes and an OPC UA client writes a bridge point
-- **THEN** nothing is sent to the PLC, the point shows the PLC's value again, the refusal is audited, and after a restart writes are still frozen
+- **THEN** the client gets `BadUserAccessDenied`, nothing is sent to the PLC, the point keeps the PLC's value, and after a restart writes are still frozen
 
 ### Requirement: Four-eyes writes
 A limit with `four_eyes: true` SHALL hold an API write and answer 202 with a hold id and expiry. Only a different token with role `operator` SHALL be able to confirm it; an expired or rejected hold SHALL not be written.

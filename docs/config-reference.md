@@ -173,6 +173,7 @@ The [audit](plc-writes.md#audit) of writes to PLCs and other devices.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
+| `opcua_events` | `false` | Also send every record as an [OPC UA event](plc-writes.md#audit-events), which any client may subscribe to. |
 | `max_records` | `10000` | Records kept in memory for `GET /api/v1/audit/writes`. |
 | `log` | `refused` | Records also logged: `all`, `refused` (and failed), `off`. At most 20 per second. |
 | `file` | | Append every record to this file as a JSON line. |

@@ -197,7 +197,8 @@ address is another address. Methods have no four-eyes: allow them or leave them 
 For the REST API these are in the response. **OPC UA clients are not told**: writes from OPC UA are
 handed on after the server has answered, so a client gets Good, and a bridge point then shows
 the PLC's value again. Clients should read back what they wrote. Only points the policy forbids
-altogether, and writes by users without [write rights](#opc-ua-write-rights), are refused directly. A tag that a route writes
+altogether, points of device connectors while writes are [frozen](#freeze-all-writes), and writes by users without
+[write rights](#opc-ua-write-rights) are refused directly (`BadUserAccessDenied`). Such refusals are not in the audit. A tag that a route writes
 to a PLC keeps the refused value; the route shows the error.
 
 ## Audit
@@ -243,11 +244,32 @@ Filters: `connector`, `address` and `origin` (patterns, e.g. `origin=opcua:*`), 
 | `max_records` | 10000 | Records in memory. The oldest are dropped; all are gone after a restart. |
 | `log` | `refused` | Also log records: `all`, `refused` (with failed ones) or `off`; at most 20 per second. |
 | `file` | | Also append each record to this file, one JSON object per line. The server does not start if it cannot be opened. |
+| `opcua_events` | `false` | Also send each record as an [OPC UA event](#audit-events). |
 | `max_bytes`, `keep` | 10 MiB, 5 | The file is renamed to `file.1` at this size; this many old files are kept. |
 
 The audit never holds up a write. If the disk is full or too slow, records are missing in the file;
 `file_lost` counts them. Values over 1 kB are recorded by size only. The file is not protected
 against changes: send the log or the file to another system if you need evidence.
+
+### Audit events
+
+With `hub.audit.opcua_events: true` the server also sends each record as an event of its `Server` object
+(`i=2253`), for a SCADA system or alarm log that already collects OPC UA events:
+
+| Field | |
+|---|---|
+| `EventType` | `AuditWriteUpdateEventType` for writes, `AuditEventType` for calls, freezes and refused edge commands |
+| `ClientUserId` | `<kind>:<name>` of the origin, e.g. `opcua:alice` or `api:shift-lead` |
+| `SourceName` | `<connector>:<address>` |
+| `Status` | `false` when it was refused or failed |
+| `NewValue`, `OldValue` | The value written, and the previous one if it was read. Numbers are `Double`; arrays and structures are JSON text, left out over 1 kB. |
+| `Message` | Everything in one line, with the route or bridge, the result and the reason |
+| `ClientAuditEntryId` | The `hold_id` of a [four-eyes write](#four-eyes-writes) |
+| `Severity` | 100, or 500 for what was refused or failed |
+
+**Every client that may connect can subscribe to these events**, unlike the REST audit, which needs the
+role `admin`. Switch them on only where all OPC UA users may see who writes what. At most 50 events are sent
+per second; the log says how many were left out. Use the file or the REST API for a complete record.
 
 ## Freeze all writes
 
@@ -260,7 +282,8 @@ curl -s -X POST $HUB/api/v1/writes/unfreeze -H "$AUTH"
 ```
 
 While frozen, every write and every method that changes a device is refused, on all device
-connectors and whatever their policy; reading goes on. A write already sent to the PLC is not taken
+connectors and whatever their policy; reading goes on. OPC UA clients see the points of these
+connectors as read-only meanwhile. A write already sent to the PLC is not taken
 back. The role `admin` is needed. `/healthz` shows `writes_frozen: true`.
 
 The freeze outlasts a restart when `hub.persist` is on (`survives_restart`). It applies to this

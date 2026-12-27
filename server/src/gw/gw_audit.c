@@ -192,6 +192,10 @@ static void to_log(gw_audit *a, const char *json, bool good) {
     else a->unlogged++;
 }
 
+bool gw_audit_good(const char *result) {
+    return strcmp(result, "refused") && strcmp(result, "failed") && strcmp(result, "mismatch");
+}
+
 void gw_audit_add(gw_audit *a, const gw_audit_rec *r) {
     if (!a) return;
     char ts[32];
@@ -217,8 +221,7 @@ void gw_audit_add(gw_audit *a, const gw_audit_rec *r) {
     if (r->message) cJSON_AddStringToObject(o, "message", r->message);
     char *json = gw_json_print(o);
     cJSON_Delete(o);
-    bool good = strcmp(r->result, "refused") && strcmp(r->result, "failed") && strcmp(r->result, "mismatch");
-    to_log(a, json, good);
+    to_log(a, json, gw_audit_good(r->result));
     to_file(a, json);
     if (!a->cap) {
         free(json);

@@ -960,14 +960,14 @@ static void tag_written(gw_bridge *b, gw_tag *tag, const gw_value *rec) {
     b->type->deliver_write(b, it, rec, p->token);
 }
 
-static gw_bridge *owner_of(gw_gateway *gw, const gw_tag *tag) {
+gw_bridge *gw_bridge_of_tag(gw_gateway *gw, const gw_tag *tag) {
     if (!gw_starts_with(tag->origin, "bridge:")) return NULL;
     return find(gw, tag->origin + 7);
 }
 
 static void on_tag_value(void *ctx, gw_tag *tag, const gw_value *rec) {
     gw_gateway *gw = ctx;
-    gw_bridge *b = owner_of(gw, tag);
+    gw_bridge *b = gw_bridge_of_tag(gw, tag);
     if (b && b->enabled && b->running) tag_written(b, tag, rec);
 }
 
