@@ -704,6 +704,76 @@
     }
    },
    {
+    "id": "saiabad",
+    "kind": "saia",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11133,
+     "max_gap": 20,
+     "write_policy": {
+      "mode": "open",
+      "verify": true,
+      "record_previous": true,
+      "limits": {
+       "*": {
+        "max_step": 1000
+       },
+       "*0": {
+        "min": -1000,
+        "max": 100000
+       }
+      },
+      "rate": {
+       "per_second": 50,
+       "per_address_ms": 20
+      },
+      "refuse_when": [
+       "program",
+       "fault"
+      ]
+     }
+    }
+   },
+   {
+    "id": "saiaplain",
+    "kind": "saia",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11132,
+     "station": 10,
+     "retries": 0
+    }
+   },
+   {
+    "id": "saiajunk",
+    "kind": "saia",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11134
+    }
+   },
+   {
     "id": "bacnetbad",
     "kind": "bacnet",
     "config": {
@@ -1085,6 +1155,22 @@
     "datatype": "double"
    },
    {
+    "name": "PCD/Temp",
+    "datatype": "double"
+   },
+   {
+    "name": "PCD/Out",
+    "datatype": "int32"
+   },
+   {
+    "name": "PCD/Plain",
+    "datatype": "int32"
+   },
+   {
+    "name": "PCD/Junk",
+    "datatype": "double"
+   },
+   {
     "name": "BN/Temp",
     "datatype": "double"
    },
@@ -1405,6 +1491,26 @@
     "id": "fp-junk-udp",
     "source": "panasonicjunkudp:WR0:bcd32",
     "target": "tag:FP/JunkUdp"
+   },
+   {
+    "id": "pcd-temp",
+    "source": "saiabad:R100:float32",
+    "target": "tag:PCD/Temp"
+   },
+   {
+    "id": "pcd-out",
+    "source": "tag:PCD/Out",
+    "target": "saiabad:R200"
+   },
+   {
+    "id": "pcd-plain",
+    "source": "saiaplain:R0",
+    "target": "tag:PCD/Plain"
+   },
+   {
+    "id": "pcd-junk",
+    "source": "saiajunk:R100:ffp",
+    "target": "tag:PCD/Junk"
    },
    {
     "id": "bn-temp",
@@ -2302,6 +2408,132 @@
       {
        "name": "Far",
        "address": "DT40000"
+      }
+     ]
+    }
+   },
+   {
+    "id": "saiabad-points",
+    "type": "saia-to-opcua",
+    "source": {
+     "connector": "saiabad",
+     "poll_interval_ms": 200,
+     "rates": {
+      "fast": 50
+     },
+     "points": [
+      {
+       "name": "Temp",
+       "address": "R100:ffp",
+       "writable": true,
+       "rate": "fast"
+      },
+      {
+       "name": "Raw",
+       "address": "R101:float32"
+      },
+      {
+       "name": "Word",
+       "address": "R102:uint32"
+      },
+      {
+       "name": "Flag",
+       "address": "F5",
+       "writable": true
+      },
+      {
+       "name": "Flags",
+       "address": "F120"
+      },
+      {
+       "name": "Input",
+       "address": "I31"
+      },
+      {
+       "name": "Out",
+       "address": "O7",
+       "writable": true
+      },
+      {
+       "name": "T",
+       "address": "T3",
+       "writable": true
+      },
+      {
+       "name": "Count",
+       "address": "C1400",
+       "scale": 0.5
+      },
+      {
+       "name": "Log",
+       "address": "DB10.5"
+      },
+      {
+       "name": "Far",
+       "address": "R40000"
+      }
+     ]
+    }
+   },
+   {
+    "id": "saiajunk-points",
+    "type": "saia-to-opcua",
+    "source": {
+     "connector": "saiajunk",
+     "poll_interval_ms": 200,
+     "rates": {
+      "fast": 50
+     },
+     "points": [
+      {
+       "name": "Temp",
+       "address": "R100:ffp",
+       "writable": true,
+       "rate": "fast"
+      },
+      {
+       "name": "Raw",
+       "address": "R101:float32"
+      },
+      {
+       "name": "Word",
+       "address": "R102:uint32"
+      },
+      {
+       "name": "Flag",
+       "address": "F5",
+       "writable": true
+      },
+      {
+       "name": "Flags",
+       "address": "F120"
+      },
+      {
+       "name": "Input",
+       "address": "I31"
+      },
+      {
+       "name": "Out",
+       "address": "O7",
+       "writable": true
+      },
+      {
+       "name": "T",
+       "address": "T3",
+       "writable": true
+      },
+      {
+       "name": "Count",
+       "address": "C1400",
+       "scale": 0.5
+      },
+      {
+       "name": "Log",
+       "address": "DB10.5"
+      },
+      {
+       "name": "Far",
+       "address": "R40000"
       }
      ]
     }

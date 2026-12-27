@@ -6,7 +6,7 @@ PLC or another device. Every
 connector kind implements the same contract, so the REST API, routes, bridges
 and the tag registry work with any of them the same way. Built-in kinds:
 `opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`,
-`keyence`, `panasonic`, `cip`, `pccc` and `bacnet` (all in C, in the server
+`keyence`, `panasonic`, `saia`, `cip`, `pccc` and `bacnet` (all in C, in the server
 binary). See [protocols.md](protocols.md) for what each one carries in which
 direction.
 
@@ -86,7 +86,7 @@ does not cost these requests in every poll, the address is put in *quarantine*:
 - When everything a poll wants is in quarantine, one address is still asked, so that a dead
   connection is noticed.
 
-This holds for `s7`, `s7plus`, `ads`, `modbus`, `fins`, `melsec`, `keyence`, `panasonic`, `cip`, `pccc` and `bacnet`.
+This holds for `s7`, `s7plus`, `ads`, `modbus`, `fins`, `melsec`, `keyence`, `panasonic`, `saia`, `cip`, `pccc` and `bacnet`.
 `quarantine_s: 0` in the connector's config asks for every address in every poll.
 
 ## Values
@@ -156,6 +156,7 @@ kind, with its type, default and meaning, is listed in the
 | [`melsec`](#melsec) | Mitsubishi iQ-R, iQ-F, Q, L (MC protocol) | ✓ batched | ✓ | polled | — | CPU status |
 | [`keyence`](#keyence) | Keyence KV (Host Link) | ✓ batched | ✓ | polled | — | operating mode, error number |
 | [`panasonic`](#panasonic) | Panasonic FP (MEWTOCOL-COM) | ✓ batched | ✓ | polled | — | operating mode, self-diagnostic error |
+| [`saia`](#saia) | Saia PCD (Ether-S-Bus) | ✓ batched | ✓ | polled | — | CPU status |
 | [`cip`](#cip) | Allen-Bradley ControlLogix, CompactLogix, Micro800 (EtherNet/IP) | ✓ Multiple Service Packets | ✓ | polled | tag list, UDT members | UDTs, arrays, mode and faults |
 | [`pccc`](#pccc) | Allen-Bradley SLC 500, MicroLogix (PCCC) | ✓ batched | ✓ | polled | — | mode and faults |
 | [`bacnet`](#bacnet) | Building automation (BACnet/IP) | ✓ ReadPropertyMultiple | ✓ | polled | object list | write priorities |
@@ -272,6 +273,20 @@ address by address. PROG makes the connector degraded and values uncertain. See
 [Panasonic FP](panasonic-fp.md).
 
 All settings: [connector reference](connector-reference.md#panasonic).
+
+### `saia`
+
+```json
+{"id": "hvac1", "kind": "saia", "config": {"host": "192.168.12.10"}}
+```
+
+Saia PCD controllers (PCD1, PCD2, PCD3, PCD7) over Ether-S-Bus, their native protocol on UDP, with an own C
+implementation. Addresses are the PCD's media: `R100`, `R100:ffp` (the PCD's own floating point format),
+`F5`, `I31`, `O2`, `T3`, `C1400`, `DB10.5`. Reads are batched into requests of 32 registers or 128 flags; a
+refused batch is read address by address. A read that gets no answer is sent again, a write is not. STOP and
+HALT make the connector degraded and values uncertain. See [Saia PCD](saia-pcd.md).
+
+All settings: [connector reference](connector-reference.md#saia).
 
 ### `bacnet`
 

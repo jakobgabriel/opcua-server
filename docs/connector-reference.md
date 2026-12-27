@@ -37,6 +37,7 @@ Settings that every kind shares:
 | [`melsec`](#melsec) | Mitsubishi MELSEC (MC protocol / SLMP, TCP / UDP) | read, write |
 | [`keyence`](#keyence) | Keyence KV (Host Link / upper link, TCP / UDP) | read, write |
 | [`panasonic`](#panasonic) | Panasonic FP (MEWTOCOL-COM, TCP / UDP) | read, write |
+| [`saia`](#saia) | Saia PCD (Ether-S-Bus, UDP) | read, write |
 | [`bacnet`](#bacnet) | BACnet/IP (ReadProperty, ReadPropertyMultiple, WriteProperty) | read, write, browse |
 | [`cip`](#cip) | EtherNet/IP (CIP): Allen-Bradley Logix, Micro800, Omron NJ/NX | read, write, browse |
 | [`pccc`](#pccc) | Allen-Bradley SLC 500 / MicroLogix (PCCC over EtherNet/IP) | read, write |
@@ -287,6 +288,33 @@ Settings that every kind shares:
 | `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
 | `max_words` | integer (1–509) | `509` | Words per read command; a standard frame holds 27 |
 | `max_gap` | integer (0–508) | `0` | Unused words a batched read may span to join two addresses |
+| `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
+| `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
+| `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |
+| `reconnect.factor` | number (≥ 1) | `2` | Each further delay is the previous one times this factor |
+| `reconnect.max_ms` | integer (≥ 10) | `60000` | Longest delay between two attempts |
+| `reconnect.jitter` | number (0–1) | `0.2` | Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step |
+
+## `saia`
+
+**Saia PCD (Ether-S-Bus, UDP).** How it works: [Saia PCD](saia-pcd.md).
+
+- Capabilities: `read`, `write`
+- Addresses: `<medium><number>[:<type>] or DB<block>.<element>[:<type>]  medium R|T|C (32 bits)|F|O|I (bool); type bool|int32|uint32|float32|ffp (I and DB read-only)  e.g. R100, R100:ffp, F5, T3, DB10.5`
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `host` **required** | string |  | The PCD's IP address or name, or that of the PCD that is the S-Bus gateway to it |
+| `port` | integer (1–65535) | `5050` | The PCD's Ether-S-Bus UDP port |
+| `station` | integer (0–254) |  | The S-Bus station number; default: asked from the PCD. Stations behind an S-Bus gateway need it |
+| `timeout_ms` | integer (≥ 10) | `1000` | How long to wait for each reply; a request that times out makes its values bad |
+| `retries` | integer (0–10) | `1` | How often a read without an answer is sent again (UDP can lose it); writes are sent once |
+| `reconnect_after_timeouts` | integer (≥ 0) | `3` | Reconnect after this many timeouts in a row; 0 never |
+| `status_interval_ms` | integer (≥ 0) | `5000` | How often the CPU's status is read (0: never); STOP and HALT make values uncertain |
+| `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
+| `max_registers` | integer (1–32) | `32` | Registers, timers, counters or data block elements per read request; flags, inputs and outputs are read 128 at a time |
+| `max_gap` | integer (0–127) | `8` | Unused elements a batched read may span to join two addresses |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
 | `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
 | `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |

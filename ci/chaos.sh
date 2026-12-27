@@ -27,6 +27,9 @@
 #     PROG, reports errors, answers late, hangs, loses its expansion frames and is restarted now and then) answers
 #     in MEWTOCOL-COM, and plays a PLC that answers garbage over TCP and UDP, for the panasonic connectors and the
 #     panasonic-to-opcua bridge,
+#   - ci/chaos/saia_chaos.py corrupts what the PCD emulator (server/connectors/saia/tests/saia_emulator.py; its CPU goes
+#     to STOP and HALT, it loses requests, answers late, hangs and is restarted now and then) answers over Ether-S-Bus,
+#     and plays a PLC that answers garbage, for the saia connectors and the saia-to-opcua bridge,
 #   - ci/chaos/bacnet_chaos.py corrupts what the BACnet emulator (server/connectors/bacnet/tests/bacnet_emulator.py; its system
 #     status and objects' fault flags change, it hangs and is restarted now and then) answers over BACnet/IP, and
 #     plays a device that answers garbage, for the bacnet connectors (direct and routed) and the bacnet-to-opcua
@@ -49,7 +52,8 @@
 # (MQTT proxy/garbage broker), 11117/11118/11119 (MELSEC emulator/proxy/garbage, TCP and UDP), 11120/11121/11122
 # (BACnet emulator/proxy/garbage, UDP), 11123/11124/11125 (PCCC emulator/proxy/garbage),
 # 11126/11127/11128 (Keyence emulator/proxy/garbage, TCP and UDP),
-# 11129/11130/11131 (Panasonic emulator/proxy/garbage, TCP and UDP), 18510 (OPC UA),
+# 11129/11130/11131 (Panasonic emulator/proxy/garbage, TCP and UDP),
+# 11132/11133/11134 (Saia emulator/proxy/garbage, UDP), 18510 (OPC UA),
 # 18180 (hub API).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -59,7 +63,7 @@ WORK="$(mktemp -d)"
 PIDS=()
 cleanup() {
     for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
-    for f in mosq emu ads fins cip melsec keyence panasonic bacnet pccc; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
+    for f in mosq emu ads fins cip melsec keyence panasonic saia bacnet pccc; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
 }
 trap cleanup EXIT
 
@@ -265,6 +269,31 @@ python3 "$ROOT/ci/chaos/panasonic_chaos.py" garbage 11131 "$DURATION" >>"$WORK/p
         6) echo $((RANDOM % 200)) >"$WORK/panasonic/error"; sleep 1; rm -f "$WORK/panasonic/error" ;;
         7) touch "$WORK/panasonic/standard"; sleep 1; rm -f "$WORK/panasonic/standard" ;;
         *) echo "D100 $((RANDOM * 2)) $((RANDOM * 2)) $((RANDOM * 2)) $((RANDOM * 2))" >"$WORK/panasonic/poke" ;;
+        esac
+    done
+) & PIDS+=($!)
+# Saia: a mutating proxy in front of the PCD emulator (11133 -> 11132) and a garbage PLC (11134), UDP
+start_saia() {
+    python3 "$ROOT/server/connectors/saia/tests/saia_emulator.py" 11132 "$WORK/saia" >>"$WORK/saia_emulator.log" 2>&1 &
+    echo $! >"$WORK/saia.pid"
+}
+mkdir -p "$WORK/saia"; start_saia
+python3 "$ROOT/ci/chaos/saia_chaos.py" proxy 11133 11132 "$DURATION" >>"$WORK/saia_chaos.log" 2>&1 & PIDS+=($!)
+python3 "$ROOT/ci/chaos/saia_chaos.py" garbage 11134 "$DURATION" >>"$WORK/saia_chaos.log" 2>&1 & PIDS+=($!)
+(   # STOP, HALT, lost requests, a hanging PLC, refused batches, random registers, and now and then the PLC goes away
+    end=$((SECONDS + DURATION))
+    while [ $SECONDS -lt "$end" ]; do
+        sleep $((2 + RANDOM % 5))
+        case $((RANDOM % 10)) in
+        0) echo S >"$WORK/saia/mode"; sleep 1; rm -f "$WORK/saia/mode" ;;
+        1) echo H >"$WORK/saia/mode"; sleep 1; rm -f "$WORK/saia/mode" ;;
+        2) touch "$WORK/saia/mute"; sleep $((1 + RANDOM % 3)); rm -f "$WORK/saia/mute" ;;
+        3) kill "$(cat "$WORK/saia.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_saia ;;
+        4) touch "$WORK/saia/refuse"; sleep 1; rm -f "$WORK/saia/refuse" ;;
+        5) touch "$WORK/saia/late"; sleep 1; rm -f "$WORK/saia/late" ;;
+        6) touch "$WORK/saia/lose"; sleep 1; rm -f "$WORK/saia/lose" ;;
+        7) touch "$WORK/saia/protect" "$WORK/saia/nostation"; sleep 1; rm -f "$WORK/saia/protect" "$WORK/saia/nostation" ;;
+        *) echo "R100 $((RANDOM * RANDOM * 2)) $((RANDOM * RANDOM * 2)) -$RANDOM" >"$WORK/saia/poke" ;;
         esac
     done
 ) & PIDS+=($!)

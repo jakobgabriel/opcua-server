@@ -1,0 +1,21 @@
+{
+  "id": "hvac1-points",
+  "type": "saia-to-opcua",
+  "source": {
+    "connector": "hvac1",
+    "poll_interval_ms": 1000,
+    "rates": {"slow": 10000},
+    "points": [
+      {"name": "Supply/Temperature", "address": "R100:ffp", "unit": "°C"},
+      {"name": "Supply/Setpoint", "address": "R110", "scale": 0.1, "unit": "°C", "writable": true},
+      {"name": "Pump/Running", "address": "I4"},
+      {"name": "Pump/Start", "address": "F200", "writable": true},
+      {"name": "Alarm", "address": "O12"},
+      {"name": "Energy", "address": "C1400", "unit": "kWh", "rate": "slow"},
+      {"name": "Overrun", "address": "T10"},
+      {"name": "Log/First", "address": "DB10.0", "rate": "slow"}
+    ]
+  },
+  "target": {"root": "Saia"},
+  "options": {"deadband": {"absolute": 0.1}}
+}

@@ -59,7 +59,7 @@ static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
 static int mq_tls_port;
 static bool have_tls_broker;
-static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port, melsec_port, keyence_port, panasonic_port, bacnet_port, pccc_port;
+static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port, melsec_port, keyence_port, panasonic_port, bacnet_port, pccc_port, saia_port;
 static pid_t broker_pid, server_pid;
 static bool have_broker;
 static int scenario_no;
@@ -5095,6 +5095,193 @@ out:
     stop(&e.pid);
 }
 
+/* ---- saia: the PCD emulator (server/connectors/saia/tests/saia_emulator.py, Python stdlib only) in a
+ * child process, Ether-S-Bus over UDP, station 10. Driven through files ("poke", "mode", "mute",
+ * "late", "lose", "refuse", "protect", "nostation"); it writes "mem.json" and "stats.json". */
+
+static bool saia_emu_start(ads_emu *e) {
+    char ps[16], log[340];
+    snprintf(ps, sizeof ps, "%d", saia_port);
+    snprintf(log, sizeof log, "%s/emulator.log", e->dir);
+    char *script = gw_printf("%s/saia/tests/saia_emulator.py", CONNECTORS_DIR);
+    char *argv[] = {"/usr/bin/python3", "-I", script, ps, e->dir, NULL};
+    e->pid = spawn(argv, log);
+    free(script);
+    if (e->pid <= 0) return false;
+    /* UDP: the emulator is up once it writes its stats */
+    bool up = WAIT_FOR(ads_stat(e, "read") >= 0 || waitpid(e->pid, NULL, WNOHANG) != 0, 15000) && ads_stat(e, "read") >= 0;
+    if (!up) stop(&e->pid);
+    return up;
+}
+
+static void test_saia(void) {
+    if (access("/usr/bin/python3", X_OK)) {
+        fprintf(stderr, "SKIP test_saia: no /usr/bin/python3\n");
+        return;
+    }
+    ads_emu e = {0};
+    snprintf(e.dir, sizeof e.dir, "%s/saia", workdir);
+    mkdir(e.dir, 0755);
+    bool listening = saia_emu_start(&e);
+    CHECKM(listening, "the PCD emulator listens on %d", saia_port);
+    if (!listening) return;
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"PCD/Temp\",\"datatype\":\"double\"},{\"name\":\"PCD/Out\",\"datatype\":\"int32\"}],"
+        "\"connectors\":[{\"id\":\"plc\",\"kind\":\"saia\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"status_interval_ms\":200,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}},"
+        "{\"id\":\"slow\",\"kind\":\"saia\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"station\":10,\"retries\":0,"
+        "\"timeout_ms\":300,\"status_interval_ms\":0,\"reconnect_after_timeouts\":0}},"
+        "{\"id\":\"other\",\"kind\":\"saia\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"station\":11,\"timeout_ms\":200}}],"
+        "\"routes\":[{\"id\":\"temp\",\"source\":\"plc:R100:ffp\",\"target\":\"tag:PCD/Temp\"},"
+        "{\"id\":\"out\",\"source\":\"tag:PCD/Out\",\"target\":\"plc:R200\"}],"
+        "\"bridges\":[{\"id\":\"cell\",\"type\":\"saia-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,"
+        "\"rates\":{\"slow\":60000},"
+        "\"points\":[{\"name\":\"Zone1/Temp\",\"address\":\"R100:ffp\",\"unit\":\"degC\"},"
+        "{\"name\":\"Zone1/Setpoint\",\"address\":\"R201\",\"scale\":0.1,\"writable\":true,\"rate\":\"slow\"},"
+        "{\"name\":\"Pump\",\"address\":\"O2\",\"writable\":true},{\"name\":\"Input\",\"address\":\"I31\"},"
+        "{\"name\":\"Timer\",\"address\":\"T3\"},{\"name\":\"Count\",\"address\":\"C1400\"},{\"name\":\"Log\",\"address\":\"DB10.5\"}]}}]}}",
+        HUB_AUTH, saia_port, saia_port, saia_port);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && connector_state_is("slow", "running"), 10000),
+           "saia connectors connect, with the station number asked for and given");
+    CHECKM(WAIT_FOR(connector_error_has("other", "station number"), 3000), "a wrong station number: no answer, and the reason says so");
+    CHECKM(WAIT_FOR(tag_num("PCD/Temp") == 12.5, 4000), "an ffp register -> tag (%g)", tag_num("PCD/Temp"));
+    CHECKM(WAIT_FOR(tag_num("Saia/plc/Zone1/Temp") == 12.5 && tag_num("Saia/plc/Timer") == 250 && tag_num("Saia/plc/Count") == 7 &&
+                        tag_num("Saia/plc/Log") == 1005 && tag_value_json("Saia/plc/Input", "true") && tag_value_json("Saia/plc/Pump", "false"),
+                    3000),
+           "bridge points: ffp, timer, counter, data block, input and output");
+    CHECKM(tag_field_is("Saia/plc/Zone1/Temp", "unit", "degC") && tag_field_is("Saia/plc/Zone1/Temp", "datatype", "float") &&
+               tag_field_is("Saia/plc/Log", "access", "read") && tag_field_is("Saia/plc/Pump", "access", "readwrite"),
+           "their unit, datatype and access");
+    ads_file(&e, "poke", "R100 4026531908\n"); /* 0xF0000044: 15.0 */
+    CHECKM(WAIT_FOR(tag_num("PCD/Temp") == 15, 3000), "PLC changes are polled");
+
+    cJSON *res = NULL;
+    long st = api("POST", "/connectors/slow/read",
+                  "{\"addresses\":[\"R0\",\"R1\",\"R9\",\"R40000\",\"R101:float32\",\"R102\",\"R102:uint32\",\"F5\",\"F4\",\"I31\",\"DB10.0\",\"DB10.99:uint32\",\"DB11.0\"]}", &res);
+    CHECKM(st == 200, "batched read (%ld)", st);
+    CHECKM(read_item_is(res, 0, "good", "0") && read_item_is(res, 1, "good", "1") && read_item_is(res, 2, "good", "9") && read_item_is(res, 4, "good", "12.5") &&
+               read_item_is(res, 5, "good", "-5") && read_item_is(res, 6, "good", "4294967291"),
+           "registers as int32, uint32 and float32");
+    CHECKM(read_item_is(res, 7, "good", "true") && read_item_is(res, 8, "good", "false") && read_item_is(res, 9, "good", "true"), "flags and an input");
+    CHECKM(read_item_is(res, 10, "good", "1000") && read_item_is(res, 11, "good", "1099") && read_item_is(res, 12, "bad", NULL), "a data block; one that does not exist is bad");
+    CHECKM(read_item_is(res, 3, "bad", NULL) && refusal_is_quarantined("slow", "R40000"), "a register past the end is bad and quarantined");
+    cJSON_Delete(res);
+    cJSON *list = cJSON_CreateArray();
+    for (int i = 0; i < 150; i++) {
+        char a[16];
+        snprintf(a, sizeof a, i < 50 ? "R%d" : "F%d", i < 50 ? i : 1000 + i);
+        cJSON_AddItemToArray(list, cJSON_CreateString(a));
+    }
+    cJSON *q = cJSON_CreateObject();
+    cJSON_AddItemToObject(q, "addresses", list);
+    char *qs = cJSON_PrintUnformatted(q);
+    cJSON_Delete(q);
+    double r0 = ads_stat(&e, "read");
+    st = api("POST", "/connectors/slow/read", qs, &res);
+    free(qs);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "0") && read_item_is(res, 49, "good", "49") && read_item_is(res, 149, "good", "false"), "150 addresses (%ld)", st);
+    cJSON_Delete(res);
+    CHECKM(WAIT_FOR(ads_stat(&e, "max_words") == 32 && ads_stat(&e, "max_bits") >= 100, 2000) && ads_stat(&e, "read") > r0, "32 registers and 100 flags to a request");
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"R0\",\"F1:int32\"]}", NULL);
+    CHECKM(st == 422, "an address that makes no sense is refused (%ld)", st);
+    ads_file(&e, "refuse", "");
+    sleep_ms(150);
+    st = api("POST", "/connectors/slow/read", "{\"addresses\":[\"R0\",\"R1\",\"R2\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "0") && read_item_is(res, 2, "good", "2"), "a refused batch is read address by address (%ld)", st);
+    cJSON_Delete(res);
+    unlink_in(e.dir, "refuse");
+
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"O2\",\"value\":true}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(ads_mem_is(&e, "O2", "1") && ads_mem_is(&e, "O3", "0"), 2000), "an output is written (%ld)", st);
+    CHECKM(WAIT_FOR(tag_value_json("Saia/plc/Pump", "true"), 2000), "the bridge reads it back");
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"R210:ffp\",\"value\":-12.5}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(ads_mem_is(&e, "R210", "3355443396"), 2000), "an ffp register is written (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"T3\",\"value\":100}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(ads_mem_is(&e, "T3", "100"), 2000), "a timer is written (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"DB10.1\",\"value\":1}", NULL);
+    CHECKM(st == 422, "data blocks are read-only (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"R1:ffp\",\"value\":1e30}", NULL);
+    CHECKM(st == 422, "a value ffp cannot hold is refused (%ld)", st);
+    ads_file(&e, "protect", "");
+    sleep_ms(150);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"R1\",\"value\":5}", &res);
+    CHECKM(st >= 500 && ads_mem_is(&e, "R1", "1"), "a PLC that wants a password: the write fails (%ld)", st);
+    cJSON_Delete(res);
+    unlink_in(e.dir, "protect");
+    sleep_ms(150);
+    put_value("PCD/Out", "-12");
+    CHECKM(WAIT_FOR(ads_mem_is(&e, "R200", "4294967284"), 3000), "tag write -> R200");
+    UA_Client *ua = ua_connect();
+    CHECKM(ua != NULL, "OPC UA client connects");
+    if (ua) {
+        UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:hub");
+        CHECKM(ua_write_double(ua, ns, "Saia/plc/Zone1/Setpoint", 4) == UA_STATUSCODE_GOOD && WAIT_FOR(ads_mem_is(&e, "R201", "40"), 3000),
+               "OPC UA write to a point, unscaled into R201");
+        CHECKM(ua_write_double(ua, ns, "Saia/plc/Timer", 1) != UA_STATUSCODE_GOOD, "a read-only point refuses writes");
+        UA_Client_disconnect(ua);
+        UA_Client_delete(ua);
+    }
+    st = api("POST", "/bridges", "{\"id\":\"b1\",\"type\":\"saia-to-opcua\",\"source\":{\"connector\":\"plc\",\"points\":[{\"name\":\"X\",\"address\":\"I1\",\"writable\":true}]}}", NULL);
+    CHECKM(st == 422, "a writable input point is refused (%ld)", st);
+
+    /* STOP and HALT: degraded and uncertain */
+    static const char *const STOPPED[] = {"S", "H"};
+    for (size_t i = 0; i < 2; i++) {
+        ads_file(&e, "mode", STOPPED[i]);
+        CHECKM(WAIT_FOR(connector_state_is("plc", "degraded") && tag_field_is("PCD/Temp", "quality", "uncertain"), 3000), "CPU status %s: degraded, values uncertain", STOPPED[i]);
+        ads_file(&e, "mode", "R");
+        CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("PCD/Temp", "quality", "good"), 3000), "RUN: running and good again");
+    }
+
+    /* lost datagrams: reads are repeated, writes are not */
+    ads_file(&e, "lose", "");
+    sleep_ms(150);
+    double again = ads_stat(&e, "repeated");
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"R7\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "7") && WAIT_FOR(ads_stat(&e, "repeated") > again, 1000), "a lost request is sent again");
+    cJSON_Delete(res);
+    double writes = ads_stat(&e, "write");
+    st = api("POST", "/connectors/slow/write", "{\"address\":\"R7\",\"value\":8}", NULL);
+    sleep_ms(150);
+    CHECKM(st >= 500 && ads_stat(&e, "write") == writes && ads_mem_is(&e, "R7", "7"), "a lost write fails and is not repeated (%ld)", st);
+    unlink_in(e.dir, "lose");
+
+    /* late replies: the sequence number tells them from the answer to another read */
+    ads_file(&e, "late", "");
+    sleep_ms(150);
+    bool wrong = false, timed_out = false;
+    for (int i = 0; i < 6; i++) {
+        char *rq = gw_printf("{\"addresses\":[\"R%d\"]}", 20 + i), want[16];
+        snprintf(want, sizeof want, "%d", 20 + i);
+        st = api("POST", "/connectors/slow/read", rq, &res);
+        free(rq);
+        bool is_good = !read_item_is(res, 0, "bad", NULL);
+        timed_out = timed_out || !is_good;
+        wrong = wrong || (st == 200 && is_good && !read_item_is(res, 0, "good", want));
+        cJSON_Delete(res);
+    }
+    CHECKM(!wrong && timed_out, "a late reply is not taken for the next one");
+    unlink_in(e.dir, "late");
+
+    ads_file(&e, "mute", "");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "reconnecting"), 8000), "a PLC that hangs: it reconnects");
+    unlink_in(e.dir, "mute");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("PCD/Temp", "quality", "good"), 8000), "the PLC answers again: running and good");
+    stop(&e.pid);
+    CHECKM(WAIT_FOR(connector_state_is("plc", "reconnecting"), 8000), "a closed port is noticed");
+    CHECKM(saia_emu_start(&e) && WAIT_FOR(connector_state_is("plc", "running"), 8000), "the PLC is back");
+    stop(&server_pid);
+out:
+    stop(&e.pid);
+}
+
 /* ---- bacnet: the BACnet/IP device emulator (server/connectors/bacnet/tests/bacnet_emulator.py, Python stdlib
  * only) in a child process, plain and as a device behind a router (no ReadPropertyMultiple,
  * 480-byte APDUs, a long object-list). Driven through files ("poke", "status", "fault",
@@ -6994,7 +7181,7 @@ static void test_write_plc_state(void) {
         fprintf(stderr, "SKIP test_write_plc_state: no /usr/bin/python3\n");
         return;
     }
-    enum { ADS, FINS, MELSEC, KEYENCE, PANASONIC, BACNET, PCCC, CIP, S7, N };
+    enum { ADS, FINS, MELSEC, KEYENCE, PANASONIC, SAIA, BACNET, PCCC, CIP, S7, N };
     static const struct {
         const char *id, *address, *value, *file, *stop, *run; /* the emulator's file and what it takes to stop and run */
         const char *fault_file, *fault;                       /* NULL: no fault */
@@ -7004,6 +7191,7 @@ static void test_write_plc_state(void) {
         [MELSEC] = {"melsec", "D10", "7", "mode", "2", "0", NULL, NULL},
         [KEYENCE] = {"keyence", "DM10", "7", "mode", "0", "1", NULL, NULL},
         [PANASONIC] = {"panasonic", "DT10", "7", "mode", "0", "1", NULL, NULL},
+        [SAIA] = {"saia", "R10", "7", "mode", "S", "R", "mode", "H"},
         [BACNET] = {"bacnet", "av:1", "2.5", "status", "3", "0", "status", "4"},
         [PCCC] = {"pccc", "N7:5", "7", "mode", "program", "run", "fault", ""},
         [CIP] = {"cip", "Setpoint", "7", "mode", "program", "run", "fault", ""},
@@ -7015,7 +7203,7 @@ static void test_write_plc_state(void) {
         mkdir(e[k].dir, 0755);
     }
     bool ok = ads_emu_start(&e[ADS], "4") && fins_emu_start(&e[FINS], "0") && melsec_emu_start(&e[MELSEC], melsec_port, "ql") &&
-              keyence_emu_start(&e[KEYENCE]) && panasonic_emu_start(&e[PANASONIC]) &&
+              keyence_emu_start(&e[KEYENCE]) && panasonic_emu_start(&e[PANASONIC]) && saia_emu_start(&e[SAIA]) &&
               bacnet_emu_start(&e[BACNET], bacnet_port, NULL) && pccc_emu_start(&e[PCCC], pccc_port, NULL) &&
               cip_emu_start(&e[CIP]);
     CHECKM(ok, "emulators listen");
@@ -7035,11 +7223,12 @@ static void test_write_plc_state(void) {
         "{\"id\":\"melsec\",\"kind\":\"melsec\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"keyence\",\"kind\":\"keyence\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"panasonic\",\"kind\":\"panasonic\"," LO "\"status_interval_ms\":0," WP ","
+        "{\"id\":\"saia\",\"kind\":\"saia\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"bacnet\",\"kind\":\"bacnet\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"pccc\",\"kind\":\"pccc\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"cip\",\"kind\":\"cip\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"s7\",\"kind\":\"s7\"," LO "\"rack\":0,\"slot\":2,\"cpu_state_check_ms\":0," WP "]}}",
-        HUB_AUTH, ads_port, ads_udp_port, fins_port, melsec_port, keyence_port, panasonic_port, bacnet_port, pccc_port, cip_port, s7_port);
+        HUB_AUTH, ads_port, ads_udp_port, fins_port, melsec_port, keyence_port, panasonic_port, saia_port, bacnet_port, pccc_port, cip_port, s7_port);
     char *c = cfg(body);
     free(body);
     ok = ok && start_server(c);
@@ -7110,6 +7299,7 @@ int main(int argc, char **argv) {
     panasonic_port = 16000 + (int)(getpid() % 384) * 2;
     bacnet_port = 19000 + (int)(getpid() % 384) * 2;
     pccc_port = 18000 + (int)(getpid() % 384) * 2;
+    saia_port = 14000 + (int)(getpid() % 384) * 2;
     curl_global_init(CURL_GLOBAL_DEFAULT);
     mosquitto_lib_init();
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
@@ -7136,13 +7326,14 @@ int main(int argc, char **argv) {
     SCENARIO_WITH("melsec", test_melsec);
     SCENARIO_WITH("keyence", test_keyence);
     SCENARIO_WITH("panasonic", test_panasonic);
+    SCENARIO_WITH("saia", test_saia);
     SCENARIO_WITH("bacnet", test_bacnet);
     SCENARIO_WITH("pccc", test_pccc);
     SCENARIO_WITH("cip", test_cip);
     SCENARIO_WITH("modbus", test_write_policy);
     SCENARIO_WITH("modbus", test_four_eyes);
     SCENARIO_WITH("modbus", test_write_rights);
-    SCENARIO_WITH("ads bacnet cip fins keyence melsec panasonic pccc s7", test_write_plc_state);
+    SCENARIO_WITH("ads bacnet cip fins keyence melsec panasonic pccc s7 saia", test_write_plc_state);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);
         SCENARIO(test_first_values);

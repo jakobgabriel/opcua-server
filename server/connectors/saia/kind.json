@@ -1,0 +1,129 @@
+{
+  "id": "saia",
+  "title": "Saia PCD (Ether-S-Bus, UDP)",
+  "version": "1.0.0",
+  "capabilities": [
+    "read",
+    "write"
+  ],
+  "address_syntax": "<medium><number>[:<type>] or DB<block>.<element>[:<type>]  medium R|T|C (32 bits)|F|O|I (bool); type bool|int32|uint32|float32|ffp (I and DB read-only)  e.g. R100, R100:ffp, F5, T3, DB10.5",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "host"
+    ],
+    "properties": {
+      "host": {
+        "type": "string",
+        "description": "The PCD's IP address or name, or that of the PCD that is the S-Bus gateway to it",
+        "examples": [
+          "192.168.12.10"
+        ]
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "description": "The PCD's Ether-S-Bus UDP port",
+        "default": 5050
+      },
+      "station": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 254,
+        "description": "The S-Bus station number; default: asked from the PCD. Stations behind an S-Bus gateway need it"
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 1000,
+        "description": "How long to wait for each reply; a request that times out makes its values bad"
+      },
+      "retries": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10,
+        "default": 1,
+        "description": "How often a read without an answer is sent again (UDP can lose it); writes are sent once"
+      },
+      "reconnect_after_timeouts": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 3,
+        "description": "Reconnect after this many timeouts in a row; 0 never"
+      },
+      "status_interval_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 5000,
+        "description": "How often the CPU's status is read (0: never); STOP and HALT make values uncertain"
+      },
+      "poll_interval_ms": {
+        "type": "integer",
+        "minimum": 50,
+        "default": 1000,
+        "description": "Poll interval of routes and bridges from this connector that set none"
+      },
+      "quarantine_s": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 3600,
+        "default": 60,
+        "description": "An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll"
+      },
+      "max_registers": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 32,
+        "default": 32,
+        "description": "Registers, timers, counters or data block elements per read request; flags, inputs and outputs are read 128 at a time"
+      },
+      "max_gap": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127,
+        "default": 8,
+        "description": "Unused elements a batched read may span to join two addresses"
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Writes held while reconnecting (0: they fail with 503)"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000,
+            "description": "First delay before reconnecting"
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2,
+            "description": "Each further delay is the previous one times this factor"
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000,
+            "description": "Longest delay between two attempts"
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2,
+            "description": "Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step"
+          }
+        },
+        "description": "Back-off between connection attempts after a failure or a lost connection"
+      }
+    }
+  }
+}
