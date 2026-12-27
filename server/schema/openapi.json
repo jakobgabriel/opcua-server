@@ -6582,6 +6582,19 @@
            "minimum": 50,
            "description": "Default: the connector's poll_interval_ms, else 1000"
           },
+          "rates": {
+           "type": "object",
+           "maxProperties": 32,
+           "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+           },
+           "additionalProperties": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 86400000
+           },
+           "description": "Named poll intervals in ms, each read on its own, e.g. {\"fast\": 100, \"slow\": 10000}; a point picks one with rate"
+          },
           "points": {
            "type": "array",
            "minItems": 1,
@@ -6601,6 +6614,10 @@
              "address": {
               "type": "string",
               "description": "A modbus address: [<unit>/]<table>/<offset>[:<type>[:<order>]]"
+             },
+             "rate": {
+              "type": "string",
+              "description": "One of source.rates; default: poll_interval_ms"
              },
              "datatype": {
               "type": "string",
@@ -6713,6 +6730,19 @@
            "minimum": 50,
            "description": "Default: the connector's poll_interval_ms, else 1000"
           },
+          "rates": {
+           "type": "object",
+           "maxProperties": 32,
+           "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+           },
+           "additionalProperties": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 86400000
+           },
+           "description": "Named poll intervals in ms, each read on its own, e.g. {\"fast\": 100, \"slow\": 10000}; a point picks one with rate"
+          },
           "points": {
            "type": "array",
            "minItems": 1,
@@ -6732,6 +6762,10 @@
              "address": {
               "type": "string",
               "description": "A FINS address: <area><word>[.<bit>][:<type>[:<order>]], e.g. D100:float32, CIO0.05"
+             },
+             "rate": {
+              "type": "string",
+              "description": "One of source.rates; default: poll_interval_ms"
              },
              "datatype": {
               "type": "string",
@@ -6844,6 +6878,19 @@
            "minimum": 50,
            "description": "Default: the connector's poll_interval_ms, else 1000"
           },
+          "rates": {
+           "type": "object",
+           "maxProperties": 32,
+           "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+           },
+           "additionalProperties": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 86400000
+           },
+           "description": "Named poll intervals in ms, each read on its own, e.g. {\"fast\": 100, \"slow\": 10000}; a point picks one with rate"
+          },
           "points": {
            "type": "array",
            "minItems": 1,
@@ -6863,6 +6910,10 @@
              "address": {
               "type": "string",
               "description": "A Logix tag address: <tag>[.<member>][[i[,j[,k]]]][.<bit>][{<count>}][:<type>], e.g. Motor1.Speed, Program:Main.Count, Status.3, Speeds[0]{10}"
+             },
+             "rate": {
+              "type": "string",
+              "description": "One of source.rates; default: poll_interval_ms"
              },
              "datatype": {
               "type": "string",
@@ -6975,6 +7026,19 @@
            "minimum": 50,
            "description": "Default: the connector's poll_interval_ms, else 1000"
           },
+          "rates": {
+           "type": "object",
+           "maxProperties": 32,
+           "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+           },
+           "additionalProperties": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 86400000
+           },
+           "description": "Named poll intervals in ms, each read on its own, e.g. {\"fast\": 100, \"slow\": 10000}; a point picks one with rate"
+          },
           "points": {
            "type": "array",
            "minItems": 1,
@@ -6994,6 +7058,10 @@
              "address": {
               "type": "string",
               "description": "An S7 address: DB<n>.DBX<byte>.<bit> | DB<n>.DB{B|W|D}<byte> | {I|Q|M}{X|B|W|D}<byte>[.<bit>] | T<n> | C<n>, then optionally :<type>"
+             },
+             "rate": {
+              "type": "string",
+              "description": "One of source.rates; default: poll_interval_ms"
              },
              "datatype": {
               "type": "string",
@@ -7111,6 +7179,19 @@
            "minimum": 50,
            "description": "Default: the connector's poll_interval_ms, else 1000"
           },
+          "rates": {
+           "type": "object",
+           "maxProperties": 32,
+           "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+           },
+           "additionalProperties": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 86400000
+           },
+           "description": "Named poll intervals in ms, each read on its own, e.g. {\"fast\": 100, \"slow\": 10000}; a point picks one with rate"
+          },
           "points": {
            "type": "array",
            "minItems": 1,
@@ -7130,6 +7211,10 @@
              "address": {
               "type": "string",
               "description": "A symbol as TIA Portal writes it: \"Data\".temperature, \"Motor_DB\".speed[2]"
+             },
+             "rate": {
+              "type": "string",
+              "description": "One of source.rates; default: poll_interval_ms"
              },
              "datatype": {
               "type": "string",
@@ -7247,6 +7332,19 @@
            "minimum": 1,
            "description": "How often the PLC checks a point for a change (default: the connector's cycle_time_ms)"
           },
+          "rates": {
+           "type": "object",
+           "maxProperties": 32,
+           "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+           },
+           "additionalProperties": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400000
+           },
+           "description": "Named notification cycles in ms, e.g. {\"fast\": 100, \"slow\": 10000}; a point picks one with rate"
+          },
           "mode": {
            "enum": [
             "notification",
@@ -7274,6 +7372,10 @@
              "address": {
               "type": "string",
               "description": "A TwinCAT symbol path: MAIN.counter, GVL.motor.speed, GVL.grid[1,2]"
+             },
+             "rate": {
+              "type": "string",
+              "description": "One of source.rates; default: cycle_time_ms"
              },
              "datatype": {
               "type": "string",
@@ -7391,6 +7493,19 @@
            "minimum": 50,
            "description": "Default: the connector's poll_interval_ms, else 1000"
           },
+          "rates": {
+           "type": "object",
+           "maxProperties": 32,
+           "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+           },
+           "additionalProperties": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 86400000
+           },
+           "description": "Named poll intervals in ms, each read on its own, e.g. {\"fast\": 100, \"slow\": 10000}; a point picks one with rate"
+          },
           "points": {
            "type": "array",
            "minItems": 1,
@@ -7410,6 +7525,10 @@
              "address": {
               "type": "string",
               "description": "A MELSEC address: <device><number>[.<bit>][:<type>[:<order>]], e.g. D100, D200:float32, M10, X1F"
+             },
+             "rate": {
+              "type": "string",
+              "description": "One of source.rates; default: poll_interval_ms"
              },
              "datatype": {
               "type": "string",
@@ -7522,6 +7641,19 @@
            "minimum": 50,
            "description": "Default: the connector's poll_interval_ms, else 1000"
           },
+          "rates": {
+           "type": "object",
+           "maxProperties": 32,
+           "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+           },
+           "additionalProperties": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 86400000
+           },
+           "description": "Named poll intervals in ms, each read on its own, e.g. {\"fast\": 100, \"slow\": 10000}; a point picks one with rate"
+          },
           "points": {
            "type": "array",
            "minItems": 1,
@@ -7541,6 +7673,10 @@
              "address": {
               "type": "string",
               "description": "A BACnet address: <object>:<instance>[.<property>][[<index>]], e.g. analog-input:3, av:12, bo:1, device:1234.object-name"
+             },
+             "rate": {
+              "type": "string",
+              "description": "One of source.rates; default: poll_interval_ms"
              },
              "datatype": {
               "type": "string",
@@ -7653,6 +7789,19 @@
            "minimum": 50,
            "description": "Default: the connector's poll_interval_ms, else 1000"
           },
+          "rates": {
+           "type": "object",
+           "maxProperties": 32,
+           "propertyNames": {
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+           },
+           "additionalProperties": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 86400000
+           },
+           "description": "Named poll intervals in ms, each read on its own, e.g. {\"fast\": 100, \"slow\": 10000}; a point picks one with rate"
+          },
           "points": {
            "type": "array",
            "minItems": 1,
@@ -7672,6 +7821,10 @@
              "address": {
               "type": "string",
               "description": "A data file address: <file>:<element>[.<member>][/<bit>], e.g. N7:0, N7:0/3, B3/28, F8:2, L9:0, ST10:1, T4:0.ACC, T4:0/DN"
+             },
+             "rate": {
+              "type": "string",
+              "description": "One of source.rates; default: poll_interval_ms"
              },
              "datatype": {
               "type": "string",
@@ -8866,9 +9019,9 @@
        "written",
        "verified",
        "queued",
-     "held",
-     "rejected",
-     "expired",
+       "held",
+       "rejected",
+       "expired",
        "refused",
        "failed",
        "mismatch",

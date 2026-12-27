@@ -199,6 +199,8 @@ points with one connector read, which the connector batches. Points can have an 
 }
 ```
 
+Points can have rates of their own: see [Poll rates](bridges.md#poll-rates).
+
 - **Datatype.** A point's tag datatype is fixed when the bridge starts, before anything is
   read. It is the point's `datatype`, else it follows the address: a bit → `bool`, a type
   suffix → its type (`:REAL` → `float`, `:DINT` → `int32`, `:STRING` → `string`, with `{n}` an

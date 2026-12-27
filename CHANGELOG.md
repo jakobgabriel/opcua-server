@@ -12,6 +12,12 @@ Notable changes to opcua-server. The format follows
   for `quarantine_s` (default 60 s, doubling up to an hour) and no longer makes the connector read its
   whole batch address by address in every poll. Its value stays `bad` with the reason. The status has
   `quarantined` and `quarantined_addresses`; a read over the API asks the device at once.
+- **Poll rates per point** in the PLC bridges: `source.rates` names intervals (`{"fast": 100, "slow":
+  10000}`) and a point picks one with `rate`. Each rate is read on its own; slower ones are read in
+  parts, so a large slow group does not hold up a fast one. In `ads-to-opcua` a rate is the notification
+  cycle. The bridge's status has `polling`: points, polls, errors, overruns and duration per rate.
+- After a write from OPC UA the PLC bridges read the written point back also when a poll is running.
+  Before, it could show the old value until the next one.
 - **Bursts of writes** to a PLC: with `writes.coalesce` a newer write replaces the one that still waits
   for the same address, so a slider ends with its last value instead of a queue. Booleans, 0 and 1,
   addresses in `writes.ordered` and method calls are always sent, and what was set before them is not

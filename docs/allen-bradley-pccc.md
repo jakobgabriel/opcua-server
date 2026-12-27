@@ -163,6 +163,8 @@ points with one connector read, which the connector batches. Points can have an 
 }
 ```
 
+Points can have rates of their own: see [Poll rates](bridges.md#poll-rates).
+
 - **Datatype** defaults to the file type (`N7:0` → `int16`, `F8:0` → `float`, `L9:0` → `int32`,
   `ST10:0` → `string`, a bit → `bool`), and to `double` for scaled points.
 - **Writes.** A write to a scaled point is transformed back and rounded for integer types. After

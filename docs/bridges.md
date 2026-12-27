@@ -342,6 +342,48 @@ The WebSocket twin of `mqtt-to-opcua`: messages `{"topic": ..., "value": ...}` (
 - Refused with 422: duplicate names, invalid addresses, a `writable` discrete input or input
   register, `scale`/`offset` on a string or Boolean point.
 
+## Poll rates
+
+Machines mix fast values (positions), normal ones and slow ones (counters, settings). In the bridges
+from a PLC (`modbus-`, `s7-`, `s7plus-`, `ads-`, `fins-`, `melsec-`, `cip-`, `pccc-` and
+`bacnet-to-opcua`) each point can have its own rate:
+
+```json
+"source": {
+  "connector": "press1",
+  "poll_interval_ms": 1000,
+  "rates": {"fast": 100, "slow": 10000},
+  "points": [
+    {"name": "Position", "address": "hr/10", "rate": "fast"},
+    {"name": "Temp", "address": "hr/20"},
+    {"name": "PartsTotal", "address": "hr/30:uint32", "rate": "slow"}
+  ]
+}
+```
+
+- `rates` names up to 32 intervals in ms. A point without `rate` is read every `poll_interval_ms`.
+- Each rate is read on its own, batched as usual.
+- **A large slow group does not hold up a fast one.** The device answers one read after the other, so
+  the slower groups are read in parts that take about as long as the fastest interval (at least 100 ms).
+  The fast group goes in between and may come late by one part.
+- A written point is read back at once, whatever its rate. The points without a `rate` are polled
+  again then, so that a state that follows from a command shows at once.
+- In `ads-to-opcua` a rate is the notification cycle in place of `cycle_time_ms`: TwinCAT sends changes
+  at most that often.
+- A point with `expand` gives its rate to all its members.
+
+`GET /api/v1/bridges/{id}` shows under `polling` whether the device keeps up (not for `ads-to-opcua`):
+
+```json
+"polling": [
+  {"rate": "default", "interval_ms": 1000, "points": 1, "polls": 3600, "errors": 0, "overruns": 0, "last_ms": 12},
+  {"rate": "fast", "interval_ms": 100, "points": 1, "polls": 35990, "errors": 0, "overruns": 10, "last_ms": 9}
+]
+```
+
+`overruns` counts the times a poll was due while the one before was still running; it is then left out.
+If the number keeps growing, choose a longer interval or fewer points.
+
 ## Methods and events
 
 ### OPC UA methods over MQTT and WebSocket (`opcua-to-mqtt`, `opcua-to-websocket`)

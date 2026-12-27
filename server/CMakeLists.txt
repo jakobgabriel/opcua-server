@@ -161,6 +161,8 @@ set(GW_SRC
     src/gw/gw_api_connectors.c
     src/gw/gw_routes.c
     src/gw/gw_bridges.c
+    src/gw/gw_bridge_names.c
+    src/gw/gw_bridge_poll.c
     src/gw/gw_bridge_ops.c
     src/gw/gw_write_policy.c
     src/gw/gw_wqueue.c

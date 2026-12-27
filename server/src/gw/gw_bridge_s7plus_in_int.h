@@ -7,9 +7,6 @@
 
 typedef struct {
     gw_bridge *b;
-    uint64_t timer;
-    bool inflight;
-    uint64_t polls, poll_errors;
     /* expansion */
     cJSON *leaves;     /* {point name: [{member, address, datatype}]}, in use */
     cJSON *work;       /* the same, being browsed */

@@ -3,9 +3,9 @@
  1814 server/src/gw/gw_kind_opcua.c
  1807 server/src/gw/gw_kind_sparkplug.c
  1642 server/src/gw/gw_kind_ads.c
- 1499 server/src/gw/gw_bridges.c
  1496 server/src/gw/gw_conns.c
  1397 server/src/gw/gw_fleet.c
+ 1361 server/src/gw/gw_bridges.c
  1294 server/src/gw/gw_ads.c
  1253 server/src/gw/gw_kind_cip.c
  1079 server/src/gw/gw_bridge_ua_sp.c
@@ -23,6 +23,6 @@
   677 server/src/gw/gw_kind_fins.c
   652 server/src/gw/gw_bridge_ua_src.c
   630 server/src/gw/gw_fins.c
-  556 server/src/gw/gw_bridge_ads_in.c
+  557 server/src/gw/gw_bridge_ads_in.c
   543 server/src/gw/gw_schema.c
   521 server/src/gw/gw_cfgsrc.c

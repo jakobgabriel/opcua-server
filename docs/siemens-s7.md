@@ -449,6 +449,8 @@ every connector and bridge is: one batched read per poll, an optional linear
 }
 ```
 
+Points can have rates of their own: see [Poll rates](bridges.md#poll-rates).
+
 - **Datatype.** The `datatype` if given. Otherwise it follows the S7 type:
   - `real` is Float and `lreal` is Double;
   - `int` is Int16 and `dint` is Int32; `word` is UInt16;

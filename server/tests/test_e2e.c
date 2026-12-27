@@ -1668,6 +1668,81 @@ out:
     pthread_mutex_destroy(&srv.mu);
 }
 
+/* One field of a rate group in the status of bridge "line"; -1: no such group. */
+static double rate_num(const char *rate, const char *field) {
+    cJSON *res = NULL;
+    api("GET", "/bridges/line", NULL, &res);
+    double v = -1;
+    const cJSON *g;
+    cJSON_ArrayForEach(g, cJSON_GetObjectItem(res, "polling"))
+        if (gw_str_eq(gw_json_str(g, "rate", ""), rate)) v = gw_json_num(g, field, -2);
+    cJSON_Delete(res);
+    return v;
+}
+
+static void test_poll_rates(void) {
+    mb_server srv = {.map = modbus_mapping_new(10, 10, 4000, 10), .slow_ms = 10};
+    pthread_mutex_init(&srv.mu, NULL);
+    CHECKM(mb_server_start(&srv), "Modbus test server listens");
+    gw_sb sb = {0};
+    gw_sb_addf(&sb, "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s\"connectors\":["
+               "{\"id\":\"mb\",\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"timeout_ms\":2000}}],"
+               "\"bridges\":[{\"id\":\"line\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"poll_interval_ms\":1000,"
+               "\"rates\":{\"fast\":100,\"slow\":600000,\"never\":5000},\"points\":["
+               "{\"name\":\"Normal\",\"address\":\"hr/1\"},{\"name\":\"Fast\",\"address\":\"hr/2\",\"rate\":\"fast\"},"
+               "{\"name\":\"Set\",\"address\":\"hr/3\",\"rate\":\"slow\",\"writable\":true,\"scale\":0.5}",
+               HUB_AUTH, mb_port);
+    /* 1500 slow registers, each alone in its request: 15 s for a device that takes 10 ms */
+    for (int i = 0; i < 1500; i++) gw_sb_addf(&sb, ",{\"name\":\"S%d\",\"address\":\"hr/%d\",\"rate\":\"slow\"}", i, 10 + 2 * i);
+    gw_sb_add(&sb, "]}}]}}");
+    char *body = gw_sb_take(&sb), *c = cfg(body);
+    free(body);
+    mb_set_hr(&srv, 10 + 2 * 1499, 9);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(tag_num("Modbus/mb/Fast") == 0 && rate_num("fast", "points") == 1, 5000), "it polls");
+    CHECKM(rate_num("slow", "points") == 1501 && rate_num("default", "points") == 1 && rate_num("never", "polls") == 0,
+           "the status has the points of each rate");
+    double b0 = rate_num("fast", "polls");
+    sleep_ms(3000);
+    double busy = rate_num("fast", "polls") - b0;
+    CHECKM(tag_num("Modbus/mb/S1499") != 9 && busy >= 8, "while the slow group is read, the fast one is polled (%d times in 3 s)", (int)busy);
+    CHECKM(WAIT_FOR(tag_num("Modbus/mb/S1499") == 9, 40000), "the whole slow group is read");
+    CHECKM(rate_num("slow", "polls") == 1, "in one poll");
+    double f0 = rate_num("fast", "polls"), d0 = rate_num("default", "polls");
+    sleep_ms(3000);
+    double f = rate_num("fast", "polls") - f0, d = rate_num("default", "polls") - d0;
+    CHECKM(f >= 20 && f <= 32 && d >= 2 && d <= 4 && rate_num("slow", "polls") == 1,
+           "in 3 s: 100 ms polled %d times, 1000 ms %d times, 600 s not again", (int)f, (int)d);
+    /* a written slow point is read back now, alone, not in ten minutes */
+    int r0 = mb_requests(&srv, 1);
+    put_tag("Set", "21");
+    CHECKM(WAIT_FOR(mb_hr(&srv, 3) == 42, 3000), "a write arrives, scaled");
+    mb_set_hr(&srv, 3, 44); /* the PLC limits it */
+    put_tag("Set", "21");
+    CHECKM(WAIT_FOR(mb_hr(&srv, 3) == 42, 3000) && WAIT_FOR(tag_num("Modbus/mb/Set") == 21, 3000), "and is read back");
+    CHECKM(rate_num("slow", "polls") == 1 && mb_requests(&srv, 1) - r0 < 60, "without a poll of its group (%d requests)", mb_requests(&srv, 1) - r0);
+    /* the device gets slower than the fast rate */
+    srv.slow_ms = 250;
+    CHECKM(WAIT_FOR(rate_num("fast", "overruns") >= 3, 5000), "polls that take longer than their rate are counted");
+    CHECKM(WAIT_FOR(rate_num("fast", "last_ms") >= 200, 3000), "with the time they take");
+    srv.slow_ms = 0;
+    long st = api("PUT", "/bridges/line", "{\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"rates\":{\"fast\":100},"
+                  "\"points\":[{\"name\":\"A\",\"address\":\"hr/1\",\"rate\":\"fats\"}]}}", NULL);
+    CHECKM(st == 422, "a rate that is not defined is refused (%ld)", st);
+    st = api("PUT", "/bridges/line", "{\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"rates\":{\"fast\":100},"
+             "\"points\":[{\"name\":\"A\",\"address\":\"hr/1\",\"rate\":\"fast\"}]}}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(rate_num("fast", "polls") > 3 && rate_num("default", "polls") == -1, 3000),
+           "a bridge whose points all have a rate polls nothing else (%ld)", st);
+    stop(&server_pid);
+out:
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    pthread_mutex_destroy(&srv.mu);
+}
+
 static void test_quarantine(void) {
     const char *why = NULL;
     s7_server plc = {.api = gw_snap7(&why)};
@@ -6656,6 +6731,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_s7);
     SCENARIO(test_quarantine);
     SCENARIO(test_write_burst);
+    SCENARIO(test_poll_rates);
     SCENARIO(test_s7plus);
     SCENARIO(test_ads);
     SCENARIO(test_fins);

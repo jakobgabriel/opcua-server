@@ -141,6 +141,8 @@ PLC.
 }
 ```
 
+Points can have rates of their own: see [Poll rates](bridges.md#poll-rates).
+
 - **Datatype.** The bridge is configured before the PLC is reached, so a point's `datatype`
   defaults to `double`. Set it for points that are not numbers: `bool`, `string`, `datetime`,
   `json` for a structure.

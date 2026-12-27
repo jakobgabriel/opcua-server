@@ -53,6 +53,14 @@ typedef struct {
     const char *name;     /* assigned target name (sanitised, '/'-joined, suffixed) */
     cJSON *display;       /* original segments (array) */
 } gw_mapped;
+void gw_mapped_free(gw_mapped *m);
+
+/* How a polled point is read. */
+typedef struct {
+    const char *address;
+    bool transform; /* value = raw * scale + offset */
+    double scale, offset;
+} gw_poll_point;
 
 typedef struct gw_bridge_type {
     const char *type;
@@ -89,6 +97,9 @@ typedef struct gw_bridge_type {
     /* a template placeholder's value changed for `key` (sparkplug-to-opcua: the edge node id
      * behind {uns}): place its items again without touching the others. NULL: rebuild the bridge. */
     void (*relocate)(gw_bridge *b, const char *key);
+    /* the source is polled (gw_bridge_poll.h), with one read per rate group. NULL: it is not. */
+    gw_poll_point (*poll_point)(const gw_bitem *item);
+    void (*before_poll)(gw_bridge *b); /* the items may change here */
 } gw_bridge_type;
 
 struct gw_bridge {
@@ -107,6 +118,8 @@ struct gw_bridge {
     int64_t since;
     char *reason;
     gw_map *items;    /* key -> gw_bitem* */
+    uint64_t items_gen; /* changes with them */
+    struct gw_poll *poll; /* of a polled bridge (gw_bridge_poll.h) */
     gw_map *skipped;  /* keys skipped by max_items */
     uint64_t forwarded, dropped, writes_forwarded, writes_rejected, events_dropped;
     int64_t last_rescan;

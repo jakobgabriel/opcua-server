@@ -47,6 +47,7 @@ configuration ([Architecture](architecture.md)).
 | Access control | bearer tokens with roles `viewer`, `operator`, `admin`; tokens inline, hashed or from environment variables | [REST API](rest-api.md#authentication-and-roles) |
 | Persistence | API changes saved to a state file, kept across restarts | [REST API](rest-api.md#persistence) |
 | Health | `/healthz` (process), `/readyz` (connectors and bridges) | [REST API](rest-api.md#health) |
+| Poll rates | each point of a PLC bridge at its own interval; slow groups do not hold up fast ones; overruns in the status | [Bridges](bridges.md#poll-rates) |
 | Resilience | per-connector reconnect with backoff, offline queues, bounded per-route queues; an address a PLC refuses is left out of the polls instead of slowing the others | [Connectors](connectors.md#lifecycle) |
 
 ## Operations

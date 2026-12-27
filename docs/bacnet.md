@@ -188,6 +188,8 @@ linear `scale`/`offset`, and points with `writable: true` are written back to th
 }
 ```
 
+Points can have rates of their own: see [Poll rates](bridges.md#poll-rates).
+
 - **Datatype** follows the object type: present-values of analog objects are `float`, of binary
   objects `bool`, of multi-state objects `uint32`, of integer-value `int32`, of
   characterstring-value `string`. Properties with a known type get it (`object-name` → `string`,
