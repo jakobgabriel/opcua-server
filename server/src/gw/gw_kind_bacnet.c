@@ -100,6 +100,7 @@ static bool read_status(bnc *f, bool now) {
         int64_t s = (int64_t)v->valuedouble;
         if (s != f->system_status)
             gw_conn_log(f->x, GW_LOG_INFO, "the device is %s", bn_system_status_name((uint32_t)s));
+        if (s != f->system_status) gw_conn_addresses_changed(f->x);
         f->system_status = s;
     }
     free(why);
@@ -249,6 +250,7 @@ static bool read_each(bnc *f, const bn_addr *addrs, const size_t *idx, size_t n,
         }
         if (j) set_value(f, &out[idx[k]], j, NULL);
         else bad(&out[idx[k]], "%s", why ? why : "no value");
+        out[idx[k]].refused = !j && f->refused;
         free(why);
     }
     return true;
@@ -305,7 +307,10 @@ static int read_batch(bnc *f, const bn_addr *addrs, const size_t *idx, size_t n,
                     if (same(&res[i].a, a)) r = &res[i];
                 gw_value *v = &out[idx[k]];
                 if (!r) bad(v, "the device left the property out of its answer");
-                else if (r->error) bad(v, "the device refused the read: %s", bn_error_text(r->err_class, r->err_code, buf, sizeof buf));
+                else if (r->error) {
+                    bad(v, "the device refused the read: %s", bn_error_text(r->err_class, r->err_code, buf, sizeof buf));
+                    v->refused = bn_no_such_property(r->err_code);
+                }
                 else {
                     char *w2 = NULL;
                     cJSON *j = bn_decode_values(r->val, r->vlen, a, &w2);

@@ -226,6 +226,7 @@ int bnc_request(bnc *f, uint8_t service, const uint8_t *params, size_t plen, bn_
 
 cJSON *bnc_read_one(bnc *f, const bn_addr *a, int *e, char **why) {
     *why = NULL;
+    f->refused = false;
     uint8_t params[32];
     bn_buf w = {params, sizeof params, 0, false};
     bn_req_read_property(&w, a);
@@ -234,6 +235,7 @@ cJSON *bnc_read_one(bnc *f, const bn_addr *a, int *e, char **why) {
     if (*e == ETIMEDOUT) *why = strdup("the device did not answer in time");
     if (*e) return NULL;
     char buf[96];
+    f->refused = ap.type == BN_PDU_ERROR && bn_no_such_property(ap.err_code);
     switch (ap.type) {
     case BN_PDU_COMPLEX_ACK:
         if (ap.segmented) {

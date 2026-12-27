@@ -57,6 +57,13 @@
         "default": 1000,
         "description": "Poll interval of routes and bridges from this connector that set none"
       },
+      "quarantine_s": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 3600,
+        "default": 60,
+        "description": "An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll"
+      },
       "max_bytes": {
         "type": "integer",
         "minimum": 2,

@@ -41,6 +41,9 @@ const gw_wpol *gw_wguard_policy(const gw_wguard *g);
  * pass; for kinds that are not devices only the scopes of an API token count. A four-eyes write is
  * not admitted without an error when it was put on hold. */
 bool gw_wguard_admit(gw_gateway *gw, gw_wguard *g, const char *conn_id, gw_op *op, bool again);
+/* An admitted write that a newer one must not replace while it waits: a second person confirmed this
+ * value, or max_step counts from the value before it. */
+bool gw_wguard_must_run(const gw_op *op);
 /* Record how it ended. */
 void gw_wguard_done(gw_gateway *gw, gw_op *op);
 

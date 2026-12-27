@@ -22,6 +22,7 @@ typedef struct {
     int timeout_ms;
     int max_cfg, max_per_request; /* properties per ReadPropertyMultiple: configured, current */
     bool rpm_unsupported;
+    bool refused;         /* the last bnc_read_one: the device does not have or give the property */
     bool status_flags; /* read status-flags with present values */
     int write_priority;
     int timeouts, reconnect_after;

@@ -159,6 +159,10 @@ bool bn_rpm_ack(const bn_apdu *ap, bn_result *out, size_t max, size_t *count, ch
 bool bn_parse_i_am(const uint8_t *p, size_t n, uint32_t *device, uint32_t *max_apdu, uint16_t *vendor);
 
 const char *bn_error_text(uint32_t err_class, uint32_t err_code, char *buf, size_t n);
+/* The error code of a read says that the device does not have or give this property. */
+static inline bool bn_no_such_property(uint32_t code) {
+    return code == 27 || code == 31 || code == 32 || code == 42 || code == 50;
+}
 const char *bn_reject_text(uint8_t reason);
 const char *bn_abort_text(uint8_t reason);
 const char *bn_system_status_name(uint32_t status);

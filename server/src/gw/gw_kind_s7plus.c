@@ -253,6 +253,7 @@ static bool load_catalog(s7pc *c, gw_err *err) {
                     : c->refresh_ms * 2 > CATALOG_REFRESH_MAX_MS ? CATALOG_REFRESH_MAX_MS
                                                                  : c->refresh_ms * 2;
     c->fingerprint = f;
+    if (changed) gw_conn_addresses_changed(c->x); /* what it refused may exist now */
     gw_conn_log(c->x, GW_LOG_INFO, "%zu data blocks, %zu with symbols, %zu types, %zu members, loaded in %lld ms%s",
                 c->ndbs, typed, c->types.n, members, (long long)(gw_mono_ms() - c->catalog_at),
                 changed ? "" : " (unchanged)");

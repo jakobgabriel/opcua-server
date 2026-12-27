@@ -9,6 +9,7 @@
 
 #include "gw_api.h"
 #include "gw_bridge.h"
+#include "gw_bridge_poll.h"
 #include "gw_ua.h"
 #include "gw_bus.h"
 #include "gw_core.h"
@@ -21,7 +22,7 @@
 
 static const gw_bridge_type *const TYPES[] = {
     &gw_bridge_ua_mqtt, &gw_bridge_mqtt_in, &gw_bridge_sp_in, &gw_bridge_ua_sp, &gw_bridge_ua_ws, &gw_bridge_ws_in, &gw_bridge_mb_in,
-    &gw_bridge_s7_in, &gw_bridge_s7plus_in, &gw_bridge_ads_in, &gw_bridge_fins_in, &gw_bridge_cip_in, &gw_bridge_melsec_in,
+    &gw_bridge_s7_in, &gw_bridge_s7plus_in, &gw_bridge_ads_in, &gw_bridge_fins_in, &gw_bridge_cip_in, &gw_bridge_melsec_in, &gw_bridge_keyence_in,
     &gw_bridge_bacnet_in, &gw_bridge_pccc_in, NULL};
 
 struct gw_bridges {
@@ -85,157 +86,6 @@ cJSON *gw_bridge_store(gw_bridge *b) {
 
 void gw_bridge_store_changed(gw_bridge *b) { gw_state_changed(b->gw->state); }
 
-/* ------------------------------------------------------------ naming */
-
-char *gw_sanitize_segment(gw_sanitize s, const char *seg) {
-    char *out = strdup(seg);
-    for (char *p = out; *p; p++) {
-        unsigned char c = (unsigned char)*p;
-        switch (s) {
-        case GW_SAN_MQTT:
-            if (c == '+' || c == '#') *p = '_';
-            break;
-        case GW_SAN_SPARKPLUG:
-            if (c == '/' || c == '+' || c == '#') *p = '_';
-            break;
-        case GW_SAN_TAG:
-            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
-                *p = '_';
-            break;
-        }
-    }
-    if (s == GW_SAN_TAG && !*out) {
-        free(out);
-        out = strdup("_");
-    }
-    return out;
-}
-
-gw_strv gw_bridge_expand(const char *tmpl, const cJSON *values, char **missing) {
-    gw_sb sb = {0};
-    *missing = NULL;
-    for (const char *p = tmpl; *p;) {
-        if (*p == '{') {
-            const char *e = p + 1;
-            while ((*e >= 'a' && *e <= 'z') || *e == '_') e++;
-            if (*e == '}' && e > p + 1) {
-                char *key = strndup(p + 1, (size_t)(e - p - 1));
-                const cJSON *v = cJSON_GetObjectItem(values, key);
-                if (!v) {
-                    *missing = key;
-                    gw_sb_free(&sb);
-                    return (gw_strv){0};
-                }
-                if (cJSON_IsString(v)) gw_sb_add(&sb, v->valuestring);
-                free(key);
-                p = e + 1;
-                continue;
-            }
-        }
-        gw_sb_addc(&sb, *p++);
-    }
-    char *s = gw_sb_take(&sb);
-    gw_strv out = gw_split(s, '/', true);
-    free(s);
-    return out;
-}
-
-char *gw_bridge_check_template(const char *tmpl, const char *const *allowed) {
-    gw_sb bad = {0};
-    for (const char *p = tmpl; *p; p++) {
-        if (*p != '{') continue;
-        const char *e = p + 1;
-        while ((*e >= 'a' && *e <= 'z') || *e == '_') e++;
-        if (*e != '}' || e == p + 1) continue;
-        char *key = strndup(p + 1, (size_t)(e - p - 1));
-        bool ok = false;
-        for (size_t i = 0; allowed[i] && !ok; i++) ok = !strcmp(allowed[i], key);
-        if (!ok) gw_sb_addf(&bad, "%s{%s}", bad.len ? ", " : "", key);
-        free(key);
-    }
-    if (!bad.len) {
-        gw_sb_free(&bad);
-        return NULL;
-    }
-    gw_sb msg = {0};
-    gw_sb_addf(&msg, "unknown placeholder(s) %s; available: ", bad.buf);
-    for (size_t i = 0; allowed[i]; i++) gw_sb_addf(&msg, "%s{%s}", i ? ", " : "", allowed[i]);
-    gw_sb_free(&bad);
-    return gw_sb_take(&msg);
-}
-
-static void mapped_free(gw_mapped *m) {
-    if (!m) return;
-    free((char *)m->name);
-    cJSON_Delete(m->display);
-    free(m);
-}
-
-const gw_mapped *gw_bridge_mapped(gw_bridge *b, const char *source) { return gw_map_get(b->by_source, source); }
-
-const gw_mapped *gw_bridge_assign(gw_bridge *b, const char *source, const gw_strv *segments) {
-    gw_mapped *m = gw_map_get(b->by_source, source);
-    if (m) return m;
-    gw_sb base_sb = {0};
-    cJSON *display = cJSON_CreateArray();
-    for (size_t i = 0; i < segments->n; i++) {
-        if (!*segments->v[i]) continue;
-        char *c = gw_sanitize_segment(b->type->sanitize, segments->v[i]);
-        if (base_sb.len) gw_sb_addc(&base_sb, '/');
-        gw_sb_add(&base_sb, c);
-        free(c);
-        cJSON_AddItemToArray(display, cJSON_CreateString(segments->v[i]));
-    }
-    char *base = gw_sb_take(&base_sb);
-    const char *prev = gw_json_str(b->remembered, source, NULL);
-    size_t bl = strlen(base);
-    char *name;
-    if (prev && !gw_map_has(b->taken, prev) &&
-        (!strcmp(prev, base) || (!strncmp(prev, base, bl) && prev[bl] == '_'))) {
-        name = strdup(prev);
-    } else {
-        name = strdup(base);
-        for (int n = 2;; n++) {
-            const char *owner = gw_map_get(b->reserved, name);
-            bool reserved = owner && strcmp(owner, source);
-            if (!gw_map_has(b->taken, name) && !reserved) break;
-            free(name);
-            name = gw_printf("%s_%d", base, n);
-        }
-    }
-    bool collision = strcmp(name, base) != 0;
-    m = calloc(1, sizeof *m);
-    m->name = name;
-    m->display = display;
-    gw_map_set(b->by_source, source, m);
-    gw_map_set(b->taken, name, m);
-    if (collision) {
-        gw_bridge_warn(b, "name_collision", source, "'%s' maps to a name already in use; using '%s'", source, name);
-        if (!gw_str_eq(prev, name)) {
-            cJSON_DeleteItemFromObject(b->remembered, source);
-            cJSON_AddStringToObject(b->remembered, source, name);
-            gw_map_set(b->reserved, name, cJSON_GetObjectItem(b->remembered, source)->string);
-            gw_bridge_store_changed(b);
-        }
-    }
-    free(base);
-    return m;
-}
-
-void gw_bridge_release(gw_bridge *b, const char *source) {
-    gw_mapped *m = gw_map_del(b->by_source, source);
-    if (m) {
-        gw_map_del(b->taken, m->name);
-        mapped_free(m);
-    }
-    const char *prev = gw_json_str(b->remembered, source, NULL);
-    if (prev) {
-        gw_map_del(b->reserved, prev);
-        cJSON_DeleteItemFromObject(b->remembered, source);
-        gw_bridge_store_changed(b);
-    }
-}
-
 /* ------------------------------------------------------------ status */
 
 static cJSON *status_json(gw_bridge *b) {
@@ -255,6 +105,7 @@ static cJSON *status_json(gw_bridge *b) {
     cJSON_AddNumberToObject(o, "events_dropped", (double)b->events_dropped);
     if (b->last_rescan) cJSON_AddStringToObject(o, "last_rescan", gw_ts_format(b->last_rescan, ts));
     else cJSON_AddNullToObject(o, "last_rescan");
+    if (b->poll) cJSON_AddItemToObject(o, "polling", gw_poll_status(b->poll));
     cJSON_AddItemToObject(o, "warnings", cJSON_Duplicate(b->warnings, true));
     return o;
 }
@@ -406,6 +257,7 @@ gw_bitem *gw_bridge_admit(gw_bridge *b, const char *key, const cJSON *spec) {
     }
     if (!it->meta) it->meta = cJSON_CreateObject();
     gw_map_set(b->items, key, it);
+    b->items_gen++;
     if (gw_map_del(b->skipped, key)) gw_bridge_health(b);
     return it;
 }
@@ -413,6 +265,7 @@ gw_bitem *gw_bridge_admit(gw_bridge *b, const char *key, const cJSON *spec) {
 static void remove_one(gw_bridge *b, gw_bitem *it) {
     if (b->type->remove_item) b->type->remove_item(b, it);
     gw_map_del(b->items, it->key);
+    b->items_gen++;
     gw_bridge_release(b, it->key);
     item_free(b, it);
 }
@@ -445,6 +298,7 @@ static void reconcile(gw_bridge *b, const cJSON *found, const gw_strv *cur, bool
     const cJSON *f;
     cJSON_ArrayForEach(f, found) gw_strv_push(&keys, f->string);
     gw_map *fset = gw_map_new();
+    b->items_gen++;
     for (size_t i = 0; i < keys.n; i++) gw_map_set(fset, keys.v[i], b);
     /* sorted, so collision suffixes go to the later names */
     gw_map *tmp = gw_map_new();
@@ -610,6 +464,7 @@ static void watch_tick(void *arg) {
         b->set_up = true;
         b->conn_ok = true;
         if (b->type->setup) b->type->setup(b);
+        if (b->poll) gw_poll_start(b->poll);
         if (b->state == GW_BS_FAILED) return;
         set_state(b, GW_BS_RUNNING, NULL);
         schedule_rescan(b, 0);
@@ -618,6 +473,7 @@ static void watch_tick(void *arg) {
     if (ok != b->conn_ok) {
         b->conn_ok = ok;
         if (b->type->connectors_changed) b->type->connectors_changed(b, ok);
+        if (b->poll) gw_poll_connected(b->poll, ok);
         if (ok) gw_bridge_request_resync(b);
     }
     gw_bridge_health(b);
@@ -653,6 +509,7 @@ static void bridge_stop(gw_bridge *b) {
         gw_loop_cancel(b->gw->loop, item->held_timer);
         item->held_timer = 0;
     }
+    if (b->poll) gw_poll_stop(b->poll);
     if (b->set_up && b->type->teardown) b->type->teardown(b);
     b->set_up = false;
     b->scanning = b->rescan_again = false;
@@ -669,6 +526,7 @@ static void bridge_destroy(gw_bridge *b) {
         gw_bitem *it = gw_map_get(b->items, keys.v[i]);
         if (b->type->remove_item) b->type->remove_item(b, it);
         gw_map_del(b->items, keys.v[i]);
+        b->items_gen++;
         item_free(b, it);
     }
     gw_strv_free(&keys);
@@ -684,13 +542,15 @@ static void bridge_destroy(gw_bridge *b) {
 }
 
 static void bridge_free(gw_bridge *b) {
+    gw_poll_free(b->poll);
+    b->poll = NULL;
     if (b->type->fini) b->type->fini(b);
     const char *k;
     void *v;
     for (size_t it = 0; gw_map_next(b->items, &it, &k, &v);) item_free(b, v);
     gw_map_free(b->items);
     gw_map_free(b->skipped);
-    for (size_t it = 0; gw_map_next(b->by_source, &it, &k, &v);) mapped_free(v);
+    for (size_t it = 0; gw_map_next(b->by_source, &it, &k, &v);) gw_mapped_free(v);
     gw_map_free(b->by_source);
     gw_map_free(b->taken);
     gw_map_free(b->reserved);
@@ -902,6 +762,7 @@ void gw_bridge_write_done(gw_bridge *b, uint64_t token, bool ok, const char *mes
     gw_bitem *it = gw_map_get(b->items, p->key);
     if (ok) {
         b->writes_forwarded++;
+        if (b->poll && it) gw_poll_read_back(b->poll, it);
     } else {
         gw_bridge_warn(b, "write_failed", p->key, "write to '%s' failed: %s", p->tag, message ? message : "failed");
         restore(b, it, p->tag);
@@ -1071,7 +932,7 @@ static const gw_bridge_type *validate(gw_gateway *gw, const cJSON *spec, gw_err 
             return NULL;
         }
     }
-    if (t->validate && !t->validate(gw, spec, err)) return NULL;
+    if ((t->validate && !t->validate(gw, spec, err)) || !gw_poll_check(cJSON_GetObjectItem(spec, "source"), err)) return NULL;
     return t;
 }
 
@@ -1141,6 +1002,7 @@ static gw_bridge *build(gw_gateway *gw, const cJSON *spec_in, const char *origin
     cJSON *r;
     cJSON_ArrayForEach(r, b->remembered) if (cJSON_IsString(r)) gw_map_set(b->reserved, r->valuestring, r->string);
     if (t->init) t->init(b);
+    if (t->poll_point) b->poll = gw_poll_new(b);
     return b;
 }
 

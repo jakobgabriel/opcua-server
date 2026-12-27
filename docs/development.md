@@ -10,7 +10,7 @@ sidebar_position: 90
 |---|---|
 | `server/src` | the server: `main.c`, `srv_*.c` (config, security, demo, simulators, nodesets, PubSub, history), `healthprobe.c` |
 | `server/src/gw` | the gateway: HTTP/WebSocket API (`gw_http.c`, `gw_api*.c`), tags, connectors (`gw_kind_*.c`), routes, bridges (`gw_bridge_*.c`), Sparkplug codec, schema validator |
-| `server/tests` | `test_gw_core.c`, `test_writes.c` (unit), `test_e2e.c` (end to end against Mosquitto) |
+| `server/tests` | `test_gw_core.c`, `test_writes.c`, `test_quarantine.c`, `test_wqueue.c` (unit), `test_e2e.c` (end to end against Mosquitto) |
 | `server/schema` | OpenAPI document, embedded at build time |
 | `config/` | example configurations and the JSON Schema (embedded at build time) |
 | `examples/` | C client examples, bridge configurations |
@@ -71,6 +71,8 @@ cd server/build && ctest --output-on-failure
 |---|---|
 | `gw_core` (`test_gw_core`) | values, coercion, JSON pointer, topic matching, hashing, schema validator, config parsing, the event loop, the Sparkplug B codec; every config in `config/` and `deploy/`, every bridge in `examples/bridges/`, and every `<!-- config: -->`/`<!-- example: -->` block in `docs/` validates |
 | `writes` (`test_writes`) | writing to devices: the write policy (patterns, limits, steps, methods), rates, PLC state, read-back, the audit's ring, queries and file rotation, write rights of OPC UA sessions, token scopes, signed edge commands |
+| `quarantine` (`test_quarantine`) | addresses a device refuses: left out of the polls, asked again with backoff, what ends it; the register ranges the `modbus` kind learns not to span |
+| `wqueue` (`test_wqueue`) | bursts of writes: which waiting write a newer one replaces, pulses, triggers and order; the offline queue |
 | `e2e` (`test_e2e`) | starts Mosquitto and the server per scenario: OPC UA users with `password_env`, the WebSocket API and connector, all six bridge directions with write-back, methods and events, then 1000 changes/s for `$E2E_THROUGHPUT_S` seconds (default 5, 0 skips) |
 
 `test_e2e` skips (exit code 77) without Mosquitto; point `$MOSQUITTO` at the broker binary.
@@ -84,7 +86,7 @@ Scripts in `ci/`:
 | `pod-smoke.sh [image]` | Docker | the image run like the Kubernetes pod for each overlay (see [Kubernetes](deployment/kubernetes.md#tests)) |
 | `k8s-check.sh` | kubectl, helm, kubeconform | Kustomize, Helm, kubeconform, config validation |
 | `kind-e2e.sh` | a kind cluster | the chart and an overlay deployed and used |
-| `sanitize.sh` | open62541 in `$OPEN62541_PREFIX`, Mosquitto | builds with AddressSanitizer + UBSan into `server/build-asan`, runs `test_gw_core`, `test_writes` and the whole `test_e2e` suite; any sanitizer report from a test or a server the suite started fails the run |
+| `sanitize.sh` | open62541 in `$OPEN62541_PREFIX`, Mosquitto | builds with AddressSanitizer + UBSan into `server/build-asan`, runs `test_gw_core`, `test_writes`, `test_quarantine`, `test_wqueue` and the whole `test_e2e` suite; any sanitizer report from a test or a server the suite started fails the run |
 | `fuzz.sh [target...]` | clang, open62541 | builds the libFuzzer targets and runs each for `$FUZZ_SECONDS` (default 60) |
 | `chaos.sh [server] [seconds]` | Mosquitto, Python 3, a `sanitize.sh` build | the server under attack and outage, see below |
 | `plc_faults.py <server> <workdir> [plc...]` | Python 3 with python-snap7 and s7commplus (not in CI) | every PLC kind through a fault proxy: cable, reset, power, slow network, restart, mode, see below |
@@ -116,6 +118,7 @@ fuzzed, and the running server is attacked while its peers fail; both run in
 | `fuzz_ads` | ADS replies from a PLC (AMS/TCP frames, symbol and datatype uploads, sum replies, notifications, route replies), symbol paths, values |
 | `fuzz_fins` | FINS replies from a PLC (FINS/TCP stream, FINS/UDP datagrams, end codes, controller data and status), FINS addresses, values decoded and encoded |
 | `fuzz_melsec` | MC protocol replies from a PLC (3E and 4E TCP streams, UDP datagrams, end codes and error information, CPU model), MELSEC addresses for every series, values decoded at any offset into a read and encoded |
+| `fuzz_keyence` | Host Link replies from a Keyence KV (values, error codes, models), KV addresses, values decoded at any point of a read and encoded and decoded again |
 | `fuzz_bacnet` | BACnet/IP datagrams from a device (BVLC, NPDU with routing, APDUs, ReadProperty and ReadPropertyMultiple answers, errors, rejects, aborts, I-Am), BACnet addresses, values decoded (nested, every tag type) and encoded and decoded again |
 | `fuzz_pccc` | EtherNet/IP packets from an SLC 500 or MicroLogix (encapsulation headers, SendRRData and SendUnitData items, Execute PCCC replies with STS and EXT STS, Forward Open replies, identity), data file addresses (also formatted and parsed again), values decoded at any element of a read and encoded and decoded again |
 | `fuzz_cip` | EtherNet/IP and CIP replies from a controller (encapsulation stream, SendRRData items, CIP replies, Multiple Service Packets, identity, tag lists, templates), structures decoded with templates, tag addresses, route paths, values encoded and decoded |
@@ -133,7 +136,7 @@ server/build-fuzz/fuzz_sp_decode crash-<hash>   # reproduce a finding
 Every input a fuzzer found becomes a case in `test_fuzz_regressions` (`test_gw_core`).
 
 **Chaos** (`ci/chaos.sh`) starts the sanitizer build with MQTT, Sparkplug host and edge, Modbus,
-S7, S7CommPlus, ADS, FINS, MELSEC, EtherNet/IP, PCCC, BACnet, WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
+S7, S7CommPlus, ADS, FINS, MELSEC, Keyence, EtherNet/IP, PCCC, BACnet, WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
 same time:
 
 - sends malformed HTTP, oversized headers and bodies, hundreds of idle and half-sent connections,
@@ -172,6 +175,12 @@ same time:
   the emulator goes to STOP and PAUSE, hangs, refuses reads, closes its connections and restarts;
   two more `melsec` connectors talk to a PLC that answers garbage over TCP and UDP
   (`ci/chaos/melsec_chaos.py`). They run routes and `melsec-to-opcua` bridges;
+- sits between a `keyence` connector and the KV emulator, corrupting the PLC's Host Link replies (too few
+  and too many values, numbers that are none or out of range, error codes, other line ends and none,
+  binary bytes, truncated, split, duplicated and late replies, resets), while the emulator goes to
+  PROGRAM, reports errors, answers late, hangs, refuses reads and restarts; a second one talks to it over
+  UDP, and two more to a PLC that answers garbage over TCP and UDP (`ci/chaos/keyence_chaos.py`). They run
+  routes and `keyence-to-opcua` bridges;
 - sits between two `bacnet` connectors and the BACnet emulator, corrupting the device's UDP
   answers (BVLC and NPDU headers, network messages, tags and lengths that lie, foreign invoke
   IDs, other PDU types, segmented answers, truncated and duplicated datagrams, silence), while
@@ -213,7 +222,7 @@ connectors behave as a shop floor needs, when a PLC fails the ways real ones do?
 
 **Setup.**
 - It starts one PLC of each kind: s7, a python-snap7 server; modbus, a small in-process server;
-  s7plus, ads, fins, cip, melsec, bacnet and pccc, the emulators.
+  s7plus, ads, fins, cip, melsec, keyence, bacnet and pccc, the emulators.
 - Each PLC sits behind a proxy (for BACnet, a UDP one) that can pass traffic, drop it (a pulled cable), slow it, or refuse
   connections.
 - The gateway runs one connector and one bridge per PLC, reconnecting with 1 s to 60 s backoff.
@@ -228,7 +237,7 @@ connectors behave as a shop floor needs, when a PLC fails the ways real ones do?
 | `off` | connections are reset and new ones refused (6 s) |
 | `slow` | 200 ms more latency in each direction (6 s) |
 | `restart` | the PLC process is stopped and started again, its memory and sessions lost |
-| `mode` | the PLC leaves RUN (ADS state, FINS mode, CIP program mode, MELSEC STOP, S7 CPU stop, BACnet non-operational, PCCC program mode) |
+| `mode` | the PLC leaves RUN (ADS state, FINS mode, CIP program mode, MELSEC STOP, Keyence PROGRAM, S7 CPU stop, BACnet non-operational, PCCC program mode) |
 | `fault` | a major fault (CIP, PCCC) |
 
 BACnet/IP runs over UDP: under `cable` and `off` its proxy drops datagrams, and `reset` has no

@@ -167,8 +167,9 @@ static void watch(gw_bridge *b, gw_bitem *it) {
     if (!mp || mp->sub || !b->set_up) return;
     const cJSON *src = cJSON_GetObjectItem(b->spec, "source");
     cJSON *opts = cJSON_CreateObject();
-    if (cJSON_GetObjectItem(src, "cycle_time_ms"))
-        cJSON_AddNumberToObject(opts, "cycle_time_ms", gw_json_num(src, "cycle_time_ms", 100));
+    const char *rate = gw_json_str(it->spec, "rate", NULL);
+    const cJSON *cycle = rate ? cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItem(src, "rates"), rate) : cJSON_GetObjectItem(src, "cycle_time_ms");
+    if (cycle) cJSON_AddNumberToObject(opts, "cycle_time_ms", cycle->valuedouble);
     if (cJSON_GetObjectItem(src, "mode")) cJSON_AddStringToObject(opts, "ads_mode", gw_json_str(src, "mode", ""));
     val_ctx *c = calloc(1, sizeof *c);
     c->b = b;

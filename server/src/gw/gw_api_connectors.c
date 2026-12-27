@@ -226,6 +226,7 @@ static void done_ok(gw_gateway *gw, gw_op *op) {
     cJSON *hold = gw_op_take_hold(op);
     cJSON *o = hold ? hold : cJSON_CreateObject();
     if (!hold) cJSON_AddTrueToObject(o, "ok");
+    if (op->superseded) cJSON_AddTrueToObject(o, "superseded");
     gw_http_respond_json(op->ctx, hold ? 202 : 200, o);
 }
 

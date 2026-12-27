@@ -142,6 +142,7 @@ bool s7pk_read_composite(s7pc *c, const char *address, gw_value *out, gw_err *er
     cJSON *skel = expand(c, address, 0, &x);
     if (!skel) {
         s7pk_bad(out, x.why ? x.why : "cannot read it");
+        out->refused = true;
         free(x.why);
         gw_strv_free(&x.leaves);
         return true;
@@ -160,6 +161,7 @@ bool s7pk_read_composite(s7pc *c, const char *address, gw_value *out, gw_err *er
             while (strcmp(x.leaves.v[i], badleaf)) i++;
             char *why = gw_printf("%s: %s", badleaf, vals[i].status_detail ? vals[i].status_detail : "bad");
             s7pk_bad(out, why);
+            out->refused = vals[i].refused;
             free(why);
         } else {
             gw_value_clear(out);

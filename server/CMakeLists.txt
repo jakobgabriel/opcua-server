@@ -102,6 +102,7 @@ set(GW_SRC
     src/gw/gw_mbclient_pdu.c
     src/gw/gw_mbclient_serial.c
     src/gw/gw_kind_modbus.c
+    src/gw/gw_kind_modbus_holes.c
     src/gw/gw_kind_modbus_call.c
     src/gw/gw_s7.c
     src/gw/gw_s7_value.c
@@ -131,6 +132,10 @@ set(GW_SRC
     src/gw/gw_kind_ads.c
     src/gw/gw_fins.c
     src/gw/gw_kind_fins.c
+    src/gw/gw_keyence.c
+    src/gw/gw_keyence_reply.c
+    src/gw/gw_kind_keyence.c
+    src/gw/gw_kind_keyence_io.c
     src/gw/gw_melsec.c
     src/gw/gw_bacnet.c
     src/gw/gw_bacnet_value.c
@@ -148,6 +153,7 @@ set(GW_SRC
     src/gw/gw_cip.c
     src/gw/gw_kind_cip.c
     src/gw/gw_kind_opcua.c
+    src/gw/gw_ua_monitor.c
     src/gw/gw_kind_ws.c
     src/gw/gw_api_ws.c
     src/gw/gw_sp_codec.c
@@ -159,10 +165,15 @@ set(GW_SRC
     src/gw/gw_api_connectors.c
     src/gw/gw_routes.c
     src/gw/gw_bridges.c
+    src/gw/gw_bridge_names.c
+    src/gw/gw_bridge_poll.c
     src/gw/gw_bridge_ops.c
     src/gw/gw_write_policy.c
+    src/gw/gw_wqueue.c
     src/gw/gw_scopes.c
     src/gw/gw_write_guard.c
+    src/gw/gw_quarantine.c
+    src/gw/gw_outbox.c
     src/gw/gw_write_holds.c
     src/gw/gw_device_tags.c
     src/gw/gw_audit_events.c
@@ -182,6 +193,7 @@ set(GW_SRC
     src/gw/gw_bridge_ads_in.c
     src/gw/gw_bridge_fins_in.c
     src/gw/gw_bridge_cip_in.c
+    src/gw/gw_bridge_keyence_in.c
     src/gw/gw_bridge_melsec_in.c
     src/gw/gw_bridge_pccc_in.c
     src/gw/gw_bridge_bacnet_in.c
@@ -196,6 +208,7 @@ set(GW_RESOURCES
     "openapi|${CMAKE_CURRENT_SOURCE_DIR}/schema/openapi.json"
     "kind_ads|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/ads.json"
     "kind_fins|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/fins.json"
+    "kind_keyence|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/keyence.json"
     "kind_melsec|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/melsec.json"
     "kind_pccc|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/pccc.json"
     "kind_bacnet|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/bacnet.json"
@@ -269,6 +282,14 @@ if(OPCUA_SERVER_TESTS)
     target_include_directories(test_writes PRIVATE tests include src)
     target_link_libraries(test_writes PRIVATE gw_core)
     add_test(NAME writes COMMAND test_writes)
+    add_executable(test_quarantine tests/test_quarantine.c)
+    target_include_directories(test_quarantine PRIVATE tests)
+    target_link_libraries(test_quarantine PRIVATE gw_core)
+    add_test(NAME quarantine COMMAND test_quarantine)
+    add_executable(test_wqueue tests/test_wqueue.c)
+    target_include_directories(test_wqueue PRIVATE tests)
+    target_link_libraries(test_wqueue PRIVATE gw_core)
+    add_test(NAME wqueue COMMAND test_wqueue)
 
     # libmosquitto is a test peer only too: an independent MQTT client that checks ours interoperates.
     pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)
@@ -297,7 +318,7 @@ if(OPCUA_SERVER_FUZZ)
     target_compile_options(cjson_local PRIVATE ${FUZZ_FLAGS})
     # gw_core is instrumented for the fuzzer here: the server binaries are not built in this tree
     set_target_properties(opcua-server PROPERTIES EXCLUDE_FROM_ALL ON)
-    foreach(t sp_decode sp_topic mqtt nodeset_scan value parsers config s7 s7comm s7plus modbus ads fins cip melsec bacnet pccc edge kube write_policy)
+    foreach(t sp_decode sp_topic mqtt nodeset_scan value parsers config s7 s7comm s7plus modbus ads fins cip melsec keyence bacnet pccc edge kube write_policy)
         add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.c)
         target_compile_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
         target_link_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined)

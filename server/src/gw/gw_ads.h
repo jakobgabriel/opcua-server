@@ -80,6 +80,11 @@ enum {
 #define ADSERR_SYMBOL_NOT_FOUND 0x0710
 #define ADSERR_SYMBOL_VERSION 0x0711
 #define ADSERR_NO_MORE_NOTES 0x0716
+/* The code of a read says that the PLC does not have or give this address. */
+static inline bool ads_no_such_address(uint32_t code) {
+    return (code >= ADSERR_INVALID_GROUP && code <= ADSERR_INVALID_SIZE) || code == 0x070C || code == ADSERR_SYMBOL_NOT_FOUND ||
+           code == 0x0721 || code == 0x0723;
+}
 
 /* ADS data types (ADST_*) as the symbol table reports them */
 enum {

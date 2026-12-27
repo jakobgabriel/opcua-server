@@ -8,6 +8,26 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Keyence KV PLCs**: the `keyence` connector kind and the `keyence-to-opcua` bridge, an own implementation
+  of Host Link (upper link) over TCP and UDP for KV-8000, KV-7000, KV-5000/3000, KV-NANO and KV-X500. Also
+  an edge PLC kind. Tested against an emulator, not yet on a real PLC.
+- **Address quarantine** in all PLC connectors: an address the device refuses is left out of the polls
+  for `quarantine_s` (default 60 s, doubling up to an hour) and no longer makes the connector read its
+  whole batch address by address in every poll. Its value stays `bad` with the reason. The status has
+  `quarantined` and `quarantined_addresses`; a read over the API asks the device at once.
+- **Poll rates per point** in the PLC bridges: `source.rates` names intervals (`{"fast": 100, "slow":
+  10000}`) and a point picks one with `rate`. Each rate is read on its own; slower ones are read in
+  parts, so a large slow group does not hold up a fast one. In `ads-to-opcua` a rate is the notification
+  cycle. The bridge's status has `polling`: points, polls, errors, overruns and duration per rate.
+- After a write from OPC UA the PLC bridges read the written point back also when a poll is running.
+  Before, it could show the old value until the next one.
+- **Bursts of writes** to a PLC: with `writes.coalesce` a newer write replaces the one that still waits
+  for the same address, so a slider ends with its last value instead of a queue. Booleans, 0 and 1,
+  addresses in `writes.ordered` and method calls are always sent, and what was set before them is not
+  dropped. `writes.priority: "writes"` sends writes before the next read. Off by default. The status
+  counts `writes_coalesced`; the audit has the result `superseded`.
+- The `modbus` connector learns which unused registers a device does not have and no longer reads
+  across them (`max_gap`).
 - **Write policy for PLC connectors**: `write_policy` in the config of `modbus`, `s7`, `s7plus`,
   `ads`, `fins`, `melsec`, `cip`, `pccc` and `bacnet` connectors, checked for every write whatever
   its way (REST, route, bridge, method).
@@ -317,6 +337,9 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- **OPC UA connector: a first value could get lost.** When a server sent the first value together with
+  the answer to the subscription, it was dropped, and routes and bridges had no value until the next change.
+- **OPC UA connectors with different security policies** that started at the same moment could mix them up.
 - **Sparkplug edge nodes could stay without their devices after a reconnect** to the broker: the
   `opcua-to-sparkplug` bridge recognised a new session by a memory address, which can come again, and
   then sent no DBIRTH. The values were missing at the host until a restart.

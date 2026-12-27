@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 
 #include "gw_conn.h"
+#include "gw_ua_monitor.h"
 #include "gw_uaconv.h"
 
 #define EVENTS_PREFIX "events:"
@@ -301,7 +302,7 @@ static UA_Logger *gw_ua_logger(UA_LogLevel min) {
 }
 
 static const char *policy_uri(const char *name) {
-    static char buf[96];
+    static _Thread_local char buf[96];
     snprintf(buf, sizeof buf, "http://opcfoundation.org/UA/SecurityPolicy#%s", name);
     return buf;
 }
@@ -920,6 +921,15 @@ static void drop_sub(uac *u, uint64_t key) {
         }
 }
 
+static bool monitored(uac *u, uint64_t key, UA_StatusCode rc, UA_UInt32 mon_id, gw_err *err) {
+    if (rc != UA_STATUSCODE_GOOD) {
+        drop_sub(u, key);
+        return gw_fail(err, GW_E_IO, 0, "%s", UA_StatusCode_name(rc));
+    }
+    sub_by_key(u, key)->mon_id = mon_id;
+    return true;
+}
+
 static bool subscribe_events(uac *u, uint64_t key, const char *address, const cJSON *options, gw_err *err) {
     UA_NodeId nid;
     if (!node_id(u, address + strlen(EVENTS_PREFIX), &nid)) return gw_fail(err, GW_E_IO, 0, "unknown namespace in %s", address);
@@ -971,18 +981,10 @@ static bool subscribe_events(uac *u, uint64_t key, const char *address, const cJ
     s->event = true;
     s->fields = fields;
     s->min_severity = (int)gw_json_num(options, "min_severity", 0);
-    UA_MonitoredItemCreateResult res = UA_Client_MonitoredItems_createEvent(
-        u->client, u->sub_id, UA_TIMESTAMPSTORETURN_BOTH, item, (void *)(uintptr_t)key, on_event, NULL);
+    UA_UInt32 mon_id = 0;
+    UA_StatusCode rc = gw_ua_monitor(u->client, u->sub_id, &item, (void *)(uintptr_t)key, NULL, on_event, &mon_id);
     UA_MonitoredItemCreateRequest_clear(&item);
-    if (res.statusCode != UA_STATUSCODE_GOOD) {
-        gw_fail(err, GW_E_IO, 0, "%s", UA_StatusCode_name(res.statusCode));
-        UA_MonitoredItemCreateResult_clear(&res);
-        drop_sub(u, key);
-        return false;
-    }
-    sub_by_key(u, key)->mon_id = res.monitoredItemId;
-    UA_MonitoredItemCreateResult_clear(&res);
-    return true;
+    return monitored(u, key, rc, mon_id, err);
 }
 
 static bool subscribe(void *d, uint64_t key, const char *address, const cJSON *options, gw_err *err) {
@@ -1005,25 +1007,15 @@ static bool subscribe(void *d, uint64_t key, const char *address, const cJSON *o
         UA_ExtensionObject_setValue(&item.requestedParameters.filter, f, &UA_TYPES[UA_TYPES_DATACHANGEFILTER]);
     }
     add_sub(u, key, address);
-    UA_MonitoredItemCreateResult res = UA_Client_MonitoredItems_createDataChange(
-        u->client, u->sub_id, UA_TIMESTAMPSTORETURN_BOTH, item, (void *)(uintptr_t)key, on_change, NULL);
-    if (res.statusCode != UA_STATUSCODE_GOOD && with_filter) {
+    UA_UInt32 mon_id = 0;
+    UA_StatusCode rc = gw_ua_monitor(u->client, u->sub_id, &item, (void *)(uintptr_t)key, on_change, NULL, &mon_id);
+    if (rc != UA_STATUSCODE_GOOD && with_filter) {
         /* the server cannot apply the deadband: the route does it instead */
-        UA_MonitoredItemCreateResult_clear(&res);
         UA_ExtensionObject_clear(&item.requestedParameters.filter);
-        res = UA_Client_MonitoredItems_createDataChange(u->client, u->sub_id, UA_TIMESTAMPSTORETURN_BOTH, item,
-                                                        (void *)(uintptr_t)key, on_change, NULL);
+        rc = gw_ua_monitor(u->client, u->sub_id, &item, (void *)(uintptr_t)key, on_change, NULL, &mon_id);
     }
     UA_MonitoredItemCreateRequest_clear(&item);
-    if (res.statusCode != UA_STATUSCODE_GOOD) {
-        gw_fail(err, GW_E_IO, 0, "%s", UA_StatusCode_name(res.statusCode));
-        UA_MonitoredItemCreateResult_clear(&res);
-        drop_sub(u, key);
-        return false;
-    }
-    sub_by_key(u, key)->mon_id = res.monitoredItemId;
-    UA_MonitoredItemCreateResult_clear(&res);
-    return true;
+    return monitored(u, key, rc, mon_id, err);
 }
 
 static void unsubscribe(void *d, uint64_t key) {

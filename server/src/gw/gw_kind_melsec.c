@@ -93,6 +93,7 @@ static bool read_status(mcc *f, bool now) {
     } else {
         int mode = rsp.data[0] & 0x0F;
         if (mode != f->mode) gw_conn_log(f->x, GW_LOG_INFO, "the PLC is in %s", mc_mode_name(mode));
+        if (mode != f->mode) gw_conn_addresses_changed(f->x);
         f->mode = mode;
     }
     mcc_update_state(f);
@@ -224,11 +225,11 @@ static int read_run(mcc *f, const item *it, uint32_t start, int count, mc_respon
     return 0;
 }
 
-static const char *run_error(const mc_response *rsp, int e, char *buf, size_t n) {
-    if (e == ETIMEDOUT) return "the PLC did not answer in time";
-    if (rsp->end == 0xFFFF) return "the PLC answered with the wrong number of bytes";
-    snprintf(buf, n, "the PLC refused the read: %s (end code %04X)", mc_end_text(rsp->end), rsp->end);
-    return buf;
+static void read_failed(gw_value *v, const mc_response *rsp, int e) {
+    if (e == ETIMEDOUT) return bad(v, "the PLC did not answer in time");
+    if (rsp->end == 0xFFFF) return bad(v, "the PLC answered with the wrong number of bytes");
+    bad(v, "the PLC refused the read: %s (end code %04X)", mc_end_text(rsp->end), rsp->end);
+    v->refused = e == EBADMSG && mc_no_such_address(rsp->end);
 }
 
 static bool read_values(void *p, const char *const *addresses, size_t n, gw_value *out, gw_err *err) {
@@ -255,7 +256,6 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
     }
     qsort(items, n, sizeof *items, cmp_item);
     bool ok = true;
-    char msg[160];
     for (size_t i = 0; i < n && ok;) {
         /* the run [i, j) */
         int64_t max = items[i].bits ? f->max_points : f->max_words;
@@ -286,11 +286,10 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
                 int e1 = read_run(f, &items[k], items[k].start, items[k].count, &rsp);
                 if (!e1) set_value(f, v, &items[k].a, rsp.data, items[k].start);
                 else if (e1 == ECONNABORTED) ok = gw_fail(err, GW_E_IO, 0, "the connection to the PLC was lost");
-                else bad(v, "%s", run_error(&rsp, e1, msg, sizeof msg));
+                else read_failed(v, &rsp, e1);
             }
         } else {
-            const char *why = run_error(&rsp, e, msg, sizeof msg);
-            for (size_t k = i; k < j; k++) bad(&out[items[k].index], "%s", why);
+            for (size_t k = i; k < j; k++) read_failed(&out[items[k].index], &rsp, e);
         }
         i = j;
     }

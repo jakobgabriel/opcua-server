@@ -375,6 +375,7 @@ static bool read_status(finsc *f, bool now) {
     } else {
         int mode = fins_cpu_mode(&rsp), fatal = fins_cpu_fatal(&rsp);
         if (mode != f->mode && mode >= 0) gw_conn_log(f->x, GW_LOG_INFO, "the PLC is in %s mode", fins_mode_name(mode));
+        if (mode != f->mode) gw_conn_addresses_changed(f->x);
         if (fatal > 0 && fatal != f->fatal)
             gw_conn_log(f->x, GW_LOG_WARN, "the PLC reports a fatal error (flags %04X)", (unsigned)fatal);
         f->mode = mode;
@@ -567,11 +568,11 @@ static int read_run(finsc *f, uint8_t code, int start, int count, fins_response 
     return 0;
 }
 
-static const char *run_error(const fins_response *rsp, int e, char *buf, size_t n) {
-    if (e == ETIMEDOUT) return "the PLC did not answer in time";
-    if (rsp->end == 0xFFFF) return "the PLC answered with the wrong number of bytes";
-    snprintf(buf, n, "the PLC refused the read: %s (end code %04X)", fins_end_text(rsp->end), rsp->end);
-    return buf;
+static void read_failed(gw_value *v, const fins_response *rsp, int e) {
+    if (e == ETIMEDOUT) return bad(v, "the PLC did not answer in time");
+    if (rsp->end == 0xFFFF) return bad(v, "the PLC answered with the wrong number of bytes");
+    bad(v, "the PLC refused the read: %s (end code %04X)", fins_end_text(rsp->end), rsp->end);
+    v->refused = e == EBADMSG && fins_no_such_address(rsp->end);
 }
 
 static bool read_values(void *p, const char *const *addresses, size_t n, gw_value *out, gw_err *err) {
@@ -597,7 +598,6 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
     }
     qsort(items, n, sizeof *items, cmp_item);
     bool ok = true;
-    char msg[160];
     for (size_t i = 0; i < n && ok;) {
         /* the run [i, j) */
         int start = items[i].start, end = start + items[i].count; /* exclusive */
@@ -628,11 +628,10 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
                 int e1 = read_run(f, items[k].code, items[k].start, items[k].count, &rsp);
                 if (!e1) set_value(f, v, &items[k].a, rsp.data);
                 else if (e1 == ECONNABORTED) ok = gw_fail(err, GW_E_IO, 0, "the connection to the PLC was lost");
-                else bad(v, "%s", run_error(&rsp, e1, msg, sizeof msg));
+                else read_failed(v, &rsp, e1);
             }
         } else {
-            const char *why = run_error(&rsp, e, msg, sizeof msg);
-            for (size_t k = i; k < j; k++) bad(&out[items[k].index], "%s", why);
+            for (size_t k = i; k < j; k++) read_failed(&out[items[k].index], &rsp, e);
         }
         i = j;
     }

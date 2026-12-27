@@ -22,6 +22,7 @@ typedef struct {
     int64_t server_ts;
     char *status_detail;
     char *origin;
+    bool refused; /* a connector's read: the device answered that it does not have or give this address */
     char *by; /* who wrote it, for the write audit: "api:<token>", "opcua:<user>", ...; NULL: nobody (a read value) */
 } gw_value;
 

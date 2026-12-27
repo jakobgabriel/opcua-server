@@ -2,8 +2,16 @@
  "hub": {
   "auth": {
    "tokens": [
-    {"name": "admin", "role": "admin", "token_env": "HUB_ADMIN_TOKEN"},
-    {"name": "second", "role": "operator", "token": "chaos-second"}
+    {
+     "name": "admin",
+     "role": "admin",
+     "token_env": "HUB_ADMIN_TOKEN"
+    },
+    {
+     "name": "second",
+     "role": "operator",
+     "token": "chaos-second"
+    }
    ]
   },
   "connectors": [
@@ -525,6 +533,91 @@
     }
    },
    {
+    "id": "keyencebad",
+    "kind": "keyence",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11127,
+     "max_gap": 20,
+     "write_policy": {
+      "mode": "open",
+      "verify": true,
+      "record_previous": true,
+      "limits": {
+       "*": {
+        "max_step": 1000
+       },
+       "*0": {
+        "min": -1000,
+        "max": 100000
+       }
+      },
+      "rate": {
+       "per_second": 50,
+       "per_address_ms": 20
+      },
+      "refuse_when": [
+       "program",
+       "fault"
+      ]
+     }
+    }
+   },
+   {
+    "id": "keyenceudp",
+    "kind": "keyence",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11126,
+     "transport": "udp"
+    }
+   },
+   {
+    "id": "keyencejunk",
+    "kind": "keyence",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11128
+    }
+   },
+   {
+    "id": "keyencejunkudp",
+    "kind": "keyence",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "status_interval_ms": 300,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11128,
+     "transport": "udp"
+    }
+   },
+   {
     "id": "bacnetbad",
     "kind": "bacnet",
     "config": {
@@ -858,6 +951,30 @@
     "datatype": "double"
    },
    {
+    "name": "KV/Temp",
+    "datatype": "double"
+   },
+   {
+    "name": "KV/Label",
+    "datatype": "string"
+   },
+   {
+    "name": "KV/Out",
+    "datatype": "int16"
+   },
+   {
+    "name": "KV/Junk",
+    "datatype": "double"
+   },
+   {
+    "name": "KV/JunkUdp",
+    "datatype": "double"
+   },
+   {
+    "name": "KV/Udp",
+    "datatype": "double"
+   },
+   {
     "name": "BN/Temp",
     "datatype": "double"
    },
@@ -1118,6 +1235,36 @@
     "id": "mc-udp",
     "source": "melsecudp:D0:bcd32",
     "target": "tag:MC/Udp"
+   },
+   {
+    "id": "kv-temp",
+    "source": "keyencebad:DM100:float32",
+    "target": "tag:KV/Temp"
+   },
+   {
+    "id": "kv-label",
+    "source": "keyencebad:DM302:string6",
+    "target": "tag:KV/Label"
+   },
+   {
+    "id": "kv-out",
+    "source": "tag:KV/Out",
+    "target": "keyencebad:DM200"
+   },
+   {
+    "id": "kv-udp",
+    "source": "keyenceudp:DM0:int64",
+    "target": "tag:KV/Udp"
+   },
+   {
+    "id": "kv-junk",
+    "source": "keyencejunk:DM100:float64",
+    "target": "tag:KV/Junk"
+   },
+   {
+    "id": "kv-junk-udp",
+    "source": "keyencejunkudp:MR0:bcd32",
+    "target": "tag:KV/JunkUdp"
    },
    {
     "id": "bn-temp",
@@ -1767,6 +1914,130 @@
       {
        "name": "Far",
        "address": "D40000"
+      }
+     ]
+    }
+   },
+   {
+    "id": "keyencebad-points",
+    "type": "keyence-to-opcua",
+    "source": {
+     "connector": "keyencebad",
+     "poll_interval_ms": 200,
+     "rates": {
+      "fast": 50
+     },
+     "points": [
+      {
+       "name": "Temp",
+       "address": "DM100:float32",
+       "writable": true,
+       "rate": "fast"
+      },
+      {
+       "name": "Words",
+       "address": "DM0:uint64"
+      },
+      {
+       "name": "Relay",
+       "address": "MR5",
+       "writable": true
+      },
+      {
+       "name": "Input",
+       "address": "X1F"
+      },
+      {
+       "name": "T",
+       "address": "TC0",
+       "writable": true
+      },
+      {
+       "name": "Done",
+       "address": "T0"
+      },
+      {
+       "name": "Count",
+       "address": "C2"
+      },
+      {
+       "name": "Zf",
+       "address": "ZF100",
+       "scale": 0.5
+      },
+      {
+       "name": "Bit",
+       "address": "DM10.A"
+      },
+      {
+       "name": "Trim",
+       "address": "AT1"
+      },
+      {
+       "name": "Far",
+       "address": "DM40000"
+      }
+     ]
+    }
+   },
+   {
+    "id": "keyencejunk-points",
+    "type": "keyence-to-opcua",
+    "source": {
+     "connector": "keyencejunk",
+     "poll_interval_ms": 200,
+     "rates": {
+      "fast": 50
+     },
+     "points": [
+      {
+       "name": "Temp",
+       "address": "DM100:float32",
+       "writable": true,
+       "rate": "fast"
+      },
+      {
+       "name": "Words",
+       "address": "DM0:uint64"
+      },
+      {
+       "name": "Relay",
+       "address": "MR5",
+       "writable": true
+      },
+      {
+       "name": "Input",
+       "address": "X1F"
+      },
+      {
+       "name": "T",
+       "address": "TC0",
+       "writable": true
+      },
+      {
+       "name": "Done",
+       "address": "T0"
+      },
+      {
+       "name": "Count",
+       "address": "C2"
+      },
+      {
+       "name": "Zf",
+       "address": "ZF100",
+       "scale": 0.5
+      },
+      {
+       "name": "Bit",
+       "address": "DM10.A"
+      },
+      {
+       "name": "Trim",
+       "address": "AT1"
+      },
+      {
+       "name": "Far",
+       "address": "DM40000"
       }
      ]
     }

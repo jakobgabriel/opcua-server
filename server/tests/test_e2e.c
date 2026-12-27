@@ -58,7 +58,7 @@ static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
 static int mq_tls_port;
 static bool have_tls_broker;
-static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port, melsec_port, bacnet_port, pccc_port;
+static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port, melsec_port, keyence_port, bacnet_port, pccc_port;
 static pid_t broker_pid, server_pid;
 static bool have_broker;
 static int scenario_no;
@@ -844,6 +844,41 @@ static void test_mqtt_to_opcua(void) {
 
 static bool connector_state_is(const char *id, const char *want);
 
+/* ---- opcua-to-mqtt: the first value of every tag is forwarded, also one that comes in with the
+ * answer to the subscription */
+
+#define FIRST_N 2000
+
+static void test_first_values(void) {
+    char *c = cfg("\"demo\":{\"methods\":false,\"events\":false},\"hub\":{" HUB_AUTH
+                  "\"connectors\":[{\"id\":\"mq\",\"kind\":\"mqtt\",\"config\":{\"broker_url\":\"mqtt://127.0.0.1:%3$d\",\"reconnect\":{\"initial_ms\":200}}},"
+                  "{\"id\":\"loop\",\"kind\":\"opcua\",\"config\":{\"endpoint_url\":\"opc.tcp://127.0.0.1:%1$d\",\"publishing_interval_ms\":10}}]}}");
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) return;
+    int made = 0;
+    for (int i = 0; i < FIRST_N; i++) {
+        char *t = gw_printf("{\"name\":\"First/T%04d\",\"datatype\":\"int32\"}", i);
+        char *path = gw_printf("/tags/First%%2FT%04d/value", i), *v = gw_printf("{\"value\":%d}", i + 1);
+        made += api("POST", "/tags", t, NULL) == 201 && api("PUT", path, v, NULL) == 200;
+        free(t);
+        free(path);
+        free(v);
+    }
+    CHECKM(made == FIRST_N, "%d tags", made);
+    CHECKM(WAIT_FOR(connector_state_is("loop", "running") && connector_state_is("mq", "running"), 5000), "connectors run");
+    long st = api("POST", "/bridges",
+                  "{\"id\":\"first\",\"type\":\"opcua-to-mqtt\",\"source\":{\"connector\":\"loop\","
+                  "\"roots\":[\"nsu=urn:opcua-server:hub;s=folder:First\"]},\"target\":{\"connector\":\"mq\",\"prefix\":\"first\"},"
+                  "\"options\":{\"metadata\":false}}", NULL);
+    CHECKM(st == 201, "bridge created (%ld)", st);
+    /* counted here and not at the broker, which drops what a slow subscriber does not fetch */
+    CHECKM(WAIT_FOR(bridge_num("first", "forwarded") >= FIRST_N, 20000), "every first value is forwarded (%g)",
+           bridge_num("first", "forwarded"));
+    stop(&server_pid);
+}
+
 /* ---- modbus: a libmodbus TCP server (one client at a time) in a thread */
 
 typedef struct {
@@ -856,6 +891,10 @@ typedef struct {
     volatile bool mute; /* receive requests, answer none */
     bool running;
     int requests[256];  /* per unit id */
+    volatile int hole;  /* a holding register the device does not have; 0: none */
+    volatile int slow_ms; /* a device that takes this long for each answer */
+    struct { int fn, at, v; } seen[1024]; /* the requests in their order (v: of a single write) */
+    int nseen;
 } mb_server;
 
 static void *mb_server_run(void *arg) {
@@ -877,8 +916,18 @@ static void *mb_server_run(void *arg) {
             s->requests[q[modbus_get_header_length(s->ctx) - 1]]++;
             pthread_mutex_unlock(&s->mu);
             if (s->mute) continue;
+            if (s->slow_ms) sleep_ms(s->slow_ms);
             pthread_mutex_lock(&s->mu);
-            modbus_reply(s->ctx, q, rc, s->map);
+            const uint8_t *pdu = q + modbus_get_header_length(s->ctx);
+            int at = pdu[1] << 8 | pdu[2], cnt = pdu[3] << 8 | pdu[4];
+            if (s->nseen < 1024) {
+                s->seen[s->nseen].fn = pdu[0];
+                s->seen[s->nseen].at = at;
+                s->seen[s->nseen++].v = pdu[0] == 5 ? cnt == 0xFF00 : cnt;
+            }
+            if (s->hole && pdu[0] == 3 && at <= s->hole && s->hole < at + cnt)
+                modbus_reply_exception(s->ctx, q, MODBUS_EXCEPTION_ILLEGAL_DATA_ADDRESS);
+            else modbus_reply(s->ctx, q, rc, s->map);
             pthread_mutex_unlock(&s->mu);
         }
         modbus_close(s->ctx);
@@ -1414,6 +1463,375 @@ static void s7_server_stop(s7_server *s) {
 static void s7_poke(s7_server *s, uint8_t *at, const void *bytes, size_t n) {
     (void)s;
     memcpy(at, bytes, n);
+}
+
+/* How often text is in the log of the running server */
+static size_t log_count(const char *text) {
+    char path[300];
+    snprintf(path, sizeof path, "%s/server%d.log", workdir, scenario_no);
+    FILE *f = fopen(path, "r");
+    char *line = NULL;
+    size_t cap = 0, n = 0;
+    while (f && getline(&line, &cap, f) > 0) n += strstr(line, text) != NULL;
+    free(line);
+    if (f) fclose(f);
+    return n;
+}
+
+static double connector_num(const char *id, const char *field) {
+    char p[128];
+    snprintf(p, sizeof p, "/connectors/%s/status", id);
+    cJSON *o = NULL;
+    api("GET", p, NULL, &o);
+    double v = gw_json_num(o, field, -1);
+    cJSON_Delete(o);
+    return v;
+}
+
+/* An address the PLC refuses, polled by a route, ends up in quarantine */
+static bool refusal_is_quarantined(const char *conn, const char *address) {
+    double before = connector_num(conn, "quarantined");
+    api("POST", "/tags", "{\"name\":\"Refused\",\"datatype\":\"json\"}", NULL);
+    char *r = gw_printf("{\"id\":\"refused\",\"source\":\"%s:%s\",\"target\":\"tag:Refused\",\"mode\":\"poll\",\"poll_interval_ms\":50}",
+                        conn, address);
+    bool ok = api("POST", "/routes", r, NULL) == 201 && WAIT_FOR(connector_num(conn, "quarantined") == before + 1, 3000);
+    free(r);
+    api("DELETE", "/routes/refused", NULL, NULL);
+    api("DELETE", "/tags/Refused", NULL, NULL);
+    return ok;
+}
+
+/* One wrong address among 1000 must not cost requests in every poll: it is left out, the others are
+ * not joined across it, and a read or an answer ends the quarantine. Modbus, where the requests are
+ * counted; then S7 with a data block that does not exist and one that ends too early. */
+/* The single writes the device got since the last call, as "r1=5 c0=1 ..." (r: register, c: coil) and
+ * "read" for a read of register 50 alone. The bridge's polls, also those after a write, are left out.
+ * The caller frees it. */
+static char *mb_seen(mb_server *s) {
+    gw_sb sb = {0};
+    gw_sb_add(&sb, "");
+    pthread_mutex_lock(&s->mu);
+    for (int i = 0; i < s->nseen; i++) {
+        const char *sep = sb.len ? " " : "";
+        if (s->seen[i].fn == 5 || s->seen[i].fn == 6)
+            gw_sb_addf(&sb, "%s%c%d=%d", sep, s->seen[i].fn == 5 ? 'c' : 'r', s->seen[i].at, s->seen[i].v);
+        else if (s->seen[i].at == 50) gw_sb_addf(&sb, "%sread", sep);
+    }
+    s->nseen = 0;
+    pthread_mutex_unlock(&s->mu);
+    return gw_sb_take(&sb);
+}
+
+static void put_tag(const char *tag, const char *value) {
+    char *p = gw_printf("/tags/Modbus/mb/%s/value", tag), *b = gw_printf("{\"value\":%s}", value);
+    api("PUT", p, b, NULL);
+    free(p);
+    free(b);
+}
+
+typedef struct {
+    const char *path, *body;
+    long st;
+    cJSON *res;
+    pthread_t th;
+} api_bg;
+
+static void *api_bg_run(void *arg) {
+    api_bg *a = arg;
+    a->st = api("POST", a->path, a->body, &a->res);
+    return NULL;
+}
+
+/* While the device is busy for 400 ms a read comes, then a write: which one it gets first. */
+static char *read_then_write(mb_server *srv, const char *value) {
+    free(mb_seen(srv));
+    srv->slow_ms = 400;
+    put_tag("Busy", value);
+    sleep_ms(100);
+    api_bg r = {.path = "/connectors/mb/read", .body = "{\"addresses\":[\"hr/50\"]}"};
+    pthread_create(&r.th, NULL, api_bg_run, &r);
+    sleep_ms(100);
+    put_tag("Speed", value);
+    pthread_join(r.th, NULL);
+    cJSON_Delete(r.res);
+    WAIT_FOR(mb_hr(srv, 1) == atoi(value), 3000);
+    srv->slow_ms = 0;
+    return mb_seen(srv);
+}
+
+static void test_write_burst(void) {
+    mb_server srv = {.map = modbus_mapping_new(10, 10, 100, 10)};
+    pthread_mutex_init(&srv.mu, NULL);
+    CHECKM(mb_server_start(&srv), "Modbus test server listens");
+    static const char *const CONN = "\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"timeout_ms\":2000%s}";
+    char *mb = gw_printf(CONN, mb_port, "");
+    char *body = gw_printf("\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s\"connectors\":[{\"id\":\"mb\",%s}],"
+                           "\"bridges\":[{\"id\":\"line\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"poll_interval_ms\":600000,"
+                           "\"points\":[{\"name\":\"Speed\",\"address\":\"hr/1\",\"writable\":true},{\"name\":\"Busy\",\"address\":\"hr/2\",\"writable\":true},"
+                           "{\"name\":\"Cmd\",\"address\":\"hr/3\",\"writable\":true},{\"name\":\"Start\",\"address\":\"coil/0\",\"writable\":true}]}}]}}",
+                           HUB_AUTH, mb);
+    char *c = cfg(body), *s, v[32];
+    free(body);
+    free(mb);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(tag_field_is("Modbus/mb/Speed", "quality", "good"), 5000), "it is polled");
+    /* as before: every write in its order */
+    free(mb_seen(&srv));
+    srv.slow_ms = 20;
+    gw_sb all = {0};
+    for (int i = 10; i < 20; i++) {
+        snprintf(v, sizeof v, "%d", i);
+        put_tag("Speed", v);
+        gw_sb_addf(&all, "%sr1=%d", i > 10 ? " " : "", i);
+    }
+    CHECKM(WAIT_FOR(mb_hr(&srv, 1) == 19, 3000), "ten writes arrive");
+    s = mb_seen(&srv);
+    char *want = gw_sb_take(&all);
+    CHECKM(!strcmp(s, want) && connector_num("mb", "writes_coalesced") == 0, "without coalesce all of them do (%s)", s);
+    free(s);
+    free(want);
+    s = read_then_write(&srv, "21");
+    CHECKM(!strcmp(s, "r2=21 read r1=21"), "fair: in the order of arrival (%s)", s);
+    free(s);
+
+    mb = gw_printf(CONN, mb_port, ",\"writes\":{\"coalesce\":true,\"priority\":\"writes\",\"ordered\":[\"hr/3\"]}");
+    body = gw_printf("{%s}", mb);
+    double since = connector_num("mb", "values_in");
+    long st = api("PUT", "/connectors/mb", body, NULL);
+    free(mb);
+    free(body);
+    CHECKM(st == 200 && connector_state_is("mb", "running") && connector_num("mb", "values_in") == since, "the setting changes without a reconnect (%ld)", st);
+    /* a slider: 100 writes while the device takes 20 ms for each */
+    srv.slow_ms = 20;
+    int64_t t0 = now_ms();
+    for (int i = 0; i < 100; i++) {
+        snprintf(v, sizeof v, "%d", 100 + i);
+        put_tag("Speed", v);
+    }
+    int took = (int)(now_ms() - t0);
+    CHECKM(WAIT_FOR(mb_hr(&srv, 1) == 199, 3000), "a burst ends with its last value");
+    sleep_ms(100);
+    s = mb_seen(&srv);
+    int n = 1;
+    for (const char *p = s; *p; p++) n += *p == ' ';
+    CHECKM(n <= took / 20 + 2, "100 writes in %d ms are %d for a device that takes 20 ms", took, n);
+    CHECKM(connector_num("mb", "writes_coalesced") == 100 - n, "the status counts the others");
+    free(s);
+    /* pushbuttons, and a setpoint before each of them */
+    srv.slow_ms = 50;
+    put_tag("Busy", "5");
+    for (int i = 0; i < 3; i++) {
+        snprintf(v, sizeof v, "%d", 300 + i);
+        put_tag("Speed", "299");
+        put_tag("Speed", v);
+        put_tag("Start", "true");
+        put_tag("Start", "false");
+    }
+    put_tag("Cmd", "7");
+    put_tag("Cmd", "8");
+    CHECKM(WAIT_FOR(mb_hr(&srv, 3) == 8, 3000), "the last command arrives");
+    s = mb_seen(&srv);
+    CHECKM(!strcmp(s, "r2=5 r1=300 c0=1 c0=0 r1=301 c0=1 c0=0 r1=302 c0=1 c0=0 r3=7 r3=8"),
+           "every pulse and command arrives, each with the setpoint before it (%s)", s);
+    free(s);
+    /* the caller of a write that was not made is told, and the audit says so */
+    srv.slow_ms = 400;
+    put_tag("Busy", "6");
+    sleep_ms(100);
+    api_bg w = {.path = "/connectors/mb/write", .body = "{\"address\":\"hr/1\",\"value\":400}"};
+    pthread_create(&w.th, NULL, api_bg_run, &w);
+    sleep_ms(100);
+    put_tag("Speed", "401");
+    pthread_join(w.th, NULL);
+    CHECKM(w.st == 200 && cJSON_IsTrue(cJSON_GetObjectItem(w.res, "superseded")), "a replaced write says so (%ld)", w.st);
+    cJSON_Delete(w.res);
+    CHECKM(WAIT_FOR(mb_hr(&srv, 1) == 401, 3000), "and the newer one arrives");
+    s = mb_seen(&srv);
+    CHECKM(!strcmp(s, "r2=6 r1=401"), "alone (%s)", s);
+    free(s);
+    cJSON *a = NULL;
+    api("GET", "/audit/writes?address=hr/1&result=superseded&limit=1", NULL, &a);
+    const cJSON *rec = cJSON_GetArrayItem(cJSON_GetObjectItem(a, "items"), 0);
+    CHECKM(gw_json_num(rec, "value", 0) == 400, "the audit has it as superseded");
+    cJSON_Delete(a);
+    s = read_then_write(&srv, "22");
+    CHECKM(!strcmp(s, "r2=22 r1=22 read"), "priority writes: before the read that waits (%s)", s);
+    free(s);
+    st = api("PATCH", "/connectors/mb", "{\"config\":{\"writes\":{\"priority\":\"first\"}}}", NULL);
+    CHECKM(st == 422, "an unknown priority is refused (%ld)", st);
+    stop(&server_pid);
+out:
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    pthread_mutex_destroy(&srv.mu);
+}
+
+/* One field of a rate group in the status of bridge "line"; -1: no such group. */
+static double rate_num(const char *rate, const char *field) {
+    cJSON *res = NULL;
+    api("GET", "/bridges/line", NULL, &res);
+    double v = -1;
+    const cJSON *g;
+    cJSON_ArrayForEach(g, cJSON_GetObjectItem(res, "polling"))
+        if (gw_str_eq(gw_json_str(g, "rate", ""), rate)) v = gw_json_num(g, field, -2);
+    cJSON_Delete(res);
+    return v;
+}
+
+static void test_poll_rates(void) {
+    mb_server srv = {.map = modbus_mapping_new(10, 10, 4000, 10), .slow_ms = 10};
+    pthread_mutex_init(&srv.mu, NULL);
+    CHECKM(mb_server_start(&srv), "Modbus test server listens");
+    gw_sb sb = {0};
+    gw_sb_addf(&sb, "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s\"connectors\":["
+               "{\"id\":\"mb\",\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"timeout_ms\":2000}}],"
+               "\"bridges\":[{\"id\":\"line\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"poll_interval_ms\":1000,"
+               "\"rates\":{\"fast\":100,\"slow\":600000,\"never\":5000},\"points\":["
+               "{\"name\":\"Normal\",\"address\":\"hr/1\"},{\"name\":\"Fast\",\"address\":\"hr/2\",\"rate\":\"fast\"},"
+               "{\"name\":\"Set\",\"address\":\"hr/3\",\"rate\":\"slow\",\"writable\":true,\"scale\":0.5}",
+               HUB_AUTH, mb_port);
+    /* 1500 slow registers, each alone in its request: 15 s for a device that takes 10 ms */
+    for (int i = 0; i < 1500; i++) gw_sb_addf(&sb, ",{\"name\":\"S%d\",\"address\":\"hr/%d\",\"rate\":\"slow\"}", i, 10 + 2 * i);
+    gw_sb_add(&sb, "]}}]}}");
+    char *body = gw_sb_take(&sb), *c = cfg(body);
+    free(body);
+    mb_set_hr(&srv, 10 + 2 * 1499, 9);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(tag_num("Modbus/mb/Fast") == 0 && rate_num("fast", "points") == 1, 5000), "it polls");
+    CHECKM(rate_num("slow", "points") == 1501 && rate_num("default", "points") == 1 && rate_num("never", "polls") == 0,
+           "the status has the points of each rate");
+    double b0 = rate_num("fast", "polls");
+    sleep_ms(3000);
+    double busy = rate_num("fast", "polls") - b0;
+    CHECKM(tag_num("Modbus/mb/S1499") != 9 && busy >= 8, "while the slow group is read, the fast one is polled (%d times in 3 s)", (int)busy);
+    CHECKM(WAIT_FOR(tag_num("Modbus/mb/S1499") == 9, 40000), "the whole slow group is read");
+    CHECKM(rate_num("slow", "polls") == 1, "in one poll");
+    double f0 = rate_num("fast", "polls"), d0 = rate_num("default", "polls");
+    sleep_ms(3000);
+    double f = rate_num("fast", "polls") - f0, d = rate_num("default", "polls") - d0;
+    CHECKM(f >= 20 && f <= 32 && d >= 2 && d <= 4 && rate_num("slow", "polls") == 1,
+           "in 3 s: 100 ms polled %d times, 1000 ms %d times, 600 s not again", (int)f, (int)d);
+    /* a written slow point is read back now, alone, not in ten minutes */
+    int r0 = mb_requests(&srv, 1);
+    put_tag("Set", "21");
+    CHECKM(WAIT_FOR(mb_hr(&srv, 3) == 42, 3000), "a write arrives, scaled");
+    mb_set_hr(&srv, 3, 44); /* the PLC limits it */
+    put_tag("Set", "21");
+    CHECKM(WAIT_FOR(mb_hr(&srv, 3) == 42, 3000) && WAIT_FOR(tag_num("Modbus/mb/Set") == 21, 3000), "and is read back");
+    CHECKM(rate_num("slow", "polls") == 1 && mb_requests(&srv, 1) - r0 < 60, "without a poll of its group (%d requests)", mb_requests(&srv, 1) - r0);
+    /* the device gets slower than the fast rate */
+    srv.slow_ms = 250;
+    CHECKM(WAIT_FOR(rate_num("fast", "overruns") >= 3, 5000), "polls that take longer than their rate are counted");
+    CHECKM(WAIT_FOR(rate_num("fast", "last_ms") >= 200, 3000), "with the time they take");
+    srv.slow_ms = 0;
+    long st = api("PUT", "/bridges/line", "{\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"rates\":{\"fast\":100},"
+                  "\"points\":[{\"name\":\"A\",\"address\":\"hr/1\",\"rate\":\"fats\"}]}}", NULL);
+    CHECKM(st == 422, "a rate that is not defined is refused (%ld)", st);
+    st = api("PUT", "/bridges/line", "{\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"rates\":{\"fast\":100},"
+             "\"points\":[{\"name\":\"A\",\"address\":\"hr/1\",\"rate\":\"fast\"}]}}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(rate_num("fast", "polls") > 3 && rate_num("default", "polls") == -1, 3000),
+           "a bridge whose points all have a rate polls nothing else (%ld)", st);
+    stop(&server_pid);
+out:
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    pthread_mutex_destroy(&srv.mu);
+}
+
+static void test_quarantine(void) {
+    const char *why = NULL;
+    s7_server plc = {.api = gw_snap7(&why)};
+    if (plc.api) {
+        plc.m = mmap(NULL, sizeof *plc.m, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        plc.m->cpu = S7_CPU_RUN;
+        CHECKM(s7_server_start(&plc), "snap7 test server listens");
+    } else fprintf(stderr, "SKIP the S7 part of test_quarantine: %s\n", why);
+    mb_server srv = {.map = modbus_mapping_new(10, 10, 1000, 10), .hole = 500};
+    pthread_mutex_init(&srv.mu, NULL);
+    CHECKM(mb_server_start(&srv), "Modbus test server listens");
+    gw_sb sb = {0};
+    gw_sb_addf(&sb, "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s\"connectors\":["
+               "{\"id\":\"mb\",\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"max_gap\":4,\"timeout_ms\":1000}},"
+               "{\"id\":\"plc\",\"kind\":\"s7\",\"enabled\":%s,\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"cpu_state_check_ms\":100}}],"
+               "\"bridges\":[{\"id\":\"many\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"poll_interval_ms\":100,\"points\":[",
+               HUB_AUTH, mb_port, plc.api ? "true" : "false", s7_port);
+    for (int i = 0; i < 1000; i++) gw_sb_addf(&sb, "%s{\"name\":\"R%d\",\"address\":\"hr/%d\"}", i ? "," : "", i, i);
+    gw_sb_add(&sb, "]}},{\"id\":\"dbs\",\"type\":\"s7-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,\"points\":[");
+    for (int i = 0; i < 998; i++) gw_sb_addf(&sb, "{\"name\":\"W%d\",\"address\":\"DB3.DBW%d\"},", i, 2 * i + 52);
+    gw_sb_add(&sb, "{\"name\":\"Past\",\"address\":\"DB3.DBW2050\"},{\"name\":\"NoDb\",\"address\":\"DB9.DBW0\"}]}}]}}");
+    char *body = gw_sb_take(&sb), *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_num("mb", "quarantined") == 1, 8000), "one address is quarantined");
+    CHECKM(tag_field_is("Modbus/mb/R500", "quality", "bad"), "its value is bad");
+    sleep_ms(300); /* a second refusal of the joined neighbours would show here */
+    int r0 = mb_requests(&srv, 1);
+    int64_t t0 = now_ms();
+    sleep_ms(1500);
+    int n = mb_requests(&srv, 1) - r0, polls = (int)((now_ms() - t0) / 100) + 2;
+    /* 999 registers, at most 125 in a request: 8 requests a poll, as many as without the bad address; read
+     * one by one it would be more than 130 */
+    CHECKM(n >= 8 * 3 && n <= 8 * polls, "8 requests per poll, none for the bad address (%d in at most %d polls)", n, polls);
+    mb_set_hr(&srv, 499, 77);
+    mb_set_hr(&srv, 501, 78);
+    CHECKM(WAIT_FOR(tag_num("Modbus/mb/R499") == 77 && tag_num("Modbus/mb/R501") == 78, 3000), "its neighbours keep updating");
+    cJSON *res = NULL;
+    api("GET", "/connectors/mb/status", NULL, &res);
+    const cJSON *q = cJSON_GetArrayItem(cJSON_GetObjectItem(res, "quarantined_addresses"), 0);
+    CHECKM(gw_str_eq(gw_json_str(q, "address", ""), "hr/500") && gw_json_str(q, "reason", NULL) && gw_json_str(q, "retry_at", NULL),
+           "the status names it");
+    cJSON_Delete(res);
+    res = NULL;
+    /* the device has it now: a read asks, and its answer ends the quarantine */
+    srv.hole = 0;
+    mb_set_hr(&srv, 500, 5);
+    long st = api("POST", "/connectors/mb/read", "{\"addresses\":[\"hr/500\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "5"), "a read over the API asks the device (%ld)", st);
+    cJSON_Delete(res);
+    CHECKM(connector_num("mb", "quarantined") == 0 && WAIT_FOR(tag_num("Modbus/mb/R500") == 5, 3000), "and the polls have it again");
+    /* a register nobody asked for is missing between two (unit 2, max_gap 4): refused once, not again */
+    srv.hole = 601;
+    for (int i = 0; i < 3; i++) {
+        int m0 = mb_requests(&srv, 2);
+        res = NULL;
+        api("POST", "/connectors/mb/read", "{\"addresses\":[\"2/hr/600\",\"2/hr/602\",\"2/hr/603\"]}", &res);
+        CHECKM(read_item_is(res, 0, "good", "0") && read_item_is(res, 1, "good", "0"), "the registers around a gap are good");
+        cJSON_Delete(res);
+        int m = mb_requests(&srv, 2) - m0;
+        CHECKM(i ? m == 2 : m == 4, "read %d around a missing register: %d requests", i + 1, m);
+    }
+    if (!plc.api) goto done;
+    CHECKM(WAIT_FOR(connector_num("plc", "quarantined") == 2, 5000), "S7: both wrong addresses are quarantined (%g)",
+           connector_num("plc", "quarantined"));
+    CHECKM(tag_field_is("S7/plc/NoDb", "quality", "bad") && tag_field_is("S7/plc/Past", "quality", "bad"), "S7: they are bad");
+    s7_poke(&plc, plc.m->db3 + 52 + 2 * 997, (uint8_t[]){0, 42}, 2);
+    CHECKM(WAIT_FOR(tag_num("S7/plc/W997") == 42, 3000), "S7: the others keep updating");
+    /* STOP and RUN again, as after a download: asked again at once (and refused again) */
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running"), 3000), "S7: running");
+    size_t before = log_count("refused, left out of the polls");
+    plc.m->cpu = S7_CPU_STOP;
+    CHECKM(WAIT_FOR(connector_state_is("plc", "degraded"), 3000), "S7: STOP is seen");
+    plc.m->cpu = S7_CPU_RUN;
+    CHECKM(WAIT_FOR(log_count("refused, left out of the polls") > before, 4000), "S7: a restart ends the quarantine");
+done:
+    stop(&server_pid);
+out:
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    pthread_mutex_destroy(&srv.mu);
+    if (plc.api) {
+        s7_server_stop(&plc);
+        munmap(plc.m, sizeof *plc.m);
+    }
 }
 
 static void test_s7(void) {
@@ -2077,6 +2495,8 @@ static void s7plus_run(const char *python, bool tls) {
            "the known symbols are good");
     CHECKM(read_item_is(res, 2, "bad", NULL), "an unknown member -> bad");
     CHECKM(read_item_is(res, 4, "bad", NULL), "a symbol the PLC refuses -> bad");
+    CHECKM(refusal_is_quarantined("plc", "Data.ghost") && refusal_is_quarantined("plc", "Data.nosuch"),
+           "a refused and an unknown symbol are quarantined");
     CHECKM(read_item_is(res, 7, "bad", NULL) && read_item_is(res, 8, "bad", NULL), "out of bounds, an unknown data block -> bad");
     CHECKM(read_item_is(res, 9, "good", "{\"rpm\":1500,\"on\":false}"), "a whole struct as a JSON object");
     cJSON_Delete(res);
@@ -2361,6 +2781,7 @@ static void test_ads(void) {
                read_item_is(res, 8, "good", "12") && read_item_is(res, 9, "good", "2"),
            "arrays as JSON, elements, an element's member");
     CHECKM(read_item_is(res, 10, "bad", NULL) && read_item_is(res, 11, "bad", NULL), "unknown symbol, out of bounds -> bad");
+    CHECKM(refusal_is_quarantined("plc", "MAIN.nosuch"), "a refused address is quarantined");
     CHECKM(read_item_is(res, 12, "good", "77"), "a raw index group/offset");
     cJSON_Delete(res);
     st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"MAIN..x\"]}", NULL);
@@ -4005,6 +4426,7 @@ static void test_fins(void) {
                read_item_is(res, 2, "good", "196610") && read_item_is(res, 3, "good", "9"),
            "words and an int32 (low word first)");
     CHECKM(read_item_is(res, 4, "bad", NULL), "an address past the end of DM is bad");
+    CHECKM(refusal_is_quarantined("plc", "D40000"), "a refused address is quarantined");
     CHECKM(read_item_is(res, 5, "good", "32") && read_item_is(res, 6, "good", "777") && read_item_is(res, 7, "good", "5"),
            "CIO, EM bank 0, HR");
     CHECKM(read_item_is(res, 8, "good", "\"Line 1\"") && read_item_is(res, 10, "good", "false") &&
@@ -4215,6 +4637,7 @@ static void test_melsec(void) {
                read_item_is(res, 2, "good", "196610") && read_item_is(res, 3, "good", "9"),
            "words and an int32 (low word first)");
     CHECKM(read_item_is(res, 4, "bad", NULL), "an address past the end of D is bad");
+    CHECKM(refusal_is_quarantined("plc", "D40000"), "a refused address is quarantined");
     CHECKM(read_item_is(res, 5, "good", "0") && read_item_is(res, 6, "good", "777") && read_item_is(res, 7, "good", "5"),
            "a word of M relays, ZR (hexadecimal) and R");
     CHECKM(read_item_is(res, 8, "good", "\"Line 1\"") && read_item_is(res, 10, "good", "false") &&
@@ -4307,6 +4730,176 @@ static void test_melsec(void) {
 out:
     stop(&e.pid);
     stop(&r.pid);
+}
+
+/* ---- keyence: the KV emulator (tests/fixtures/keyence_emulator.py, Python stdlib only) in a
+ * child process, Host Link over TCP and UDP on one port. Driven through files ("poke", "mode",
+ * "error", "mute", "late", "refuse", "protect", "drop"); it writes "mem.json" and "stats.json". */
+
+static bool keyence_emu_start(ads_emu *e) {
+    char ps[16], log[340];
+    snprintf(ps, sizeof ps, "%d", keyence_port);
+    snprintf(log, sizeof log, "%s/emulator.log", e->dir);
+    char *script = gw_printf("%s/keyence_emulator.py", FIXTURES_DIR);
+    char *argv[] = {"/usr/bin/python3", "-I", script, ps, e->dir, NULL};
+    e->pid = spawn(argv, log);
+    free(script);
+    if (e->pid <= 0) return false;
+    bool up = WAIT_FOR(port_open(keyence_port) || waitpid(e->pid, NULL, WNOHANG) != 0, 15000) && port_open(keyence_port);
+    if (!up) stop(&e->pid);
+    return up;
+}
+
+static void test_keyence(void) {
+    if (access("/usr/bin/python3", X_OK)) {
+        fprintf(stderr, "SKIP test_keyence: no /usr/bin/python3\n");
+        return;
+    }
+    ads_emu e = {0};
+    snprintf(e.dir, sizeof e.dir, "%s/keyence", workdir);
+    mkdir(e.dir, 0755);
+    bool listening = keyence_emu_start(&e);
+    CHECKM(listening, "the KV emulator listens on %d", keyence_port);
+    if (!listening) return;
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"KV/Temp\",\"datatype\":\"double\"},{\"name\":\"KV/Out\",\"datatype\":\"int16\"},{\"name\":\"KV/Udp\",\"datatype\":\"int32\"}],"
+        "\"connectors\":[{\"id\":\"plc\",\"kind\":\"keyence\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"status_interval_ms\":200,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}},"
+        "{\"id\":\"plcu\",\"kind\":\"keyence\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"transport\":\"udp\","
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"status_interval_ms\":0,\"reconnect_after_timeouts\":0}}],"
+        "\"routes\":[{\"id\":\"temp\",\"source\":\"plc:DM100:float32\",\"target\":\"tag:KV/Temp\"},"
+        "{\"id\":\"udp\",\"source\":\"plcu:DM5\",\"target\":\"tag:KV/Udp\"},"
+        "{\"id\":\"out\",\"source\":\"tag:KV/Out\",\"target\":\"plc:DM200:int16\"}],"
+        "\"bridges\":[{\"id\":\"cell\",\"type\":\"keyence-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,"
+        "\"rates\":{\"slow\":60000},"
+        "\"points\":[{\"name\":\"Zone1/Temp\",\"address\":\"DM100:float32\",\"unit\":\"degC\"},"
+        "{\"name\":\"Zone1/Setpoint\",\"address\":\"DM201:int16\",\"scale\":0.1,\"writable\":true,\"rate\":\"slow\"},"
+        "{\"name\":\"Lamp\",\"address\":\"MR10\",\"writable\":true},{\"name\":\"Input\",\"address\":\"X1F\"},"
+        "{\"name\":\"Timer\",\"address\":\"TC0\"},{\"name\":\"Done\",\"address\":\"T0\"},"
+        "{\"name\":\"Label\",\"address\":\"DM302:string6\"}]}}]}}",
+        HUB_AUTH, keyence_port, keyence_port);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && connector_state_is("plcu", "running"), 10000), "keyence connectors connect over TCP and UDP");
+    CHECKM(WAIT_FOR(tag_num("KV/Temp") == 12.5, 4000), "float32 in DM, low word first -> tag (%g)", tag_num("KV/Temp"));
+    CHECKM(WAIT_FOR(tag_num("KV/Udp") == 5 && ads_stat(&e, "udp") > 0, 2000), "a word over UDP");
+    CHECKM(WAIT_FOR(tag_num("Keyence/plc/Zone1/Temp") == 12.5 && tag_num("Keyence/plc/Timer") == 100 && tag_value_json("Keyence/plc/Done", "true") &&
+                        tag_value_json("Keyence/plc/Input", "true") && tag_value_json("Keyence/plc/Lamp", "false") &&
+                        tag_value_json("Keyence/plc/Label", "\"Line 1\""),
+                    3000),
+           "bridge points: float, timer value and contact, relays and a string");
+    CHECKM(tag_field_is("Keyence/plc/Zone1/Temp", "unit", "degC") && tag_field_is("Keyence/plc/Zone1/Temp", "datatype", "float") &&
+               tag_field_is("Keyence/plc/Done", "access", "read") && tag_field_is("Keyence/plc/Lamp", "access", "readwrite"),
+           "their unit, datatype and access");
+    ads_file(&e, "poke", "DM100 0 16752\nDM5 7\nDM350 171\n"); /* 15.0, 7, not BCD */
+    CHECKM(WAIT_FOR(tag_num("KV/Temp") == 15 && tag_num("KV/Udp") == 7, 3000), "PLC changes are polled");
+
+    cJSON *res = NULL;
+    double r0 = ads_stat(&e, "read");
+    long st = api("POST", "/connectors/plc/read",
+                  "{\"addresses\":[\"DM0\",\"DM1\",\"DM2:int32\",\"DM9\",\"DM40000\",\"MR0:uint16\",\"EM5\",\"DM300:bcd16\",\"DM350:bcd16\","
+                  "\"C2\",\"CC2\",\"CS2:int32\",\"R115\",\"DM10.1\",\"W10\",\"AT3\"]}",
+                  &res);
+    CHECKM(st == 200, "batched read (%ld)", st);
+    CHECKM(read_item_is(res, 0, "good", "0") && read_item_is(res, 1, "good", "1") && read_item_is(res, 2, "good", "196610") && read_item_is(res, 3, "good", "9"),
+           "words and an int32 (low word first)");
+    CHECKM(read_item_is(res, 4, "bad", NULL), "an address past the end of DM is bad");
+    CHECKM(refusal_is_quarantined("plc", "DM40000"), "a refused address is quarantined");
+    CHECKM(read_item_is(res, 5, "good", "32") && read_item_is(res, 6, "good", "5") && read_item_is(res, 7, "good", "1234") && read_item_is(res, 8, "bad", NULL),
+           "a word of relays, EM, BCD and an invalid BCD digit");
+    CHECKM(read_item_is(res, 9, "good", "false") && read_item_is(res, 10, "good", "7") && read_item_is(res, 11, "good", "10"), "a counter's contact, value and preset");
+    CHECKM(read_item_is(res, 12, "good", "true") && read_item_is(res, 13, "good", "true") && read_item_is(res, 14, "good", "1") && read_item_is(res, 15, "good", "33"),
+           "a relay, a bit of a word (DM10 = 10), W (hexadecimal) and a trimmer");
+    cJSON_Delete(res);
+    CHECKM(WAIT_FOR(ads_stat(&e, "max_read") == 4 && ads_stat(&e, "read") > r0, 2000), "neighbours in one command (largest read %g)", ads_stat(&e, "max_read"));
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"DM0\",\"MR16\"]}", NULL);
+    CHECKM(st == 422, "a relay above 15 is refused (%ld)", st);
+    ads_file(&e, "refuse", "");
+    sleep_ms(150);
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"DM0\",\"DM1\",\"DM2\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "0") && read_item_is(res, 2, "good", "2"), "a refused batch is read address by address (%ld)", st);
+    cJSON_Delete(res);
+    unlink_in(e.dir, "refuse");
+
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"MR10\",\"value\":true}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(ads_mem_is(&e, "MR10", "1") && ads_mem_is(&e, "MR11", "0"), 2000), "a relay is written (%ld)", st);
+    CHECKM(WAIT_FOR(tag_value_json("Keyence/plc/Lamp", "true"), 2000), "the bridge reads it back");
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"DM10:float32\",\"value\":-2.5}", NULL);
+    CHECKM(st == 200 && WAIT_FOR(ads_mem_is(&e, "DM10", "0") && ads_mem_is(&e, "DM11", "49184"), 2000), "float32, low word first (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"T0\",\"value\":true}", NULL);
+    CHECKM(st == 422, "a timer's contact is read-only (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"DM1\",\"value\":70000}", NULL);
+    CHECKM(st == 422, "an out-of-range value is refused (%ld)", st);
+    ads_file(&e, "protect", "");
+    sleep_ms(150);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"DM1\",\"value\":5}", NULL);
+    CHECKM(st >= 500 && ads_mem_is(&e, "DM1", "1"), "a write-protected PLC: the write fails (%ld)", st);
+    unlink_in(e.dir, "protect");
+    sleep_ms(150);
+    put_value("KV/Out", "-12");
+    CHECKM(WAIT_FOR(ads_mem_is(&e, "DM200", "65524"), 3000), "tag write -> DM200");
+    UA_Client *ua = ua_connect();
+    CHECKM(ua != NULL, "OPC UA client connects");
+    if (ua) {
+        UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:hub");
+        CHECKM(ua_write_double(ua, ns, "Keyence/plc/Zone1/Setpoint", 4) == UA_STATUSCODE_GOOD && WAIT_FOR(ads_mem_is(&e, "DM201", "40"), 3000),
+               "OPC UA write to a point, unscaled into DM201");
+        CHECKM(ua_write_double(ua, ns, "Keyence/plc/Timer", 1) != UA_STATUSCODE_GOOD, "a read-only point refuses writes");
+        UA_Client_disconnect(ua);
+        UA_Client_delete(ua);
+    }
+    st = api("POST", "/bridges", "{\"id\":\"b1\",\"type\":\"keyence-to-opcua\",\"source\":{\"connector\":\"plc\",\"points\":[{\"name\":\"X\",\"address\":\"T1\",\"writable\":true}]}}", NULL);
+    CHECKM(st == 422, "a writable contact point is refused (%ld)", st);
+
+    /* PROGRAM: degraded and uncertain; an error: degraded, values good */
+    ads_file(&e, "mode", "0");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "degraded") && tag_field_is("KV/Temp", "quality", "uncertain"), 3000), "PROGRAM: degraded, values uncertain");
+    unlink_in(e.dir, "mode");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("KV/Temp", "quality", "good"), 3000), "RUN: running and good again");
+    ads_file(&e, "error", "12");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "degraded"), 3000) && tag_field_is("KV/Temp", "quality", "good"), "an error of the PLC: degraded, values good");
+    unlink_in(e.dir, "error");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running"), 3000), "the error is cleared");
+
+    double conns = ads_stat(&e, "connections");
+    ads_file(&e, "drop", "");
+    CHECKM(WAIT_FOR(ads_stat(&e, "dropped") >= 1 && ads_stat(&e, "connections") > conns, 3000), "a closed connection is opened again");
+    bool good = true;
+    for (int i = 0; i < 10; i++) {
+        good = good && tag_field_is("KV/Temp", "quality", "good");
+        usleep(50000);
+    }
+    CHECKM(good && connector_state_is("plc", "running"), "without a gap");
+
+    /* late replies: with no number in them, one must not pass for the answer to another read */
+    ads_file(&e, "late", "");
+    sleep_ms(150);
+    bool wrong = false, timed_out = false;
+    for (int i = 0; i < 6; i++) {
+        char *q = gw_printf("{\"addresses\":[\"DM%d\"]}", 20 + i), want[16];
+        snprintf(want, sizeof want, "%d", 20 + i);
+        st = api("POST", "/connectors/plcu/read", q, &res);
+        free(q);
+        bool is_good = !read_item_is(res, 0, "bad", NULL);
+        timed_out = timed_out || !is_good;
+        wrong = wrong || (st == 200 && is_good && !read_item_is(res, 0, "good", want));
+        cJSON_Delete(res);
+    }
+    CHECKM(!wrong && timed_out, "a late reply is not taken for the next one (UDP)");
+    unlink_in(e.dir, "late");
+
+    ads_file(&e, "mute", "");
+    CHECKM(WAIT_FOR(connector_error_has("plc", "timed out") || connector_state_is("plc", "reconnecting"), 6000), "a PLC that hangs: after 3 timeouts it reconnects");
+    unlink_in(e.dir, "mute");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("KV/Temp", "quality", "good"), 6000), "the PLC answers again: running and good");
+    stop(&server_pid);
+out:
+    stop(&e.pid);
 }
 
 /* ---- bacnet: the BACnet/IP device emulator (tests/fixtures/bacnet_emulator.py, Python stdlib
@@ -4429,6 +5022,7 @@ static void test_bacnet(void) {
     CHECKM(read_item_is(res, 0, "good", "12.5") && read_item_is(res, 1, "bad", NULL) &&
                read_item_is(res, 8, "bad", NULL),
            "an unknown object and an unknown property are bad, the rest of the batch good");
+    CHECKM(refusal_is_quarantined("bn", "ai:9"), "a refused address is quarantined");
     CHECKM(read_item_is(res, 2, "good", "[\"Off\",\"Low\",\"High\"]") && read_item_is(res, 3, "good", "\"High\"") &&
                read_item_is(res, 4, "good", "[false,false,false,false]"),
            "arrays, array elements and bit strings");
@@ -4645,6 +5239,7 @@ static void test_pccc(void) {
     CHECKM(st == 200, "batched read (%ld)", st);
     CHECKM(read_item_is(res, 0, "good", "-5") && read_item_is(res, 1, "bad", NULL) && read_item_is(res, 14, "bad", NULL),
            "an element past the end and a missing file are bad, the rest of the batch good");
+    CHECKM(refusal_is_quarantined("pc", "N7:200"), "a refused address is quarantined");
     CHECKM(read_item_is(res, 2, "good", "true") && read_item_is(res, 3, "good", "100000") &&
                read_item_is(res, 4, "good", "\"Line 1\"") && read_item_is(res, 5, "good", "\"OK\""),
            "bits, long, string and ASCII");
@@ -4846,6 +5441,7 @@ static void test_cip(void) {
     CHECKM(read_item_is(res, 8, "good", "\"B\"") && read_item_is(res, 9, "good", "true"),
            "nested members in an array of structures");
     CHECKM(read_item_is(res, 10, "bad", NULL) && read_item_is(res, 13, "bad", NULL), "an unknown tag and an index past the end are bad");
+    CHECKM(refusal_is_quarantined("plc", "NoSuchTag"), "a refused address is quarantined");
     {
         cJSON *it = cJSON_GetArrayItem(cJSON_GetObjectItem(res, "items"), 11);
         cJSON *v = cJSON_GetObjectItem(it, "value");
@@ -5512,11 +6108,21 @@ out:
     free(xml);
 }
 
+/* A server that is left running keeps the ports, and the next scenarios would test that one. */
+static void no_server_left(const char *scenario) {
+    if (server_pid <= 0) return;
+    CHECKM(false, "%s stops its server", scenario);
+    stop(&server_pid);
+}
+
 /* $E2E_ONLY: run only the scenarios whose name contains it */
 #define SCENARIO(fn)                                                         \
     do {                                                                     \
         const char *_only = getenv("E2E_ONLY");                             \
-        if (!_only || strstr(#fn, _only)) RUN(fn);                           \
+        if (!_only || strstr(#fn, _only)) {                                  \
+            RUN(fn);                                                         \
+            no_server_left(#fn);                                             \
+        }                                                                    \
     } while (0)
 
 static void cleanup(void) {
@@ -6178,7 +6784,7 @@ static void test_write_plc_state(void) {
         fprintf(stderr, "SKIP test_write_plc_state: no /usr/bin/python3\n");
         return;
     }
-    enum { ADS, FINS, MELSEC, BACNET, PCCC, CIP, S7, N };
+    enum { ADS, FINS, MELSEC, KEYENCE, BACNET, PCCC, CIP, S7, N };
     static const struct {
         const char *id, *address, *value, *file, *stop, *run; /* the emulator's file and what it takes to stop and run */
         const char *fault_file, *fault;                       /* NULL: no fault */
@@ -6186,6 +6792,7 @@ static void test_write_plc_state(void) {
         [ADS] = {"ads", "GVL.setpoint", "2.5", "state", "6", "5", "state", "11"},
         [FINS] = {"fins", "D10", "7", "mode", "0", "4", NULL, NULL},
         [MELSEC] = {"melsec", "D10", "7", "mode", "2", "0", NULL, NULL},
+        [KEYENCE] = {"keyence", "DM10", "7", "mode", "0", "1", NULL, NULL},
         [BACNET] = {"bacnet", "av:1", "2.5", "status", "3", "0", "status", "4"},
         [PCCC] = {"pccc", "N7:5", "7", "mode", "program", "run", "fault", ""},
         [CIP] = {"cip", "Setpoint", "7", "mode", "program", "run", "fault", ""},
@@ -6197,6 +6804,7 @@ static void test_write_plc_state(void) {
         mkdir(e[k].dir, 0755);
     }
     bool ok = ads_emu_start(&e[ADS], "4") && fins_emu_start(&e[FINS], "0") && melsec_emu_start(&e[MELSEC], melsec_port, "ql") &&
+              keyence_emu_start(&e[KEYENCE]) &&
               bacnet_emu_start(&e[BACNET], bacnet_port, NULL) && pccc_emu_start(&e[PCCC], pccc_port, NULL) &&
               cip_emu_start(&e[CIP]);
     CHECKM(ok, "emulators listen");
@@ -6214,11 +6822,12 @@ static void test_write_plc_state(void) {
         "\"route\":{\"username\":\"Administrator\",\"password\":\"1\",\"port\":%d}," WP ","
         "{\"id\":\"fins\",\"kind\":\"fins\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"melsec\",\"kind\":\"melsec\"," LO "\"status_interval_ms\":0," WP ","
+        "{\"id\":\"keyence\",\"kind\":\"keyence\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"bacnet\",\"kind\":\"bacnet\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"pccc\",\"kind\":\"pccc\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"cip\",\"kind\":\"cip\"," LO "\"status_interval_ms\":0," WP ","
         "{\"id\":\"s7\",\"kind\":\"s7\"," LO "\"rack\":0,\"slot\":2,\"cpu_state_check_ms\":0," WP "]}}",
-        HUB_AUTH, ads_port, ads_udp_port, fins_port, melsec_port, bacnet_port, pccc_port, cip_port, s7_port);
+        HUB_AUTH, ads_port, ads_udp_port, fins_port, melsec_port, keyence_port, bacnet_port, pccc_port, cip_port, s7_port);
     char *c = cfg(body);
     free(body);
     ok = ok && start_server(c);
@@ -6285,6 +6894,7 @@ int main(int argc, char **argv) {
     cip_port = base_port + 4;
     /* two MELSEC emulators (Q and iQ-R), above the TLS broker's ports and below the ephemeral range */
     melsec_port = 32000 + (int)(getpid() % 384) * 2;
+    keyence_port = 17000 + (int)(getpid() % 384) * 2;
     bacnet_port = 19000 + (int)(getpid() % 384) * 2;
     pccc_port = 18000 + (int)(getpid() % 384) * 2;
     curl_global_init(CURL_GLOBAL_DEFAULT);
@@ -6304,10 +6914,14 @@ int main(int argc, char **argv) {
     SCENARIO(test_modbus_bridge);
     SCENARIO(test_modbus_rtu);
     SCENARIO(test_s7);
+    SCENARIO(test_quarantine);
+    SCENARIO(test_write_burst);
+    SCENARIO(test_poll_rates);
     SCENARIO(test_s7plus);
     SCENARIO(test_ads);
     SCENARIO(test_fins);
     SCENARIO(test_melsec);
+    SCENARIO(test_keyence);
     SCENARIO(test_bacnet);
     SCENARIO(test_pccc);
     SCENARIO(test_cip);
@@ -6317,6 +6931,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_write_plc_state);
     if (broker) {
         SCENARIO(test_mqtt_to_opcua);
+        SCENARIO(test_first_values);
         SCENARIO(test_opcua_to_mqtt);
         SCENARIO(test_source_loss);
         SCENARIO(test_sparkplug_to_opcua);

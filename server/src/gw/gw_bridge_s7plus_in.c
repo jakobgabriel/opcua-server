@@ -206,74 +206,12 @@ static void update_item(gw_bridge *b, gw_bitem *it, const cJSON *spec) {
 static void mark_missing(gw_bridge *b, gw_bitem *it) { gw_bridge_mark_tag(b, it->target, GW_Q_BAD, "BadNodeIdUnknown"); }
 static void remove_item(gw_bridge *b, gw_bitem *it) { gw_bridge_delete_tag(b, it->target); }
 
-/* ------------------------------------------------------------ polling */
-
-typedef struct {
-    gw_strv keys;
-} poll_ctx;
-
-static void poll_ctx_free(void *arg) {
-    poll_ctx *p = arg;
-    gw_strv_free(&p->keys);
-    free(p);
-}
-
-static void poll_done(gw_bridge *b, void *ctx, gw_op *op) {
-    poll_ctx *pc = ctx;
-    if (!b) return;
-    pbi *t = b->st;
-    t->inflight = false;
-    if (op->err.code) {
-        t->poll_errors++;
-        return; /* the connector reports its own state; connectors_changed marks the tags */
-    }
-    for (size_t i = 0; i < pc->keys.n && i < op->nvalues; i++) {
-        gw_bitem *it = gw_bridge_item(b, pc->keys.v[i]);
-        if (!it || it->missing_since) continue;
-        const ppoint *mp = it->data;
-        gw_value *v = &op->values[i];
-        if (mp->transform && cJSON_IsNumber(v->value))
-            gw_value_set(v, cJSON_CreateNumber(v->value->valuedouble * mp->scale + mp->offset));
-        gw_value_stamp(v);
-        gw_bridge_feed(b, it, v);
-    }
-}
-
-static void poll_now(gw_bridge *b) {
-    pbi *t = b->st;
-    if (t->inflight || !b->running || !gw_bridge_connector_active(b, gw_bridge_src_conn(b))) return;
-    gw_op *op = gw_op_new(GW_OP_READ, NULL, NULL);
-    poll_ctx *pc = calloc(1, sizeof *pc);
-    gw_strv keys = gw_map_keys_sorted(b->items);
-    for (size_t i = 0; i < keys.n; i++) {
-        gw_bitem *it = gw_map_get(b->items, keys.v[i]);
-        if (it->missing_since) continue;
-        gw_strv_push(&pc->keys, it->key);
-        gw_strv_push(&op->addresses, ((ppoint *)it->data)->address);
-    }
-    gw_strv_free(&keys);
-    if (!pc->keys.n) {
-        gw_op_free(op);
-        poll_ctx_free(pc);
-        return;
-    }
-    t->inflight = true;
-    t->polls++;
-    gw_bridge_run(b, gw_bridge_src_conn(b), op, poll_done, pc, poll_ctx_free);
-}
-
-typedef struct {
-    gw_gateway *gw;
-    uint64_t uid;
-} uid_ref;
-
-static void tick(void *arg) {
-    uid_ref *u = arg;
-    gw_bridge *b = gw_bridge_by_uid(u->gw, u->uid);
-    if (b && b->st) poll_now(b);
-}
-
 /* ------------------------------------------------------------ data and write-back */
+
+static gw_poll_point poll_point(const gw_bitem *it) {
+    const ppoint *mp = it->data;
+    return (gw_poll_point){mp->address, mp->transform, mp->scale, mp->offset};
+}
 
 static bool forward(gw_bridge *b, gw_bitem *it, const gw_value *rec, uint64_t token, gw_err *err) {
     (void)token;
@@ -294,7 +232,6 @@ typedef struct {
 static void wb_done(gw_bridge *b, void *ctx, gw_op *op) {
     wb_ctx *w = ctx;
     if (b) gw_bridge_write_done(b, w->token, !op->err.code, op->err.message);
-    if (b && !op->err.code) poll_now(b); /* read the value back rather than wait for the next poll */
 }
 
 static void deliver_write(gw_bridge *b, gw_bitem *it, const gw_value *rec, uint64_t token) {
@@ -321,23 +258,9 @@ static void init(gw_bridge *b) {
 }
 
 static void setup(gw_bridge *b) {
-    pbi *t = b->st;
     bs7p_reconcile_items(b);
     bs7p_expand_points(b);
-    const cJSON *src = cJSON_GetObjectItem(b->spec, "source");
-    gw_conn *c = gw_conn_find(b->gw, gw_bridge_src_conn(b));
-    double iv = gw_json_num(src, "poll_interval_ms", gw_json_num(c ? gw_conn_config(c) : NULL, "poll_interval_ms", 1000));
-    uid_ref *u = malloc(sizeof *u);
-    *u = (uid_ref){b->gw, b->uid};
-    t->timer = gw_loop_timer(b->gw->loop, 0, (int64_t)iv, tick, u, free);
     gw_bridge_health(b);
-}
-
-static void teardown(gw_bridge *b) {
-    pbi *t = b->st;
-    gw_loop_cancel(b->gw->loop, t->timer);
-    t->timer = 0;
-    t->inflight = false;
 }
 
 static void fini(gw_bridge *b) {
@@ -349,15 +272,7 @@ static void fini(gw_bridge *b) {
 }
 
 static void connectors_changed(gw_bridge *b, bool ok) {
-    if (ok) {
-        bs7p_expand_points(b); /* again: a download may have changed the types */
-        poll_now(b);
-        return;
-    }
-    const char *k;
-    void *v;
-    for (size_t i = 0; gw_map_next(b->items, &i, &k, &v);)
-        gw_bridge_mark_tag(b, ((gw_bitem *)v)->target, GW_Q_UNCERTAIN, "UncertainLastUsableValue");
+    if (ok) bs7p_expand_points(b); /* again: a download may have changed the types */
 }
 
 const gw_bridge_type gw_bridge_s7plus_in = {
@@ -371,13 +286,13 @@ const gw_bridge_type gw_bridge_s7plus_in = {
     .init = init,
     .fini = fini,
     .setup = setup,
-    .teardown = teardown,
     .add_item = add_item,
     .remove_item = remove_item,
     .update_item = update_item,
     .mark_missing = mark_missing,
     .item_free = item_free,
     .connectors_changed = connectors_changed,
+    .poll_point = poll_point,
     .forward = forward,
     .deliver_write = deliver_write,
     .write_allowed = write_allowed,

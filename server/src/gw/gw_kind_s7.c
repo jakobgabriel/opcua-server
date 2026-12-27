@@ -173,6 +173,7 @@ static int plc_state(void *p) {
     int state = stopped ? GW_PLC_PROGRAM : 0;
     if (stopped == c->cpu_stop) return state;
     c->cpu_stop = stopped;
+    if (!stopped) gw_conn_addresses_changed(c->x); /* a stop is often a download */
     gw_conn_degraded(c->x, stopped ? "the CPU is in STOP" : NULL);
     gw_conn_log(c->x, stopped ? GW_LOG_WARN : GW_LOG_INFO, "the CPU is %s", stopped ? "in STOP" : "running");
     return state;
@@ -243,6 +244,14 @@ static void bad(gw_value *v, const char *why) {
     gw_value_clear(v);
     gw_value_init(v, NULL, GW_Q_BAD);
     v->status_detail = strdup(why);
+}
+
+/* The PLC's answer to one item: it does not have or give this address (not a hardware fault) */
+static void refused(gw_value *v, int code) {
+    char eb[256];
+    bad(v, s7k_item_why(code, eb, sizeof eb));
+    v->refused = code == S7C_R_ACCESS || code == S7C_R_RANGE || code == S7C_R_TYPE || code == S7C_R_SIZE ||
+                 code == S7C_R_MISSING;
 }
 
 /* A lost connection: report it, fail the operation. */
@@ -354,7 +363,6 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
         i = j;
     }
     bool ok = true;
-    char eb[256];
     int rc = s7c_read(c->cli, ri, nr);
     if (rc) ok = s7k_lost(c, rc, err);
     /* decode; addresses of refused ranges of several addresses are read again one by one */
@@ -369,7 +377,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
             if (!ri[k].result) {
                 decode_into(c, a, ri[k].data + (size_t)(a->start - r->start) * (size_t)unit_bytes(a->area), v);
             } else if (r->j - r->i == 1) {
-                bad(v, s7k_item_why(ri[k].result, eb, sizeof eb));
+                refused(v, ri[k].result);
             } else {
                 retry_of[nretry] = m;
                 retry[nretry++] = read_item(a, a->start, units(a));
@@ -383,7 +391,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
             const s7_addr *a = &items[retry_of[k]].a;
             gw_value *v = &out[items[retry_of[k]].index];
             if (!retry[k].result) decode_into(c, a, retry[k].data, v);
-            else bad(v, s7k_item_why(retry[k].result, eb, sizeof eb));
+            else refused(v, retry[k].result);
         }
     }
     for (size_t k = 0; k < nretry; k++) free(retry[k].data);

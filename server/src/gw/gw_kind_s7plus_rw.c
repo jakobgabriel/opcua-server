@@ -56,6 +56,7 @@ bool s7pk_read_values(void *p, const char *const *addresses, size_t n, gw_value 
         }
         if (!y) {
             s7pk_bad(&out[i], why ? why : "unknown symbol");
+            out[i].refused = true;
         } else if (y->kind == SYM_STRUCT || y->kind == SYM_ARRAY) {
             composite[ncomposite++] = i; /* read after the others, as JSON */
         } else {
@@ -121,6 +122,7 @@ bool s7pk_read_values(void *p, const char *const *addresses, size_t n, gw_value 
             gw_value_init(&out[a], j, GW_Q_GOOD);
         } else {
             s7pk_bad(&out[a], why ? why : "no value");
+            out[a].refused = r != NULL;
         }
         i += cnt;
     }

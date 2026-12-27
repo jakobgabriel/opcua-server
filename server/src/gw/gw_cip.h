@@ -131,7 +131,12 @@ typedef struct {
 
 /* A CIP reply (reply bit set, extended status inside the buffer); false otherwise. */
 bool cip_parse_reply(const uint8_t *buf, size_t n, cip_reply *out);
-const char *cip_status_text(uint8_t status, uint16_t ext); /* never NULL */
+const char *cip_status_text(uint8_t status, uint16_t ext);
+/* The status of a read says that the controller does not have or give this tag. */
+static inline bool cip_no_such_tag(uint8_t status, uint16_t ext) {
+    return status == 0x04 || status == 0x05 || status == 0x0F || status == 0x16 || status == 0x26 ||
+           (status == 0xFF && (ext == 0x2104 || ext == 0x2105 || ext == 0x2107));
+} /* never NULL */
 
 /* Multiple Service Packet to the Message Router around n requests. Returns 0 if it does not fit. */
 size_t cip_msp_build(uint8_t *buf, size_t cap, const uint8_t *const *reqs, const size_t *lens, int n);

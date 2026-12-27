@@ -19,6 +19,7 @@ discovers its items by itself and follows when items appear or go away.
 | `ads-to-opcua` | `ads` connector | the hub's server (tags) | The declared `points`, on change by ADS device notifications; structures and arrays as one variable per member with `expand`; see [Beckhoff ADS](beckhoff-ads.md#the-ads-to-opcua-bridge) |
 | `fins-to-opcua` | `fins` connector | the hub's server (tags) | The declared `points` of an Omron PLC, polled with one batched read, with `scale`/`offset` and write-back; see [Omron FINS](omron-fins.md#the-fins-to-opcua-bridge) |
 | `melsec-to-opcua` | `melsec` connector | the hub's server (tags) | The declared `points` of a Mitsubishi PLC, polled with one batched read, with `scale`/`offset` and write-back; see [Mitsubishi MELSEC](mitsubishi-melsec.md#the-melsec-to-opcua-bridge) |
+| `keyence-to-opcua` | `keyence` connector | the hub's server (tags) | The declared `points` of a Keyence KV, polled with batched reads, with `scale`/`offset` and write-back; see [Keyence KV](keyence-kv.md#the-keyence-to-opcua-bridge) |
 | `bacnet-to-opcua` | `bacnet` connector | the hub's server (tags) | The declared `points` of a BACnet device (objects and properties), polled with ReadPropertyMultiple, with `scale`/`offset` and write-back at a priority; see [BACnet/IP](bacnet.md#the-bacnet-to-opcua-bridge) |
 | `pccc-to-opcua` | `pccc` connector | the hub's server (tags) | The declared `points` of an SLC 500 or MicroLogix (data file elements, timer, counter and control members, bits), polled with batched typed reads, with `scale`/`offset` and write-back; see [Allen-Bradley SLC 500 / MicroLogix](allen-bradley-pccc.md#the-pccc-to-opcua-bridge) |
 | `cip-to-opcua` | `cip` connector | the hub's server (tags) | The declared `points` of a Logix controller (tags, members, elements, bits), polled with one read packed into Multiple Service Packets, with `scale`/`offset` and write-back; see [Allen-Bradley / EtherNet/IP](allen-bradley-cip.md#the-cip-to-opcua-bridge) |
@@ -341,6 +342,48 @@ The WebSocket twin of `mqtt-to-opcua`: messages `{"topic": ..., "value": ...}` (
   a point is removed from the list.
 - Refused with 422: duplicate names, invalid addresses, a `writable` discrete input or input
   register, `scale`/`offset` on a string or Boolean point.
+
+## Poll rates
+
+Machines mix fast values (positions), normal ones and slow ones (counters, settings). In the bridges
+from a PLC (`modbus-`, `s7-`, `s7plus-`, `ads-`, `fins-`, `melsec-`, `keyence-`, `cip-`, `pccc-` and
+`bacnet-to-opcua`) each point can have its own rate:
+
+```json
+"source": {
+  "connector": "press1",
+  "poll_interval_ms": 1000,
+  "rates": {"fast": 100, "slow": 10000},
+  "points": [
+    {"name": "Position", "address": "hr/10", "rate": "fast"},
+    {"name": "Temp", "address": "hr/20"},
+    {"name": "PartsTotal", "address": "hr/30:uint32", "rate": "slow"}
+  ]
+}
+```
+
+- `rates` names up to 32 intervals in ms. A point without `rate` is read every `poll_interval_ms`.
+- Each rate is read on its own, batched as usual.
+- **A large slow group does not hold up a fast one.** The device answers one read after the other, so
+  the slower groups are read in parts that take about as long as the fastest interval (at least 100 ms).
+  The fast group goes in between and may come late by one part.
+- A written point is read back at once, whatever its rate. The points without a `rate` are polled
+  again then, so that a state that follows from a command shows at once.
+- In `ads-to-opcua` a rate is the notification cycle in place of `cycle_time_ms`: TwinCAT sends changes
+  at most that often.
+- A point with `expand` gives its rate to all its members.
+
+`GET /api/v1/bridges/{id}` shows under `polling` whether the device keeps up (not for `ads-to-opcua`):
+
+```json
+"polling": [
+  {"rate": "default", "interval_ms": 1000, "points": 1, "polls": 3600, "errors": 0, "overruns": 0, "last_ms": 12},
+  {"rate": "fast", "interval_ms": 100, "points": 1, "polls": 35990, "errors": 0, "overruns": 10, "last_ms": 9}
+]
+```
+
+`overruns` counts the times a poll was due while the one before was still running; it is then left out.
+If the number keeps growing, choose a longer interval or fewer points.
 
 ## Methods and events
 

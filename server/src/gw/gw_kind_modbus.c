@@ -95,6 +95,7 @@ static void trace(void *ctx, bool sent, const uint8_t *f, size_t n) {
 static void stop(void *p) {
     mbc *m = p;
     mbcl_close(m->cli);
+    mbh_free(&m->holes);
     free(m);
 }
 
@@ -160,10 +161,20 @@ static void *start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
     return m;
 }
 
+static int space_of(const mb_addr *a) { return a->unit * 16 + (int)a->table; }
+
 static void bad(gw_value *v, const char *why) {
     gw_value_clear(v);
     gw_value_init(v, NULL, GW_Q_BAD);
     v->status_detail = strdup(why);
+}
+
+/* A read of one address that failed; the exceptions 1 to 3 mean the device does not have it. */
+static void refused(mbc *m, gw_value *v, const mb_addr *a, int result) {
+    char eb[128];
+    bad(v, mbcl_strerror(result, eb, sizeof eb));
+    v->refused = result >= MBCL_E_EXCEPTION(1) && result <= MBCL_E_EXCEPTION(3);
+    if (v->refused) mbh_add(&m->holes, space_of(a), a->offset, a->offset + mb_count(a));
 }
 
 /* Track consecutive timeouts: degraded while they last; on TCP, reconnect after
@@ -249,6 +260,19 @@ static void decode_into(gw_value *v, const mb_addr *a, const uint16_t *regs) {
     gw_value_init(v, mb_decode(a, regs), GW_Q_GOOD);
 }
 
+/* The device refused a batch, but every address of it alone was answered: it does not have the
+ * registers in between, so they are not read again. */
+static void learn_gaps(mbc *m, const item *it, size_t n, const gw_value *out) {
+    for (size_t i = 0; i < n; i++)
+        if (out[it[i].index].quality == GW_Q_BAD) return;
+    int end = it[0].a.offset + mb_count(&it[0].a);
+    for (size_t i = 1; i < n; i++) {
+        mbh_add(&m->holes, space_of(&it[i].a), end, it[i].a.offset);
+        int e = it[i].a.offset + mb_count(&it[i].a);
+        if (e > end) end = e;
+    }
+}
+
 static bool read_values(void *p, const char *const *addresses, size_t n, gw_value *out, gw_err *err) {
     mbc *m = p;
     item *items = calloc(n ? n : 1, sizeof *items);
@@ -276,7 +300,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
             const mb_addr *a = &items[j].a;
             int e = a->offset + mb_count(a);
             if (a->unit != first->unit || a->table != first->table || a->offset > end + m->max_gap ||
-                (e > end ? e : end) - start > limit)
+                (e > end ? e : end) - start > limit || mbh_hit(&m->holes, space_of(a), end, a->offset))
                 break;
             if (e > end) end = e;
         }
@@ -300,7 +324,6 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
     mbcl_req *one = NULL;
     size_t *who = NULL;
     uint16_t *oregs = NULL;
-    char eb[128];
     for (size_t b = 0; b < nb && ok; b++) {
         int r = rq[b].result;
         if (!r) {
@@ -319,7 +342,7 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
                 who[nr++] = k;
             }
         } else {
-            for (size_t k = bs[b].i; k < bs[b].j; k++) bad(&out[items[k].index], mbcl_strerror(r, eb, sizeof eb));
+            for (size_t k = bs[b].i; k < bs[b].j; k++) refused(m, &out[items[k].index], &items[k].a, r);
         }
     }
     if (ok && nr) {
@@ -328,8 +351,10 @@ static bool read_values(void *p, const char *const *addresses, size_t n, gw_valu
         for (size_t q = 0; q < nr && ok; q++) {
             const item *it = &items[who[q]];
             if (!one[q].result) decode_into(&out[it->index], &it->a, one[q].regs);
-            else bad(&out[it->index], mbcl_strerror(one[q].result, eb, sizeof eb));
+            else refused(m, &out[it->index], &it->a, one[q].result);
         }
+        for (size_t b = 0; b < nb && ok; b++)
+            if (rq[b].result >= MBCL_E_EXCEPTION(1) && rq[b].result <= MBCL_E_EXCEPTION(4)) learn_gaps(m, items + bs[b].i, bs[b].j - bs[b].i, out);
     }
     free(one);
     free(who);

@@ -2,7 +2,7 @@
 
 A write to a PLC can move a machine. This page is about limiting what the gateway may write, seeing
 who wrote what, and stopping all writes at once. It applies to every connector kind whose other end
-is a device: `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`, `cip`, `pccc` and `bacnet`.
+is a device: `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`, `keyence`, `cip`, `pccc` and `bacnet`.
 
 A write can reach a PLC on four ways: the [REST API](rest-api.md#connectors), a
 [route](rest-api.md#routes) from a tag, a [bridge](bridges.md) point with `writable: true`, and a
@@ -98,6 +98,7 @@ does not answer that, nothing is written.
 | `ads` | not in RUN | ADS state ERROR |
 | `fins` | PROGRAM mode | fatal error |
 | `melsec` | STOP or PAUSE | not reported |
+| `keyence` | PROGRAM | not reported (the PLC's error number does not tell how serious it is) |
 | `cip` | PROGRAM mode | major fault |
 | `pccc` | program or test mode | major error |
 | `bacnet` | download required or in progress | non-operational |
@@ -179,6 +180,49 @@ This keeps operators from mistakes and from acting alone. It does not bind an `a
 the policy itself, and the notes on [patterns](#patterns) count here too: another spelling of the
 address is another address. Methods have no four-eyes: allow them or leave them out.
 
+## Bursts of writes
+
+A PLC takes a few milliseconds to a few tens for a write. Dragging a slider makes them faster than
+that, and they wait. By default every write is sent, in the order it was made, taking turns with the
+reads. `writes` in the config of the connector changes that:
+
+```json
+{"id": "press1", "kind": "s7", "config": {"host": "10.0.0.5",
+  "writes": {"coalesce": true, "ordered": ["DB10.DBW20"], "priority": "writes"}}}
+```
+
+| Key | Default | |
+|---|---|---|
+| `coalesce` | `false` | A newer write drops the one that still waits for the same address. |
+| `ordered` | `[]` | [Patterns](#patterns) of addresses of which every write is sent as well, e.g. command words and counters. |
+| `priority` | `fair` | `fair`: writes and reads in the order they came. `writes`: waiting writes go before the next read. |
+
+What a burst does with `coalesce`:
+
+- **Only the last value arrives**, and with it all that the PLC had already been given: 100 writes in
+  50 ms to a PLC that needs 20 ms for each are 4 or fewer. What arrives is part of what was sent, in
+  the same order, so the last write always comes last.
+- **Pulses all arrive.** `true`, `false`, `0` and `1` are always sent, also inside arrays and structures.
+- **A trigger finds the values set before it.** Nothing written before a Boolean, an `ordered` address
+  or a method call is dropped for a write after it. Two recipes, each followed by its start bit, both
+  arrive.
+- **If a number triggers something in the PLC, list its address in `ordered`.** The server cannot know
+  that `8` is a command.
+- Writes to addresses with a `max_step` and those a second person confirmed are always sent. So are
+  writes with other options, e.g. another BACnet priority.
+- The same address in two spellings counts as two addresses.
+
+A write that was dropped is not an error: REST answers 200 with `{"ok": true, "superseded": true}`, the
+[audit](#audit) has it as `superseded`, and `writes_coalesced` in the connector's status counts them.
+An OPC UA client is not told. The write counted for `rate` when it was made. After an outage the
+writes held by `max_queue` are treated the same way.
+
+With `priority: writes`, writes wait for the read that is running, not for those behind it. If they
+never stop, a read still gets its turn at least every second.
+
+Changing `writes` does not reconnect. `coalesce` and `priority` apply to PLCs and other devices, not to
+`mqtt`, `opcua` and the other kinds, which send every value.
+
 ## What a refused write looks like
 
 | Code | Status | |
@@ -229,6 +273,7 @@ curl -s "$HUB/api/v1/audit/writes?connector=press1&limit=1" -H "$AUTH"
 | `edge_command` | `unverified`: commands an edge [refused](edge-fleet.md#signed-write-commands) (`op` is `command`) |
 
 `result` is `written`, `verified` (read back), `queued` (a second record follows when it is sent),
+`superseded` (not made: a [newer one](#bursts-of-writes) took its place),
 `held` (waits for a [second person](#four-eyes-writes)), `rejected` or `expired` (nobody confirmed it),
 `refused`, `failed` (the PLC or the connection; `code` and `message` say why) or `mismatch`
 (`verify` read another value, see `read_back`). The records of a four-eyes write share a `hold_id`;
@@ -371,6 +416,7 @@ bypasses the gateway.
 | `ads` | An ADS route only for the gateway, with a Windows user of its own. |
 | `fins` | *FINS write protection via network* in the PLC settings, where the CPU has it, with the gateway's node as exception. |
 | `melsec` | *Enable online change* in the Ethernet settings only when writes are needed; a remote password. |
+| `keyence` | Host Link has no password: let only the gateway reach the upper link port. |
 | `cip` | *External Access* of each tag: `Read Only`, or `None`. The key switch in RUN does not stop writes to tags. |
 | `pccc` | Data file protection (*Constant* or *Static*) in RSLogix 500 for files that are only read. |
 | `bacnet` | A `write_priority` with a higher number (weaker) than the building's own logic uses; write `null` to give the value back. |
