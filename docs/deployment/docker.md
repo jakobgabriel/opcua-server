@@ -30,6 +30,13 @@ docker build -t opcua-server -f docker/Dockerfile .
 docker build -t opcua-server --build-arg OPEN62541_TAG=v1.4.6 --build-arg ALPINE_VERSION=3.20 -f docker/Dockerfile .
 ```
 
+The image has all connectors. For one with fewer, name them
+([Connector modules](../connector-modules.md#choosing-the-modules-of-a-build)):
+
+```bash
+docker build -t opcua-server:s7 --build-arg CONNECTORS=s7,modbus -f docker/Dockerfile .
+```
+
 Behind a proxy that build containers cannot reach directly, pass `--network host` (and the
 proxy's CA, if it intercepts TLS).
 

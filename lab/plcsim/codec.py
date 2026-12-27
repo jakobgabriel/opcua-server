@@ -12,7 +12,7 @@ import struct
 
 S7_TYPES = {"int": ">h", "word": ">H", "dint": ">i", "dword": ">I", "real": ">f", "lreal": ">d"}
 ADS_TYPES = {"BOOL": "<?", "INT": "<h", "UINT": "<H", "DINT": "<i", "UDINT": "<I", "REAL": "<f", "LREAL": "<d"}
-# the s7plus emulator's DBs (server/tests/fixtures/s7plus_emulator.py): member -> (db, offset, type, bit)
+# the s7plus emulator's DBs (server/connectors/s7plus/tests/s7plus_emulator.py): member -> (db, offset, type, bit)
 S7PLUS = {
     "Data.temperature": (1, 0, "Real", 0), "Data.count": (1, 4, "Int", 0), "Data.running": (1, 6, "Bool", 1),
     "Data.setpoint": (1, 264, "Real", 0), "Data.big": (1, 268, "DInt", 0),

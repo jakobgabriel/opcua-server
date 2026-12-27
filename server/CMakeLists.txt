@@ -89,6 +89,7 @@ set(GW_SRC
     src/gw/gw_api_tags.c
     src/gw/gw_conns.c
     src/gw/gw_kinds.c
+    src/gw/gw_modules.c
     src/gw/gw_mqtt.c
     src/gw/gw_mqtt_io.c
     src/gw/gw_mqtt_out.c
@@ -96,62 +97,6 @@ set(GW_SRC
     src/gw/gw_mqtt_props.c
     src/gw/gw_mqtt_topic.c
     src/gw/gw_kind_mqtt.c
-    src/gw/gw_kind_rest.c
-    src/gw/gw_modbus.c
-    src/gw/gw_mbclient.c
-    src/gw/gw_mbclient_pdu.c
-    src/gw/gw_mbclient_serial.c
-    src/gw/gw_kind_modbus.c
-    src/gw/gw_kind_modbus_holes.c
-    src/gw/gw_kind_modbus_call.c
-    src/gw/gw_s7.c
-    src/gw/gw_s7_value.c
-    src/gw/gw_s7_udt.c
-    src/gw/gw_s7_scl.c
-    src/gw/gw_s7comm.c
-    src/gw/gw_s7comm_rw.c
-    src/gw/gw_s7comm_ud.c
-    src/gw/gw_s7comm_ctl.c
-    src/gw/gw_s7comm_blocks.c
-    src/gw/gw_kind_s7.c
-    src/gw/gw_kind_s7_info.c
-    src/gw/gw_kind_s7_call.c
-    src/gw/gw_kind_s7_udts.c
-    src/gw/gw_s7plus.c
-    src/gw/gw_s7plus_req.c
-    src/gw/gw_s7plus_resp.c
-    src/gw/gw_s7plus_types.c
-    src/gw/gw_s7plus_names.c
-    src/gw/gw_s7plus_value.c
-    src/gw/gw_s7plus_conn.c
-    src/gw/gw_s7plus_session.c
-    src/gw/gw_kind_s7plus.c
-    src/gw/gw_kind_s7plus_rw.c
-    src/gw/gw_kind_s7plus_browse.c
-    src/gw/gw_ads.c
-    src/gw/gw_kind_ads.c
-    src/gw/gw_fins.c
-    src/gw/gw_kind_fins.c
-    src/gw/gw_keyence.c
-    src/gw/gw_keyence_reply.c
-    src/gw/gw_kind_keyence.c
-    src/gw/gw_kind_keyence_io.c
-    src/gw/gw_melsec.c
-    src/gw/gw_bacnet.c
-    src/gw/gw_bacnet_value.c
-    src/gw/gw_bacnet_frame.c
-    src/gw/gw_kind_bacnet.c
-    src/gw/gw_kind_bacnet_io.c
-    src/gw/gw_kind_bacnet_browse.c
-    src/gw/gw_melsec_frame.c
-    src/gw/gw_kind_melsec.c
-    src/gw/gw_kind_melsec_io.c
-    src/gw/gw_pccc.c
-    src/gw/gw_pccc_frame.c
-    src/gw/gw_kind_pccc.c
-    src/gw/gw_kind_pccc_io.c
-    src/gw/gw_cip.c
-    src/gw/gw_kind_cip.c
     src/gw/gw_kind_opcua.c
     src/gw/gw_ua_monitor.c
     src/gw/gw_kind_ws.c
@@ -186,65 +131,33 @@ set(GW_SRC
     src/gw/gw_bridge_ua_src.c
     src/gw/gw_bridge_ua_topic.c
     src/gw/gw_bridge_ua_sp.c
-    src/gw/gw_bridge_mb_in.c
-    src/gw/gw_bridge_s7_in.c
-    src/gw/gw_bridge_s7plus_in.c
-    src/gw/gw_bridge_s7plus_in_expand.c
-    src/gw/gw_bridge_ads_in.c
-    src/gw/gw_bridge_fins_in.c
-    src/gw/gw_bridge_cip_in.c
-    src/gw/gw_bridge_keyence_in.c
-    src/gw/gw_panasonic.c
-    src/gw/gw_panasonic_frame.c
-    src/gw/gw_kind_panasonic.c
-    src/gw/gw_kind_panasonic_io.c
-    src/gw/gw_bridge_panasonic_in.c
-    src/gw/gw_bridge_melsec_in.c
-    src/gw/gw_bridge_pccc_in.c
-    src/gw/gw_bridge_bacnet_in.c
     src/gw/gw_cfgsrc.c
     src/gw/gw_nodesets.c
     src/gw/gw_bindings.c
 )
 
 # Schemas and the OpenAPI document are compiled into the binary.
-set(GW_RESOURCES
-    "main_schema|${CMAKE_CURRENT_SOURCE_DIR}/../config/schema/opcua-server.schema.json"
-    "openapi|${CMAKE_CURRENT_SOURCE_DIR}/schema/openapi.json"
-    "kind_ads|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/ads.json"
-    "kind_fins|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/fins.json"
-    "kind_keyence|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/keyence.json"
-    "kind_panasonic|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/panasonic.json"
-    "kind_melsec|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/melsec.json"
-    "kind_pccc|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/pccc.json"
-    "kind_bacnet|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/bacnet.json"
-    "kind_cip|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/cip.json"
-    "kind_opcua|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/opcua.json"
-    "kind_modbus|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/modbus.json"
-    "kind_mqtt|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/mqtt.json"
-    "kind_rest|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/rest.json"
-    "kind_s7|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/s7.json"
-    "kind_s7plus|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/s7plus.json"
-    "kind_sparkplug|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/sparkplug.json"
-    "kind_websocket|${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/websocket.json"
-)
-foreach(res ${GW_RESOURCES})
-    string(REPLACE "|" ";" parts "${res}")
-    list(GET parts 0 sym)
-    list(GET parts 1 input)
-    set(out ${CMAKE_CURRENT_BINARY_DIR}/res_${sym}.c)
-    add_custom_command(OUTPUT ${out}
-        COMMAND ${CMAKE_COMMAND} -DINPUT=${input} -DOUTPUT=${out} -DSYMBOL=gw_res_${sym}
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
-        DEPENDS ${input} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake
-        COMMENT "Embedding ${sym}")
-    list(APPEND GW_SRC ${out})
+include(cmake/connectors.cmake)
+gw_embed(main_schema ${CMAKE_CURRENT_SOURCE_DIR}/../config/schema/opcua-server.schema.json res)
+list(APPEND GW_SRC ${res})
+gw_embed(openapi ${CMAKE_CURRENT_SOURCE_DIR}/schema/openapi.json res)
+list(APPEND GW_SRC ${res})
+foreach(kind mqtt opcua sparkplug websocket) # the core's own transports
+    gw_embed(kind_${kind} ${CMAKE_CURRENT_SOURCE_DIR}/schema/connectors/${kind}.json res)
+    list(APPEND GW_SRC ${res})
 endforeach()
 
-add_library(gw_core STATIC ${GW_SRC})
-target_include_directories(gw_core PUBLIC src/gw ${CJSON_DIR})
+# The other connector kinds are modules of their own (connectors/).
+gw_load_connectors()
+get_property(GW_CONNECTOR_LIBS GLOBAL PROPERTY GW_CONNECTOR_LIBRARIES)
+if(GW_CONNECTOR_LIBS)
+    list(REMOVE_DUPLICATES GW_CONNECTOR_LIBS)
+endif()
+
+add_library(gw_core STATIC ${GW_SRC} ${GW_CONNECTOR_SRC})
+target_include_directories(gw_core PUBLIC src/gw api ${CJSON_DIR})
 target_link_libraries(gw_core PUBLIC open62541::open62541 cjson_local
-    PkgConfig::LWS PkgConfig::CURL OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS} m)
+    PkgConfig::LWS PkgConfig::CURL OpenSSL::SSL OpenSSL::Crypto Threads::Threads ${GW_CONNECTOR_LIBS} ${CMAKE_DL_LIBS} m)
 
 # Certificate generation (srv_cert.c) uses mbedTLS directly; open62541 is built on it.
 find_path(MBEDTLS_INCLUDE_DIR mbedtls/x509_crt.h)
@@ -280,31 +193,42 @@ if(OPCUA_SERVER_TESTS)
     # libmodbus is a test peer only (an independent Modbus server); the server has its own client.
     pkg_check_modules(MODBUS REQUIRED IMPORTED_TARGET libmodbus)
     add_executable(test_gw_core tests/test_gw_core.c)
-    target_include_directories(test_gw_core PRIVATE tests)
+    target_include_directories(test_gw_core PRIVATE tests api/testing)
     target_link_libraries(test_gw_core PRIVATE gw_core)
     target_compile_definitions(test_gw_core PRIVATE SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     add_test(NAME gw_core COMMAND test_gw_core)
     add_executable(test_writes tests/test_writes.c src/srv_write_rights.c)
-    target_include_directories(test_writes PRIVATE tests include src)
+    target_include_directories(test_writes PRIVATE tests api/testing include src)
     target_link_libraries(test_writes PRIVATE gw_core)
     add_test(NAME writes COMMAND test_writes)
     add_executable(test_quarantine tests/test_quarantine.c)
-    target_include_directories(test_quarantine PRIVATE tests)
+    target_include_directories(test_quarantine PRIVATE tests api/testing)
     target_link_libraries(test_quarantine PRIVATE gw_core)
     add_test(NAME quarantine COMMAND test_quarantine)
     add_executable(test_wqueue tests/test_wqueue.c)
-    target_include_directories(test_wqueue PRIVATE tests)
+    target_include_directories(test_wqueue PRIVATE tests api/testing)
     target_link_libraries(test_wqueue PRIVATE gw_core)
     add_test(NAME wqueue COMMAND test_wqueue)
+
+    # unit tests of the connector modules
+    foreach(c ${GW_CONNECTORS})
+        get_property(tests GLOBAL PROPERTY GW_CONNECTOR_${c}_TESTS)
+        foreach(f ${tests})
+            get_filename_component(t ${f} NAME_WE)
+            gw_connector_program(${t} ${c} ${f})
+            add_test(NAME connector_${t} COMMAND ${t})
+        endforeach()
+    endforeach()
 
     # libmosquitto is a test peer only too: an independent MQTT client that checks ours interoperates.
     pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)
     # End-to-end: the binary against Mosquitto and scripted peers (needs mosquitto).
     add_executable(test_e2e tests/test_e2e.c tests/snap7_peer.c)
-    target_include_directories(test_e2e PRIVATE tests)
+    target_include_directories(test_e2e PRIVATE tests api/testing)
     target_link_libraries(test_e2e PRIVATE gw_core PkgConfig::MODBUS PkgConfig::MOSQ)
     target_compile_definitions(test_e2e PRIVATE OPCUA_SERVER_BIN="$<TARGET_FILE:opcua-server>"
-        FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+        FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        CONNECTORS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/connectors")
     add_dependencies(test_e2e opcua-server)
     add_test(NAME e2e COMMAND test_e2e $<TARGET_FILE:opcua-server>)
     set_tests_properties(e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
@@ -324,10 +248,24 @@ if(OPCUA_SERVER_FUZZ)
     target_compile_options(cjson_local PRIVATE ${FUZZ_FLAGS})
     # gw_core is instrumented for the fuzzer here: the server binaries are not built in this tree
     set_target_properties(opcua-server PROPERTIES EXCLUDE_FROM_ALL ON)
-    foreach(t sp_decode sp_topic mqtt nodeset_scan value parsers config s7 s7comm s7plus modbus ads fins cip melsec keyence panasonic bacnet pccc edge kube write_policy)
+    foreach(c ${GW_CONNECTORS})
+        target_compile_options(connector_${c} PRIVATE ${FUZZ_FLAGS})
+    endforeach()
+    function(gw_fuzz_target target)
+        target_include_directories(${target} PRIVATE api/testing)
+        target_compile_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
+        target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined)
+        target_link_libraries(${target} PRIVATE gw_core)
+    endfunction()
+    foreach(t sp_decode sp_topic mqtt nodeset_scan value parsers config edge kube write_policy)
         add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.c)
-        target_compile_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
-        target_link_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined)
-        target_link_libraries(fuzz_${t} PRIVATE gw_core)
+        gw_fuzz_target(fuzz_${t})
+    endforeach()
+    foreach(c ${GW_CONNECTORS})
+        get_property(targets GLOBAL PROPERTY GW_CONNECTOR_${c}_FUZZ)
+        foreach(t ${targets})
+            gw_connector_program(fuzz_${t} ${c} tests/fuzz_${t}.c)
+            gw_fuzz_target(fuzz_${t})
+        endforeach()
     endforeach()
 endif()

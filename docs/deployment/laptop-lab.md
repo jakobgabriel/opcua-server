@@ -48,7 +48,7 @@ Everything is in [`lab/`](https://github.com/jakobgabriel/opcua-server/tree/main
 | `lab/line.json` | The line: each PLC, its protocol, address, and variables. Everything else is generated from it. |
 | `lab/docker-compose.yml` | The services. Every port is published on `127.0.0.1` only. |
 | `lab/config/gateway.json` | Generated: the gateway's connectors, one bridge per PLC into the UNS, and the UNS to MQTT. |
-| `lab/plcsim/` | The PLC container: the repository's protocol emulators (`server/tests/fixtures`) and S7 servers. |
+| `lab/plcsim/` | The PLC container: the repository's protocol emulators (`server/connectors/*/tests`) and S7 servers. |
 | `lab/nodered/` | The line simulation: the machine programs (`src/`), the head PLC's program, the Modbus PLCs. |
 | `lab/leitstand/` | The Leitstand and the line dashboard (`src/*.vue`), and their logic (`src/*.js`). |
 | `lab/tools/gen_lab.py` | Writes `gateway.json` and both `flows.json` from `line.json` and `src/`. |

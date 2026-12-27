@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "gw_conn.h"
+#include "gw_conns.h"
 #include "gw_mqtt.h"
 
 typedef struct {

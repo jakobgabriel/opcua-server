@@ -37,7 +37,7 @@ plus vendor quirks.
 
 ## How a protocol fits in
 
-Every connector kind implements `gw_conn_kind` (`server/src/gw/gw_conn.h`):
+Every connector is a [module](connector-modules.md) that implements `gw_conn_kind` (`server/api/gw_conn.h`):
 
 - capabilities (`read`, `write`, `subscribe`, `browse`, `call`, ...);
 - an address syntax with validation and wildcard matching;

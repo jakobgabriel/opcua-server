@@ -4,7 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "gw_bridge.h"
+#include "gw_bridges.h"
+#include "gw_tags.h"
 
 /* ------------------------------------------------------------ connector operations */
 
@@ -86,4 +87,12 @@ void gw_bridge_write(gw_bridge *b, const char *conn_id, const char *address, con
     gw_value_copy(&op->value, v);
     op->options = options;
     gw_bridge_run(b, conn_id, op, write_cb, (void *)warn_code, NULL);
+}
+
+/* ------------------------------------------------------------ tags, for connector modules */
+
+gw_tag *gw_bridge_find_tag(gw_bridge *b, const char *name) { return gw_tags_find(b->gw->tags, name); }
+
+bool gw_bridge_replace_tag(gw_bridge *b, const char *name, cJSON *spec, gw_err *err) {
+    return gw_tags_replace(b->gw->tags, name, spec, err) != NULL;
 }

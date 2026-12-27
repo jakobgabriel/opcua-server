@@ -8,7 +8,7 @@ s7_chaos.py s7 PORT SECONDS
     references, broken TPKT lengths, garbage, late answers or a hang-up.
 
 s7_chaos.py proxy PORT TARGET_PORT SECONDS
-    A proxy in front of a real S7CommPlus PLC (the emulator of tests/fixtures/s7plus_emulator.py)
+    A proxy in front of a real S7CommPlus PLC (the emulator of server/connectors/s7plus/tests/s7plus_emulator.py)
     that corrupts the PLC's replies: flipped and inserted bytes, truncated, duplicated or
     split frames, stalls and hang-ups. Sessions get far enough to reach the connector's own
     S7CommPlus parser for every kind of reply.

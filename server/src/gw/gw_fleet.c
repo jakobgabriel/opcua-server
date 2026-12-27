@@ -11,9 +11,9 @@
 #include <unistd.h>
 
 #include "gw_api.h"
-#include "gw_bridge.h"
+#include "gw_bridges.h"
 #include "gw_cmd_auth.h"
-#include "gw_conn.h"
+#include "gw_conns.h"
 #include "gw_core.h"
 #include "gw_edge.h"
 #include "gw_fleet_deploy.h"

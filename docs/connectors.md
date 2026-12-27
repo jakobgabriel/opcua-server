@@ -645,27 +645,51 @@ time.
 
 ## Writing a connector kind
 
-A kind is a `gw_conn_kind` (see `server/src/gw/gw_conn.h`): a name, pure
-functions of the validated config (address checks, wildcard matching) and
-instance functions that run on the connector's own I/O thread. The runtime
-owns the lifecycle, reconnection with backoff, the offline write queue,
-statistics and secret masking, so a kind only connects, disconnects,
-validates addresses and moves data.
+A connector is a [module](connector-modules.md): a directory with a manifest, a schema document and
+the code. Its heart is a `gw_conn_kind` (`server/api/gw_conn.h`): a name, pure functions of the
+validated config (address checks, wildcard matching) and instance functions that run on the
+connector's own I/O thread. The runtime owns the lifecycle, reconnection with backoff, the offline
+write queue, statistics and secret masking, so a kind only connects, disconnects, validates
+addresses and moves data.
 
-1. Describe it in `server/schema/connectors/<kind>.json`: `id`, `title`,
-   `version`, `capabilities`, `address_syntax` and the `config_schema`
-   (`"x-secret": true` marks secrets). Add it to `GW_RESOURCES` in
-   `server/CMakeLists.txt` so it is compiled in.
-2. Implement it in `server/src/gw/gw_kind_<kind>.c`:
+`examples/connector-memory` is a complete one, with a unit test. Copy it and:
+
+1. Declare it in `connector.cmake`. The name is the kind's; `API` is the version of the connector API
+   (`GW_CONNECTOR_API` in `server/api/gw_module.h`) it was written for:
+
+   ```cmake
+   gw_connector(memory
+       API 1
+       KIND gw_kind_memory
+       SOURCES src/gw_kind_memory.c
+       TESTS tests/test_memory.c)
+   ```
+
+   `LIBRARIES` adds libraries, `BRIDGE` the symbol of its bridge, `FUZZ` fuzz targets
+   (`tests/fuzz_<name>.c`, seeds in `tests/corpus/<name>`).
+2. Describe it in `kind.json`: `id`, `title`, `version`, `capabilities`, `address_syntax` and the
+   `config_schema` (`"x-secret": true` marks secrets).
+3. Implement it. The functions of the memory connector:
 
 ```c
-#include "gw_conn.h"
+typedef struct {
+    gw_conn_ctx *x;
+    cJSON *store;
+} mem;
 
-typedef struct { gw_conn_ctx *x; cJSON *store; } mem;
+/* Gateway thread, a pure function of the config: is this an address? */
+static bool mem_validate(const cJSON *config, const char *address, gw_addr_role role, gw_err *err) {
+    (void)config, (void)role;
+    return *address ? true : gw_invalid_address(err, address, "empty");
+}
 
+/* I/O thread: connect. NULL with GW_E_IO is tried again with backoff, with GW_E_PERMANENT it is not. */
 static void *mem_start(gw_conn_ctx *x, const cJSON *config, gw_err *err) {
-    (void)err;                       /* fail with GW_E_IO (retried) or GW_E_PERMANENT */
     mem *m = calloc(1, sizeof *m);
+    if (!m) {
+        gw_fail(err, GW_E_IO, 0, "out of memory");
+        return NULL;
+    }
     m->x = x;
     m->store = cJSON_Duplicate(cJSON_GetObjectItem(config, "initial"), true);
     if (!m->store) m->store = cJSON_CreateObject();
@@ -681,7 +705,7 @@ static void mem_stop(void *d) {
 static bool mem_write(void *d, const char *address, const gw_value *v, const cJSON *options, gw_err *err) {
     (void)options, (void)err;
     mem *m = d;
-    cJSON_DeleteItemFromObject(m->store, address);
+    cJSON_DeleteItemFromObjectCaseSensitive(m->store, address);
     cJSON_AddItemToObject(m->store, address, v->value ? cJSON_Duplicate(v->value, true) : cJSON_CreateNull());
     return true;
 }
@@ -690,19 +714,29 @@ static bool mem_read(void *d, const char *const *addresses, size_t n, gw_value *
     (void)err;
     mem *m = d;
     for (size_t i = 0; i < n; i++) {
-        const cJSON *v = cJSON_GetObjectItem(m->store, addresses[i]);
-        gw_value_init(&out[i], v ? cJSON_Duplicate(v, true) : NULL, v ? GW_Q_GOOD : GW_Q_BAD);
+        const cJSON *v = cJSON_GetObjectItemCaseSensitive(m->store, addresses[i]);
+        gw_value_set(&out[i], v ? cJSON_Duplicate(v, true) : NULL);
+        out[i].quality = v ? GW_Q_GOOD : GW_Q_BAD;
         gw_value_stamp(&out[i]);
     }
     return true;
 }
 
-const gw_conn_kind gw_kind_memory = {.kind = "memory", .start = mem_start, .stop = mem_stop,
-                                     .read = mem_read, .write = mem_write};
+const gw_conn_kind gw_kind_memory = {
+    .kind = "memory",
+    .validate_address = mem_validate,
+    .start = mem_start,
+    .stop = mem_stop,
+    .read = mem_read,
+    .write = mem_write,
+};
 ```
 
-3. Add `&gw_kind_memory` to the list in `server/src/gw/gw_kinds.c` and the
-   file to `GW_SRC` in `server/CMakeLists.txt`.
+4. Build the server with it: `-DOPCUA_EXTRA_CONNECTORS=/path/to/connector-memory`, or put the
+   directory into `server/connectors`. There is no list to add it to. Then
+   `ctest --test-dir build -R connector_` runs the unit tests of all modules.
+5. For a connector in this repository: its docs page and its line in `ci/connector_docs.py`, an
+   end-to-end scenario, and `python3 ci/connector_schemas.py` when it has a bridge.
 
 Subscriptions report values with `gw_conn_deliver(x, key, address, &value)`
 from any thread; a lost connection is reported with `gw_conn_lost(x, ...)`,

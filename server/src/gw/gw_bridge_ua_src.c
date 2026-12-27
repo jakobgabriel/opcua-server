@@ -14,7 +14,7 @@
 #include <string.h>
 
 #include "gw_bridge_ua.h"
-#include "gw_conn.h"
+#include "gw_conns.h"
 
 #define EVENT_RETRY_MS 1000
 

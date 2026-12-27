@@ -11,7 +11,7 @@
 #include <string.h>
 
 #include "gw_bus.h"
-#include "gw_conn.h"
+#include "gw_conns.h"
 #include "gw_core.h"
 #include "gw_nodesets.h"
 #include "gw_state.h"

@@ -7,7 +7,7 @@
 #include <cJSON.h>
 #include <stdbool.h>
 
-#include "gw_conn.h"
+#include "gw_conns.h"
 #include "gw_err.h"
 
 typedef struct gw_wpol gw_wpol;

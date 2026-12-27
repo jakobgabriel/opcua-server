@@ -7,7 +7,7 @@ on:
   push:
     branches: [main, master]
   pull_request:
-    paths: ["server/**", "config/**", "ci/sanitize.sh", "ci/fuzz.sh", "ci/chaos.sh", "ci/chaos/**", "ci/build-snap7.sh", "ci/lsan.supp", ".github/workflows/robustness.yml"]
+    paths: ["server/**", "config/**", "ci/sanitize.sh", "ci/fuzz.sh", "ci/connector_modules.*", "examples/connector-memory/**", "ci/chaos.sh", "ci/chaos/**", "ci/build-snap7.sh", "ci/lsan.supp", ".github/workflows/robustness.yml"]
   schedule:
     - cron: "17 3 * * 1" # weekly long fuzz run
   workflow_dispatch:
@@ -58,8 +58,20 @@ jobs:
           echo "S7PLUS_PYTHON=$HOME/s7plus-venv/bin/python" >> "$GITHUB_ENV"
       - name: unit + end-to-end tests under ASan/UBSan
         run: E2E_THROUGHPUT_S=5 ci/sanitize.sh
+      - name: the compiled connector modules use only the connector API
+        run: python3 ci/connector_modules.py server/build-asan
       - name: chaos (malformed HTTP/WebSocket/MQTT/Modbus/S7/ADS/FINS/EtherNet/IP/MELSEC/Keyence/Panasonic/BACnet/PCCC, broker and PLC restarts) against the sanitizer build
         run: ci/chaos.sh server/build-asan/opcua-server ${{ github.event_name == 'schedule' && 900 || 120 }}
+
+  connector-modules:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - *deps
+      - *cache
+      - *build62541
+      - name: the server without connector modules, and with one built from outside the source tree
+        run: ci/connector_modules.sh
 
   fuzz:
     runs-on: ubuntu-24.04

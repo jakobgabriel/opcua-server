@@ -22,7 +22,7 @@
 #include <string.h>
 
 #include "gw_bridge_ua.h"
-#include "gw_conn.h"
+#include "gw_conns.h"
 #include "gw_loop.h"
 #include "gw_sp_codec.h"
 

@@ -9,7 +9,7 @@
 #include <cJSON.h>
 #include <stdbool.h>
 
-#include "gw_conn.h"
+#include "gw_conns.h"
 
 typedef struct gw_wqueue gw_wqueue;
 

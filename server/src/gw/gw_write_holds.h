@@ -5,7 +5,7 @@
 #ifndef GW_WRITE_HOLDS_H
 #define GW_WRITE_HOLDS_H
 
-#include "gw_conn.h"
+#include "gw_conns.h"
 
 /* Keep a copy of the write. Returns what the API shows of it ({hold_id, expires_at, ...}), NULL
  * with err when too many are waiting. */

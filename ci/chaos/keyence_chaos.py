@@ -3,7 +3,7 @@
 usage: keyence_chaos.py proxy <port> <target port> <seconds>
        keyence_chaos.py garbage <port> <seconds>
 
-proxy    sits between the connector and the KV emulator (server/tests/fixtures/keyence_emulator.py)
+proxy    sits between the connector and the KV emulator (server/connectors/keyence/tests/keyence_emulator.py)
          and corrupts what the PLC answers in Host Link over TCP: too few and too many values,
          numbers out of range, with signs, letters or many digits, error replies, other line ends
          and none, binary bytes, lines without an end, truncated, duplicated and split replies,

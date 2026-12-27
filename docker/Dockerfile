@@ -46,8 +46,11 @@ RUN cmake .. -G Ninja \
 
 COPY server /src/server
 COPY config/schema /src/config/schema
+# Which connector modules (server/connectors) the image has: all, none, or a list such as s7,modbus
+ARG CONNECTORS=all
 WORKDIR /src/server/build
 RUN cmake .. -G Ninja \
+    -DOPCUA_CONNECTORS="${CONNECTORS}" \
     -DCMAKE_BUILD_TYPE=Release \
     -DOPCUA_SERVER_TESTS=OFF \
     -DOPCUA_SERVER_EXAMPLES=OFF \

@@ -28,7 +28,7 @@ usage: plc_faults.py <opcua-server binary> <workdir> [plc ...]
 import json, os, socket, struct, subprocess, sys, threading, time, urllib.request, urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIX = os.path.join(HERE, "..", "server", "tests", "fixtures")
+CONNECTORS = os.path.join(HERE, "..", "server", "connectors")
 BIN, WORK = sys.argv[1], sys.argv[2]
 ONLY = sys.argv[3:]
 API, TOKEN = 15580, "faults-token"
@@ -145,7 +145,7 @@ class Plcs:
         d = os.path.join(WORK, name); os.makedirs(d, exist_ok=True); return d
 
     def start(self, name):
-        args = [sys.executable, os.path.join(FIX, f"{name}_emulator.py"), str(PLCS[name][0]), self.sdir(name)]
+        args = [sys.executable, os.path.join(CONNECTORS, name, "tests", f"{name}_emulator.py"), str(PLCS[name][0]), self.sdir(name)]
         self.procs[name] = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=open(os.path.join(WORK, name + ".log"), "a"))
 
     def stop(self, name):

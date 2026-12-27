@@ -52,6 +52,5 @@ char *gw_edge_topic(const char *edge_id, const char *leaf); /* uns/$edge/<id>/<l
 /* Whether s may be an edge id (also a Sparkplug id and a topic level). */
 bool gw_edge_valid_id(const char *s);
 /* The source bridge type for a connector kind, or NULL. */
-const char *gw_edge_bridge_type(const char *kind);
 
 #endif

@@ -22,7 +22,7 @@
 #include <string.h>
 #include <time.h>
 
-#include "gw_conn.h"
+#include "gw_conns.h"
 #include "gw_http.h"
 #include "gw_mqtt.h"
 

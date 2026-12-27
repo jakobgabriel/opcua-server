@@ -224,7 +224,7 @@ in front of four connectors and two bridges, under the sanitizers:
 
 ## Testing without a device
 
-`server/tests/fixtures/bacnet_emulator.py` emulates a BACnet/IP device with the Python standard
+`server/connectors/bacnet/tests/bacnet_emulator.py` emulates a BACnet/IP device with the Python standard
 library only:
 
 - Who-Is / I-Am, ReadProperty, ReadPropertyMultiple and WriteProperty with priority arrays and
@@ -245,7 +245,7 @@ The end-to-end scenario `test_bacnet` in `server/tests/test_e2e.c` covers:
 To try the connector by hand:
 
 ```bash
-python3 server/tests/fixtures/bacnet_emulator.py 47808 /tmp/bacnet
+python3 server/connectors/bacnet/tests/bacnet_emulator.py 47808 /tmp/bacnet
 # change a value, report a fault, go non-operational
 echo "ai:0 23.5" > /tmp/bacnet/poke
 echo "analog-input:0" > /tmp/bacnet/fault

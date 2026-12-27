@@ -3,6 +3,7 @@
 #include "fuzz_common.h"
 #include "gw_cmd_auth.h"
 #include "gw_edge.h"
+#include "gw_modules.h"
 #include "gw_fleet.h"
 #include "gw_sign.h"
 #include "gw_util.h"

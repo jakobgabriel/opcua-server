@@ -3,7 +3,7 @@
 
 Reads the line model (lab/line.json, $LINE_FILE) and starts one PLC per entry, listening on
 $EMU_HOST (default 0.0.0.0) at the entry's port, with the repository's protocol emulators
-(server/tests/fixtures, $EMULATORS):
+(server/connectors/*/tests, $EMULATORS):
 
     kind     PLC                                         memory
     ads      TwinCAT 3 (the head PLC)                     the entry's symbols (GVL_Line.*)

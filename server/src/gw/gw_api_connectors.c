@@ -4,7 +4,8 @@
 #include <string.h>
 
 #include "gw_api.h"
-#include "gw_conn.h"
+#include "gw_conns.h"
+#include "gw_modules.h"
 #include "gw_core.h"
 #include "gw_util.h"
 #include "gw_write_guard.h"
@@ -28,7 +29,7 @@ static void h_kind(gw_gateway *gw, gw_req *req, char **p) {
     cJSON *d = gw_conn_kind_describe(p[0]);
     if (!d) {
         gw_err err = {0};
-        gw_fail(&err, "unknown_connector_kind", 422, "no connector kind '%s' is registered", p[0]);
+        gw_fail_no_kind(&err, p[0]);
         gw_http_respond_err(req, &err);
         return;
     }

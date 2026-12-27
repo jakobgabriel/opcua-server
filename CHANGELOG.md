@@ -8,6 +8,13 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Connector modules**: each PLC and device connector (`ads`, `bacnet`, `cip`, `fins`, `keyence`, `melsec`,
+  `modbus`, `panasonic`, `pccc`, `rest`, `s7`, `s7plus`) is a directory of its own in `server/connectors` with
+  its codec, kind, bridge, schemas, unit tests, fuzz targets and emulator, and sees the server only through the
+  headers in `server/api`. `-DOPCUA_CONNECTORS=s7,modbus` (image: `--build-arg CONNECTORS=...`) builds a server
+  with fewer connectors, `-DOPCUA_EXTRA_CONNECTORS=<dir>` one with connectors from outside this repository, so a
+  connector can move to a repository of its own. A config that uses a kind the build does not have is refused
+  with `connector kind '<kind>' is not in this build`. `examples/connector-memory` is a module to start from.
 - **Panasonic FP PLCs**: the `panasonic` connector kind and the `panasonic-to-opcua` bridge, an own
   implementation of MEWTOCOL-COM over TCP and UDP for FP7, FP0H, FP-XH and others, with standard and expansion
   frames. Also an edge PLC kind. Tested against an emulator, not yet on a real PLC.
@@ -288,6 +295,9 @@ Notable changes to opcua-server. The format follows
 
 ### Changed
 
+- The emulators moved from `server/tests/fixtures` to `server/connectors/<kind>/tests`, the connector schemas
+  from `server/schema/connectors` to `server/connectors/<kind>/kind.json` (those of `opcua`, `mqtt`, `sparkplug`
+  and `websocket` stay). `s7plus` no longer uses code of `s7`.
 - **MQTT without libmosquitto**: the `mqtt` and `sparkplug` connectors, the MQTT bridges and the
   edge link use the server's own MQTT 3.1.1/5 client, written from the OASIS specifications, with
   TLS through OpenSSL. The image no longer contains libmosquitto (EPL-2.0); configs are unchanged.

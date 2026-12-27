@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep modules small: no C source or header under server/src has more than 500 lines.
+"""Keep modules small: no C source or header of the server (server/src, server/api, server/connectors) has more than 500 lines.
 
     python3 ci/module_size.py           fail on a file over the limit
     python3 ci/module_size.py --update  rewrite ci/module_size.allow to the files' sizes now
@@ -16,9 +16,12 @@ ALLOW = ROOT / "ci" / "module_size.allow"
 
 def sizes():
     out = {}
-    for p in sorted((ROOT / "server" / "src").rglob("*.[ch]")):
-        with open(p, "rb") as f:
-            out[p.relative_to(ROOT).as_posix()] = sum(1 for _ in f)
+    for top in ("src", "api", "connectors"):
+        for p in sorted((ROOT / "server" / top).rglob("*.[ch]")):
+            if top == "connectors" and p.parent.name == "tests":
+                continue
+            with open(p, "rb") as f:
+                out[p.relative_to(ROOT).as_posix()] = sum(1 for _ in f)
     return out
 
 

@@ -3,7 +3,7 @@
 usage: ads_chaos.py proxy <port> <target port> <seconds>
        ads_chaos.py garbage <port> <seconds>
 
-proxy    sits between the connector and the ADS emulator (server/tests/fixtures/ads_emulator.py)
+proxy    sits between the connector and the ADS emulator (server/connectors/ads/tests/ads_emulator.py)
          and corrupts what the PLC answers: AMS/TCP and AMS lengths that lie, read and
          read/write results whose length field lies, notification streams with lying stamp,
          sample and size counts, symbol and datatype tables with corrupted entry lengths,

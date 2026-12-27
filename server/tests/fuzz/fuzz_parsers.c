@@ -2,7 +2,6 @@
 #include "fuzz_common.h"
 #include "gw_cfgsrc.h"
 #include "gw_err.h"
-#include "gw_modbus.h"
 #include "gw_schema.h"
 #include "gw_uaconv.h"
 #include "gw_util.h"
@@ -11,14 +10,6 @@
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     char *a, *b;
     fz_split(data, size, &a, &b);
-
-    mb_defaults d = {1, 1, "cdab"};
-    mb_addr addr;
-    char *why = NULL;
-    (void)mb_parse_address(a, &d, &addr, &why);
-    free(why);
-    bool bs, ws;
-    (void)mb_parse_order(a, &bs, &ws);
 
     UA_NodeId id;
     if (gw_ua_nodeid_parse(a, &id)) {

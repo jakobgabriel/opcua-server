@@ -71,6 +71,8 @@ reproduces the bug.
   Connectors do their I/O on their own thread.
 - Errors that reach the API carry a stable `code`, an HTTP status and a message a user can act
   on.
+- A connector is a module in `server/connectors/<kind>` that sees only `server/api`
+  ([Connector modules](docs/connector-modules.md)); a new one starts from `examples/connector-memory`.
 - Configuration changes go into the JSON Schema (`config/schema`) and the
   [configuration reference](docs/config-reference.md). API changes go into the OpenAPI document
   (`server/schema/openapi.json`) and [REST API](docs/rest-api.md).

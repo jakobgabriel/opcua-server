@@ -2,7 +2,7 @@
 #ifndef GW_SCOPES_H
 #define GW_SCOPES_H
 
-#include "gw_conn.h"
+#include "gw_conns.h"
 
 /* Checks the scopes of a token entry (they may come from a tokens file, past the schema); NULL or
  * the reason why they are not valid. */

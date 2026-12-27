@@ -3,7 +3,7 @@
 usage: cip_chaos.py proxy <port> <target port> <seconds>
        cip_chaos.py garbage <port> <seconds>
 
-proxy    sits between the connector and the Logix emulator (server/tests/fixtures/cip_emulator.py)
+proxy    sits between the connector and the Logix emulator (server/connectors/cip/tests/cip_emulator.py)
          and corrupts what the controller answers: encapsulation lengths that lie, other commands,
          sessions and status codes, foreign sender contexts (late replies), SendRRData item counts
          and lengths that do not add up, CIP replies without the reply bit, general and extended

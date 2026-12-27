@@ -7,8 +7,8 @@
 #include <string.h>
 
 #include "gw_bus.h"
-#include "gw_conn.h"
 #include "gw_core.h"
+#include "gw_modules.h"
 #include "gw_schema.h"
 #include "gw_state.h"
 #include "gw_outbox.h"
@@ -1043,7 +1043,7 @@ static bool validate_spec(gw_gateway *gw, const cJSON *spec, const gw_conn *exis
                            "id must match [a-z0-9][a-z0-9-_]{0,62}");
     const char *kind = gw_json_str(spec, "kind", "");
     const gw_conn_kind *k = gw_conn_kind_get(kind);
-    if (!k) return gw_fail(err, "unknown_connector_kind", 422, "no connector kind '%s' is registered", kind);
+    if (!k) return gw_fail_no_kind(err, kind);
     const cJSON *cfg = cJSON_GetObjectItem(spec, "config");
     cJSON *config = cJSON_IsObject(cfg) ? cJSON_Duplicate(cfg, true) : cJSON_CreateObject();
     cJSON *schema = gw_conn_full_schema(kind);

@@ -184,14 +184,14 @@ answers garbage (`ci/chaos/keyence_chaos.py`).
 
 ## Testing without a controller
 
-`server/tests/fixtures/keyence_emulator.py` emulates a KV with the Python standard library only: every
+`server/connectors/keyence/tests/keyence_emulator.py` emulates a KV with the Python standard library only: every
 device of the table above, `RD`, `RDS`, `WR`, `WRS`, `?K`, `?M` and `?E` over TCP and UDP on one port. The
 end-to-end scenario `test_keyence` in `server/tests/test_e2e.c` runs routes, the bridge, batching, the
 one-by-one fallback, writes, PROGRAM, PLC errors, closed connections, late replies and a PLC that hangs
 against it.
 
 ```bash
-mkdir -p /tmp/kv; python3 server/tests/fixtures/keyence_emulator.py 8501 /tmp/kv
+mkdir -p /tmp/kv; python3 server/connectors/keyence/tests/keyence_emulator.py 8501 /tmp/kv
 # PROGRAM and back
 echo 0 > /tmp/kv/mode; rm /tmp/kv/mode
 ```
