@@ -24,6 +24,7 @@ rc=0
 "$BUILD_DIR/test_gw_core" || rc=1
 "$BUILD_DIR/test_writes" || rc=1
 "$BUILD_DIR/test_quarantine" || rc=1
+"$BUILD_DIR/test_wqueue" || rc=1
 E2E_THROUGHPUT_S="${E2E_THROUGHPUT_S:-5}" "$BUILD_DIR/test_e2e" "$BUILD_DIR/opcua-server" || rc=1
 
 reports=$(grep -lE "ERROR: |runtime error" "$LOGS"/* 2>/dev/null || true)

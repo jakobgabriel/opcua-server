@@ -322,6 +322,8 @@ bool gw_wguard_admit(gw_gateway *gw, gw_wguard *g, const char *conn_id, gw_op *o
     return ok;
 }
 
+bool gw_wguard_must_run(const gw_op *op) { return op->guard && (op->guard->confirmed_by || op->guard->io.step); }
+
 static gw_op_guard *guard_of(gw_op *op) {
     if (!op->guard) op->guard = calloc(1, sizeof *op->guard);
     return op->guard;
@@ -363,13 +365,10 @@ void gw_wguard_done(gw_gateway *gw, gw_op *op) {
         .address = op->address,
         .by = by,
         .via = op->via,
-        .result = o->hold                                             ? "held"
-                  : o->refused                                        ? "refused"
+        .result = o->hold ? "held" : o->refused ? "refused"
                   : code && !strcmp(code, "verify_failed") ? "mismatch"
-                  : code                                              ? "failed"
-                  : op->queued                                        ? "queued"
-                  : o->verified                                       ? "verified"
-                                                                      : "written",
+                  : code ? "failed" : op->queued ? "queued" : op->superseded ? "superseded"
+                  : o->verified ? "verified" : "written",
         .code = code,
         .message = code ? op->err.message : NULL,
         .value = call ? op->args : op->value.value,

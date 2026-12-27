@@ -10,7 +10,7 @@ sidebar_position: 90
 |---|---|
 | `server/src` | the server: `main.c`, `srv_*.c` (config, security, demo, simulators, nodesets, PubSub, history), `healthprobe.c` |
 | `server/src/gw` | the gateway: HTTP/WebSocket API (`gw_http.c`, `gw_api*.c`), tags, connectors (`gw_kind_*.c`), routes, bridges (`gw_bridge_*.c`), Sparkplug codec, schema validator |
-| `server/tests` | `test_gw_core.c`, `test_writes.c`, `test_quarantine.c` (unit), `test_e2e.c` (end to end against Mosquitto) |
+| `server/tests` | `test_gw_core.c`, `test_writes.c`, `test_quarantine.c`, `test_wqueue.c` (unit), `test_e2e.c` (end to end against Mosquitto) |
 | `server/schema` | OpenAPI document, embedded at build time |
 | `config/` | example configurations and the JSON Schema (embedded at build time) |
 | `examples/` | C client examples, bridge configurations |
@@ -72,6 +72,7 @@ cd server/build && ctest --output-on-failure
 | `gw_core` (`test_gw_core`) | values, coercion, JSON pointer, topic matching, hashing, schema validator, config parsing, the event loop, the Sparkplug B codec; every config in `config/` and `deploy/`, every bridge in `examples/bridges/`, and every `<!-- config: -->`/`<!-- example: -->` block in `docs/` validates |
 | `writes` (`test_writes`) | writing to devices: the write policy (patterns, limits, steps, methods), rates, PLC state, read-back, the audit's ring, queries and file rotation, write rights of OPC UA sessions, token scopes, signed edge commands |
 | `quarantine` (`test_quarantine`) | addresses a device refuses: left out of the polls, asked again with backoff, what ends it; the register ranges the `modbus` kind learns not to span |
+| `wqueue` (`test_wqueue`) | bursts of writes: which waiting write a newer one replaces, pulses, triggers and order; the offline queue |
 | `e2e` (`test_e2e`) | starts Mosquitto and the server per scenario: OPC UA users with `password_env`, the WebSocket API and connector, all six bridge directions with write-back, methods and events, then 1000 changes/s for `$E2E_THROUGHPUT_S` seconds (default 5, 0 skips) |
 
 `test_e2e` skips (exit code 77) without Mosquitto; point `$MOSQUITTO` at the broker binary.
@@ -85,7 +86,7 @@ Scripts in `ci/`:
 | `pod-smoke.sh [image]` | Docker | the image run like the Kubernetes pod for each overlay (see [Kubernetes](deployment/kubernetes.md#tests)) |
 | `k8s-check.sh` | kubectl, helm, kubeconform | Kustomize, Helm, kubeconform, config validation |
 | `kind-e2e.sh` | a kind cluster | the chart and an overlay deployed and used |
-| `sanitize.sh` | open62541 in `$OPEN62541_PREFIX`, Mosquitto | builds with AddressSanitizer + UBSan into `server/build-asan`, runs `test_gw_core`, `test_writes`, `test_quarantine` and the whole `test_e2e` suite; any sanitizer report from a test or a server the suite started fails the run |
+| `sanitize.sh` | open62541 in `$OPEN62541_PREFIX`, Mosquitto | builds with AddressSanitizer + UBSan into `server/build-asan`, runs `test_gw_core`, `test_writes`, `test_quarantine`, `test_wqueue` and the whole `test_e2e` suite; any sanitizer report from a test or a server the suite started fails the run |
 | `fuzz.sh [target...]` | clang, open62541 | builds the libFuzzer targets and runs each for `$FUZZ_SECONDS` (default 60) |
 | `chaos.sh [server] [seconds]` | Mosquitto, Python 3, a `sanitize.sh` build | the server under attack and outage, see below |
 | `plc_faults.py <server> <workdir> [plc...]` | Python 3 with python-snap7 and s7commplus (not in CI) | every PLC kind through a fault proxy: cable, reset, power, slow network, restart, mode, see below |

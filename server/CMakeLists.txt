@@ -163,9 +163,11 @@ set(GW_SRC
     src/gw/gw_bridges.c
     src/gw/gw_bridge_ops.c
     src/gw/gw_write_policy.c
+    src/gw/gw_wqueue.c
     src/gw/gw_scopes.c
     src/gw/gw_write_guard.c
     src/gw/gw_quarantine.c
+    src/gw/gw_outbox.c
     src/gw/gw_write_holds.c
     src/gw/gw_device_tags.c
     src/gw/gw_audit_events.c
@@ -276,6 +278,10 @@ if(OPCUA_SERVER_TESTS)
     target_include_directories(test_quarantine PRIVATE tests)
     target_link_libraries(test_quarantine PRIVATE gw_core)
     add_test(NAME quarantine COMMAND test_quarantine)
+    add_executable(test_wqueue tests/test_wqueue.c)
+    target_include_directories(test_wqueue PRIVATE tests)
+    target_link_libraries(test_wqueue PRIVATE gw_core)
+    add_test(NAME wqueue COMMAND test_wqueue)
 
     # libmosquitto is a test peer only too: an independent MQTT client that checks ours interoperates.
     pkg_check_modules(MOSQ REQUIRED IMPORTED_TARGET libmosquitto)

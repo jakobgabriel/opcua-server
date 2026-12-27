@@ -12,6 +12,11 @@ Notable changes to opcua-server. The format follows
   for `quarantine_s` (default 60 s, doubling up to an hour) and no longer makes the connector read its
   whole batch address by address in every poll. Its value stays `bad` with the reason. The status has
   `quarantined` and `quarantined_addresses`; a read over the API asks the device at once.
+- **Bursts of writes** to a PLC: with `writes.coalesce` a newer write replaces the one that still waits
+  for the same address, so a slider ends with its last value instead of a queue. Booleans, 0 and 1,
+  addresses in `writes.ordered` and method calls are always sent, and what was set before them is not
+  dropped. `writes.priority: "writes"` sends writes before the next read. Off by default. The status
+  counts `writes_coalesced`; the audit has the result `superseded`.
 - The `modbus` connector learns which unused registers a device does not have and no longer reads
   across them (`max_gap`).
 - **Write policy for PLC connectors**: `write_policy` in the config of `modbus`, `s7`, `s7plus`,

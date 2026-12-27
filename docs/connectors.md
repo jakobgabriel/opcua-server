@@ -53,11 +53,12 @@ direction.
   certificate). No retries until the config changes.
 - **degraded**: running, but with a partial failure the connector reported.
 - Changing `config` restarts the connector; routes bound to it stay bound. A change of
-  `write_policy` only is applied without a restart.
+  `write_policy` or `writes` only is applied without a restart.
 
 `GET /api/v1/connectors/{id}/status` returns `state`, `since`, `last_error`
 and the counters `values_in`, `values_out`, `errors` (reset on hub restart), and `quarantined`: how
-many addresses are left out of the polls for now (next section).
+many addresses are left out of the polls for now (next section). PLC connectors also have
+`writes_coalesced`: writes that a newer one replaced ([Bursts of writes](plc-writes.md#bursts-of-writes)).
 
 ## Addresses a device refuses
 

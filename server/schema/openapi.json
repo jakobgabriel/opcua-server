@@ -547,6 +547,10 @@
          "type": "object",
          "description": "state, since, last_error, the counters values_in, values_out, errors, dropped and queued, and quarantined: the addresses the device refused and the polls leave out for now",
          "properties": {
+          "writes_coalesced": {
+           "type": "integer",
+           "description": "PLCs and other devices: waiting writes that a newer one to the same address replaced (writes.coalesce)"
+          },
           "quarantined": {
            "type": "integer"
           },
@@ -813,7 +817,15 @@
        "application/json": {
         "schema": {
          "type": "object",
-         "additionalProperties": true,
+         "properties": {
+          "ok": {
+           "type": "boolean"
+          },
+          "superseded": {
+           "type": "boolean",
+           "description": "true: not made, a newer write to the address took its place while it waited (writes.coalesce)"
+          }
+         },
          "title": "Response Write Api V1 Connectors  Cid  Write Post"
         }
        }
@@ -4131,6 +4143,7 @@
         "written",
         "verified",
         "queued",
+        "superseded",
         "held",
         "rejected",
         "expired",

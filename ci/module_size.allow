@@ -3,8 +3,8 @@
  1814 server/src/gw/gw_kind_opcua.c
  1807 server/src/gw/gw_kind_sparkplug.c
  1642 server/src/gw/gw_kind_ads.c
- 1529 server/src/gw/gw_conns.c
  1499 server/src/gw/gw_bridges.c
+ 1496 server/src/gw/gw_conns.c
  1397 server/src/gw/gw_fleet.c
  1294 server/src/gw/gw_ads.c
  1253 server/src/gw/gw_kind_cip.c

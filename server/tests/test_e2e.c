@@ -891,6 +891,9 @@ typedef struct {
     bool running;
     int requests[256];  /* per unit id */
     volatile int hole;  /* a holding register the device does not have; 0: none */
+    volatile int slow_ms; /* a device that takes this long for each answer */
+    struct { int fn, at, v; } seen[1024]; /* the requests in their order (v: of a single write) */
+    int nseen;
 } mb_server;
 
 static void *mb_server_run(void *arg) {
@@ -912,9 +915,15 @@ static void *mb_server_run(void *arg) {
             s->requests[q[modbus_get_header_length(s->ctx) - 1]]++;
             pthread_mutex_unlock(&s->mu);
             if (s->mute) continue;
+            if (s->slow_ms) sleep_ms(s->slow_ms);
             pthread_mutex_lock(&s->mu);
             const uint8_t *pdu = q + modbus_get_header_length(s->ctx);
             int at = pdu[1] << 8 | pdu[2], cnt = pdu[3] << 8 | pdu[4];
+            if (s->nseen < 1024) {
+                s->seen[s->nseen].fn = pdu[0];
+                s->seen[s->nseen].at = at;
+                s->seen[s->nseen++].v = pdu[0] == 5 ? cnt == 0xFF00 : cnt;
+            }
             if (s->hole && pdu[0] == 3 && at <= s->hole && s->hole < at + cnt)
                 modbus_reply_exception(s->ctx, q, MODBUS_EXCEPTION_ILLEGAL_DATA_ADDRESS);
             else modbus_reply(s->ctx, q, rc, s->map);
@@ -1494,6 +1503,171 @@ static bool refusal_is_quarantined(const char *conn, const char *address) {
 /* One wrong address among 1000 must not cost requests in every poll: it is left out, the others are
  * not joined across it, and a read or an answer ends the quarantine. Modbus, where the requests are
  * counted; then S7 with a data block that does not exist and one that ends too early. */
+/* The single writes the device got since the last call, as "r1=5 c0=1 ..." (r: register, c: coil) and
+ * "read" for a read of register 50 alone. The bridge's polls, also those after a write, are left out.
+ * The caller frees it. */
+static char *mb_seen(mb_server *s) {
+    gw_sb sb = {0};
+    gw_sb_add(&sb, "");
+    pthread_mutex_lock(&s->mu);
+    for (int i = 0; i < s->nseen; i++) {
+        const char *sep = sb.len ? " " : "";
+        if (s->seen[i].fn == 5 || s->seen[i].fn == 6)
+            gw_sb_addf(&sb, "%s%c%d=%d", sep, s->seen[i].fn == 5 ? 'c' : 'r', s->seen[i].at, s->seen[i].v);
+        else if (s->seen[i].at == 50) gw_sb_addf(&sb, "%sread", sep);
+    }
+    s->nseen = 0;
+    pthread_mutex_unlock(&s->mu);
+    return gw_sb_take(&sb);
+}
+
+static void put_tag(const char *tag, const char *value) {
+    char *p = gw_printf("/tags/Modbus/mb/%s/value", tag), *b = gw_printf("{\"value\":%s}", value);
+    api("PUT", p, b, NULL);
+    free(p);
+    free(b);
+}
+
+typedef struct {
+    const char *path, *body;
+    long st;
+    cJSON *res;
+    pthread_t th;
+} api_bg;
+
+static void *api_bg_run(void *arg) {
+    api_bg *a = arg;
+    a->st = api("POST", a->path, a->body, &a->res);
+    return NULL;
+}
+
+/* While the device is busy for 400 ms a read comes, then a write: which one it gets first. */
+static char *read_then_write(mb_server *srv, const char *value) {
+    free(mb_seen(srv));
+    srv->slow_ms = 400;
+    put_tag("Busy", value);
+    sleep_ms(100);
+    api_bg r = {.path = "/connectors/mb/read", .body = "{\"addresses\":[\"hr/50\"]}"};
+    pthread_create(&r.th, NULL, api_bg_run, &r);
+    sleep_ms(100);
+    put_tag("Speed", value);
+    pthread_join(r.th, NULL);
+    cJSON_Delete(r.res);
+    WAIT_FOR(mb_hr(srv, 1) == atoi(value), 3000);
+    srv->slow_ms = 0;
+    return mb_seen(srv);
+}
+
+static void test_write_burst(void) {
+    mb_server srv = {.map = modbus_mapping_new(10, 10, 100, 10)};
+    pthread_mutex_init(&srv.mu, NULL);
+    CHECKM(mb_server_start(&srv), "Modbus test server listens");
+    static const char *const CONN = "\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"timeout_ms\":2000%s}";
+    char *mb = gw_printf(CONN, mb_port, "");
+    char *body = gw_printf("\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s\"connectors\":[{\"id\":\"mb\",%s}],"
+                           "\"bridges\":[{\"id\":\"line\",\"type\":\"modbus-to-opcua\",\"source\":{\"connector\":\"mb\",\"poll_interval_ms\":600000,"
+                           "\"points\":[{\"name\":\"Speed\",\"address\":\"hr/1\",\"writable\":true},{\"name\":\"Busy\",\"address\":\"hr/2\",\"writable\":true},"
+                           "{\"name\":\"Cmd\",\"address\":\"hr/3\",\"writable\":true},{\"name\":\"Start\",\"address\":\"coil/0\",\"writable\":true}]}}]}}",
+                           HUB_AUTH, mb);
+    char *c = cfg(body), *s, v[32];
+    free(body);
+    free(mb);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(tag_field_is("Modbus/mb/Speed", "quality", "good"), 5000), "it is polled");
+    /* as before: every write in its order */
+    free(mb_seen(&srv));
+    srv.slow_ms = 20;
+    gw_sb all = {0};
+    for (int i = 10; i < 20; i++) {
+        snprintf(v, sizeof v, "%d", i);
+        put_tag("Speed", v);
+        gw_sb_addf(&all, "%sr1=%d", i > 10 ? " " : "", i);
+    }
+    CHECKM(WAIT_FOR(mb_hr(&srv, 1) == 19, 3000), "ten writes arrive");
+    s = mb_seen(&srv);
+    char *want = gw_sb_take(&all);
+    CHECKM(!strcmp(s, want) && connector_num("mb", "writes_coalesced") == 0, "without coalesce all of them do (%s)", s);
+    free(s);
+    free(want);
+    s = read_then_write(&srv, "21");
+    CHECKM(!strcmp(s, "r2=21 read r1=21"), "fair: in the order of arrival (%s)", s);
+    free(s);
+
+    mb = gw_printf(CONN, mb_port, ",\"writes\":{\"coalesce\":true,\"priority\":\"writes\",\"ordered\":[\"hr/3\"]}");
+    body = gw_printf("{%s}", mb);
+    double since = connector_num("mb", "values_in");
+    long st = api("PUT", "/connectors/mb", body, NULL);
+    free(mb);
+    free(body);
+    CHECKM(st == 200 && connector_state_is("mb", "running") && connector_num("mb", "values_in") == since, "the setting changes without a reconnect (%ld)", st);
+    /* a slider: 100 writes while the device takes 20 ms for each */
+    srv.slow_ms = 20;
+    int64_t t0 = now_ms();
+    for (int i = 0; i < 100; i++) {
+        snprintf(v, sizeof v, "%d", 100 + i);
+        put_tag("Speed", v);
+    }
+    int took = (int)(now_ms() - t0);
+    CHECKM(WAIT_FOR(mb_hr(&srv, 1) == 199, 3000), "a burst ends with its last value");
+    sleep_ms(100);
+    s = mb_seen(&srv);
+    int n = 1;
+    for (const char *p = s; *p; p++) n += *p == ' ';
+    CHECKM(n <= took / 20 + 2, "100 writes in %d ms are %d for a device that takes 20 ms", took, n);
+    CHECKM(connector_num("mb", "writes_coalesced") == 100 - n, "the status counts the others");
+    free(s);
+    /* pushbuttons, and a setpoint before each of them */
+    srv.slow_ms = 50;
+    put_tag("Busy", "5");
+    for (int i = 0; i < 3; i++) {
+        snprintf(v, sizeof v, "%d", 300 + i);
+        put_tag("Speed", "299");
+        put_tag("Speed", v);
+        put_tag("Start", "true");
+        put_tag("Start", "false");
+    }
+    put_tag("Cmd", "7");
+    put_tag("Cmd", "8");
+    CHECKM(WAIT_FOR(mb_hr(&srv, 3) == 8, 3000), "the last command arrives");
+    s = mb_seen(&srv);
+    CHECKM(!strcmp(s, "r2=5 r1=300 c0=1 c0=0 r1=301 c0=1 c0=0 r1=302 c0=1 c0=0 r3=7 r3=8"),
+           "every pulse and command arrives, each with the setpoint before it (%s)", s);
+    free(s);
+    /* the caller of a write that was not made is told, and the audit says so */
+    srv.slow_ms = 400;
+    put_tag("Busy", "6");
+    sleep_ms(100);
+    api_bg w = {.path = "/connectors/mb/write", .body = "{\"address\":\"hr/1\",\"value\":400}"};
+    pthread_create(&w.th, NULL, api_bg_run, &w);
+    sleep_ms(100);
+    put_tag("Speed", "401");
+    pthread_join(w.th, NULL);
+    CHECKM(w.st == 200 && cJSON_IsTrue(cJSON_GetObjectItem(w.res, "superseded")), "a replaced write says so (%ld)", w.st);
+    cJSON_Delete(w.res);
+    CHECKM(WAIT_FOR(mb_hr(&srv, 1) == 401, 3000), "and the newer one arrives");
+    s = mb_seen(&srv);
+    CHECKM(!strcmp(s, "r2=6 r1=401"), "alone (%s)", s);
+    free(s);
+    cJSON *a = NULL;
+    api("GET", "/audit/writes?address=hr/1&result=superseded&limit=1", NULL, &a);
+    const cJSON *rec = cJSON_GetArrayItem(cJSON_GetObjectItem(a, "items"), 0);
+    CHECKM(gw_json_num(rec, "value", 0) == 400, "the audit has it as superseded");
+    cJSON_Delete(a);
+    s = read_then_write(&srv, "22");
+    CHECKM(!strcmp(s, "r2=22 r1=22 read"), "priority writes: before the read that waits (%s)", s);
+    free(s);
+    st = api("PATCH", "/connectors/mb", "{\"config\":{\"writes\":{\"priority\":\"first\"}}}", NULL);
+    CHECKM(st == 422, "an unknown priority is refused (%ld)", st);
+    stop(&server_pid);
+out:
+    mb_server_stop(&srv);
+    modbus_mapping_free(srv.map);
+    pthread_mutex_destroy(&srv.mu);
+}
+
 static void test_quarantine(void) {
     const char *why = NULL;
     s7_server plc = {.api = gw_snap7(&why)};
@@ -6481,6 +6655,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_modbus_rtu);
     SCENARIO(test_s7);
     SCENARIO(test_quarantine);
+    SCENARIO(test_write_burst);
     SCENARIO(test_s7plus);
     SCENARIO(test_ads);
     SCENARIO(test_fins);

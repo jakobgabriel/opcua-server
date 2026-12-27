@@ -240,6 +240,7 @@ struct gw_op {
     cJSON *result;              /* browse (one page), call, describe */
     size_t total;               /* browse: items that match, before paging */
     bool queued;                /* write: held in the offline queue */
+    bool superseded;            /* write: not made, a newer one to the address came first (gw_wqueue.h) */
     /* completion */
     gw_op_done done;
     void *ctx;

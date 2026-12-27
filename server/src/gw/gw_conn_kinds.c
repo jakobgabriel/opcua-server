@@ -6,6 +6,7 @@
 #include "gw_conn.h"
 #include "gw_schema.h"
 #include "gw_util.h"
+#include "gw_wqueue.h"
 #include "gw_write_policy.h"
 
 /* ------------------------------------------------------------ capabilities */
@@ -110,6 +111,7 @@ cJSON *gw_conn_kind_describe(const char *kind) {
     if (!cJSON_GetObjectItem(props, "reconnect")) cJSON_AddItemToObject(props, "reconnect", reconnect_schema());
     const gw_conn_kind *k = gw_conn_kind_get(kind);
     if (k->device) cJSON_AddItemToObject(props, "write_policy", gw_wpol_schema(k->plc_state != NULL));
+    if (k->device) cJSON_AddItemToObject(props, "writes", gw_wqueue_schema());
     if (!cJSON_GetObjectItem(schema, "type")) cJSON_AddStringToObject(schema, "type", "object");
     return d;
 }
