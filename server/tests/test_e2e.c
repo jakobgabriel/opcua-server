@@ -5388,14 +5388,14 @@ static void test_unitronics(void) {
 
     /* an operand the PLC does not have: it answers without values, or not at all */
     ads_file(&e, "empty", "");
-    sleep_ms(150);
+    CHECKM(WAIT_FOR(ads_stat(&e, "mode_empty") == 1, 5000), "the PLC answers without values");
     st = api("POST", "/connectors/slow/read", "{\"addresses\":[\"MI8191\",\"MI8192\",\"MF64\"]}", &res);
     CHECKM(st == 200 && read_item_is(res, 0, "good", "0") && read_item_is(res, 1, "bad", NULL) && read_item_is(res, 2, "bad", NULL),
            "an answer without values: the batch is read address by address (%ld)", st);
     CHECKM(refusal_is_quarantined("slow", "MI8192"), "what the PLC does not have is quarantined");
     cJSON_Delete(res);
     unlink_in(e.dir, "empty");
-    sleep_ms(150);
+    CHECKM(WAIT_FOR(ads_stat(&e, "mode_empty") == 0, 5000), "the PLC does not answer at all");
     st = api("POST", "/connectors/slow/read", "{\"addresses\":[\"ML1022\",\"ML1023\",\"ML1024\",\"MI1\"]}", &res);
     CHECKM(st == 200 && read_item_is(res, 0, "good", "0") && read_item_is(res, 1, "good", "0") && read_item_is(res, 2, "bad", NULL) && read_item_is(res, 3, "good", "1"),
            "no answer: the PLC still identifies itself, so the batch is read address by address (%ld)", st);
@@ -5443,7 +5443,7 @@ static void test_unitronics(void) {
 
     /* late replies: the message id tells them from the answer to another read */
     ads_file(&e, "late", "");
-    sleep_ms(150);
+    CHECKM(WAIT_FOR(ads_stat(&e, "mode_late") == 1, 5000), "the PLC answers late");
     bool wrong = false, timed_out = false;
     for (int i = 0; i < 6; i++) {
         char *rq = gw_printf("{\"addresses\":[\"MI%d\"]}", 20 + i), want[16];

@@ -231,6 +231,7 @@ def watch(plc, sdir):
         write_json(path("mem.json"), plc.snapshot())
         with plc.lock:
             stats = dict(plc.stats)
+        stats.update({"mode_" + n: int(getattr(plc, n)) for n in ("mute", "late", "refuse", "empty")})
         write_json(path("stats.json"), stats)
         time.sleep(0.05)
 
