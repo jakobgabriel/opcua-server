@@ -19,7 +19,7 @@ flowchart LR
   srv <--> mqtt[("MQTT broker / UNS")]
   srv <--> sp[("Sparkplug B hosts")]
   srv <--> ws[("WebSocket peers")]
-  srv <--> plc[("PLCs<br/>Modbus · S7 · TwinCAT ADS · Omron FINS · MELSEC · Keyence · Panasonic · EtherNet/IP · PCCC · BACnet")]
+  srv <--> plc[("PLCs<br/>Modbus · S7 · TwinCAT ADS · Omron FINS · MELSEC · Keyence · Panasonic · Saia · EtherNet/IP · PCCC · BACnet")]
   srv <--> other[("Other OPC UA servers,<br/>HTTP APIs")]
   srv -. "edge fleet:<br/>one container per PLC" .-> edges[("Edge containers<br/>in Kubernetes or Compose")]
 ```
@@ -42,6 +42,7 @@ and writes back the points marked writable.
 | [`melsec`](mitsubishi-melsec.md) | Mitsubishi iQ-R, iQ-F (FX5), Q, L (MC protocol / SLMP) | `melsec-to-opcua` |
 | [`keyence`](keyence-kv.md) | Keyence KV-8000, KV-7000, KV-5000/3000, KV-NANO, KV-X500 (Host Link) | `keyence-to-opcua` |
 | [`panasonic`](panasonic-fp.md) | Panasonic FP7, FP0H, FP-XH, older FP through a device server (MEWTOCOL-COM) | `panasonic-to-opcua` |
+| [`saia`](saia-pcd.md) | Saia PCD1, PCD2, PCD3, PCD7 (Ether-S-Bus) | `saia-to-opcua` |
 | [`bacnet`](bacnet.md) | BACnet/IP building automation devices, also behind a router (MS/TP) | `bacnet-to-opcua` |
 | [`modbus`](connectors.md#modbus) | Modbus TCP and RTU devices | `modbus-to-opcua` |
 | [`opcua`](connectors.md#opcua) | Other OPC UA servers: methods, events, history | routes |

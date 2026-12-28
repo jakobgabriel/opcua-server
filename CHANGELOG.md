@@ -9,12 +9,16 @@ Notable changes to opcua-server. The format follows
 ### Added
 
 - **Connector modules**: each PLC and device connector (`ads`, `bacnet`, `cip`, `fins`, `keyence`, `melsec`,
-  `modbus`, `panasonic`, `pccc`, `rest`, `s7`, `s7plus`) is a directory of its own in `server/connectors` with
+  `modbus`, `panasonic`, `pccc`, `rest`, `s7`, `s7plus`, `saia`) is a directory of its own in `server/connectors` with
   its codec, kind, bridge, schemas, unit tests, fuzz targets and emulator, and sees the server only through the
   headers in `server/api`. `-DOPCUA_CONNECTORS=s7,modbus` (image: `--build-arg CONNECTORS=...`) builds a server
   with fewer connectors, `-DOPCUA_EXTRA_CONNECTORS=<dir>` one with connectors from outside this repository, so a
   connector can move to a repository of its own. A config that uses a kind the build does not have is refused
   with `connector kind '<kind>' is not in this build`. `examples/connector-memory` is a module to start from.
+- **Saia PCD PLCs**: the `saia` connector kind and the `saia-to-opcua` bridge, an own implementation of
+  Ether-S-Bus (UDP) for PCD1, PCD2, PCD3 and PCD7 and the stations behind an S-Bus gateway. Registers (int32,
+  uint32, float32 and the PCD's own float `ffp`), flags, inputs, outputs, timers, counters and, read-only, data
+  blocks. Also an edge PLC kind. Tested against an emulator, not yet on a real PLC.
 - **Panasonic FP PLCs**: the `panasonic` connector kind and the `panasonic-to-opcua` bridge, an own
   implementation of MEWTOCOL-COM over TCP and UDP for FP7, FP0H, FP-XH and others, with standard and expansion
   frames. Also an edge PLC kind. Tested against an emulator, not yet on a real PLC.
@@ -39,7 +43,7 @@ Notable changes to opcua-server. The format follows
 - The `modbus` connector learns which unused registers a device does not have and no longer reads
   across them (`max_gap`).
 - **Write policy for PLC connectors**: `write_policy` in the config of `modbus`, `s7`, `s7plus`,
-  `ads`, `fins`, `melsec`, `keyence`, `panasonic`, `cip`, `pccc` and `bacnet` connectors, checked for every write whatever
+  `ads`, `fins`, `melsec`, `keyence`, `panasonic`, `saia`, `cip`, `pccc` and `bacnet` connectors, checked for every write whatever
   its way (REST, route, bridge, method).
   - `mode` (`read_only`, `allowlist`, `open`) with `allow` and `deny` address patterns; limits per
     address (`min`, `max`, `max_step`, `values`); rates; `refuse_when` the PLC is stopped or

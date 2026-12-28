@@ -39,6 +39,7 @@ server/
 | `pccc` | [Allen-Bradley SLC 500, MicroLogix](allen-bradley-pccc.md) |
 | `rest` | [HTTP/JSON APIs](connectors.md#rest) |
 | `s7`, `s7plus` | [Siemens S7](siemens-s7.md) |
+| `saia` | [Saia PCD](saia-pcd.md) |
 
 `opcua`, `mqtt`, `sparkplug` and `websocket` are not modules. The edge fleet runs on the MQTT client
 and Sparkplug, the WebSocket API and the `websocket` kind are one, and `opcua` includes the server's

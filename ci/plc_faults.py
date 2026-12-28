@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shop-floor faults against the PLC connectors: s7, s7plus, ads, fins, melsec, keyence, panasonic, cip, modbus, bacnet and pccc.
+"""Shop-floor faults against the PLC connectors: s7, s7plus, ads, fins, melsec, keyence, panasonic, saia, cip, modbus, bacnet and pccc.
 
 Starts the server with one connector and one bridge per PLC kind, each PLC behind a TCP proxy this
 script controls, and a counter in every PLC that changes every 100 ms. Then, PLC by PLC, it
@@ -12,7 +12,7 @@ injects faults and measures from the gateway's REST API (BACnet is UDP: its prox
     slow      200 ms more latency each way (a congested or radio link)
     restart   the PLC process is restarted, its memory and sessions lost
     mode      the PLC leaves RUN (ads STOP, fins PROGRAM, melsec STOP, keyence, panasonic and cip PROGRAM, s7 STOP,
-              bacnet non-operational, pccc PROGRAM), where the emulator can
+              saia STOP, bacnet non-operational, pccc PROGRAM), where the emulator can
     fault     a major controller fault (cip, pccc)
 
 For every fault it checks:
@@ -37,7 +37,7 @@ PLCS = {  # name: (emulator port, proxy port)
     "s7": (15502, 15512), "s7plus": (15503, 15513), "ads": (15504, 15514),
     "fins": (15505, 15515), "cip": (15506, 15516), "modbus": (15507, 15517), "melsec": (15508, 15518),
     "bacnet": (15509, 15519), "pccc": (15510, 15520), "keyence": (15511, 15521),
-    "panasonic": (15523, 15533),
+    "panasonic": (15523, 15533), "saia": (15524, 15534),
 }
 FAILS, ROWS = [], []
 
@@ -136,7 +136,7 @@ class Plcs:
 
     def __init__(self):
         self.procs, self.count, self.s7 = {}, 0, None
-        for name in ("s7plus", "ads", "fins", "cip", "melsec", "keyence", "panasonic", "bacnet", "pccc"):
+        for name in ("s7plus", "ads", "fins", "cip", "melsec", "keyence", "panasonic", "saia", "bacnet", "pccc"):
             self.start(name)
         self.start_s7(); self.start_modbus()
         threading.Thread(target=self.tick, daemon=True).start()
@@ -231,6 +231,7 @@ class Plcs:
             self.poke("melsec", f"D0 {struct.pack('<H', n & 0xFFFF).hex()}")
             self.poke("keyence", f"DM0 {n & 0xFFFF}")
             self.poke("panasonic", f"D0 {n & 0xFFFF}")
+            self.poke("saia", f"R0 {n}")
             self.poke("bacnet", f"av:0 {n}")
             self.poke("pccc", f"N7:0 {n % 32000}")
             self.poke("cip", f"Count {n}")
@@ -239,7 +240,7 @@ class Plcs:
     def set_mode(self, name, on):
         """The PLC leaves RUN (on) or goes back to RUN; False when the emulator cannot."""
         d = self.sdir(name)
-        files = {"ads": ("state", "6"), "fins": ("mode", "0"), "cip": ("mode", "program"), "melsec": ("mode", "2"), "keyence": ("mode", "0"), "panasonic": ("mode", "0"), "bacnet": ("status", "4"),
+        files = {"ads": ("state", "6"), "fins": ("mode", "0"), "cip": ("mode", "program"), "melsec": ("mode", "2"), "keyence": ("mode", "0"), "panasonic": ("mode", "0"), "saia": ("mode", "S"), "bacnet": ("status", "4"),
                  "pccc": ("mode", "program")}
         if name == "s7" and self.s7:
             self.s7.set_cpu_status(4 if on else 8); return True
@@ -272,6 +273,7 @@ def config():
          "melsec": conn("melsec", PLCS["melsec"][1], status_interval_ms=1000),
          "keyence": conn("keyence", PLCS["keyence"][1], status_interval_ms=1000),
          "panasonic": conn("panasonic", PLCS["panasonic"][1], status_interval_ms=1000),
+         "saia": conn("saia", PLCS["saia"][1], status_interval_ms=1000),
          "bacnet": conn("bacnet", PLCS["bacnet"][1], status_interval_ms=1000, device_instance=1234),
          "pccc": conn("pccc", PLCS["pccc"][1], status_interval_ms=1000),
          "modbus": conn("modbus", PLCS["modbus"][1])}
@@ -283,6 +285,7 @@ def config():
               "melsec": [("Counter", "D0:uint16", "uint16"), ("Set", "D200", "int16")],
               "keyence": [("Counter", "DM0", "uint16"), ("Set", "DM200:int16", "int16")],
               "panasonic": [("Counter", "DT0", "uint16"), ("Set", "DT200:int16", "int16")],
+              "saia": [("Counter", "R0", "int32"), ("Set", "R200", "int32")],
               "bacnet": [("Counter", "av:0", "float"), ("Set", "av:1", "float")],
               "pccc": [("Counter", "N7:0", "int16"), ("Set", "N7:1", "int16")],
               "modbus": [("Counter", "hr/0", "uint16"), ("Set", "hr/10", "uint16")]}
@@ -394,7 +397,7 @@ def scenario(name, plc, start, end, plcs, w, proxies):
 def main():
     os.makedirs(WORK, exist_ok=True)
     plcs = Plcs()
-    proxies = {k: (UdpProxy if k == "bacnet" else Proxy)(p, e) for k, (e, p) in PLCS.items()}
+    proxies = {k: (UdpProxy if k in ("bacnet", "saia") else Proxy)(p, e) for k, (e, p) in PLCS.items()}
     for p in proxies.values(): p.start()
     with open(os.path.join(WORK, "faults.json"), "w") as f: json.dump(config(), f)
     srv = subprocess.Popen([BIN, "-c", os.path.join(WORK, "faults.json"), "--set", "endpoint.port=15581",

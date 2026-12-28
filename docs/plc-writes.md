@@ -2,7 +2,7 @@
 
 A write to a PLC can move a machine. This page is about limiting what the gateway may write, seeing
 who wrote what, and stopping all writes at once. It applies to every connector kind whose other end
-is a device: `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`, `keyence`, `panasonic`, `cip`, `pccc` and `bacnet`.
+is a device: `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`, `keyence`, `panasonic`, `saia`, `cip`, `pccc` and `bacnet`.
 
 A write can reach a PLC on four ways: the [REST API](rest-api.md#connectors), a
 [route](rest-api.md#routes) from a tag, a [bridge](bridges.md) point with `writable: true`, and a
@@ -100,6 +100,7 @@ does not answer that, nothing is written.
 | `melsec` | STOP or PAUSE | not reported |
 | `keyence` | PROGRAM | not reported (the PLC's error number does not tell how serious it is) |
 | `panasonic` | PROG | not reported (the self-diagnostic error does not tell how serious it is) |
+| `saia` | STOP | HALT (the CPU stopped on an error) |
 | `cip` | PROGRAM mode | major fault |
 | `pccc` | program or test mode | major error |
 | `bacnet` | download required or in progress | non-operational |
@@ -419,6 +420,7 @@ bypasses the gateway.
 | `melsec` | *Enable online change* in the Ethernet settings only when writes are needed; a remote password. |
 | `keyence` | Host Link has no password: let only the gateway reach the upper link port. |
 | `panasonic` | MEWTOCOL-COM is used without a password: let only the gateway reach the port. |
+| `saia` | Ether-S-Bus is used without a password: let only the gateway reach UDP port 5050. |
 | `cip` | *External Access* of each tag: `Read Only`, or `None`. The key switch in RUN does not stop writes to tags. |
 | `pccc` | Data file protection (*Constant* or *Static*) in RSLogix 500 for files that are only read. |
 | `bacnet` | A `write_priority` with a higher number (weaker) than the building's own logic uses; write `null` to give the value back. |

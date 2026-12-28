@@ -227,7 +227,7 @@ EDGE = {"id": "fz", "uns_path": "A/B", "group_id": "G1", "connector": {"kind": "
 
 # connectors with a write policy, and an address of each
 PLC_WRITES = [("mb", "hr/1"), ("s7bad", "DB1.DBW4"), ("adsbad", "GVL.setpoint"), ("finsbad", "D10"), ("cipbad", "Setpoint"),
-              ("melsecbad", "D10"), ("keyencebad", "DM10"), ("panasonicbad", "DT10"), ("bacnetbad", "av:1"), ("pcccbad", "N7:5"), ("s7pbad", "DB1.x")]
+              ("melsecbad", "D10"), ("keyencebad", "DM10"), ("panasonicbad", "DT10"), ("saiabad", "R10"), ("bacnetbad", "av:1"), ("pcccbad", "N7:5"), ("s7pbad", "DB1.x")]
 
 
 def policy_change():
