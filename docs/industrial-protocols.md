@@ -29,6 +29,8 @@ Facts about libraries and licences were checked in December 2026; links are list
 | 9 | **Keyence KV**, **Panasonic FP** | **Done:** the [`keyence`](keyence-kv.md) and [`panasonic`](panasonic-fp.md) connector kinds and their bridges, own C implementations | own (C) | S |
 | 9a | **Saia PCD** (Ether-S-Bus) | **Done:** the [`saia` connector kind](saia-pcd.md) and the `saia-to-opcua` bridge, an own C implementation; common in buildings, water and energy | own (C) | S |
 | 9b | **Unitronics PCOM** (Vision, Samba) | **Done:** the [`unitronics` connector kind](unitronics.md) and the `unitronics-to-opcua` bridge, an own C implementation; common in small machines | own (C) | S |
+| 9c | **Industrial robots** (KUKA, ABB, FANUC, Yaskawa, UR) | Own OPC UA server first; proposed: a `kuka` connector kind, then UR and Yaskawa, see [Industrial robots](robots.md) | own (C) | S each |
+| 9d | **AGV and AMR fleets** (VDA 5050), humanoids | Works for single values with `mqtt-to-opcua`; proposed: several values per message, then a bridge, see [Mobile robots and humanoids](mobile-robots.md) | own (C) | S, M |
 | 10 | Kafka, AMQP | Not in the server; bridge at the broker | librdkafka | — |
 | — | DNP3, IEC 60870-5-104, IEC 61850 | Out of scope (utility protocols; licences don't fit) | — | — |
 | — | PROFINET, EtherCAT, PROFIBUS, IO-Link (raw) | Out of scope (real-time fieldbuses) | — | — |

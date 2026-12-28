@@ -42,7 +42,7 @@ const sidebars = {
       type: 'category',
       label: 'Roadmap',
       collapsed: false,
-      items: ['industrial-protocols', 'files-and-euromap'],
+      items: ['industrial-protocols', 'files-and-euromap', 'robots', 'mobile-robots'],
     },
   ],
 };

@@ -274,6 +274,8 @@ adding next: library, licence, maintenance, effort and fit.
 - [x] BACnet/IP ([`bacnet` connector](docs/bacnet.md), ReadPropertyMultiple, priority writes, routed devices, `bacnet-to-opcua` bridge)
 - [x] NodeSet2 models and method bindings at runtime
 - [ ] Files (CSV, JSON, XML) and old injection moulding machines with EUROMAP 63 ([investigation](docs/files-and-euromap.md))
+- [ ] Industrial robots without an OPC UA server, KUKA first ([investigation](docs/robots.md))
+- [ ] AGV and AMR fleets with VDA 5050 ([investigation](docs/mobile-robots.md))
 - [ ] Companion specifications out of the box: EUROMAP 77, 83, 84 / OPC 400xx
 - [x] Allen-Bradley EtherNet/IP ([`cip` connector](docs/allen-bradley-cip.md), Logix tags and UDTs, browse, `cip-to-opcua` bridge)
 
