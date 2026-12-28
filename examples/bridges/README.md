@@ -21,6 +21,7 @@ names must exist first. See [docs/bridges.md](../../docs/bridges.md) for every o
 | `keyence-to-opcua.json` | 8 points of Keyence KV → nodes under `Objects/Hub/Keyence`; explained in [docs/keyence-kv.md](../../docs/keyence-kv.md) | `cell1` (`keyence`) |
 | `panasonic-to-opcua.json` | 8 points of Panasonic FP → nodes under `Objects/Hub/Panasonic`; explained in [docs/panasonic-fp.md](../../docs/panasonic-fp.md) | `feeder1` (`panasonic`) |
 | `saia-to-opcua.json` | 8 points of a Saia PCD → nodes under `Objects/Hub/Saia`; explained in [docs/saia-pcd.md](../../docs/saia-pcd.md) | `hvac1` (`saia`) |
+| `unitronics-to-opcua.json` | 8 points of a Unitronics PLC → nodes under `Objects/Hub/Unitronics`; explained in [docs/unitronics.md](../../docs/unitronics.md) | `press4` (`unitronics`) |
 | `pccc-to-opcua.json` | 9 points of Allen-Bradley SLC 500 / MicroLogix → nodes under `Objects/Hub/PCCC`; explained in [docs/allen-bradley-pccc.md](../../docs/allen-bradley-pccc.md) | `mixer1` (`pccc`) |
 | `bacnet-to-opcua.json` | 7 points of BACnet/IP devices → nodes under `Objects/Hub/BACnet`; explained in [docs/bacnet.md](../../docs/bacnet.md) | `ahu1` (`bacnet`) |
 | `websocket-to-opcua.json` | WebSocket topics `devices/#` → nodes under `Objects/Hub/WebSocket`, plus the OPC UA method `WebSocket/Devices/Identify(device)` | `ws-dash` |

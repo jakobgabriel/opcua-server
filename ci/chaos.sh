@@ -30,6 +30,10 @@
 #   - ci/chaos/saia_chaos.py corrupts what the PCD emulator (server/connectors/saia/tests/saia_emulator.py; its CPU goes
 #     to STOP and HALT, it loses requests, answers late, hangs and is restarted now and then) answers over Ether-S-Bus,
 #     and plays a PLC that answers garbage, for the saia connectors and the saia-to-opcua bridge,
+#   - ci/chaos/unitronics_chaos.py corrupts what the Unitronics emulator (server/connectors/unitronics/tests/
+#     unitronics_emulator.py; it leaves requests unanswered, drops its connections, answers late, hangs and is
+#     restarted now and then) answers in PCOM, and plays a PLC that answers garbage, for the unitronics connectors
+#     and the unitronics-to-opcua bridge,
 #   - ci/chaos/bacnet_chaos.py corrupts what the BACnet emulator (server/connectors/bacnet/tests/bacnet_emulator.py; its system
 #     status and objects' fault flags change, it hangs and is restarted now and then) answers over BACnet/IP, and
 #     plays a device that answers garbage, for the bacnet connectors (direct and routed) and the bacnet-to-opcua
@@ -53,7 +57,8 @@
 # (BACnet emulator/proxy/garbage, UDP), 11123/11124/11125 (PCCC emulator/proxy/garbage),
 # 11126/11127/11128 (Keyence emulator/proxy/garbage, TCP and UDP),
 # 11129/11130/11131 (Panasonic emulator/proxy/garbage, TCP and UDP),
-# 11132/11133/11134 (Saia emulator/proxy/garbage, UDP), 18510 (OPC UA),
+# 11132/11133/11134 (Saia emulator/proxy/garbage, UDP),
+# 11135/11136/11137 (Unitronics emulator/proxy/garbage), 18510 (OPC UA),
 # 18180 (hub API).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -63,7 +68,7 @@ WORK="$(mktemp -d)"
 PIDS=()
 cleanup() {
     for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done
-    for f in mosq emu ads fins cip melsec keyence panasonic saia bacnet pccc; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
+    for f in mosq emu ads fins cip melsec keyence panasonic saia unitronics bacnet pccc; do [ -f "$WORK/$f.pid" ] && kill "$(cat "$WORK/$f.pid")" 2>/dev/null || true; done
 }
 trap cleanup EXIT
 
@@ -294,6 +299,29 @@ python3 "$ROOT/ci/chaos/saia_chaos.py" garbage 11134 "$DURATION" >>"$WORK/saia_c
         6) touch "$WORK/saia/lose"; sleep 1; rm -f "$WORK/saia/lose" ;;
         7) touch "$WORK/saia/protect" "$WORK/saia/nostation"; sleep 1; rm -f "$WORK/saia/protect" "$WORK/saia/nostation" ;;
         *) echo "R100 $((RANDOM * RANDOM * 2)) $((RANDOM * RANDOM * 2)) -$RANDOM" >"$WORK/saia/poke" ;;
+        esac
+    done
+) & PIDS+=($!)
+# Unitronics: a mutating proxy in front of the emulator (11136 -> 11135) and a garbage PLC (11137), TCP
+start_unitronics() {
+    python3 "$ROOT/server/connectors/unitronics/tests/unitronics_emulator.py" 11135 "$WORK/unitronics" >>"$WORK/unitronics_emulator.log" 2>&1 &
+    echo $! >"$WORK/unitronics.pid"
+}
+mkdir -p "$WORK/unitronics"; start_unitronics
+python3 "$ROOT/ci/chaos/unitronics_chaos.py" proxy 11136 11135 "$DURATION" >>"$WORK/unitronics_chaos.log" 2>&1 & PIDS+=($!)
+python3 "$ROOT/ci/chaos/unitronics_chaos.py" garbage 11137 "$DURATION" >>"$WORK/unitronics_chaos.log" 2>&1 & PIDS+=($!)
+(   # dropped connections, a hanging PLC, refused batches, late answers, random values, and now and then the PLC goes away
+    end=$((SECONDS + DURATION))
+    while [ $SECONDS -lt "$end" ]; do
+        sleep $((2 + RANDOM % 5))
+        case $((RANDOM % 8)) in
+        0) touch "$WORK/unitronics/drop" ;;
+        1) touch "$WORK/unitronics/mute"; sleep $((1 + RANDOM % 3)); rm -f "$WORK/unitronics/mute" ;;
+        2) kill "$(cat "$WORK/unitronics.pid")" 2>/dev/null || true; sleep $((RANDOM % 3)); start_unitronics ;;
+        3) touch "$WORK/unitronics/refuse"; sleep 1; rm -f "$WORK/unitronics/refuse" ;;
+        4) touch "$WORK/unitronics/late"; sleep 1; rm -f "$WORK/unitronics/late" ;;
+        5) touch "$WORK/unitronics/empty" "$WORK/unitronics/refuse"; sleep 1; rm -f "$WORK/unitronics/empty" "$WORK/unitronics/refuse" ;;
+        *) echo "MI100 $RANDOM -$RANDOM $RANDOM" >"$WORK/unitronics/poke" ;;
         esac
     done
 ) & PIDS+=($!)

@@ -2,7 +2,7 @@
 
 This page evaluates shop-floor protocols: which are worth a connector kind of their own, and which
 are better reached another way. Most of the list is done: the gateway speaks OPC UA, MQTT, Sparkplug B,
-WebSocket and HTTP, and twelve PLC and device protocols (see [Connectors](connectors.md)). For each candidate it covers:
+WebSocket and HTTP, and thirteen PLC and device protocols (see [Connectors](connectors.md)). For each candidate it covers:
 
 - what it is used for;
 - the C library and its licence;
@@ -28,6 +28,7 @@ Facts about libraries and licences were checked in December 2026; links are list
 | 8 | **Mitsubishi SLMP / MC**, **Omron FINS** | **Done:** the [`melsec`](mitsubishi-melsec.md) and [`fins`](omron-fins.md) connector kinds and their bridges, own C implementations | own (C) | M |
 | 9 | **Keyence KV**, **Panasonic FP** | **Done:** the [`keyence`](keyence-kv.md) and [`panasonic`](panasonic-fp.md) connector kinds and their bridges, own C implementations | own (C) | S |
 | 9a | **Saia PCD** (Ether-S-Bus) | **Done:** the [`saia` connector kind](saia-pcd.md) and the `saia-to-opcua` bridge, an own C implementation; common in buildings, water and energy | own (C) | S |
+| 9b | **Unitronics PCOM** (Vision, Samba) | **Done:** the [`unitronics` connector kind](unitronics.md) and the `unitronics-to-opcua` bridge, an own C implementation; common in small machines | own (C) | S |
 | 10 | Kafka, AMQP | Not in the server; bridge at the broker | librdkafka | — |
 | — | DNP3, IEC 60870-5-104, IEC 61850 | Out of scope (utility protocols; licences don't fit) | — | — |
 | — | PROFINET, EtherCAT, PROFIBUS, IO-Link (raw) | Out of scope (real-time fieldbuses) | — | — |
@@ -270,7 +271,7 @@ The mapping:
 Not yet: COV subscriptions (values are polled), segmented answers, BBMD registration as a
 foreign device, and BACnet/SC.
 
-## 8. Mitsubishi, Keyence, Panasonic, Saia and Omron
+## 8. Mitsubishi, Keyence, Panasonic, Saia, Unitronics and Omron
 
 - **SLMP / MC protocol. Done:** the [`melsec` connector kind](mitsubishi-melsec.md) and the
   `melsec-to-opcua` bridge, an own C implementation of the binary 3E and 4E frames over TCP and
@@ -289,6 +290,10 @@ foreign device, and BACnet/SC.
   Python `digimat-saia` package and the Node-RED `node-red-contrib-saia-sbus` node, whose documentation has captured
   telegrams the unit tests use. It is tested against an emulator, not yet against a real PLC. Not yet: writes to
   data blocks, texts, and serial S-Bus.
+- **Unitronics PCOM. Done:** the [`unitronics` connector kind](unitronics.md) and the `unitronics-to-opcua` bridge,
+  an own C implementation of PCOM/TCP for Vision and Samba. The PCOM modules of Wireshark, Scapy and Metasploit and
+  the Python `pcom` package (MIT) served as references. It is tested against an emulator, not yet against a real PLC. Not yet:
+  data tables, the PLC's run state, and serial PCOM without a device server.
 - **Omron FINS. Done:** the [`fins` connector kind](omron-fins.md) and the `fins-to-opcua`
   bridge, an own C implementation of FINS/TCP and FINS/UDP. [libfins](https://github.com/lammertb/libfins)
   (MIT, C, FINS/TCP only) and the Python `fins` package served as references. Newer Omron NX/NJ
@@ -329,8 +334,8 @@ keeps the UNS the single integration point.
 3. **MTConnect recipe:** docs only.
 4. **`cip` kind (done):** an own C implementation, tested against a stdlib Logix emulator.
 5. **`s7` kind (done):** an own S7comm client (earlier snap7), with the PUT/GET caveats documented.
-6. **`melsec`, `fins`, `bacnet`, `pccc`, `keyence`, `panasonic` and `saia` kinds (done):** own C implementations, each tested
-   against a stdlib emulator.
+6. **`melsec`, `fins`, `bacnet`, `pccc`, `keyence`, `panasonic`, `saia` and `unitronics` kinds (done):** own C
+   implementations, each tested against a stdlib emulator.
 
 Each step is a separate OpenSpec change (`openspec/changes/add-<kind>-connector`) with its own
 requirements and tests. Each new library also goes into `LICENSE-THIRD-PARTY`.

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Shop-floor faults against the PLC connectors: s7, s7plus, ads, fins, melsec, keyence, panasonic, saia, cip, modbus, bacnet and pccc.
+"""Shop-floor faults against the PLC connectors: s7, s7plus, ads, fins, melsec, keyence, panasonic, saia, unitronics,
+cip, modbus, bacnet and pccc.
 
 Starts the server with one connector and one bridge per PLC kind, each PLC behind a TCP proxy this
 script controls, and a counter in every PLC that changes every 100 ms. Then, PLC by PLC, it
@@ -37,7 +38,7 @@ PLCS = {  # name: (emulator port, proxy port)
     "s7": (15502, 15512), "s7plus": (15503, 15513), "ads": (15504, 15514),
     "fins": (15505, 15515), "cip": (15506, 15516), "modbus": (15507, 15517), "melsec": (15508, 15518),
     "bacnet": (15509, 15519), "pccc": (15510, 15520), "keyence": (15511, 15521),
-    "panasonic": (15523, 15533), "saia": (15524, 15534),
+    "panasonic": (15523, 15533), "saia": (15524, 15534), "unitronics": (15525, 15535),
 }
 FAILS, ROWS = [], []
 
@@ -136,7 +137,7 @@ class Plcs:
 
     def __init__(self):
         self.procs, self.count, self.s7 = {}, 0, None
-        for name in ("s7plus", "ads", "fins", "cip", "melsec", "keyence", "panasonic", "saia", "bacnet", "pccc"):
+        for name in ("s7plus", "ads", "fins", "cip", "melsec", "keyence", "panasonic", "saia", "unitronics", "bacnet", "pccc"):
             self.start(name)
         self.start_s7(); self.start_modbus()
         threading.Thread(target=self.tick, daemon=True).start()
@@ -232,6 +233,7 @@ class Plcs:
             self.poke("keyence", f"DM0 {n & 0xFFFF}")
             self.poke("panasonic", f"D0 {n & 0xFFFF}")
             self.poke("saia", f"R0 {n}")
+            self.poke("unitronics", f"MI0 {n & 0x7FFF}")
             self.poke("bacnet", f"av:0 {n}")
             self.poke("pccc", f"N7:0 {n % 32000}")
             self.poke("cip", f"Count {n}")
@@ -274,6 +276,7 @@ def config():
          "keyence": conn("keyence", PLCS["keyence"][1], status_interval_ms=1000),
          "panasonic": conn("panasonic", PLCS["panasonic"][1], status_interval_ms=1000),
          "saia": conn("saia", PLCS["saia"][1], status_interval_ms=1000),
+         "unitronics": conn("unitronics", PLCS["unitronics"][1]),
          "bacnet": conn("bacnet", PLCS["bacnet"][1], status_interval_ms=1000, device_instance=1234),
          "pccc": conn("pccc", PLCS["pccc"][1], status_interval_ms=1000),
          "modbus": conn("modbus", PLCS["modbus"][1])}
@@ -286,6 +289,7 @@ def config():
               "keyence": [("Counter", "DM0", "uint16"), ("Set", "DM200:int16", "int16")],
               "panasonic": [("Counter", "DT0", "uint16"), ("Set", "DT200:int16", "int16")],
               "saia": [("Counter", "R0", "int32"), ("Set", "R200", "int32")],
+              "unitronics": [("Counter", "MI0", "int16"), ("Set", "MI200", "int16")],
               "bacnet": [("Counter", "av:0", "float"), ("Set", "av:1", "float")],
               "pccc": [("Counter", "N7:0", "int16"), ("Set", "N7:1", "int16")],
               "modbus": [("Counter", "hr/0", "uint16"), ("Set", "hr/10", "uint16")]}

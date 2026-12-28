@@ -774,6 +774,67 @@
     }
    },
    {
+    "id": "unitronicsbad",
+    "kind": "unitronics",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11136,
+     "max_gap": 20,
+     "write_policy": {
+      "mode": "open",
+      "verify": true,
+      "record_previous": true,
+      "limits": {
+       "*": {
+        "max_step": 1000
+       },
+       "*0": {
+        "min": -1000,
+        "max": 100000
+       }
+      },
+      "rate": {
+       "per_second": 50,
+       "per_address_ms": 20
+      }
+     }
+    }
+   },
+   {
+    "id": "unitronicsplain",
+    "kind": "unitronics",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 400,
+     "poll_interval_ms": 100,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11135
+    }
+   },
+   {
+    "id": "unitronicsjunk",
+    "kind": "unitronics",
+    "config": {
+     "host": "127.0.0.1",
+     "timeout_ms": 300,
+     "poll_interval_ms": 100,
+     "reconnect": {
+      "initial_ms": 100,
+      "max_ms": 500
+     },
+     "port": 11137
+    }
+   },
+   {
     "id": "bacnetbad",
     "kind": "bacnet",
     "config": {
@@ -1171,6 +1232,22 @@
     "datatype": "double"
    },
    {
+    "name": "UN/Temp",
+    "datatype": "double"
+   },
+   {
+    "name": "UN/Out",
+    "datatype": "int32"
+   },
+   {
+    "name": "UN/Plain",
+    "datatype": "int32"
+   },
+   {
+    "name": "UN/Junk",
+    "datatype": "double"
+   },
+   {
     "name": "BN/Temp",
     "datatype": "double"
    },
@@ -1511,6 +1588,26 @@
     "id": "pcd-junk",
     "source": "saiajunk:R100:ffp",
     "target": "tag:PCD/Junk"
+   },
+   {
+    "id": "un-temp",
+    "source": "unitronicsbad:MF0",
+    "target": "tag:UN/Temp"
+   },
+   {
+    "id": "un-out",
+    "source": "tag:UN/Out",
+    "target": "unitronicsbad:MI200"
+   },
+   {
+    "id": "un-plain",
+    "source": "unitronicsplain:MI0",
+    "target": "tag:UN/Plain"
+   },
+   {
+    "id": "un-junk",
+    "source": "unitronicsjunk:ML100",
+    "target": "tag:UN/Junk"
    },
    {
     "id": "bn-temp",
@@ -2534,6 +2631,140 @@
       {
        "name": "Far",
        "address": "R40000"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unitronicsbad-points",
+    "type": "unitronics-to-opcua",
+    "source": {
+     "connector": "unitronicsbad",
+     "poll_interval_ms": 200,
+     "rates": {
+      "fast": 50
+     },
+     "points": [
+      {
+       "name": "Temp",
+       "address": "MF0",
+       "writable": true,
+       "rate": "fast"
+      },
+      {
+       "name": "Sys",
+       "address": "SF0"
+      },
+      {
+       "name": "Word",
+       "address": "MI102:uint16"
+      },
+      {
+       "name": "Flag",
+       "address": "MB5",
+       "writable": true
+      },
+      {
+       "name": "Flags",
+       "address": "MB120"
+      },
+      {
+       "name": "Input",
+       "address": "I31"
+      },
+      {
+       "name": "Out",
+       "address": "O7",
+       "writable": true
+      },
+      {
+       "name": "T",
+       "address": "T2"
+      },
+      {
+       "name": "Preset",
+       "address": "T2.preset"
+      },
+      {
+       "name": "Count",
+       "address": "C1",
+       "scale": 0.5
+      },
+      {
+       "name": "Long",
+       "address": "ML1",
+       "writable": true
+      },
+      {
+       "name": "Far",
+       "address": "MI60000"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unitronicsjunk-points",
+    "type": "unitronics-to-opcua",
+    "source": {
+     "connector": "unitronicsjunk",
+     "poll_interval_ms": 200,
+     "rates": {
+      "fast": 50
+     },
+     "points": [
+      {
+       "name": "Temp",
+       "address": "MF0",
+       "writable": true,
+       "rate": "fast"
+      },
+      {
+       "name": "Sys",
+       "address": "SF0"
+      },
+      {
+       "name": "Word",
+       "address": "MI102:uint16"
+      },
+      {
+       "name": "Flag",
+       "address": "MB5",
+       "writable": true
+      },
+      {
+       "name": "Flags",
+       "address": "MB120"
+      },
+      {
+       "name": "Input",
+       "address": "I31"
+      },
+      {
+       "name": "Out",
+       "address": "O7",
+       "writable": true
+      },
+      {
+       "name": "T",
+       "address": "T2"
+      },
+      {
+       "name": "Preset",
+       "address": "T2.preset"
+      },
+      {
+       "name": "Count",
+       "address": "C1",
+       "scale": 0.5
+      },
+      {
+       "name": "Long",
+       "address": "ML1",
+       "writable": true
+      },
+      {
+       "name": "Far",
+       "address": "MI60000"
       }
      ]
     }

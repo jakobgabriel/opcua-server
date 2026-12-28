@@ -38,6 +38,7 @@ Settings that every kind shares:
 | [`keyence`](#keyence) | Keyence KV (Host Link / upper link, TCP / UDP) | read, write |
 | [`panasonic`](#panasonic) | Panasonic FP (MEWTOCOL-COM, TCP / UDP) | read, write |
 | [`saia`](#saia) | Saia PCD (Ether-S-Bus, UDP) | read, write |
+| [`unitronics`](#unitronics) | Unitronics Vision and Samba (PCOM/TCP) | read, write |
 | [`bacnet`](#bacnet) | BACnet/IP (ReadProperty, ReadPropertyMultiple, WriteProperty) | read, write, browse |
 | [`cip`](#cip) | EtherNet/IP (CIP): Allen-Bradley Logix, Micro800, Omron NJ/NX | read, write, browse |
 | [`pccc`](#pccc) | Allen-Bradley SLC 500 / MicroLogix (PCCC over EtherNet/IP) | read, write |
@@ -315,6 +316,31 @@ Settings that every kind shares:
 | `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
 | `max_registers` | integer (1–32) | `32` | Registers, timers, counters or data block elements per read request; flags, inputs and outputs are read 128 at a time |
 | `max_gap` | integer (0–127) | `8` | Unused elements a batched read may span to join two addresses |
+| `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
+| `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
+| `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |
+| `reconnect.factor` | number (≥ 1) | `2` | Each further delay is the previous one times this factor |
+| `reconnect.max_ms` | integer (≥ 10) | `60000` | Longest delay between two attempts |
+| `reconnect.jitter` | number (0–1) | `0.2` | Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step |
+
+## `unitronics`
+
+**Unitronics Vision and Samba (PCOM/TCP).** How it works: [Unitronics](unitronics.md).
+
+- Capabilities: `read`, `write`
+- Addresses: `<operand><number>[.preset][:<type>]  operand MB|SB|I|O (bool)|MI|SI (int16|uint16)|ML|SL|DW|SDW (int32|uint32)|MF|SF (float32)|T|C (current value; .preset); I, SF, T and C read-only  e.g. MI10, MF3, MB5, T2, T2.preset, MI10:uint16`
+
+| Setting | Type | Default | Description |
+|---|---|---|---|
+| `host` **required** | string |  | The PLC's IP address or name |
+| `port` | integer (1–65535) | `20256` | The TCP port of a PLC socket set to PCOM |
+| `unit_id` | integer (0–127) | `0` | The unit id; 0 is the PLC at the address, others are reached through it |
+| `timeout_ms` | integer (≥ 10) | `1000` | How long to wait for each reply; a request that times out makes its values bad |
+| `reconnect_after_timeouts` | integer (≥ 0) | `3` | Reconnect after this many timeouts in a row; 0 never |
+| `poll_interval_ms` | integer (≥ 50) | `1000` | Poll interval of routes and bridges from this connector that set none |
+| `quarantine_s` | integer (0–3600) | `60` | An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll |
+| `max_registers` | integer (2–120) | `120` | 16-bit units per read request (an MI is one; an ML, DW, MF or timer two); bits are read 255 at a time |
+| `max_gap` | integer (0–254) | `8` | Unused elements a batched read may span to join two addresses |
 | `max_queue` | integer (≥ 0) | `0` | Writes held while reconnecting (0: they fail with 503) |
 | `reconnect` | object |  | Back-off between connection attempts after a failure or a lost connection |
 | `reconnect.initial_ms` | integer (≥ 10) | `1000` | First delay before reconnecting |

@@ -128,6 +128,7 @@ connector module in its `tests/`, seeds in `tests/corpus/<target>`):
 | `fuzz_keyence` | Host Link replies from a Keyence KV (values, error codes, models), KV addresses, values decoded at any point of a read and encoded and decoded again |
 | `fuzz_panasonic` | MEWTOCOL-COM replies from a Panasonic FP (checksum, station, command, words, contacts, status), FP addresses, values decoded at any point of a read and encoded and decoded again |
 | `fuzz_saia` | Ether-S-Bus replies from a Saia PCD (length, checksum, sequence number, kind, elements), PCD addresses, values decoded, encoded and decoded again |
+| `fuzz_unitronics` | PCOM replies from a Unitronics PLC (TCP header, ASCII and binary messages, checksums, unit, command, values), operand addresses, values decoded, encoded and decoded again |
 | `fuzz_bacnet` | BACnet/IP datagrams from a device (BVLC, NPDU with routing, APDUs, ReadProperty and ReadPropertyMultiple answers, errors, rejects, aborts, I-Am), BACnet addresses, values decoded (nested, every tag type) and encoded and decoded again |
 | `fuzz_pccc` | EtherNet/IP packets from an SLC 500 or MicroLogix (encapsulation headers, SendRRData and SendUnitData items, Execute PCCC replies with STS and EXT STS, Forward Open replies, identity), data file addresses (also formatted and parsed again), values decoded at any element of a read and encoded and decoded again |
 | `fuzz_cip` | EtherNet/IP and CIP replies from a controller (encapsulation stream, SendRRData items, CIP replies, Multiple Service Packets, identity, tag lists, templates), structures decoded with templates, tag addresses, route paths, values encoded and decoded |
@@ -145,7 +146,7 @@ server/build-fuzz/fuzz_sp_decode crash-<hash>   # reproduce a finding
 Every input a fuzzer found becomes a case in `test_fuzz_regressions` (`test_gw_core`).
 
 **Chaos** (`ci/chaos.sh`) starts the sanitizer build with MQTT, Sparkplug host and edge, Modbus,
-S7, S7CommPlus, ADS, FINS, MELSEC, Keyence, Panasonic, Saia, EtherNet/IP, PCCC, BACnet, WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
+S7, S7CommPlus, ADS, FINS, MELSEC, Keyence, Panasonic, Saia, Unitronics, EtherNet/IP, PCCC, BACnet, WebSocket and OPC UA client connectors, routes and bridges (`ci/chaos/chaos.json`), then at the
 same time:
 
 - sends malformed HTTP, oversized headers and bodies, hundreds of idle and half-sent connections,
@@ -201,6 +202,12 @@ same time:
   lost and late datagrams), while the emulator goes to STOP and HALT, loses requests, answers late, hangs, refuses
   reads and restarts; a second one talks to it directly, a third to a PLC that answers garbage
   (`ci/chaos/saia_chaos.py`). They run routes and `saia-to-opcua` bridges;
+- sits between a `unitronics` connector and the Unitronics emulator, corrupting the PLC's PCOM replies (data of
+  the wrong length, no hexadecimal digits, other message ids, modes, units and commands, wrong lengths and
+  checksums, truncated, split, duplicated and late replies, resets), while the emulator leaves requests
+  unanswered, drops its connections, answers late, hangs and restarts; a second one talks to it directly, a third
+  to a PLC that answers garbage (`ci/chaos/unitronics_chaos.py`). They run routes and `unitronics-to-opcua`
+  bridges;
 - sits between two `bacnet` connectors and the BACnet emulator, corrupting the device's UDP
   answers (BVLC and NPDU headers, network messages, tags and lengths that lie, foreign invoke
   IDs, other PDU types, segmented answers, truncated and duplicated datagrams, silence), while
@@ -242,7 +249,7 @@ connectors behave as a shop floor needs, when a PLC fails the ways real ones do?
 
 **Setup.**
 - It starts one PLC of each kind: s7, a python-snap7 server; modbus, a small in-process server;
-  s7plus, ads, fins, cip, melsec, keyence, panasonic, saia, bacnet and pccc, the emulators.
+  s7plus, ads, fins, cip, melsec, keyence, panasonic, saia, unitronics, bacnet and pccc, the emulators.
 - Each PLC sits behind a proxy (for BACnet and Saia, a UDP one) that can pass traffic, drop it (a pulled cable), slow it, or refuse
   connections.
 - The gateway runs one connector and one bridge per PLC, reconnecting with 1 s to 60 s backoff.

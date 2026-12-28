@@ -22,6 +22,7 @@ discovers its items by itself and follows when items appear or go away.
 | `keyence-to-opcua` | `keyence` connector | the hub's server (tags) | The declared `points` of a Keyence KV, polled with batched reads, with `scale`/`offset` and write-back; see [Keyence KV](keyence-kv.md#the-keyence-to-opcua-bridge) |
 | `panasonic-to-opcua` | `panasonic` connector | the hub's server (tags) | The declared `points` of a Panasonic FP, polled with batched reads, with `scale`/`offset` and write-back; see [Panasonic FP](panasonic-fp.md#the-panasonic-to-opcua-bridge) |
 | `saia-to-opcua` | `saia` connector | the hub's server (tags) | The declared `points` of a Saia PCD, polled with batched reads, with `scale`/`offset` and write-back; see [Saia PCD](saia-pcd.md#the-saia-to-opcua-bridge) |
+| `unitronics-to-opcua` | `unitronics` connector | the hub's server (tags) | The declared `points` of a Unitronics PLC, polled with batched reads, with `scale`/`offset` and write-back; see [Unitronics](unitronics.md#the-unitronics-to-opcua-bridge) |
 | `bacnet-to-opcua` | `bacnet` connector | the hub's server (tags) | The declared `points` of a BACnet device (objects and properties), polled with ReadPropertyMultiple, with `scale`/`offset` and write-back at a priority; see [BACnet/IP](bacnet.md#the-bacnet-to-opcua-bridge) |
 | `pccc-to-opcua` | `pccc` connector | the hub's server (tags) | The declared `points` of an SLC 500 or MicroLogix (data file elements, timer, counter and control members, bits), polled with batched typed reads, with `scale`/`offset` and write-back; see [Allen-Bradley SLC 500 / MicroLogix](allen-bradley-pccc.md#the-pccc-to-opcua-bridge) |
 | `cip-to-opcua` | `cip` connector | the hub's server (tags) | The declared `points` of a Logix controller (tags, members, elements, bits), polled with one read packed into Multiple Service Packets, with `scale`/`offset` and write-back; see [Allen-Bradley / EtherNet/IP](allen-bradley-cip.md#the-cip-to-opcua-bridge) |
@@ -348,7 +349,7 @@ The WebSocket twin of `mqtt-to-opcua`: messages `{"topic": ..., "value": ...}` (
 ## Poll rates
 
 Machines mix fast values (positions), normal ones and slow ones (counters, settings). In the bridges
-from a PLC (`modbus-`, `s7-`, `s7plus-`, `ads-`, `fins-`, `melsec-`, `keyence-`, `panasonic-`, `saia-`, `cip-`, `pccc-` and
+from a PLC (`modbus-`, `s7-`, `s7plus-`, `ads-`, `fins-`, `melsec-`, `keyence-`, `panasonic-`, `saia-`, `unitronics-`, `cip-`, `pccc-` and
 `bacnet-to-opcua`) each point can have its own rate:
 
 ```json

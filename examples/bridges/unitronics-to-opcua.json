@@ -1,0 +1,21 @@
+{
+  "id": "press4-points",
+  "type": "unitronics-to-opcua",
+  "source": {
+    "connector": "press4",
+    "poll_interval_ms": 1000,
+    "rates": {"slow": 10000},
+    "points": [
+      {"name": "Oil/Temperature", "address": "MF3", "unit": "°C"},
+      {"name": "Oil/Setpoint", "address": "MI10", "scale": 0.1, "unit": "°C", "writable": true},
+      {"name": "Pump/Running", "address": "I31"},
+      {"name": "Pump/Start", "address": "MB5", "writable": true},
+      {"name": "Alarm", "address": "O2"},
+      {"name": "Parts", "address": "ML0", "rate": "slow"},
+      {"name": "Cycle/Elapsed", "address": "T2", "scale": 0.01, "unit": "s"},
+      {"name": "Cycle/Limit", "address": "T2.preset", "scale": 0.01, "unit": "s", "rate": "slow"}
+    ]
+  },
+  "target": {"root": "Unitronics"},
+  "options": {"deadband": {"absolute": 0.1}}
+}

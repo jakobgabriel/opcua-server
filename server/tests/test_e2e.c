@@ -59,7 +59,7 @@ static const char *server_bin = OPCUA_SERVER_BIN;
 static char workdir[256];
 static int mq_tls_port;
 static bool have_tls_broker;
-static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port, melsec_port, keyence_port, panasonic_port, bacnet_port, pccc_port, saia_port;
+static int base_port, ua_port, http_port, mq_port, mb_port, s7_port, s7plus_port, ads_port, ads_udp_port, fins_port, cip_port, melsec_port, keyence_port, panasonic_port, bacnet_port, pccc_port, saia_port, unitronics_port;
 static pid_t broker_pid, server_pid;
 static bool have_broker;
 static int scenario_no;
@@ -5282,6 +5282,195 @@ out:
     stop(&e.pid);
 }
 
+/* ---- unitronics: the PLC emulator (server/connectors/unitronics/tests/unitronics_emulator.py, Python
+ * stdlib only) in a child process, PCOM over TCP. Driven through files ("poke", "mute", "late",
+ * "refuse", "empty", "drop"); it writes "mem.json" and "stats.json". */
+
+static bool unitronics_emu_start(ads_emu *e) {
+    char ps[16], log[340];
+    snprintf(ps, sizeof ps, "%d", unitronics_port);
+    snprintf(log, sizeof log, "%s/emulator.log", e->dir);
+    unlink_in(e->dir, "stats.json"); /* that of the one before */
+    char *script = gw_printf("%s/unitronics/tests/unitronics_emulator.py", CONNECTORS_DIR);
+    char *argv[] = {"/usr/bin/python3", "-I", script, ps, e->dir, NULL};
+    e->pid = spawn(argv, log);
+    free(script);
+    if (e->pid <= 0) return false;
+    /* it listens before it writes its stats */
+    bool up = WAIT_FOR(ads_stat(e, "read") >= 0 || waitpid(e->pid, NULL, WNOHANG) != 0, 15000) && ads_stat(e, "read") >= 0;
+    if (!up) stop(&e->pid);
+    return up;
+}
+
+static void test_unitronics(void) {
+    if (access("/usr/bin/python3", X_OK)) {
+        fprintf(stderr, "SKIP test_unitronics: no /usr/bin/python3\n");
+        return;
+    }
+    ads_emu e = {0};
+    snprintf(e.dir, sizeof e.dir, "%s/unitronics", workdir);
+    mkdir(e.dir, 0755);
+    bool listening = unitronics_emu_start(&e);
+    CHECKM(listening, "the PLC emulator listens on %d", unitronics_port);
+    if (!listening) return;
+    char *body = gw_printf(
+        "\"demo\":{\"methods\":false,\"events\":false},\"hub\":{%s"
+        "\"tags\":[{\"name\":\"V/Temp\",\"datatype\":\"double\"},{\"name\":\"V/Out\",\"datatype\":\"int32\"}],"
+        "\"connectors\":[{\"id\":\"plc\",\"kind\":\"unitronics\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"timeout_ms\":300,\"poll_interval_ms\":100,\"reconnect\":{\"initial_ms\":200,\"max_ms\":400}}},"
+        "{\"id\":\"slow\",\"kind\":\"unitronics\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,"
+        "\"timeout_ms\":300,\"reconnect_after_timeouts\":0}},"
+        "{\"id\":\"other\",\"kind\":\"unitronics\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"unit_id\":1,\"timeout_ms\":200}}],"
+        "\"routes\":[{\"id\":\"temp\",\"source\":\"plc:MF0\",\"target\":\"tag:V/Temp\"},"
+        "{\"id\":\"out\",\"source\":\"tag:V/Out\",\"target\":\"plc:MI200\"}],"
+        "\"bridges\":[{\"id\":\"cell\",\"type\":\"unitronics-to-opcua\",\"source\":{\"connector\":\"plc\",\"poll_interval_ms\":100,"
+        "\"rates\":{\"slow\":60000},"
+        "\"points\":[{\"name\":\"Zone1/Temp\",\"address\":\"MF0\",\"unit\":\"degC\"},"
+        "{\"name\":\"Zone1/Setpoint\",\"address\":\"MI201\",\"scale\":0.1,\"writable\":true,\"rate\":\"slow\"},"
+        "{\"name\":\"Pump\",\"address\":\"O2\",\"writable\":true},{\"name\":\"Input\",\"address\":\"I31\"},"
+        "{\"name\":\"Timer\",\"address\":\"T2\"},{\"name\":\"Count\",\"address\":\"C1\"},{\"name\":\"Total\",\"address\":\"DW0\"}]}}]}}",
+        HUB_AUTH, unitronics_port, unitronics_port, unitronics_port);
+    char *c = cfg(body);
+    free(body);
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server starts");
+    if (!up) goto out;
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && connector_state_is("slow", "running"), 10000), "unitronics connectors connect");
+    CHECKM(WAIT_FOR(connector_error_has("other", "unit id"), 3000), "a wrong unit id: no answer, and the reason says so");
+    CHECKM(WAIT_FOR(tag_num("V/Temp") == 12.5, 4000), "a float -> tag (%g)", tag_num("V/Temp"));
+    CHECKM(WAIT_FOR(tag_num("Unitronics/plc/Zone1/Temp") == 12.5 && tag_num("Unitronics/plc/Timer") == 250 && tag_num("Unitronics/plc/Count") == 7 &&
+                        tag_num("Unitronics/plc/Total") == 4000000000.0 && tag_value_json("Unitronics/plc/Input", "true") &&
+                        tag_value_json("Unitronics/plc/Pump", "false"),
+                    3000),
+           "bridge points: float, timer, counter, double word, input and output");
+    CHECKM(tag_field_is("Unitronics/plc/Zone1/Temp", "unit", "degC") && tag_field_is("Unitronics/plc/Zone1/Temp", "datatype", "float") &&
+               tag_field_is("Unitronics/plc/Timer", "access", "read") && tag_field_is("Unitronics/plc/Pump", "access", "readwrite"),
+           "their unit, datatype and access");
+    ads_file(&e, "poke", "MF0 15.0\n");
+    CHECKM(WAIT_FOR(tag_num("V/Temp") == 15, 3000), "PLC changes are polled");
+
+    cJSON *res = NULL;
+    long st = api("POST", "/connectors/slow/read",
+                  "{\"addresses\":[\"MI0\",\"MI99\",\"MI100\",\"MI100:uint16\",\"MB5\",\"MB4\",\"SB2\",\"I31\",\"SI0\",\"ML0\",\"ML1\",\"SL0\",\"SDW0\",\"MF1\",\"SF0\",\"T2.preset\","
+                  "\"C1.preset\"]}",
+                  &res);
+    CHECKM(st == 200, "batched read (%ld)", st);
+    CHECKM(read_item_is(res, 0, "good", "0") && read_item_is(res, 1, "good", "99") && read_item_is(res, 2, "good", "-5") && read_item_is(res, 3, "good", "65531") &&
+               read_item_is(res, 8, "good", "250"),
+           "MI and SI");
+    CHECKM(read_item_is(res, 4, "good", "true") && read_item_is(res, 5, "good", "false") && read_item_is(res, 6, "good", "true") && read_item_is(res, 7, "good", "true"),
+           "bits and an input");
+    CHECKM(read_item_is(res, 9, "good", "100000") && read_item_is(res, 10, "good", "-5") && read_item_is(res, 11, "good", "-7") && read_item_is(res, 12, "good", "7"),
+           "ML, SL and SDW");
+    CHECKM(read_item_is(res, 13, "good", "-0.25") && read_item_is(res, 14, "good", "1.5") && read_item_is(res, 15, "good", "1000") && read_item_is(res, 16, "good", "9"),
+           "MF, SF and the presets of a timer and a counter");
+    cJSON_Delete(res);
+    cJSON *list = cJSON_CreateArray();
+    for (int i = 0; i < 600; i++) {
+        char a[16];
+        snprintf(a, sizeof a, i < 300 ? "MI%d" : "MB%d", i < 300 ? i : 700 + i);
+        cJSON_AddItemToArray(list, cJSON_CreateString(a));
+    }
+    cJSON *q = cJSON_CreateObject();
+    cJSON_AddItemToObject(q, "addresses", list);
+    char *qs = cJSON_PrintUnformatted(q);
+    cJSON_Delete(q);
+    st = api("POST", "/connectors/slow/read", qs, &res);
+    free(qs);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "0") && read_item_is(res, 99, "good", "99") && read_item_is(res, 299, "good", "0") && read_item_is(res, 599, "good", "false"),
+           "600 addresses (%ld)", st);
+    cJSON_Delete(res);
+    CHECKM(WAIT_FOR(ads_stat(&e, "max_units") == 120 && ads_stat(&e, "max_bits") == 255, 2000) && ads_stat(&e, "max_bytes") <= 500,
+           "120 integers and 255 bits to a request, messages up to 500 bytes (%g)", ads_stat(&e, "max_bytes"));
+    st = api("POST", "/connectors/plc/read", "{\"addresses\":[\"MI0\",\"MI1:float32\"]}", NULL);
+    CHECKM(st == 422, "an address that makes no sense is refused (%ld)", st);
+
+    /* an operand the PLC does not have: it answers without values, or not at all */
+    ads_file(&e, "empty", "");
+    sleep_ms(150);
+    st = api("POST", "/connectors/slow/read", "{\"addresses\":[\"MI8191\",\"MI8192\",\"MF64\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "0") && read_item_is(res, 1, "bad", NULL) && read_item_is(res, 2, "bad", NULL),
+           "an answer without values: the batch is read address by address (%ld)", st);
+    CHECKM(refusal_is_quarantined("slow", "MI8192"), "what the PLC does not have is quarantined");
+    cJSON_Delete(res);
+    unlink_in(e.dir, "empty");
+    sleep_ms(150);
+    st = api("POST", "/connectors/slow/read", "{\"addresses\":[\"ML1022\",\"ML1023\",\"ML1024\",\"MI1\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "0") && read_item_is(res, 1, "good", "0") && read_item_is(res, 2, "bad", NULL) && read_item_is(res, 3, "good", "1"),
+           "no answer: the PLC still identifies itself, so the batch is read address by address (%ld)", st);
+    cJSON_Delete(res);
+    CHECKM(connector_state_is("slow", "running") && refusal_is_quarantined("slow", "ML1024"), "that is the address's fault, not the connection's");
+    st = api("POST", "/connectors/slow/write", "{\"address\":\"ML1024\",\"value\":1}", NULL);
+    CHECKM(st >= 500 && connector_state_is("slow", "running"), "a write the PLC does not answer fails (%ld)", st);
+
+    static const char *const WRITES[][3] = {{"O2", "true", "1"}, {"MB7", "true", "1"}, {"SB3", "true", "1"}, {"MI210", "-5", "65531"}, {"SI5", "1234", "1234"}, {"ML3", "-2", "4294967294"},
+                                            {"SL3", "3", "3"}, {"DW3", "4000000001", "4000000001"}, {"SDW3", "9", "9"}, {"MF3", "-12.5", "-12.5"}};
+    for (size_t i = 0; i < sizeof WRITES / sizeof *WRITES; i++) {
+        char *w = gw_printf("{\"address\":\"%s\",\"value\":%s}", WRITES[i][0], WRITES[i][1]);
+        st = api("POST", "/connectors/plc/write", w, NULL);
+        CHECKM(st == 200 && WAIT_FOR(ads_mem_is(&e, WRITES[i][0], WRITES[i][2]), 2000), "%s is written (%ld)", WRITES[i][0], st);
+        free(w);
+    }
+    CHECKM(WAIT_FOR(tag_value_json("Unitronics/plc/Pump", "true"), 2000) && ads_mem_is(&e, "O3", "0"), "the bridge reads the output back");
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"T2\",\"value\":1}", NULL);
+    CHECKM(st == 422, "timers are read-only (%ld)", st);
+    st = api("POST", "/connectors/plc/write", "{\"address\":\"MI1\",\"value\":40000}", NULL);
+    CHECKM(st == 422, "a value an MI cannot hold is refused (%ld)", st);
+    put_value("V/Out", "-12");
+    CHECKM(WAIT_FOR(ads_mem_is(&e, "MI200", "65524"), 3000), "tag write -> MI200");
+    UA_Client *ua = ua_connect();
+    CHECKM(ua != NULL, "OPC UA client connects");
+    if (ua) {
+        UA_UInt16 ns = ua_ns(ua, "urn:opcua-server:hub");
+        CHECKM(ua_write_double(ua, ns, "Unitronics/plc/Zone1/Setpoint", 4) == UA_STATUSCODE_GOOD && WAIT_FOR(ads_mem_is(&e, "MI201", "40"), 3000),
+               "OPC UA write to a point, unscaled into MI201");
+        CHECKM(ua_write_double(ua, ns, "Unitronics/plc/Total", 1) != UA_STATUSCODE_GOOD, "a read-only point refuses writes");
+        UA_Client_disconnect(ua);
+        UA_Client_delete(ua);
+    }
+    st = api("POST", "/bridges", "{\"id\":\"b1\",\"type\":\"unitronics-to-opcua\",\"source\":{\"connector\":\"plc\",\"points\":[{\"name\":\"X\",\"address\":\"T1\",\"writable\":true}]}}", NULL);
+    CHECKM(st == 422, "a writable timer point is refused (%ld)", st);
+    CHECKM(ads_stat(&e, "bad") <= 0 && ads_stat(&e, "unknown") <= 0, "the PLC found nothing wrong with the requests but the unit id");
+
+    /* the PLC closes its connections: opened again without a trace in the values */
+    double conns = ads_stat(&e, "conns");
+    ads_file(&e, "drop", "");
+    sleep_ms(200);
+    st = api("POST", "/connectors/slow/read", "{\"addresses\":[\"MI7\"]}", &res);
+    CHECKM(st == 200 && read_item_is(res, 0, "good", "7") && WAIT_FOR(ads_stat(&e, "conns") > conns, 1000), "a closed connection is opened again (%ld)", st);
+    cJSON_Delete(res);
+
+    /* late replies: the message id tells them from the answer to another read */
+    ads_file(&e, "late", "");
+    sleep_ms(150);
+    bool wrong = false, timed_out = false;
+    for (int i = 0; i < 6; i++) {
+        char *rq = gw_printf("{\"addresses\":[\"MI%d\"]}", 20 + i), want[16];
+        snprintf(want, sizeof want, "%d", 20 + i);
+        st = api("POST", "/connectors/slow/read", rq, &res);
+        free(rq);
+        bool is_good = !read_item_is(res, 0, "bad", NULL);
+        timed_out = timed_out || !is_good;
+        wrong = wrong || (st == 200 && is_good && !read_item_is(res, 0, "good", want));
+        cJSON_Delete(res);
+    }
+    CHECKM(!wrong && timed_out, "a late reply is not taken for the next one");
+    CHECKM(connector_state_is("slow", "degraded") && !refusal_is_quarantined("slow", "MI20"), "a slow PLC degrades the connector; no address is blamed");
+    unlink_in(e.dir, "late");
+
+    ads_file(&e, "mute", "");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "reconnecting"), 8000), "a PLC that hangs: it reconnects");
+    unlink_in(e.dir, "mute");
+    CHECKM(WAIT_FOR(connector_state_is("plc", "running") && tag_field_is("V/Temp", "quality", "good"), 8000), "the PLC answers again: running and good");
+    stop(&e.pid);
+    CHECKM(WAIT_FOR(connector_state_is("plc", "reconnecting"), 8000), "a closed port is noticed");
+    CHECKM(unitronics_emu_start(&e) && WAIT_FOR(connector_state_is("plc", "running"), 8000), "the PLC is back");
+    stop(&server_pid);
+out:
+    stop(&e.pid);
+}
+
 /* ---- bacnet: the BACnet/IP device emulator (server/connectors/bacnet/tests/bacnet_emulator.py, Python stdlib
  * only) in a child process, plain and as a device behind a router (no ReadPropertyMultiple,
  * 480-byte APDUs, a long object-list). Driven through files ("poke", "status", "fault",
@@ -7300,6 +7489,7 @@ int main(int argc, char **argv) {
     bacnet_port = 19000 + (int)(getpid() % 384) * 2;
     pccc_port = 18000 + (int)(getpid() % 384) * 2;
     saia_port = 14000 + (int)(getpid() % 384) * 2;
+    unitronics_port = 13000 + (int)(getpid() % 384) * 2;
     curl_global_init(CURL_GLOBAL_DEFAULT);
     mosquitto_lib_init();
     fprintf(stderr, "e2e: %s, logs in %s\n", server_bin, workdir);
@@ -7327,6 +7517,7 @@ int main(int argc, char **argv) {
     SCENARIO_WITH("keyence", test_keyence);
     SCENARIO_WITH("panasonic", test_panasonic);
     SCENARIO_WITH("saia", test_saia);
+    SCENARIO_WITH("unitronics", test_unitronics);
     SCENARIO_WITH("bacnet", test_bacnet);
     SCENARIO_WITH("pccc", test_pccc);
     SCENARIO_WITH("cip", test_cip);

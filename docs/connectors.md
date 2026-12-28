@@ -6,7 +6,7 @@ PLC or another device. Every
 connector kind implements the same contract, so the REST API, routes, bridges
 and the tag registry work with any of them the same way. Built-in kinds:
 `opcua`, `mqtt`, `sparkplug`, `websocket`, `rest`, `modbus`, `s7`, `s7plus`, `ads`, `fins`, `melsec`,
-`keyence`, `panasonic`, `saia`, `cip`, `pccc` and `bacnet` (all in C, in the server
+`keyence`, `panasonic`, `saia`, `unitronics`, `cip`, `pccc` and `bacnet` (all in C, in the server
 binary). See [protocols.md](protocols.md) for what each one carries in which
 direction.
 
@@ -86,7 +86,7 @@ does not cost these requests in every poll, the address is put in *quarantine*:
 - When everything a poll wants is in quarantine, one address is still asked, so that a dead
   connection is noticed.
 
-This holds for `s7`, `s7plus`, `ads`, `modbus`, `fins`, `melsec`, `keyence`, `panasonic`, `saia`, `cip`, `pccc` and `bacnet`.
+This holds for `s7`, `s7plus`, `ads`, `modbus`, `fins`, `melsec`, `keyence`, `panasonic`, `saia`, `unitronics`, `cip`, `pccc` and `bacnet`.
 `quarantine_s: 0` in the connector's config asks for every address in every poll.
 
 ## Values
@@ -157,6 +157,7 @@ kind, with its type, default and meaning, is listed in the
 | [`keyence`](#keyence) | Keyence KV (Host Link) | ✓ batched | ✓ | polled | — | operating mode, error number |
 | [`panasonic`](#panasonic) | Panasonic FP (MEWTOCOL-COM) | ✓ batched | ✓ | polled | — | operating mode, self-diagnostic error |
 | [`saia`](#saia) | Saia PCD (Ether-S-Bus) | ✓ batched | ✓ | polled | — | CPU status |
+| [`unitronics`](#unitronics) | Unitronics Vision, Samba (PCOM/TCP) | ✓ batched | ✓ | polled | — | timer and counter presets |
 | [`cip`](#cip) | Allen-Bradley ControlLogix, CompactLogix, Micro800 (EtherNet/IP) | ✓ Multiple Service Packets | ✓ | polled | tag list, UDT members | UDTs, arrays, mode and faults |
 | [`pccc`](#pccc) | Allen-Bradley SLC 500, MicroLogix (PCCC) | ✓ batched | ✓ | polled | — | mode and faults |
 | [`bacnet`](#bacnet) | Building automation (BACnet/IP) | ✓ ReadPropertyMultiple | ✓ | polled | object list | write priorities |
@@ -287,6 +288,19 @@ refused batch is read address by address. A read that gets no answer is sent aga
 HALT make the connector degraded and values uncertain. See [Saia PCD](saia-pcd.md).
 
 All settings: [connector reference](connector-reference.md#saia).
+
+### `unitronics`
+
+```json
+{"id": "press4", "kind": "unitronics", "config": {"host": "192.168.1.7"}}
+```
+
+Unitronics Vision and Samba controllers over PCOM/TCP, with an own C implementation. Addresses are the PLC's
+operands: `MB5`, `SB2`, `I31`, `O2`, `MI10`, `ML0`, `DW0`, `MF3` (floating point), `T2`, `C1.preset`. Reads are
+batched into requests of 120 16-bit units or 255 bits; when the PLC does not serve a batch it is read address by
+address. A write is sent once. The connector does not know whether the PLC runs. See [Unitronics](unitronics.md).
+
+All settings: [connector reference](connector-reference.md#unitronics).
 
 ### `bacnet`
 

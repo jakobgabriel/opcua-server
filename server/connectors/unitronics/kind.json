@@ -1,0 +1,117 @@
+{
+  "id": "unitronics",
+  "title": "Unitronics Vision and Samba (PCOM/TCP)",
+  "version": "1.0.0",
+  "capabilities": [
+    "read",
+    "write"
+  ],
+  "address_syntax": "<operand><number>[.preset][:<type>]  operand MB|SB|I|O (bool)|MI|SI (int16|uint16)|ML|SL|DW|SDW (int32|uint32)|MF|SF (float32)|T|C (current value; .preset); I, SF, T and C read-only  e.g. MI10, MF3, MB5, T2, T2.preset, MI10:uint16",
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "host"
+    ],
+    "properties": {
+      "host": {
+        "type": "string",
+        "description": "The PLC's IP address or name",
+        "examples": [
+          "192.168.1.7"
+        ]
+      },
+      "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535,
+        "description": "The TCP port of a PLC socket set to PCOM",
+        "default": 20256
+      },
+      "unit_id": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 127,
+        "default": 0,
+        "description": "The unit id; 0 is the PLC at the address, others are reached through it"
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 10,
+        "default": 1000,
+        "description": "How long to wait for each reply; a request that times out makes its values bad"
+      },
+      "reconnect_after_timeouts": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 3,
+        "description": "Reconnect after this many timeouts in a row; 0 never"
+      },
+      "poll_interval_ms": {
+        "type": "integer",
+        "minimum": 50,
+        "default": 1000,
+        "description": "Poll interval of routes and bridges from this connector that set none"
+      },
+      "quarantine_s": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 3600,
+        "default": 60,
+        "description": "An address the device refuses is left out of the polls for this many seconds, twice as long each time it is refused again, up to an hour; its value stays bad with the reason. 0 asks for it in every poll"
+      },
+      "max_registers": {
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 120,
+        "default": 120,
+        "description": "16-bit units per read request (an MI is one; an ML, DW, MF or timer two); bits are read 255 at a time"
+      },
+      "max_gap": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 254,
+        "default": 8,
+        "description": "Unused elements a batched read may span to join two addresses"
+      },
+      "max_queue": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 0,
+        "description": "Writes held while reconnecting (0: they fail with 503)"
+      },
+      "reconnect": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "initial_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 1000,
+            "description": "First delay before reconnecting"
+          },
+          "factor": {
+            "type": "number",
+            "minimum": 1,
+            "default": 2,
+            "description": "Each further delay is the previous one times this factor"
+          },
+          "max_ms": {
+            "type": "integer",
+            "minimum": 10,
+            "default": 60000,
+            "description": "Longest delay between two attempts"
+          },
+          "jitter": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.2,
+            "description": "Random spread of each delay, as a fraction (0.2: ±20 %), so many connectors do not reconnect in step"
+          }
+        },
+        "description": "Back-off between connection attempts after a failure or a lost connection"
+      }
+    }
+  }
+}

@@ -28,6 +28,7 @@ KINDS = [
     ("keyence", "keyence-kv.md", "Keyence KV"),
     ("panasonic", "panasonic-fp.md", "Panasonic FP"),
     ("saia", "saia-pcd.md", "Saia PCD"),
+    ("unitronics", "unitronics.md", "Unitronics"),
     ("bacnet", "bacnet.md", "BACnet/IP"),
     ("cip", "allen-bradley-cip.md", "Allen-Bradley / EtherNet/IP"),
     ("pccc", "allen-bradley-pccc.md", "Allen-Bradley SLC 500 / MicroLogix"),
