@@ -104,6 +104,9 @@ curl -s -X POST $HUB/api/v1/method-bindings -H "$AUTH" -H 'Content-Type: applica
 | `write` | `connector`, `address`, optional `options` | writes `{"method": "<browse name>", "binding": "<id>", "inputs": {"<name>": value, ...}}` to the address (an MQTT topic, a WebSocket topic, a REST path, ...) and answers `Good`; outputs stay empty |
 | `tags` | `inputs` (tag names by input position, `null` skips one), `outputs` (tag names by output position) | writes the inputs to the tags (routes and bridges carry them on from there) and answers with the current values of the output tags |
 
+Every session that can connect may call a bound method, whatever `auth.writes` says; see
+[OPC UA write rights](plc-writes.md#opc-ua-write-rights).
+
 The `method` is a NodeId: `nsu=<uri>;i=…` is stable across restarts,
 `ns=<index>;i=…` also works. Each method takes one binding, and methods of the
 gateway's own namespace (bridge commands, hub methods) cannot be bound.

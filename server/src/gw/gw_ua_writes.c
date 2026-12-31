@@ -63,10 +63,15 @@ static char *user_of(UA_Server *server, const UA_NodeId *sessionId) {
     return gw_bytes_str((const char *)s.data, s.length);
 }
 
+static _Thread_local const UA_NodeId *acting;
+
+void gw_ua_act_as(const UA_NodeId *sessionId) { acting = sessionId; }
+
 void gw_ua_on_client_write(UA_Server *server, const UA_NodeId *sessionId, void *sessionContext,
                             const UA_NodeId *nodeId, void *nodeContext, const UA_NumericRange *range,
                             const UA_DataValue *data) {
     gw_gateway *gw = nodeContext ? gw_ua_gateway(nodeContext) : NULL;
+    if (acting && is_admin_session(sessionId)) sessionId = acting;
     if (is_admin_session(sessionId) || !gw || nodeId->identifierType != UA_NODEIDTYPE_STRING) return;
     if (!data->hasValue || !data->value.type) return;
     client_write *w = calloc(1, sizeof *w);

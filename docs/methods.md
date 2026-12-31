@@ -45,6 +45,9 @@ Nodesets (from `nodeset_files` or uploaded through `/api/v1/nodesets`) bring the
 Without code behind them they answer `BadNotImplemented`; a [method binding](nodesets.md#method-bindings)
 implements one with a connector call, a connector write or tags, without a rebuild.
 
+Every server also has `Scripting/ExecuteScript(Code, Arguments)`, which runs JavaScript with the rights of its
+caller; see [Scripts](scripting.md).
+
 ## 2. REST
 
 `POST /api/v1/connectors/{id}/call` calls a method on the OPC UA server of an `opcua` connector. The
@@ -279,8 +282,9 @@ Methods of paths 7 to 9 are implemented by the gateway inside the server process
 - `hub.method_timeout_ms` (default 15000) is the server's upper bound for any asynchronous call;
   a command's own `timeout_ms` should be lower.
 - The methods exist while their bridge runs. Deleting or stopping the bridge removes them.
-- Access: like every node in `urn:opcua-server:hub`, the methods are executable for sessions
-  allowed by the server's `auth` configuration.
+- Access: every session that can connect may call them. The rights in `auth.writes` and `write_tags` do not
+  count for asynchronous methods; see [OPC UA write rights](plc-writes.md#opc-ua-write-rights) for what to do
+  about it.
 
 ## Events
 

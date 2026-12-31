@@ -57,6 +57,9 @@ UA_NodeId gw_ua_tag_id(gw_ua *ua, const char *name);    /* s=<name> */
 void gw_ua_on_client_write(UA_Server *server, const UA_NodeId *sessionId, void *sessionContext,
                            const UA_NodeId *nodeId, void *nodeContext, const UA_NumericRange *range,
                            const UA_DataValue *data);
+/* Until NULL, the writes this thread makes with UA_Server_write count as writes of the client with this
+ * session, e.g. while the server runs a script for it. The caller has checked its rights. */
+void gw_ua_act_as(const UA_NodeId *sessionId);
 gw_gateway *gw_ua_gateway(const gw_ua *ua);
 
 #endif

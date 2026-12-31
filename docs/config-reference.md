@@ -56,8 +56,8 @@ the server returns its endpoints with the URL the client asked for.
 | `username_password[]` | array | `[]` | `{user, password}` or `{user, password_env}`; optional `role` and `write_tags`. |
 | `username_password[].password_env` | string | — | Name of an environment variable holding the password; the server refuses to start when it is unset. |
 | `username_password[].role` | `operator`, `hub` | — | `operator` may write with `writes: "role"`. `hub` may too, and adds and deletes nodes in `urn:opcua-server:hub`. |
-| `username_password[].write_tags` | array | — | The only tags and gateway methods this user may write and call, as patterns (`Line1/*`). |
-| `writes` | `anyone`, `authenticated`, `role` | `anyone` | Which sessions may write variables and call methods, see [OPC UA write rights](plc-writes.md#opc-ua-write-rights). |
+| `username_password[].write_tags` | array | — | The only tags and bridge points this user may write, as patterns (`Line1/*`). |
+| `writes` | `anyone`, `authenticated`, `role` | `anyone` | Which sessions may write variables and call methods, except [methods of the gateway](methods.md#gateway-methods), see [OPC UA write rights](plc-writes.md#opc-ua-write-rights). |
 | `writes_need_encryption` | bool | `false` | Only sessions over `SignAndEncrypt` may write and call methods. |
 | `x509` | bool | `false` | Offer the X.509 certificate user token. Combine with `security.client_certificates: trust_list`, otherwise any certificate logs in. When `false` the token is not offered at all. |
 | `allow_node_management_all` | bool | `false` | Every session may call AddNodes/DeleteNodes anywhere (the library default). |
@@ -115,6 +115,21 @@ Server-wide limits; unset keys keep the open62541 default.
 | `node_id` | name, or `<folder>/<name>` | String NodeId. |
 | `datatype` | `double` | `double`, `float`, `int16`, `int32`, `int64`, `uint16`, `uint32`, `boolean` (true from the midpoint of the range up). |
 | `description` | — | Node description. |
+
+## `scripts`
+
+The method `ExecuteScript`, which runs JavaScript on the server; see [Scripts](scripting.md).
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `enabled` | `true` | `false`: the method does not exist. |
+| `access` | `authenticated` | `authenticated`: signed-in users. `anyone`: anonymous sessions too. |
+| `users` | `[]` | Only these users may run scripts; empty: everyone `access` allows. |
+| `allow_gateway` | `false` | Scripts may also come through the gateway's own session (REST, WebSocket, bridges), with its rights. |
+| `max_time_ms` | `100` | Time one script may take (1 to 5000); the server answers nobody else meanwhile. |
+| `max_memory_kb` | `8192` | Memory one script may take (256 to 262144). |
+| `max_load_percent` | `25` | Share of the server's time all scripts together may take. |
+| `max_source_bytes` | `65536` | Length of a script, and of its arguments (up to 1 MiB). |
 
 ## `historizing`
 

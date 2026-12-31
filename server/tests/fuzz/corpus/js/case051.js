@@ -1,0 +1,2 @@
+{[(1.005).toFixed(2),(2.5).toFixed(0),(-2.5).toFixed(0),(1.45).toFixed(1),(0).toFixed(2),(-1.5).toFixed(0),(123.456).toFixed(1),(1e21).toFixed(2),(0.5).toFixed(0),(-0.0001).toFixed(2),(8.345).toFixed(2)]
+}

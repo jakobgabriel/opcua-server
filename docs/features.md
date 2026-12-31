@@ -13,6 +13,7 @@ it in detail.
 |---|---|---|
 | Browse, read, write, subscriptions, monitored items | open62541 v1.4.6, full namespace 0 | always on |
 | Methods | `Demo/Add(a, b)`, `Demo/Echo(message)`; gateway methods, see [Methods](methods.md) | `demo.methods` |
+| Scripts | the method `Scripting/ExecuteScript` runs JavaScript on the server, with the rights of its caller and limits for time and memory | `scripts`, see [Scripts](scripting.md) |
 | Events and alarms | periodic demo events on the Server object | `demo.events` |
 | Historizing | in memory, per variable | `historizing` |
 | Security policies | `None`, `Basic128Rsa15`, `Basic256`, `Basic256Sha256`, `Aes128_Sha256_RsaOaep`, `Aes256_Sha256_RsaPss`; certificate generated on first start | `security`, see [Security](security.md) |

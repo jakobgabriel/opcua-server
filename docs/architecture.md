@@ -65,6 +65,7 @@ sequenceDiagram
 |---|---|
 | `server/src/main.c`, `srv_config.c`, `srv_settings.c` | Start-up, layered JSON config with schema check, server settings and limits |
 | `srv_security.c`, `srv_cert.c`, `srv_hub_access.c`, `srv_write_rights.c` | Security policies, write rights of sessions, users, x509 and trust list, generated certificate; node management only in the hub namespace |
+| `srv_script.c`, `srv_script_opc.c`, `js/` | The method `ExecuteScript`: access, limits, the object `opc`; the JavaScript interpreter |
 | `srv_demo_*.c`, `srv_simulators.c`, `srv_nodeset_loader.c`, `srv_historizing.c`, `srv_pubsub.c` | Demo nodes, methods and events, simulators, NodeSet2 import, in-memory history, PubSub |
 | `server/src/gw/gw.c`, `gw_loop.c`, `gw_state.c` | The gateway, its loop thread, the state file |
 | `gw_http.c`, `gw_api*.c` | REST, SSE and WebSocket API |

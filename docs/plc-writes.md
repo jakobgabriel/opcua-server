@@ -373,12 +373,24 @@ server: each [edge](edge-fleet.md) has its own.
 |---|---|
 | `auth.writes` | `anyone` (default), `authenticated` (a user name or a user certificate) or `role` (users with the role `operator` or `hub`). |
 | `auth.writes_need_encryption` | Only sessions over `SignAndEncrypt` may write. |
-| `write_tags` of a user | The only tags, bridge points and gateway methods this user may write and call, by [pattern](#patterns). Nodes outside the gateway's namespace are then read-only for them. |
+| `write_tags` of a user | The only tags and bridge points this user may write, by [pattern](#patterns). Nodes outside the gateway's namespace are then read-only for them. |
 
 These rights apply to **writing variables and calling methods**, in all namespaces; everybody may
 read. A client without the right gets `BadUserAccessDenied` for a write and `BadNotExecutable` for a
 call at once, and sees it before in `UserAccessLevel` and `UserExecutable`. These refusals are not
 in the audit. A change needs a restart of the server.
+
+The writes and calls of a [script](scripting.md) are checked in the same way, with the rights of who called it.
+
+**Methods of the gateway are not covered.** Bridge commands, Sparkplug `Rebirth()` and [method
+bindings](nodesets.md#method-bindings) answer later than the call, and the OPC UA library checks no rights for
+such methods. Every session that can connect may call them, whatever `writes`, `writes_need_encryption` and
+`write_tags` say, and what they do then happens with the gateway's rights. `UserExecutable` shows the right the
+session should have, so it can say `false` for a method that runs. Until the server can check this:
+
+- set `auth.anonymous` to `false` when such methods exist, so that only users can call them;
+- limit what they reach on a PLC with the `write_policy` of its connector, which counts for them too;
+- leave out `commands` and method bindings nobody needs.
 
 ### Token scopes
 
