@@ -3,7 +3,8 @@
 # edge), Modbus, WebSocket and OPC UA client connectors, routes and bridges (ci/chaos/chaos.json), while
 #   - ci/chaos/http_ws_chaos.py sends malformed HTTP, slow and half-open connections, mutated JSON to every API
 #     route and WebSocket garbage, calls the s7 and modbus PLC services with hostile arguments, and writes to PLCs
-#     under write policies that change while writes are frozen and unfrozen,
+#     under write policies that change while writes are frozen and unfrozen, and runs hostile and broken scripts
+#     through the method ExecuteScript,
 #   - ci/chaos/mqtt_garbage.py publishes malformed Sparkplug/JSON payloads to every subscribed topic,
 #   - ci/chaos/mqtt_broker_chaos.py corrupts what Mosquitto sends the server's MQTT client (MQTT 5, for an mqtt and a
 #     sparkplug connector and their bridges) and plays a broker that answers garbage (MQTT 3.1.1),

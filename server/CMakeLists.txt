@@ -50,6 +50,8 @@ set(SRV_SRC
     src/srv_nodeset_loader.c
     src/srv_pubsub.c
     src/srv_historizing.c
+    src/srv_script.c
+    src/srv_script_opc.c
 )
 
 find_package(PkgConfig REQUIRED)
@@ -154,6 +156,30 @@ if(GW_CONNECTOR_LIBS)
     list(REMOVE_DUPLICATES GW_CONNECTOR_LIBS)
 endif()
 
+# The JavaScript of the method ExecuteScript: knows nothing of the server
+set(JS_SRC
+    src/js/js_mem.c
+    src/js/js_str.c
+    src/js/js_obj.c
+    src/js/js_ops.c
+    src/js/js_lex.c
+    src/js/js_parse.c
+    src/js/js_parse_expr.c
+    src/js/js_bind.c
+    src/js/js_eval.c
+    src/js/js_exec.c
+    src/js/js_lib_core.c
+    src/js/js_lib_math.c
+    src/js/js_lib_json.c
+    src/js/js_lib_string.c
+    src/js/js_lib_array.c
+    src/js/js_lib_array_fn.c
+)
+add_library(js_core STATIC ${JS_SRC})
+target_include_directories(js_core PUBLIC src/js)
+target_compile_options(js_core PRIVATE -std=gnu11)
+target_link_libraries(js_core PUBLIC m)
+
 add_library(gw_core STATIC ${GW_SRC} ${GW_CONNECTOR_SRC})
 target_include_directories(gw_core PUBLIC src/gw api ${CJSON_DIR})
 target_link_libraries(gw_core PUBLIC open62541::open62541 cjson_local
@@ -169,7 +195,7 @@ endif()
 
 add_executable(opcua-server ${SRV_SRC})
 target_include_directories(opcua-server PRIVATE include ${CJSON_DIR} ${MBEDTLS_INCLUDE_DIR})
-target_link_libraries(opcua-server PRIVATE open62541::open62541 gw_core cjson_local ${MBEDX509_LIB} ${MBEDCRYPTO_LIB} m)
+target_link_libraries(opcua-server PRIVATE open62541::open62541 gw_core js_core cjson_local ${MBEDX509_LIB} ${MBEDCRYPTO_LIB} m)
 
 add_executable(opcua-healthprobe src/healthprobe.c)
 target_link_libraries(opcua-healthprobe PRIVATE open62541::open62541)
@@ -197,6 +223,11 @@ if(OPCUA_SERVER_TESTS)
     target_link_libraries(test_gw_core PRIVATE gw_core)
     target_compile_definitions(test_gw_core PRIVATE SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     add_test(NAME gw_core COMMAND test_gw_core)
+    add_executable(test_js tests/test_js.c)
+    target_include_directories(test_js PRIVATE tests api/testing)
+    target_link_libraries(test_js PRIVATE js_core cjson_local)
+    target_compile_definitions(test_js PRIVATE SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    add_test(NAME js COMMAND test_js)
     add_executable(test_writes tests/test_writes.c src/srv_write_rights.c)
     target_include_directories(test_writes PRIVATE tests api/testing include src)
     target_link_libraries(test_writes PRIVATE gw_core)
@@ -246,6 +277,7 @@ if(OPCUA_SERVER_FUZZ)
     set(FUZZ_FLAGS -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
     target_compile_options(gw_core PRIVATE ${FUZZ_FLAGS})
     target_compile_options(cjson_local PRIVATE ${FUZZ_FLAGS})
+    target_compile_options(js_core PRIVATE ${FUZZ_FLAGS})
     # gw_core is instrumented for the fuzzer here: the server binaries are not built in this tree
     set_target_properties(opcua-server PROPERTIES EXCLUDE_FROM_ALL ON)
     foreach(c ${GW_CONNECTORS})
@@ -257,10 +289,11 @@ if(OPCUA_SERVER_FUZZ)
         target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined)
         target_link_libraries(${target} PRIVATE gw_core)
     endfunction()
-    foreach(t sp_decode sp_topic mqtt nodeset_scan value parsers config edge kube write_policy)
+    foreach(t sp_decode sp_topic mqtt nodeset_scan value parsers config edge kube write_policy js)
         add_executable(fuzz_${t} tests/fuzz/fuzz_${t}.c)
         gw_fuzz_target(fuzz_${t})
     endforeach()
+    target_link_libraries(fuzz_js PRIVATE js_core)
     foreach(c ${GW_CONNECTORS})
         get_property(targets GLOBAL PROPERTY GW_CONNECTOR_${c}_FUZZ)
         foreach(t ${targets})

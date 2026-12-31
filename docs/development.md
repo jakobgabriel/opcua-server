@@ -9,10 +9,11 @@ sidebar_position: 90
 | Path | Contents |
 |---|---|
 | `server/src` | the server: `main.c`, `srv_*.c` (config, security, demo, simulators, nodesets, PubSub, history), `healthprobe.c` |
+| `server/src/js` | the JavaScript interpreter of [scripts](scripting.md): lexer, parser, scopes, evaluation, library; knows nothing of OPC UA (`js.h`) |
 | `server/src/gw` | the gateway core: HTTP/WebSocket API (`gw_http.c`, `gw_api*.c`), tags, the connector and bridge runtime, routes, the `opcua`, `mqtt`, `sparkplug` and `websocket` kinds with their bridges, schema validator |
 | `server/connectors/<kind>` | one [connector module](connector-modules.md) each: codec, kind, bridge, schemas, unit tests, fuzz targets, emulator |
 | `server/api` | the headers a connector module sees; `testing/` for its tests |
-| `server/tests` | `test_gw_core.c`, `test_writes.c`, `test_quarantine.c`, `test_wqueue.c` (unit; the connector modules have their own), `test_e2e.c` (end to end against Mosquitto) |
+| `server/tests` | `test_gw_core.c`, `test_writes.c`, `test_quarantine.c`, `test_wqueue.c`, `test_js.c` (unit; the connector modules have their own), `test_e2e.c` (end to end against Mosquitto) |
 | `server/schema` | OpenAPI document and the schemas of the core's own connector kinds, embedded at build time |
 | `config/` | example configurations and the JSON Schema (embedded at build time) |
 | `examples/` | C client examples, bridge configurations, a connector module (`connector-memory`) |
@@ -114,6 +115,7 @@ connector module in its `tests/`, seeds in `tests/corpus/<target>`):
 | `fuzz_mqtt` | What an MQTT broker sends the client: a stream of MQTT 3.1.1 or 5 packets (remaining lengths, CONNACK, PUBLISH, acknowledgements, SUBACK, DISCONNECT, property lists); every PUBLISH that parses is built again and must parse the same |
 | `fuzz_nodeset_scan` | NodeSet2 XML uploaded through `/api/v1/nodesets` |
 | `fuzz_value` | JSON values coerced to every datatype, envelopes, JSON pointers |
+| `fuzz_js` | Scripts of `ExecuteScript`: parsing, running and turning the result into JSON, with small limits |
 | `fuzz_parsers` | NodeIds, MQTT topic filters, datatypes, qualities, `--set` paths and values |
 | `fuzz_config` | configuration documents: schema validation, layering (`$replace`, `$delete`), interpolation, masking, parsing |
 | `fuzz_edge` | edge-fleet messages from the broker: signed config envelopes, configs (also signed, to reach the parser behind the signature), secret references, status messages, write commands (a signature the edge accepts must be the server's own, once) |

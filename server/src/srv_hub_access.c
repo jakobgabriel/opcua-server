@@ -1,5 +1,6 @@
 #include "srv_log.h"
 #include "srv_hub_access.h"
+#include "srv_script.h"
 #include "srv_write_rights.h"
 
 #include <open62541/plugin/accesscontrol.h>
@@ -208,6 +209,7 @@ static UA_Byte hub_getUserAccessLevel(UA_Server *server, UA_AccessControl *ac,
 
 /* Methods can write to a device as well. Those of OPC UA itself (namespace 0) only serve the session. */
 static bool may_call(UA_Server *server, const UA_NodeId *sessionId, const UA_NodeId *methodId) {
+    if (srv_script_is_method(methodId)) return srv_script_may_run(server, sessionId); /* what it writes is checked then */
     return !methodId->namespaceIndex ||
            srv_write_rights_allow(sessionId, methodId, in_hub_ns(server, methodId->namespaceIndex));
 }

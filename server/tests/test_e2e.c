@@ -6799,6 +6799,169 @@ out:
     free(c), free(dir), free(mb);
 }
 
+/* ---- the method ExecuteScript */
+
+static char *read_file(const char *path);
+
+typedef struct {
+    UA_StatusCode status;
+    bool ok;
+    char result[2048], error[512], log[512]; /* log: the lines, each with a '|' after it */
+} script_out;
+
+static void put_text(char *out, size_t size, const UA_String *s) {
+    snprintf(out, size, "%.*s", (int)s->length, (const char *)s->data);
+}
+
+static script_out run_script(UA_Client *c, const char *code, const char *args) {
+    script_out r;
+    memset(&r, 0, sizeof r);
+    UA_UInt16 ns = ua_ns(c, "urn:opcua-server:hub");
+    UA_String text[2] = {UA_STRING((char *)code), UA_STRING((char *)args)};
+    UA_Variant in[2], *out = NULL;
+    for (int i = 0; i < 2; i++) UA_Variant_setScalar(&in[i], &text[i], &UA_TYPES[UA_TYPES_STRING]);
+    size_t n = 0;
+    r.status = UA_Client_call(c, UA_NODEID_STRING(ns, "scripting:Scripting"), UA_NODEID_STRING(ns, "scripting:ExecuteScript"), 2, in, &n, &out);
+    if (r.status == UA_STATUSCODE_GOOD && n == 4) {
+        r.ok = *(UA_Boolean *)out[0].data;
+        put_text(r.result, sizeof r.result, out[1].data);
+        put_text(r.error, sizeof r.error, out[2].data);
+        for (size_t i = 0; i < out[3].arrayLength; i++) {
+            size_t k = strlen(r.log);
+            const UA_String *l = (const UA_String *)out[3].data + i;
+            snprintf(r.log + k, sizeof r.log - k, "%.*s|", (int)l->length, (const char *)l->data);
+        }
+    }
+    UA_Array_delete(out, n, &UA_TYPES[UA_TYPES_VARIANT]);
+    return r;
+}
+
+static bool script_gives(UA_Client *c, const char *code, const char *args, const char *want) {
+    script_out r = run_script(c, code, args);
+    if (r.status == UA_STATUSCODE_GOOD && r.ok && !strcmp(r.result, want)) return true;
+    fprintf(stderr, "    %s\n    gives %s ok=%d %s %s, not %s\n", code, UA_StatusCode_name(r.status), r.ok, r.result, r.error, want);
+    return false;
+}
+
+static bool script_fails(UA_Client *c, const char *code, const char *with) {
+    script_out r = run_script(c, code, "");
+    if (r.status == UA_STATUSCODE_GOOD && !r.ok && strstr(r.error, with)) return true;
+    fprintf(stderr, "    %s\n    gives %s ok=%d %s %s, not an error with %s\n", code, UA_StatusCode_name(r.status), r.ok, r.result, r.error, with);
+    return false;
+}
+
+#define SCRIPT_CONFIG(scripts)                                                                                       \
+    "{\"endpoint\":{\"port\":%1$d},\"security\":{\"policies\":[\"None\"]},"                                          \
+    "\"auth\":{\"anonymous\":true,\"username_password\":["                                                           \
+    "{\"user\":\"op\",\"password\":\"op-pw-1\"},"                                                                    \
+    "{\"user\":\"hmi1\",\"password\":\"hmi1-pw-1\",\"write_tags\":[\"Line1/*\"]}]}," scripts                         \
+    "\"hub\":{\"listen\":\"127.0.0.1:%2$d\",\"auth\":{\"tokens\":[{\"name\":\"admin\",\"role\":\"admin\",\"token\":\"" TOKEN "\"}]}," \
+    "\"tags\":[{\"name\":\"Line1/SP\",\"datatype\":\"double\"},{\"name\":\"Line2/SP\",\"datatype\":\"double\"},"      \
+    "{\"name\":\"Big\",\"datatype\":\"int64\"},{\"name\":\"Text\",\"datatype\":\"string\"}]}}"
+
+static void test_script(void) {
+    const UA_StatusCode REFUSED = UA_STATUSCODE_BADNOTEXECUTABLE;
+    bool up = start_server(SCRIPT_CONFIG(""));
+    CHECKM(up, "server starts, with nothing said about scripts");
+    if (!up) return;
+    UA_Client *an = ua_connect(), *op = ua_connect_as("op", "op-pw-1"), *h1 = ua_connect_as("hmi1", "hmi1-pw-1");
+    CHECKM(an && op && h1, "clients connect");
+    if (an && op && h1) {
+        UA_UInt16 ns = ua_ns(an, "urn:opcua-server:hub");
+        CHECKM(run_script(an, "1", "").status == REFUSED, "an anonymous session may not run scripts");
+        UA_Boolean seen = true, seen_op = false;
+        UA_Client_readUserExecutableAttribute(an, UA_NODEID_STRING(ns, "scripting:ExecuteScript"), &seen);
+        UA_Client_readUserExecutableAttribute(op, UA_NODEID_STRING(ns, "scripting:ExecuteScript"), &seen_op);
+        CHECKM(!seen && seen_op, "and sees that");
+        CHECKM(script_gives(op, "args.a.map(x => x * 2)", "{\"a\":[1,2]}", "[2,4]"), "arguments and a result as JSON");
+        CHECKM(script_gives(op, "opc.user", "", "\"op\""), "the script knows its caller");
+        CHECKM(script_gives(op, "log('a', {b: 1}); console.log(2); null", "", "null"), "null is a result");
+        script_out r = run_script(op, "log('a', {b: 1}); console.log(2); undefined", "");
+        CHECKM(r.ok && !*r.result && !strcmp(r.log, "a {\"b\":1}|2|"), "none is an empty text; the log lines come back (%s)", r.log);
+
+        CHECKM(script_gives(op, "const t = opc.tag('Line1/SP'); opc.write(t, 41); opc.write(t, opc.read(t) + 1); opc.read(t)", "", "42"), "reads and writes a tag");
+        CHECKM(WAIT_FOR(tag_num("Line1/SP") == 42, 3000), "the gateway gets the value, as from any client");
+        CHECKM(script_gives(op, "opc.write(opc.tag('Big'), '9007199254740993'); [opc.read(opc.tag('Big')), (opc.write(opc.tag('Big'), 5), opc.read(opc.tag('Big')))]", "", "[\"9007199254740993\",5]"), "64-bit numbers are exact");
+        char *doc = read_file(FIXTURES_DIR "/../../../docs/scripting.md"), *from = doc ? strstr(doc, "```js\n") : NULL, *to = from ? strstr(from, "\n```") : NULL;
+        CHECKM(to != NULL, "docs/scripting.md has an example");
+        if (to) {
+            *to = 0;
+            char *code = gw_printf("const tag = {'Line1/SpeedSP': 'Line1/SP', 'Line1/State': 'Text', 'Line1/Temp': 'Line2/SP'}, at = opc.tag;\n"
+                                   "opc.write(at('Line1/SP'), 100); opc.write(at('Line2/SP'), args.temp); opc.write(at('Text'), 'RUNNING');\n"
+                                   "function example(opc) { %s }\nexample({tag: n => at(tag[n]), read: opc.read, write: opc.write})", strchr(from, '\n'));
+            CHECKM(script_gives(op, code, "{\"step\":5,\"maxSpeed\":120,\"maxTemp\":80,\"temp\":60}", "{\"changed\":true,\"speed\":105}") &&
+                       script_gives(op, code, "{\"step\":5,\"maxSpeed\":120,\"maxTemp\":80,\"temp\":81}", "{\"changed\":false,\"speed\":100}"),
+                   "which does what the page says");
+            free(code);
+        }
+        free(doc);
+        CHECKM(script_gives(op, "opc.write(opc.tag('Text'), 'Grüße'); opc.readValue(opc.tag('Text')).value", "", "\"Grüße\""), "text");
+        CHECKM(script_gives(op, "opc.browse('i=85').map(x => x.browseName).includes('Scripting')", "", "true"), "browses");
+        CHECKM(script_gives(op, "const d = opc.namespace('urn:opcua-server:demo'); opc.call(`ns=${d};s=Demo`, `ns=${d};s=Add`, 1.5, 2)", "", "3.5"), "calls a method");
+        CHECKM(script_gives(op, "try { opc.read('ns=1;s=nope') } catch (e) { e.status }", "", "\"BadNodeIdUnknown\""), "an error can be caught, with its status");
+        CHECKM(script_fails(op, "opc.write(opc.tag('Line1/SP'), 'high')", "does not fit"), "a value of the wrong type");
+        CHECKM(script_fails(op, "opc.write('i=2256', 1)", "BadUserAccessDenied"), "a variable of the server itself");
+        CHECKM(script_fails(op, "opc.call('i=2253', 'i=11492', 1)", "methods of OPC UA itself"), "methods of namespace 0");
+        CHECKM(script_fails(op, "opc.call(opc.tag('scripting:Scripting'), opc.tag('scripting:ExecuteScript'), '1', '')", "another script"), "a script in a script");
+        CHECKM(script_fails(op, "opc.read(5)", "a node id is a text"), "a node id of the wrong type");
+        CHECKM(script_fails(op, "let a = 1;\nlet b =", "line 2"), "a syntax error, with its line");
+
+        CHECKM(script_gives(h1, "opc.write(opc.tag('Line1/SP'), 7); opc.read(opc.tag('Line1/SP'))", "", "7"), "a user with write_tags may run scripts, which write its tags");
+        CHECKM(script_fails(h1, "opc.write(opc.tag('Line2/SP'), 7)", "BadUserAccessDenied"), "but no others");
+        CHECKM(script_fails(h1, "const d = opc.namespace('urn:opcua-server:demo'); opc.call(`ns=${d};s=Demo`, `ns=${d};s=Add`, 1, 2)", "BadUserAccessDenied"), "nor the methods it may not call");
+
+        int64_t t0 = now_ms();
+        CHECKM(script_fails(op, "while (true) {}", "TimeoutError"), "an endless loop is stopped");
+        CHECKM(now_ms() - t0 < 2000, "soon (%lld ms)", (long long)(now_ms() - t0));
+        CHECKM(script_fails(op, "let a = []; for (;;) a.push(a)", "MemoryError"), "and one that takes all memory");
+        UA_StatusCode last = UA_STATUSCODE_GOOD;
+        for (int i = 0; i < 30 && last == UA_STATUSCODE_GOOD; i++) last = run_script(op, "while (true) {}", "").status;
+        CHECKM(last == UA_STATUSCODE_BADRESOURCEUNAVAILABLE, "scripts that take too much together are refused (%s)", UA_StatusCode_name(last));
+        CHECKM(ua_write_double(op, ns, "Line1/SP", 8) == UA_STATUSCODE_GOOD, "the server goes on");
+        CHECKM(WAIT_FOR(run_script(op, "1", "").status == UA_STATUSCODE_GOOD, 5000), "and soon runs scripts again");
+        CHECKM(api("POST", "/connectors/local/call", "{\"object\":\"nsu=urn:opcua-server:hub;s=scripting:Scripting\",\"method\":\"nsu=urn:opcua-server:hub;s=scripting:ExecuteScript\",\"args\":{\"Code\":\"1\",\"Arguments\":\"\"}}", NULL) >= 400,
+               "nothing comes in through the gateway's own session");
+    }
+    if (an) UA_Client_delete(an);
+    if (op) UA_Client_delete(op);
+    if (h1) UA_Client_delete(h1);
+    stop(&server_pid);
+
+    up = start_server(SCRIPT_CONFIG("\"scripts\":{\"access\":\"anyone\",\"allow_gateway\":true,\"max_time_ms\":20},"));
+    CHECKM(up, "server starts with scripts for anyone");
+    an = up ? ua_connect() : NULL;
+    if (an) {
+        CHECKM(script_gives(an, "opc.write(opc.tag('Line1/SP'), 3); 6 * 7", "", "42"), "an anonymous session runs one");
+        CHECKM(WAIT_FOR(tag_num("Line1/SP") == 3, 3000), "and writes a tag");
+        CHECKM(script_fails(an, "for (;;);", "20 ms"), "max_time_ms counts");
+        cJSON *o = NULL;
+        CHECKM(WAIT_FOR(connector_state_is("local", "running"), 8000), "the local connector runs");
+        long st = api("POST", "/connectors/local/call", "{\"object\":\"nsu=urn:opcua-server:hub;s=scripting:Scripting\",\"method\":\"nsu=urn:opcua-server:hub;s=scripting:ExecuteScript\",\"args\":{\"Code\":\"6 * 7\",\"Arguments\":\"\"}}", &o);
+        char *s = o ? gw_json_print(o) : strdup("");
+        CHECKM(st == 200 && strstr(s, "42"), "allow_gateway: over REST (%ld %s)", st, s);
+        free(s);
+        cJSON_Delete(o);
+        UA_Client_delete(an);
+    }
+    stop(&server_pid);
+
+    up = start_server(SCRIPT_CONFIG("\"scripts\":{\"users\":[\"hmi1\"]},"));
+    CHECKM(up, "server starts with scripts for one user");
+    op = up ? ua_connect_as("op", "op-pw-1") : NULL, h1 = up ? ua_connect_as("hmi1", "hmi1-pw-1") : NULL;
+    CHECKM(op && h1 && run_script(op, "1", "").status == REFUSED && script_gives(h1, "1", "", "1"), "only that one runs them");
+    if (op) UA_Client_delete(op);
+    if (h1) UA_Client_delete(h1);
+    stop(&server_pid);
+
+    up = start_server(SCRIPT_CONFIG("\"scripts\":{\"enabled\":false},"));
+    CHECKM(up, "server starts without scripts");
+    op = up ? ua_connect_as("op", "op-pw-1") : NULL;
+    UA_StatusCode none = op ? run_script(op, "1", "").status : UA_STATUSCODE_GOOD;
+    CHECKM(none == UA_STATUSCODE_BADMETHODINVALID, "there is no such method (%s)", UA_StatusCode_name(none));
+    if (op) UA_Client_delete(op);
+    stop(&server_pid);
+}
+
 #define WP_CONN                                                                                                        \
     "{%s\"kind\":\"modbus\",\"config\":{\"host\":\"127.0.0.1\",\"port\":%d,\"timeout_ms\":300,\"max_queue\":10,"            \
     "\"reconnect\":{\"initial_ms\":200,\"max_ms\":400},\"write_policy\":%s}}"
@@ -7074,6 +7237,11 @@ static void test_write_policy(void) {
         ua_write_uint16(ua, ns, "Modbus/mb/Speed", 200);
         CHECK_AUDIT("address=hr/10", "opcua", "anonymous", "bridge:line", "refused", "above the limit: refused");
         CHECKM(mb_hr(&srv, 10) == 70 && WAIT_FOR(tag_num("Modbus/mb/Speed") == 70, 3000), "... the point shows the device's value again");
+        CHECKM(run_script(al, "opc.write(opc.tag('Modbus/mb/Speed'), 72)", "").ok && WAIT_FOR(mb_hr(&srv, 10) == 72, 3000), "a write by a script reaches the device");
+        CHECK_AUDIT("address=hr/10", "opcua", "alice", "bridge:line", "written", "... audited with who called the script");
+        CHECKM(run_script(al, "opc.write(opc.tag('Modbus/mb/Speed'), 200)", "").ok, "the write policy counts for scripts");
+        CHECK_AUDIT("address=hr/10", "opcua", "alice", "bridge:line", "refused", "... too");
+        CHECKM(run_script(al, "opc.write(opc.tag('Modbus/mb/Speed'), 70)", "").ok && WAIT_FOR(mb_hr(&srv, 10) == 70 && tag_num("Modbus/mb/Speed") == 70, 3000), "and back");
         if (ev) {
             CHECKM(WAIT_FOR(saw(ev, &events, "opcua:alice|mb:hr/10|true|70.0|60.0\n"), 3000), "an event says who wrote what, and the value before");
             CHECKM(WAIT_FOR(saw(ev, &events, "opcua:anonymous|mb:hr/10|false|200.0|"), 3000), "... and what was refused (%s)", events.buf ? events.buf : "");
@@ -7313,6 +7481,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_hub_limits);
     SCENARIO(test_listen_and_shutdown);
     SCENARIO(test_websocket);
+    SCENARIO(test_script);
     SCENARIO_WITH("modbus", test_modbus);
     SCENARIO_WITH("modbus", test_modbus_bridge);
     SCENARIO_WITH("modbus", test_modbus_rtu);

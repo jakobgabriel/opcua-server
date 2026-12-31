@@ -1154,6 +1154,68 @@
         }
       }
     },
+    "scripts": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The method ExecuteScript, which runs JavaScript on the server with the rights of its caller",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: no such method"
+        },
+        "access": {
+          "enum": [
+            "authenticated",
+            "anyone"
+          ],
+          "default": "authenticated",
+          "description": "Who may run scripts: signed-in users (password or certificate), or anonymous sessions as well"
+        },
+        "users": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": [],
+          "description": "Only these users may run scripts; empty: everyone access allows. A certificate counts with its subject"
+        },
+        "allow_gateway": {
+          "type": "boolean",
+          "default": false,
+          "description": "true: scripts may also come through the gateway's own session, i.e. the REST API and bridges with the local connector"
+        },
+        "max_time_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5000,
+          "default": 100,
+          "description": "Time one script may take. The server answers nobody else meanwhile"
+        },
+        "max_memory_kb": {
+          "type": "integer",
+          "minimum": 256,
+          "maximum": 262144,
+          "default": 8192,
+          "description": "Memory one script may take"
+        },
+        "max_load_percent": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100,
+          "default": 25,
+          "description": "Share of the server's time all scripts together may take; calls above it answer BadResourceUnavailable"
+        },
+        "max_source_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576,
+          "default": 65536,
+          "description": "Length of a script, and of its arguments"
+        }
+      }
+    },
     "simulators": {
       "type": "array",
       "items": {

@@ -157,6 +157,27 @@ def plc_call():
     return {"method": rnd.choice(PLC_METHODS), "args": rnd.choice(PLC_ARGS)}
 
 
+# Scripts for the method ExecuteScript, called over the built-in connector local (scripts.allow_gateway)
+SCRIPTS = ["while (true) {}", "let a = []; for (;;) a.push(a, 'x'.repeat(1e6))", "function f() { return f() + 1 } f()",
+           "for (const n of opc.browse('i=85')) for (const m of opc.browse(n.nodeId)) log(m, opc.readValue(m.nodeId))",
+           "const s = opc.namespace('urn:opcua-server:hub'); opc.browse(`ns=${s};s=x`)", "opc.browse('i=84').map(n => opc.browse(n.nodeId).length)",
+           "opc.browse('i=2253').map(n => { try { return opc.readValue(n.nodeId) } catch (e) { return e.status } })",
+           "opc.write(opc.tag(args.tag), args.value); opc.read(opc.tag(args.tag))", "for (let i = 0; i < 1e4; i++) opc.write(opc.tag(args.tag), i)",
+           "opc.call('i=2253', 'i=11492', 1)", "opc.call(opc.tag('scripting:Scripting'), opc.tag('scripting:ExecuteScript'), 'log(1)', '')",
+           "JSON.parse('['.repeat(1e5))", "[3, 1, 2].sort(() => { throw args })", "args"]
+SCRIPTING = "nsu=urn:opcua-server:hub;s=scripting:"
+
+
+def script_call(tags):
+    code = rnd.choice(SCRIPTS)
+    for _ in range(rnd.choice([0, 0, 1, 3, 10])):  # characters lost, doubled, exchanged
+        i = rnd.randrange(len(code) or 1)
+        code = code[:i] + rnd.choice(["", code[i:i + 1] * 2, rnd.choice("(){}[]`$;,.=>'\"\\0é\x00")]) + code[i + 1:]
+    arguments = json.dumps(mutate({"tag": rnd.choice(tags or ["x"]), "value": 1})) if rnd.random() < 0.9 else rnd.choice(NASTY_STR)
+    call = {"object": SCRIPTING + "Scripting", "method": SCRIPTING + "ExecuteScript", "args": {"Code": code, "Arguments": arguments}}
+    return mutate(call) if rnd.random() < 0.1 else call
+
+
 def phase_http_garbage(until):
     cases = [
         b"\x00\x01\x02\x03" * 100, b"GET\r\n\r\n", b"GET / HTTP/1.1\r\n", b" / HTTP/1.1\r\n\r\n",
@@ -293,6 +314,8 @@ def phase_api(until):
             ("POST", f"/api/v1/connectors/{rnd.choice(PLC_CONNECTORS)}/call", lambda: mutate(plc_call())),
             ("POST", f"/api/v1/connectors/{rnd.choice(PLC_WRITES)[0]}/write", lambda: mutate({"address": rnd.choice(PLC_WRITES)[1], "value": rnd.randint(-5, 500)})),
             ("PUT", "/api/v1/connectors/mb", lambda: mutate(policy_change())),
+            ("POST", "/api/v1/connectors/local/call", lambda: script_call(tags)),
+            ("POST", "/api/v1/connectors/local/call", lambda: script_call(tags)),
             ("GET", "/api/v1/writes", None),
             ("POST", "/api/v1/writes/freeze", lambda: mutate({"reason": "chaos"})),
             ("POST", "/api/v1/writes/unfreeze", None),
@@ -344,7 +367,10 @@ def phase_api(until):
         m, p, f = rnd.choice(ops)
         body = f() if f else None
         t0 = time.time()
-        code, _ = req(m, p, body)
+        code, answer = req(m, p, body)
+        if p.endswith("/local/call"):
+            k = "script_" + ("ran" if b'"Ok":true' in answer else "failed" if b'"Ok":false' in answer else str(code))
+            stats[k] = stats.get(k, 0) + 1
         if code == 0 or time.time() - t0 > 1:
             k = f"slow/0 {m} {p.split('?')[0][:50]} code={code} {time.time()-t0:.1f}s"
             stats[k] = stats.get(k, 0) + 1

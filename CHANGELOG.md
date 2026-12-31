@@ -8,6 +8,10 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
+- **Scripts**: the method `Scripting/ExecuteScript` runs JavaScript on the server, which reads, writes, browses and
+  calls methods in one go. It is there by default for signed-in users; a script may do what its caller may, and has
+  limits for time, memory and its share of the server. The new config section `scripts` opens it to anonymous
+  sessions, limits it to some users or removes it. The interpreter is own code. See `docs/scripting.md`.
 - **OPC UA Studio guide**: describes the redesigned web UI (sidebar, dark theme, charts, phone layout) and
   its accessibility, with new screenshots and a new tour video.
 - **Connector modules**: each PLC and device connector (`ads`, `bacnet`, `cip`, `fins`, `keyence`, `melsec`,

@@ -7,6 +7,7 @@
 #include "srv_hub_access.h"
 #include "srv_demo_nodes.h"
 #include "srv_demo_methods.h"
+#include "srv_script.h"
 #include "srv_demo_events.h"
 #include "srv_simulators.h"
 #include "srv_nodeset_loader.h"
@@ -392,6 +393,7 @@ int main(int argc, char **argv) {
         UA_ByteString_clear(&local_sec.key);
     }
 
+    if (srv_script_add(server, &cfg) != UA_STATUSCODE_GOOD) srv_printf("cannot add the method ExecuteScript\n");
     if (cfg.demo.enabled && cfg.demo.methods) srv_demo_methods_add(server, ns_idx, &demo_folder);
     if (cfg.demo.enabled && cfg.demo.events) srv_demo_events_start(server);
 
@@ -472,6 +474,7 @@ int main(int argc, char **argv) {
     srv_write_rights_refuse_by(NULL, NULL);
     gw_free(gw);
     UA_Server_delete(server);
+    srv_script_clear();
     srv_config_free(&cfg);
     free(config_path);
     srv_printf("opcua-server stopped\n");

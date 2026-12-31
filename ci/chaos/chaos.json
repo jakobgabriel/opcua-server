@@ -1,4 +1,8 @@
 {
+ "scripts": {
+  "allow_gateway": true,
+  "max_time_ms": 200
+ },
  "hub": {
   "auth": {
    "tokens": [

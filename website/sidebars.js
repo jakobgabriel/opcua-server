@@ -9,7 +9,7 @@ const sidebars = {
       type: 'category',
       label: 'Concepts',
       collapsed: false,
-      items: ['architecture', 'protocols', 'methods', 'nodesets'],
+      items: ['architecture', 'protocols', 'methods', 'scripting', 'nodesets'],
     },
     {
       type: 'category',
