@@ -110,9 +110,9 @@ then open <http://localhost:1881/dashboard>.
 opcua-server: a web app (one container, the whole team uses it in the browser) and a desktop app
 for Windows, macOS and Linux.
 
-| OPC UA view | Hub view |
+| Address space | Hub overview |
 |---|---|
-| ![OPC UA view](docs/media/studio-opcua.png) | ![Hub view](docs/media/studio-hub-overview.png) |
+| ![Address space](docs/media/studio-opcua.png) | ![Hub overview](docs/media/studio-hub-overview.png) |
 | Discover endpoints, connect with any security policy, browse, read, write (arrays included), monitor, call methods, read history, subscribe to events and alarms. Works with any OPC UA server. | Tags, connectors of every protocol with a protocol console, routes, bridges, nodesets, method bindings, live values over WebSocket and a raw request console: everything the API can do. |
 
 The [Studio guide](docs/studio.md) describes every view, the configuration and how to run it

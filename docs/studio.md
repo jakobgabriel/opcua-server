@@ -13,8 +13,8 @@ Studio speaks to opcua-server over both of its interfaces:
 
 - **OPC UA** (`opc.tcp://…:4840`): it works with *any* OPC UA server. Connect, browse, read,
   write, monitor, call methods, read history, subscribe to events, discover endpoints.
-- **The hub API** (`http://…:8080/api/v1`, REST and WebSocket): the web front end's *Hub* view
-  operates the gateway built into opcua-server. Tags, connectors of every protocol, routes,
+- **The hub API** (`http://…:8080/api/v1`, REST and WebSocket): the *Hub* sections of the web front end
+  operate the gateway built into opcua-server. Tags, connectors of every protocol, routes,
   bridges, nodesets, method bindings, live values and a raw request console.
 
 Everything the REST and WebSocket API can do has a place in the UI, so you never have to write
@@ -22,8 +22,8 @@ Everything the REST and WebSocket API can do has a place in the UI, so you never
 
 ![OPC UA Studio tour](media/studio-demo.gif)
 
-▶ [The same tour as an MP4 video](media/studio-demo.mp4) (83 s): endpoints, browsing, live
-values, history as a chart, a method call, events; then the hub with tags and connectors; then a NodeSet2 model
+▶ [The same tour as an MP4 video](media/studio-demo.mp4) (96 s): endpoints, browsing, live
+values, history as a chart, a method call, events; then the hub with tags, connectors and the form for a new one; then a NodeSet2 model
 loaded at runtime, one of its methods bound to tags, and that method called over OPC UA.
 
 ## Quick start
@@ -59,8 +59,8 @@ OpcUaStudioWeb__Hub__DefaultUrl=http://localhost:8080 \
 
 Open the page and:
 
-1. **OPC UA** view: click **Connect**. The endpoint is filled in from `DefaultEndpointUrl`.
-2. **Hub** view: enter the token (`change-me` above) and click **Connect hub**.
+1. **Address space**: click **Connect**. The endpoint is filled in from `DefaultEndpointUrl`.
+2. **Connect to a hub**: enter the token (`change-me` above) and click **Connect hub**.
 
 ### Both in one Compose file
 
@@ -96,26 +96,29 @@ volumes:
 Studio is then at `http://localhost:8090`. The allow-lists limit it to this one server; see
 [Configuration](#configuration).
 
-## The OPC UA view
+## The address space
 
-![The OPC UA view](media/studio-opcua.png)
+![The address space](media/studio-opcua.png)
 
-The sidebar switches between the **OPC UA** and the **Hub** view (a green bar marks a view that is
-connected) and between the light and the dark theme. Studio starts with the theme of your system
-and remembers your choice in the browser.
+The navigation on the left has the **Address space** (the OPC UA side) and, once a hub is connected, its
+sections. A number beside a section counts its entries; it turns into a coloured badge when some of them need
+attention. **Theme** switches between light and dark. Studio starts with the theme of your system and
+remembers your choice in the browser.
 
-Before you connect, the view shows the connection form: endpoint URL, security mode and policy,
-*Sign in as a user*, *Trust any certificate*, **Endpoints** and **Connect**. Once connected it has
-four areas:
+Colour means something needs you: *good*, *running* and *connected* are grey, *uncertain* and
+*reconnecting* are amber, *bad* and *failed* are red.
 
-1. **The top bar**: the session state, the endpoint, its security and **Disconnect**.
+Before you connect, the page shows the connection form: endpoint URL, **Endpoints**, *Security and sign-in*
+(mode, policy, user name, *Trust any certificate*) and **Connect**. Once connected it has four areas:
+
+1. **The bar**: the endpoint, its security and **Disconnect**.
 2. **The address space** (left): a lazily loaded tree.
 3. **The selected node** (right): its current value and what you can do with it.
 4. **Monitored / Events / Server** (bottom right).
 
 On a phone the areas become three pages, **Browse**, **Node** and **Session**. Selecting a node
-opens its page. In the Hub view the sections become a strip you can swipe, wide tables become
-cards, and a detail opens over its list with a **Back** button.
+opens its page. The navigation becomes a strip you can swipe, wide tables become
+cards, and a detail replaces its list, with a link such as **All tags** back to it.
 
 ![Studio on a phone, light and dark](media/studio-phone.png)
 
@@ -144,7 +147,7 @@ it into the server's `pki/trusted` directory ([Security](security.md)).
 Click a node to see its attributes: NodeId, BrowseName, DisplayName, NodeClass, DataType,
 ValueRank, AccessLevel and the value with its status and timestamps. NodeClass, AccessLevel and
 ValueRank are shown decoded. Above them stands the value of a variable: *live* when the variable is
-monitored, otherwise *as last read*. **Read** reads them again. **+** in the tree, or **Monitor** in the
+monitored, otherwise *as last read*. The round arrow reads them again. **+** in the tree, or **Monitor** in the
 node panel, adds a variable to the monitored list.
 
 ### Writing values
@@ -190,11 +193,11 @@ in the line. In opcua-server, turn on `historizing` for that.
 
 ![Events](media/studio-events.png)
 
-## The Hub view
+## The hub
 
 ![Hub overview](media/studio-hub-overview.png)
 
-The Hub view connects to the gateway API of an opcua-server: enter the hub URL and a token and
+**Connect to a hub** connects to the gateway API of an opcua-server: enter the hub URL and a token and
 click **Connect hub**. Each tab has its own hub connection. Error answers are shown with their
 stable `code`, and for a 422 with every failing JSON pointer.
 
@@ -207,14 +210,26 @@ What you may do depends on the token's role, which the hub enforces
 | `operator` | as viewer, plus write tags and connector addresses, call methods, start and stop connectors |
 | `admin` | as operator, plus create, edit and delete tags, connectors, routes, bridges, nodesets and method bindings |
 
-The sections, listed in the sidebar with the number of connectors, routes and bridges:
+Tags, connectors, bridges and nodesets show a list with the details of the selected entry beside it. What you can
+do with an entry is in its details.
+
+### Creating and editing
+
+![A new connector](media/studio-new-connector.png)
+
+**New tag**, **New connector** and so on at the right of the bar, and **Edit** on an entry, open a form. It shows what
+is usually needed; the rest is under **More settings**. The form of a connector is made from the config schema of
+the chosen kind, with the defaults and examples as hints. **Edit as JSON** shows the same definition as the
+JSON the API takes, and back. Anything that has no field is kept. When the server refuses it, the form stays
+open and says why.
 
 ### Overview
 
+The numbers at the top: whether the gateway is ready (`/readyz`), tags, connectors, routes and bridges.
+
 **Needs attention** lists the connectors and bridges that do not run, with their last error; click one
-to open it. Below: health (`/healthz`, `/readyz` with the failing parts), the number of tags, connectors, routes and
-bridges, every connector with state and counters, and the connector kinds the server has built
-in, with their capabilities and address syntax. **API docs** (top bar) opens the server's interactive
+to open it. Below: every connector with state and counters, and **Installed connector kinds** with their
+capabilities and address syntax. **API docs** (the page icon in the bar) opens the server's interactive
 OpenAPI documentation (`/api/v1/docs`).
 
 ### Tags
@@ -224,36 +239,36 @@ OpenAPI documentation (`/api/v1/docs`).
 Tags are the variables of the gateway: OPC UA variables under `Objects/Hub` that routes and
 bridges feed.
 
-- **Filter and page** by prefix.
-- **Read and write** a value: JSON (`12.5`, `true`, `"text"`) or plain text, with a quality
+- **Filter** by prefix, with **Load more** for long lists.
+- Selecting a tag shows its value and unit, the **last hour** as a chart, and its definition.
+- **Write** a value: JSON (`12.5`, `true`, `"text"`) or plain text. *Quality and time* adds a quality
   (`good`, `uncertain`, `bad`) and a source time (RFC 3339 or `now`).
-- **History** between two times, as a chart and a table; relative times such as `-15m` or `-2h` work.
+- **History** between two times, as a table and in the chart; relative times such as `-15m` or `-2h` work.
 - **Edit** the definition (`PUT`): datatype, access, unit, description, display path, EU range.
-- **Batch**: read several tags and write several values in one request (`POST /tags/values`),
-  with one result per item.
-- **Create** and **delete**.
+- **Batch read / write** below the list: read several tags and write several values in one request
+  (`POST /tags/values`), with one result per item.
 
 ### Connectors
 
 ![Connectors and the protocol console](media/studio-hub-connector.png)
 
-The list shows every connector with its state, values in and out, errors and the last error.
-Per connector:
+The list shows every connector with its state and values in and out. Select one for its last error and
+what you can do with it:
 
 - **Start / Stop** at runtime; **Enable / Disable** persistently (`PATCH`).
-- **Edit** the whole definition (`PUT`) or only some config keys (`PATCH`). Secrets are shown as
-  `***`; leaving `***` in place keeps the stored value.
+- **Edit** the whole definition (`PUT`), or only some config keys (`PATCH`) with *Definition* → **Change single
+  config keys**. Secrets are shown as `***`; leaving `***` in place keeps the stored value.
 - **Delete**, with or without the routes that use the connector. Every delete button in Studio asks
   for a second press.
-- **Create from the kind's schema**: Studio builds a skeleton from the kind's defaults, examples
-  and required fields, and shows a table of every property (type, default, secret, description).
+- **New connector**: choose the kind, then fill in its form. *Definition* on an existing connector lists every
+  property of its kind (type, default, secret, description).
 
-Below the list, the **protocol console** offers what the selected connector's kind can do, and
-nothing else:
+Below, the **protocol console** offers what the selected connector's kind can do, and
+nothing else. *How addresses are written* explains the address syntax of the kind.
 
 | Operation | Kinds | |
 |---|---|---|
-| Browse | OPC UA, Sparkplug B | with back and root |
+| Browse | OPC UA, Sparkplug B | with back and root; **Use** puts an address into the operation below |
 | Read / Write | all that support it | write with quality, source time and kind options such as MQTT `qos` and `retain` |
 | Call | OPC UA | arguments filled from the method's signature |
 | History | OPC UA | of a remote node |
@@ -274,8 +289,8 @@ frames you send are inbound values, and writes to the connector show up in its l
 
 ### Routes and Bridges
 
-- **Routes** (one address to one tag or back): list with forwarded, dropped and last error;
-  create, edit (`PUT`) and delete as JSON.
+- **Routes** (one address to one tag or back): source, target, mode, forwarded, dropped and last error;
+  create, edit (`PUT`) and delete.
 - **Bridges** (whole address spaces or topic trees, mapped item by item): state and warnings,
   the item mapping with a prefix filter and paging, **Resync**, edit, create and delete. See
   [Bridges](bridges.md).
@@ -285,7 +300,7 @@ frames you send are inbound values, and writes to the connector show up in its l
 ![Nodesets](media/studio-nodesets.png)
 
 Load NodeSet2 information models (companion specifications or your own) **while the server
-runs**: choose a file or paste the XML, give it an id, **Load**. The list shows each nodeset's
+runs**: open **Load nodeset**, choose a file or paste the XML, give it an id, **Load**. The list shows each nodeset's
 origin (`config` for `nodeset_files`, `api` for uploads), status, node and method count and
 namespaces. The detail shows the methods with their bindings and offers:
 
@@ -295,12 +310,12 @@ namespaces. The detail shows the methods with their bindings and offers:
 If the server was built without open62541's nodeset loader, Studio says so. The rules
 (dependencies, conflicts, persistence) are in [Nodesets and method bindings](nodesets.md).
 
-### Bindings
+### Method bindings
 
 ![Method bindings](media/studio-bindings.png)
 
 A method declared in a nodeset has no implementation until you bind it. Each method row in the
-nodeset detail has one button per action, which opens a prefilled binding:
+nodeset detail has one button per action, which opens the form of a new binding, filled in as far as possible:
 
 | Action | The method call… |
 |---|---|
@@ -313,7 +328,7 @@ the state (`bound`, `unbound` while the method does not exist, `error`, `disable
 failures and the last error. **Enable / Disable**, **Edit** (`PUT`) and delete work per
 binding.
 
-After that, every OPC UA client can call the method, Studio's OPC UA view included:
+After that, every OPC UA client can call the method, Studio's *Address space* included:
 
 ![Calling a bound method](media/studio-call-bound.png)
 
@@ -322,12 +337,13 @@ After that, every OPC UA client can call the method, Studio's OPC UA view includ
 ![Live values](media/studio-hub-live.png)
 
 Subscribes to tag globs (`*`, `Line1/*`) and, optionally, connector and bridge events over the
-WebSocket API (`/api/v1/ws`). Values appear as they change, with quality and source time. Over
-the same socket you can read, write and call, unsubscribe globs and ping (round-trip time). The
+WebSocket API (`/api/v1/ws`). Values appear as they change, with quality and source time. Under
+*Server-Sent Events and single requests* you can read, write and call over the same socket, unsubscribe globs
+and ping (round-trip time). The
 counter shows updates the server dropped because the tab was too slow. **Start SSE** uses
 Server-Sent Events (`/api/v1/stream`) instead.
 
-### Console
+### API console
 
 Any request below `/api/v1/`: method, path and a JSON body. The answer is shown in full, errors
 included. Use it for what has no button yet, or to try a request before you script it.
@@ -341,13 +357,14 @@ The web front end is built to WCAG 2.2, level AA:
   <kbd>End</kbd> jump, a letter goes to the next node that starts with it, <kbd>Enter</kbd> selects.
   Tabs switch with <kbd>←</kbd> <kbd>→</kbd>. In a chart <kbd>←</kbd> <kbd>→</kbd> move value by value
   and <kbd>Page Up</kbd> <kbd>Page Down</kbd> by ten.
-- **Screen readers**: landmarks, one heading per view, named tables with header cells, a visible label
+- **Screen readers**: landmarks, one main heading per page, named tables with header cells, a visible label
   for every field, and results and errors announced when they appear. A chart speaks the value under
   its cursor, and the table below it holds the same values. Values that change by themselves are not
   announced, because they would never stop.
 - **Seeing**: text has a contrast of at least 4.5:1 and fields, lines and focus at least 3:1, in both
   themes. States are written out, never colour alone. The layout works at 320 px width (400 % zoom), with
   a 200 % browser font, wide text spacing and Windows high contrast.
+- **Dialogs**: a form takes the focus and gives it back when it closes; <kbd>Esc</kbd> closes it.
 - **Time and motion**: errors stay until you dismiss them, a delete button waits for its second press
   without a time limit, and animations are reduced when the system asks for it.
 
@@ -358,18 +375,18 @@ part of this.
 
 ## Typical tasks
 
-**Commission a machine over MQTT.** In *Connectors*, create an `mqtt` connector from the schema
+**Commission a machine over MQTT.** In *Connectors*, click **New connector** and choose MQTT
 (broker URL, credentials). Use **Watch** on `plant/line1/#` to see what the machine publishes.
-In *Routes*, create a route from the topic you need to a tag. In the OPC UA view, the tag is now
+In *Routes*, create a route from the topic you need to a tag. In the *Address space*, the tag is now
 a variable under `Objects/Hub`. Monitor it.
 
 **Bring in a companion specification and implement one of its methods.** In *Nodesets*, load
 the dependencies first (e.g. DI), then the model. In its method list, click `connector_call`
 next to the method, point it at the connector and remote method that does the work, **Create**.
-Check in the OPC UA view: select the method, **Call**.
+Check in the *Address space*: select the method, **Call**.
 
-**Find out why a bridge does not forward.** *Overview* shows the connector's state and last
-error. *Bridges* shows the bridge's warnings and the mapping of the item. *Live* with
+**Find out why a bridge does not forward.** *Overview* lists under **Needs attention** what does not run, with
+the last error. *Bridges* shows the bridge's warnings and the mapping of the item. *Live* with
 connector/bridge events on shows what happens when you write the source.
 
 ## Configuration
@@ -381,7 +398,7 @@ The web app reads `appsettings.json` or environment variables (`__` separates se
 |---|---|---|
 | `DefaultEndpointUrl` | `opc.tcp://localhost:4840` | Prefilled endpoint |
 | `AllowedEndpoints` | empty (any) | Endpoints users may connect to; `*` is a wildcard, e.g. `opc.tcp://plc-*:4840` |
-| `ReadOnly` | `false` | Hide and refuse every write, call and change, in both views |
+| `ReadOnly` | `false` | Hide and refuse every write, call and change, everywhere |
 | `AllowIgnoreCertificateErrors` | `true` | Offer *Trust any certificate* |
 | `AccessPassword` | empty | Every visitor signs in with this password once (cookie, 12 h sliding) |
 | `DataDirectory` | empty (`/data` in the container) | Client PKI and the sign-in cookie keys |
@@ -390,7 +407,7 @@ The web app reads `appsettings.json` or environment variables (`__` separates se
 | `AllowMethodCalls` | `true` | Offer method calls |
 | `DefaultEventNotifier` | `i=2253` | Prefilled notifier in *Events* |
 | `MaxEvents` | `500` | Events kept per tab |
-| `Hub:Enabled` | `true` | Show the Hub view |
+| `Hub:Enabled` | `true` | Offer the hub sections |
 | `Hub:DefaultUrl` | `http://localhost:8080` | Prefilled hub URL |
 | `Hub:DefaultToken` | empty | Used when the user leaves the token empty. It stays on the server, so you can give users e.g. a viewer token without telling them |
 | `Hub:AllowedUrls` | empty (any) | Hub URLs users may connect to (`*` wildcards) |
@@ -431,14 +448,14 @@ dotnet run --project src/OpcUaStudio
 ```
 
 It connects, browses, shows attributes and monitors values. Writing, method calls, history,
-events, endpoint discovery and the Hub view are in the shared core but shown only by the web app
+events, endpoint discovery and the hub sections are in the shared core but shown only by the web app
 so far.
 Self-contained single-file builds for `win-x64`, `win-arm64`, `osx-arm64`, `osx-x64` and
 `linux-x64` come from `dotnet publish` (see the Studio README).
 
 ## Tests
 
-Studio has about 375 automated tests. They include an end-to-end suite that starts the real
+Studio has about 390 automated tests. They include an end-to-end suite that starts the real
 opcua-server binary and drives the hub API (uploading a nodeset, binding a method, calling it
 over OPC UA), and an in-process OPC Foundation reference server for the OPC UA client. Run them
 from the Studio repository:

@@ -8,8 +8,8 @@ Notable changes to opcua-server. The format follows
 
 ### Added
 
-- **OPC UA Studio guide**: describes the redesigned web UI (sidebar, dark theme, charts, phone layout) and
-  its accessibility, with new screenshots and a new tour video.
+- **OPC UA Studio guide**: describes the redesigned web UI (navigation, lists with details, forms for creating
+  and editing, dark theme, charts, phone layout) and its accessibility, with new screenshots and a new tour video.
 - **Connector modules**: each PLC and device connector (`ads`, `bacnet`, `cip`, `fins`, `keyence`, `melsec`,
   `modbus`, `panasonic`, `pccc`, `rest`, `s7`, `s7plus`, `saia`) is a directory of its own in `server/connectors` with
   its codec, kind, bridge, schemas, unit tests, fuzz targets and emulator, and sees the server only through the
