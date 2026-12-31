@@ -22,8 +22,8 @@ Everything the REST and WebSocket API can do has a place in the UI, so you never
 
 ![OPC UA Studio tour](media/studio-demo.gif)
 
-▶ [The same tour as an MP4 video](media/studio-demo.mp4) (78 s): endpoints, browsing, live
-values, a method call, events; then the hub with tags and connectors; then a NodeSet2 model
+▶ [The same tour as an MP4 video](media/studio-demo.mp4) (83 s): endpoints, browsing, live
+values, history as a chart, a method call, events; then the hub with tags and connectors; then a NodeSet2 model
 loaded at runtime, one of its methods bound to tags, and that method called over OPC UA.
 
 ## Quick start
@@ -100,14 +100,24 @@ Studio is then at `http://localhost:8090`. The allow-lists limit it to this one 
 
 ![The OPC UA view](media/studio-opcua.png)
 
-The page has four areas:
+The sidebar switches between the **OPC UA** and the **Hub** view (a green bar marks a view that is
+connected) and between the light and the dark theme. Studio starts with the theme of your system
+and remembers your choice in the browser.
 
-1. **The connection bar** (top): endpoint URL, security mode and policy, *User* (username and
-   password), *Trust any cert*, **Endpoints**, **Connect** / **Disconnect**, and the session
-   state.
+Before you connect, the view shows the connection form: endpoint URL, security mode and policy,
+*Sign in as a user*, *Trust any certificate*, **Endpoints** and **Connect**. Once connected it has
+four areas:
+
+1. **The top bar**: the session state, the endpoint, its security and **Disconnect**.
 2. **The address space** (left): a lazily loaded tree.
-3. **The selected node** (right): its attributes and what you can do with it.
+3. **The selected node** (right): its current value and what you can do with it.
 4. **Monitored / Events / Server** (bottom right).
+
+On a phone the areas become three pages, **Browse**, **Node** and **Session**. Selecting a node
+opens its page. In the Hub view the sections become a strip you can swipe, wide tables become
+cards, and a detail opens over its list with a **Back** button.
+
+![Studio on a phone, light and dark](media/studio-phone.png)
 
 Each browser tab has its own OPC UA session. The session is closed when the tab is closed or the
 connection to the browser is lost.
@@ -117,13 +127,13 @@ connection to the browser is lost.
 ![Endpoint discovery](media/studio-endpoints.png)
 
 **Endpoints** asks the server what it offers before you connect: every endpoint with its security
-mode, policy and the login types it accepts. **Use** copies one into the connection bar.
+mode, policy and the login types it accepts. **Use** copies one into the connection form.
 
 | Option | Meaning |
 |---|---|
 | Security | `None`, `Sign` or `SignAndEncrypt`, with the policy (`Basic256Sha256`, `Aes128_Sha256_RsaOaep`, `Aes256_Sha256_RsaPss`, …) |
-| User | username and password; without it the session is anonymous |
-| Trust any cert | accept the server certificate without checking the trust list (commissioning); can be turned off for the whole installation |
+| Sign in as a user | username and password; without it the session is anonymous |
+| Trust any certificate | accept the server certificate without checking the trust list (commissioning); can be turned off for the whole installation |
 
 Studio creates its client certificate on the first connect. The web container keeps it in
 `/data/pki`. Servers that check client certificates must trust it once. With opcua-server, copy
@@ -133,7 +143,8 @@ it into the server's `pki/trusted` directory ([Security](security.md)).
 
 Click a node to see its attributes: NodeId, BrowseName, DisplayName, NodeClass, DataType,
 ValueRank, AccessLevel and the value with its status and timestamps. NodeClass, AccessLevel and
-ValueRank are shown decoded. **Read** reads them again. **+** in the tree, or **Monitor** in the
+ValueRank are shown decoded. Above them stands the value of a variable: *live* when the variable is
+monitored, otherwise *as last read*. **Read** reads them again. **+** in the tree, or **Monitor** in the
 node panel, adds a variable to the monitored list.
 
 ### Writing values
@@ -165,12 +176,14 @@ form.
 ### History
 
 Variables that historize get a **History** tab: raw values between two times, with presets
-(*5 min*, *1 h*, *24 h*) and a limit. In opcua-server, turn on `historizing` for that.
+(*5 min*, *1 h*, *24 h*) and a limit. Numbers and booleans are drawn as a chart above the table;
+point at it, or use the arrow keys, to read single values. Values whose status is not good leave a gap
+in the line. In opcua-server, turn on `historizing` for that.
 
 ### Monitored, Events and Server
 
-- **Monitored**: the variables you monitor, with value, status, source time and the number of
-  updates. The sampling interval and the maximum count are set per installation.
+- **Monitored**: the variables you monitor, with a trend of the last 60 values, value, status,
+  source time and the number of updates. The sampling interval and the maximum count are set per installation.
 - **Events**: subscribes to the events and alarms of a notifier (default `i=2253`, the Server
   object) and lists time, severity, source, message and event type, newest first.
 - **Server**: product name and version, state, start time, current time and the namespace table.
@@ -194,13 +207,14 @@ What you may do depends on the token's role, which the hub enforces
 | `operator` | as viewer, plus write tags and connector addresses, call methods, start and stop connectors |
 | `admin` | as operator, plus create, edit and delete tags, connectors, routes, bridges, nodesets and method bindings |
 
-The tabs:
+The sections, listed in the sidebar with the number of connectors, routes and bridges:
 
 ### Overview
 
-Health (`/healthz`, `/readyz` with the failing parts), the number of tags, connectors, routes and
+**Needs attention** lists the connectors and bridges that do not run, with their last error; click one
+to open it. Below: health (`/healthz`, `/readyz` with the failing parts), the number of tags, connectors, routes and
 bridges, every connector with state and counters, and the connector kinds the server has built
-in, with their capabilities and address syntax. **API docs** opens the server's interactive
+in, with their capabilities and address syntax. **API docs** (top bar) opens the server's interactive
 OpenAPI documentation (`/api/v1/docs`).
 
 ### Tags
@@ -213,7 +227,7 @@ bridges feed.
 - **Filter and page** by prefix.
 - **Read and write** a value: JSON (`12.5`, `true`, `"text"`) or plain text, with a quality
   (`good`, `uncertain`, `bad`) and a source time (RFC 3339 or `now`).
-- **History** between two times; relative times such as `-15m` or `-2h` work.
+- **History** between two times, as a chart and a table; relative times such as `-15m` or `-2h` work.
 - **Edit** the definition (`PUT`): datatype, access, unit, description, display path, EU range.
 - **Batch**: read several tags and write several values in one request (`POST /tags/values`),
   with one result per item.
@@ -229,7 +243,8 @@ Per connector:
 - **Start / Stop** at runtime; **Enable / Disable** persistently (`PATCH`).
 - **Edit** the whole definition (`PUT`) or only some config keys (`PATCH`). Secrets are shown as
   `***`; leaving `***` in place keeps the stored value.
-- **Delete**, with or without the routes that use the connector.
+- **Delete**, with or without the routes that use the connector. Every delete button in Studio asks
+  for a second press.
 - **Create from the kind's schema**: Studio builds a skeleton from the kind's defaults, examples
   and required fields, and shows a table of every property (type, default, secret, description).
 
@@ -295,7 +310,7 @@ nodeset detail has one button per action, which opens a prefilled binding:
 
 The table shows the method with its signature (read from the server), the action and its target,
 the state (`bound`, `unbound` while the method does not exist, `error`, `disabled`), calls,
-failures and the last error. **Enable / Disable**, **Edit** (`PUT`) and **×** (delete) work per
+failures and the last error. **Enable / Disable**, **Edit** (`PUT`) and delete work per
 binding.
 
 After that, every OPC UA client can call the method, Studio's OPC UA view included:
@@ -316,6 +331,30 @@ Server-Sent Events (`/api/v1/stream`) instead.
 
 Any request below `/api/v1/`: method, path and a JSON body. The answer is shown in full, errors
 included. Use it for what has no button yet, or to try a request before you script it.
+
+## Accessibility
+
+The web front end is built to WCAG 2.2, level AA:
+
+- **Keyboard**: everything works without a mouse. *Skip to content* is the first stop. The tree is one
+  tab stop: <kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>→</kbd> <kbd>←</kbd> open and close, <kbd>Home</kbd>
+  <kbd>End</kbd> jump, a letter goes to the next node that starts with it, <kbd>Enter</kbd> selects.
+  Tabs switch with <kbd>←</kbd> <kbd>→</kbd>. In a chart <kbd>←</kbd> <kbd>→</kbd> move value by value
+  and <kbd>Page Up</kbd> <kbd>Page Down</kbd> by ten.
+- **Screen readers**: landmarks, one heading per view, named tables with header cells, a visible label
+  for every field, and results and errors announced when they appear. A chart speaks the value under
+  its cursor, and the table below it holds the same values. Values that change by themselves are not
+  announced, because they would never stop.
+- **Seeing**: text has a contrast of at least 4.5:1 and fields, lines and focus at least 3:1, in both
+  themes. States are written out, never colour alone. The layout works at 320 px width (400 % zoom), with
+  a 200 % browser font, wide text spacing and Windows high contrast.
+- **Time and motion**: errors stay until you dismiss them, a delete button waits for its second press
+  without a time limit, and animations are reduced when the system asks for it.
+
+The rules are checked with [axe-core](https://github.com/dequelabs/axe-core) on every view in both
+themes, on desktop and phone sizes, and with keyboard tests in Chromium. It has not been tried with
+real screen readers (NVDA, JAWS, VoiceOver) yet. The interactive API docs and the desktop app are not
+part of this.
 
 ## Typical tasks
 
@@ -343,7 +382,7 @@ The web app reads `appsettings.json` or environment variables (`__` separates se
 | `DefaultEndpointUrl` | `opc.tcp://localhost:4840` | Prefilled endpoint |
 | `AllowedEndpoints` | empty (any) | Endpoints users may connect to; `*` is a wildcard, e.g. `opc.tcp://plc-*:4840` |
 | `ReadOnly` | `false` | Hide and refuse every write, call and change, in both views |
-| `AllowIgnoreCertificateErrors` | `true` | Offer *Trust any cert* |
+| `AllowIgnoreCertificateErrors` | `true` | Offer *Trust any certificate* |
 | `AccessPassword` | empty | Every visitor signs in with this password once (cookie, 12 h sliding) |
 | `DataDirectory` | empty (`/data` in the container) | Client PKI and the sign-in cookie keys |
 | `MaxMonitoredItems` | `200` | Per browser tab |
@@ -399,7 +438,7 @@ Self-contained single-file builds for `win-x64`, `win-arm64`, `osx-arm64`, `osx-
 
 ## Tests
 
-Studio has about 330 automated tests. They include an end-to-end suite that starts the real
+Studio has about 375 automated tests. They include an end-to-end suite that starts the real
 opcua-server binary and drives the hub API (uploading a nodeset, binding a method, calling it
 over OPC UA), and an in-process OPC Foundation reference server for the OPC UA client. Run them
 from the Studio repository:
