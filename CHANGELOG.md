@@ -12,8 +12,8 @@ Notable changes to opcua-server. The format follows
   calls methods in one go. It is there by default for signed-in users; a script may do what its caller may, and has
   limits for time, memory and its share of the server. The new config section `scripts` opens it to anonymous
   sessions, limits it to some users or removes it. The interpreter is own code. See `docs/scripting.md`.
-- **OPC UA Studio guide**: describes the redesigned web UI (sidebar, dark theme, charts, phone layout) and
-  its accessibility, with new screenshots and a new tour video.
+- **OPC UA Studio guide**: describes the redesigned web UI (navigation, lists with details, forms for creating
+  and editing, dark theme, charts, phone layout) and its accessibility, with new screenshots and a new tour video.
 - **Connector modules**: each PLC and device connector (`ads`, `bacnet`, `cip`, `fins`, `keyence`, `melsec`,
   `modbus`, `panasonic`, `pccc`, `rest`, `s7`, `s7plus`, `saia`) is a directory of its own in `server/connectors` with
   its codec, kind, bridge, schemas, unit tests, fuzz targets and emulator, and sees the server only through the
