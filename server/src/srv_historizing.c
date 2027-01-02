@@ -15,6 +15,34 @@ static UA_HistorizingNodeIdSettings g_settings;
 static UA_StatusCode (*g_prev_constructor)(UA_Server *, const UA_NodeId *, void *,
                                            const UA_NodeId *, void **) = NULL;
 
+static void (*g_prev_destructor)(UA_Server *, const UA_NodeId *, void *, const UA_NodeId *, void *) = NULL;
+static void (*g_store)(UA_Server *, void *, const UA_NodeId *, void *, const UA_NodeId *, UA_Boolean,
+                       const UA_DataValue *) = NULL;
+
+/* A write may come without a source time. The memory backend refuses to read a history whose first value has
+ * none, so such a value gets the time at which the server has it. */
+static void store_value(UA_Server *server, void *ctx, const UA_NodeId *sessionId, void *sessionContext,
+                        const UA_NodeId *nodeId, UA_Boolean historizing, const UA_DataValue *value) {
+    UA_DataValue timed = *value; /* shares the value, which the backend copies */
+    if (!timed.hasSourceTimestamp) {
+        timed.sourceTimestamp = timed.hasServerTimestamp ? timed.serverTimestamp : UA_DateTime_now();
+        timed.hasSourceTimestamp = true;
+    }
+    g_store(server, ctx, sessionId, sessionContext, nodeId, historizing, &timed);
+}
+
+/* Editing a tag replaces its node. While the new one is built, the stack writes placeholders (0, "") into it,
+ * which are no history: recording stops here and goes on in the constructor. */
+static void hub_history_destructor(UA_Server *server, const UA_NodeId *sessionId, void *sessionContext,
+                                   const UA_NodeId *nodeId, void *nodeContext) {
+    if (g_gathering.getHistorizingSetting(server, g_gathering.context, nodeId)) {
+        UA_HistorizingNodeIdSettings paused = g_settings;
+        paused.historizingUpdateStrategy = UA_HISTORIZINGUPDATESTRATEGY_USER;
+        g_gathering.updateNodeIdSetting(server, g_gathering.context, nodeId, paused);
+    }
+    if (g_prev_destructor) g_prev_destructor(server, sessionId, sessionContext, nodeId, nodeContext);
+}
+
 /* Variables created at runtime in the hub namespace with Historizing=true are
  * registered for value-set gathering, so every write is kept in history. */
 static UA_StatusCode hub_history_constructor(UA_Server *server, const UA_NodeId *sessionId,
@@ -37,6 +65,10 @@ static UA_StatusCode hub_history_constructor(UA_Server *server, const UA_NodeId 
     if (UA_Server_readHistorizing(server, *nodeId, &historizing) != UA_STATUSCODE_GOOD || !historizing) {
         return UA_STATUSCODE_GOOD;
     }
+    if (g_gathering.getHistorizingSetting(server, g_gathering.context, nodeId)) { /* the node was replaced */
+        g_gathering.updateNodeIdSetting(server, g_gathering.context, nodeId, g_settings);
+        return UA_STATUSCODE_GOOD;
+    }
     UA_StatusCode rc = g_gathering.registerNodeId(server, g_gathering.context, nodeId, g_settings);
     if (rc != UA_STATUSCODE_GOOD) {
         srv_printf("srv_historizing: cannot register hub node for history (0x%08x)\n", (unsigned)rc);
@@ -52,6 +84,8 @@ int srv_historizing_apply(UA_Server *server, const SrvHistorizing *cfg) {
     size_t max_values = cfg->max_values_per_node > 0 ? (size_t)cfg->max_values_per_node : 1000;
 
     g_gathering = UA_HistoryDataGathering_Default(cfg->gathering_capacity > 0 ? (size_t)cfg->gathering_capacity : 1024);
+    g_store = g_gathering.setValue;
+    g_gathering.setValue = store_value;
     sc->historyDatabase = UA_HistoryDatabase_default(g_gathering);
 
     memset(&g_settings, 0, sizeof(g_settings));
@@ -61,6 +95,8 @@ int srv_historizing_apply(UA_Server *server, const SrvHistorizing *cfg) {
 
     g_prev_constructor = sc->nodeLifecycle.constructor;
     sc->nodeLifecycle.constructor = hub_history_constructor;
+    g_prev_destructor = sc->nodeLifecycle.destructor;
+    sc->nodeLifecycle.destructor = hub_history_destructor;
 
     srv_printf("srv_historizing: in-memory backend enabled (max %zu values/node)\n", max_values);
     return 0;

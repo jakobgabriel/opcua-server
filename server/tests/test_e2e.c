@@ -6225,6 +6225,36 @@ static void test_hub_limits(void) {
     stop(&server_pid);
 }
 
+/* Editing a tag replaces its node; its history goes on, without the placeholder the stack puts into a new node. */
+static void test_tag_history(void) {
+    char *c = cfg("\"historizing\":{\"enabled\":true},\"hub\":{" HUB_AUTH "\"tags\":["
+                  "{\"name\":\"H/Before\",\"datatype\":\"double\"},{\"name\":\"H/After\",\"datatype\":\"double\"}]}}");
+    bool up = start_server(c);
+    free(c);
+    CHECKM(up, "server with history starts");
+    if (!up) return;
+    const char *edit = "{\"datatype\":\"double\",\"unit\":\"m\"}";
+    CHECK(api("PUT", "/tags/H%2FBefore", edit, NULL) == 200); /* edited before it had a value */
+    CHECK(api("PUT", "/tags/H%2FBefore/value", "{\"value\":1.5}", NULL) == 200);
+    CHECK(api("PUT", "/tags/H%2FAfter/value", "{\"value\":1.5}", NULL) == 200);
+    usleep(300000);
+    CHECK(api("PUT", "/tags/H%2FAfter", edit, NULL) == 200);
+    usleep(300000);
+    static const char *const paths[] = {"/tags/H%2FBefore/history", "/tags/H%2FAfter/history"};
+    for (size_t i = 0; i < 2; i++) {
+        cJSON *r = NULL;
+        long st = api("GET", paths[i], NULL, &r);
+        const cJSON *items = cJSON_GetObjectItem(r, "items"), *it;
+        CHECKM(st == 200 && cJSON_GetArraySize(items) > 0, "the history of an edited tag can be read (%ld)", st);
+        cJSON_ArrayForEach(it, items) {
+            double v = cJSON_GetNumberValue(cJSON_GetObjectItem(it, "value"));
+            CHECKM(v == 1.5, "only values that were written are in the history (%g)", v);
+        }
+        cJSON_Delete(r);
+    }
+    stop(&server_pid);
+}
+
 
 static void test_listen_and_shutdown(void) {
     scenario_no++;
@@ -6913,7 +6943,7 @@ static void test_script(void) {
         int64_t t0 = now_ms();
         CHECKM(script_fails(op, "while (true) {}", "TimeoutError"), "an endless loop is stopped");
         CHECKM(now_ms() - t0 < 2000, "soon (%lld ms)", (long long)(now_ms() - t0));
-        CHECKM(script_fails(op, "let a = []; for (;;) a.push(a)", "MemoryError"), "and one that takes all memory");
+        CHECKM(script_fails(op, "let a = [1]; for (;;) a = a.concat(a)", "MemoryError"), "and one that takes all memory");
         UA_StatusCode last = UA_STATUSCODE_GOOD;
         for (int i = 0; i < 30 && last == UA_STATUSCODE_GOOD; i++) last = run_script(op, "while (true) {}", "").status;
         CHECKM(last == UA_STATUSCODE_BADRESOURCEUNAVAILABLE, "scripts that take too much together are refused (%s)", UA_StatusCode_name(last));
@@ -7479,6 +7509,7 @@ int main(int argc, char **argv) {
     SCENARIO(test_server_settings);
     SCENARIO(test_secure_server);
     SCENARIO(test_hub_limits);
+    SCENARIO(test_tag_history);
     SCENARIO(test_listen_and_shutdown);
     SCENARIO(test_websocket);
     SCENARIO(test_script);
