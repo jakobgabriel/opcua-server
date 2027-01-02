@@ -22,8 +22,8 @@ Everything the REST and WebSocket API can do has a place in the UI, so you never
 
 ![OPC UA Studio tour](media/studio-demo.gif)
 
-▶ [The same tour as an MP4 video](media/studio-demo.mp4) (96 s): endpoints, browsing, live
-values, history as a chart, a method call, events; then the hub with tags, connectors and the form for a new one; then a NodeSet2 model
+▶ [The same tour as an MP4 video](media/studio-demo.mp4) (107 s): endpoints, browsing, finding a node, live
+values, history as a chart, a method call, events; then the hub with its data flow, tags, connectors and the form for a new one; then a NodeSet2 model
 loaded at runtime, one of its methods bound to tags, and that method called over OPC UA.
 
 ## Quick start
@@ -109,16 +109,18 @@ Colour means something needs you: *good*, *running* and *connected* are grey, *u
 *reconnecting* are amber, *bad* and *failed* are red.
 
 Before you connect, the page shows the connection form: endpoint URL, **Endpoints**, *Security and sign-in*
-(mode, policy, user name, *Trust any certificate*) and **Connect**. Once connected it has four areas:
+(mode, policy, user name, *Trust any certificate*) and **Connect**. **Recent servers** below lists the last six: click one
+to connect again, or to fill in the form when it needs a user name. The list is kept in your browser, without user names,
+passwords or tokens. Once connected, the page has four areas:
 
 1. **The bar**: the endpoint, its security and **Disconnect**.
-2. **The address space** (left): a lazily loaded tree.
+2. **The address space** (left): a search field and a lazily loaded tree.
 3. **The selected node** (right): its current value and what you can do with it.
 4. **Monitored / Events / Server** (bottom right).
 
 On a phone the areas become three pages, **Browse**, **Node** and **Session**. Selecting a node
-opens its page. The navigation becomes a strip you can swipe, wide tables become
-cards, and a detail replaces its list, with a link such as **All tags** back to it.
+opens its page. The navigation becomes a menu behind the button at the top left, the data flow becomes a list,
+wide tables become cards, and a detail replaces its list, with a link such as **All tags** back to it.
 
 ![Studio on a phone, light and dark](media/studio-phone.png)
 
@@ -142,11 +144,23 @@ Studio creates its client certificate on the first connect. The web container ke
 `/data/pki`. Servers that check client certificates must trust it once. With opcua-server, copy
 it into the server's `pki/trusted` directory ([Security](security.md)).
 
+### Finding a node
+
+![Finding a node by name](media/studio-search.png)
+
+Type a part of a name into the field above the tree and press **Find**. Studio looks through the address space
+below *Objects*, also in folders you have not opened yet, and lists what it finds with its path. Click a hit
+to open it in the tree. **Stop** ends a long search and keeps what it has found; it also ends by itself after 100 hits
+or 5,000 folders and objects. It does not look into variables or into the server's own diagnostics (*Server*).
+
+Type a NodeId such as `ns=3;s=Line1/Speed` to go straight to that node.
+
 ### Browsing and attributes
 
-Click a node to see its attributes: NodeId, BrowseName, DisplayName, NodeClass, DataType,
-ValueRank, AccessLevel and the value with its status and timestamps. NodeClass, AccessLevel and
-ValueRank are shown decoded. Above them stands the value of a variable: *live* when the variable is
+A folder with many nodes shows the first 200; **Show 200 more** adds the next ones.
+
+Click a node to see its class, names, description, data type, rank and access. **All attributes** has the rest.
+Codes are shown with their meaning, e.g. `Double (i=11)` or `Read, Write (3)`. Above them stands the value of a variable: *live* when the variable is
 monitored, otherwise *as last read*. The round arrow reads them again. **+** in the tree, or **Monitor** in the
 node panel, adds a variable to the monitored list.
 
@@ -172,7 +186,8 @@ text to the node's built-in type and refuses invalid input before anything is se
 ![A method call](media/studio-method.png)
 
 Select a method. The **Call** tab reads its InputArguments and OutputArguments and builds a form:
-one field per input, with the name, type and description from the server, typed like a write.
+one field per input, with the name, type and description from the server, typed like a write. A field for text
+takes several lines and grows with them, enough for the JavaScript of [`ExecuteScript`](scripting.md).
 The outputs are shown by name. The method is called on its parent object, shown above the
 form.
 
@@ -210,8 +225,8 @@ What you may do depends on the token's role, which the hub enforces
 | `operator` | as viewer, plus write tags and connector addresses, call methods, start and stop connectors |
 | `admin` | as operator, plus create, edit and delete tags, connectors, routes, bridges, nodesets and method bindings |
 
-Tags, connectors, bridges and nodesets show a list with the details of the selected entry beside it. What you can
-do with an entry is in its details.
+Tags, connectors, bridges and nodesets start as a list over the full width. Select an entry and its details open
+beside it, with what you can do with it. **All tags**, **All connectors** and so on close them again.
 
 ### Creating and editing
 
@@ -227,8 +242,16 @@ open and says why.
 
 The numbers at the top: whether the gateway is ready (`/readyz`), tags, connectors, routes and bridges.
 
-**Needs attention** lists the connectors and bridges that do not run, with their last error; click one
-to open it. Below: every connector with state and counters, and **Installed connector kinds** with their
+**Needs attention** lists the connectors that do not run and the routes that fail, with their last error; click one
+to open it. A route that fails because its connector is down is not listed again.
+
+**Data flow** shows where values come from and where they go. On the left are the connectors that are read, in the
+middle the tags by their top folder and the bridges, on the right the connectors that are written to. A line stands for
+the routes between two boxes and is thicker when there are many; an amber dashed line has a route or bridge that fails.
+Point at a box to see only its lines, click it to open the connector, the tags of the folder or the bridge. A column
+shows up to 12 boxes and sums up the rest. Connectors that no route and no bridge uses are named below.
+
+Further down: every connector with state and counters, and **Installed connector kinds** with their
 capabilities and address syntax. **API docs** (the page icon in the bar) opens the server's interactive
 OpenAPI documentation (`/api/v1/docs`).
 
@@ -355,11 +378,11 @@ The web front end is built to WCAG 2.2, level AA:
 - **Keyboard**: everything works without a mouse. *Skip to content* is the first stop. The tree is one
   tab stop: <kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>→</kbd> <kbd>←</kbd> open and close, <kbd>Home</kbd>
   <kbd>End</kbd> jump, a letter goes to the next node that starts with it, <kbd>Enter</kbd> selects.
-  Tabs switch with <kbd>←</kbd> <kbd>→</kbd>. In a chart <kbd>←</kbd> <kbd>→</kbd> move value by value
+  Tabs switch with <kbd>←</kbd> <kbd>→</kbd>, <kbd>Esc</kbd> closes the menu of a phone. In a chart <kbd>←</kbd> <kbd>→</kbd> move value by value
   and <kbd>Page Up</kbd> <kbd>Page Down</kbd> by ten.
 - **Screen readers**: landmarks, one main heading per page, named tables with header cells, a visible label
   for every field, and results and errors announced when they appear. A chart speaks the value under
-  its cursor, and the table below it holds the same values. Values that change by themselves are not
+  its cursor, and the table below it holds the same values. A box of the data flow says what it is connected to. Values that change by themselves are not
   announced, because they would never stop.
 - **Seeing**: text has a contrast of at least 4.5:1 and fields, lines and focus at least 3:1, in both
   themes. States are written out, never colour alone. The layout works at 320 px width (400 % zoom), with
