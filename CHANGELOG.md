@@ -15,6 +15,7 @@ Notable changes to opcua-server. The format follows
 - **OPC UA Studio guide**: describes the redesigned web UI (navigation, lists with details, forms for creating
   and editing, dark theme, charts, phone layout) and its accessibility, with new screenshots and a new tour video.
   It covers the data-flow picture of the overview, the search for nodes, the recent servers and the phone menu.
+- **OPC UA Studio guide**: the new pages for scripts, the dashboard, device writes and the edge fleet, and the quick jump.
 - **Connector modules**: each PLC and device connector (`ads`, `bacnet`, `cip`, `fins`, `keyence`, `melsec`,
   `modbus`, `panasonic`, `pccc`, `rest`, `s7`, `s7plus`, `saia`) is a directory of its own in `server/connectors` with
   its codec, kind, bridge, schemas, unit tests, fuzz targets and emulator, and sees the server only through the
@@ -361,6 +362,9 @@ Notable changes to opcua-server. The format follows
 
 ### Fixed
 
+- **History of an edited tag**: after a tag was edited (`PUT /tags/{name}`), its history got a value nobody had written
+  (`0` or an empty text), and reading it could fail with `BadTimestampNotSupported`. A value written without
+  a source time now gets the time of the server in the history.
 - **OPC UA connector: a first value could get lost.** When a server sent the first value together with
   the answer to the subscription, it was dropped, and routes and bridges had no value until the next change.
 - **OPC UA connectors with different security policies** that started at the same moment could mix them up.

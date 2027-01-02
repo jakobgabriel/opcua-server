@@ -15,15 +15,16 @@ Studio speaks to opcua-server over both of its interfaces:
   write, monitor, call methods, read history, subscribe to events, discover endpoints.
 - **The hub API** (`http://…:8080/api/v1`, REST and WebSocket): the *Hub* sections of the web front end
   operate the gateway built into opcua-server. Tags, connectors of every protocol, routes,
-  bridges, nodesets, method bindings, live values and a raw request console.
+  bridges, nodesets, method bindings, device writes, the edge fleet, a dashboard, live values and a raw
+  request console.
 
 Everything the REST and WebSocket API can do has a place in the UI, so you never have to write
 `curl` commands to run the server.
 
 ![OPC UA Studio tour](media/studio-demo.gif)
 
-▶ [The same tour as an MP4 video](media/studio-demo.mp4) (107 s): endpoints, browsing, finding a node, live
-values, history as a chart, a method call, events; then the hub with its data flow, tags, connectors and the form for a new one; then a NodeSet2 model
+▶ [The same tour as an MP4 video](media/studio-demo.mp4) (127 s): endpoints, browsing, finding a node, live
+values, history as a chart, a method call, events; then the hub with its data flow, tags, a dashboard, device writes, connectors and the form for a new one; then a NodeSet2 model
 loaded at runtime, one of its methods bound to tags, and that method called over OPC UA.
 
 ## Quick start
@@ -107,6 +108,11 @@ remembers your choice in the browser.
 
 Colour means something needs you: *good*, *running* and *connected* are grey, *uncertain* and
 *reconnecting* are amber, *bad* and *failed* are red.
+
+**Go to…** at the top of the navigation, or <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd>), jumps anywhere: type a part of the name of a
+page, connector, bridge or tag, choose with <kbd>↑</kbd> <kbd>↓</kbd> and press <kbd>Enter</kbd>.
+
+![Jumping to a tag](media/studio-jump.png)
 
 Before you connect, the page shows the connection form: endpoint URL, **Endpoints**, *Security and sign-in*
 (mode, policy, user name, *Trust any certificate*) and **Connect**. **Recent servers** below lists the last six: click one
@@ -196,7 +202,7 @@ form.
 Variables that historize get a **History** tab: raw values between two times, with presets
 (*5 min*, *1 h*, *24 h*) and a limit. Numbers and booleans are drawn as a chart above the table;
 point at it, or use the arrow keys, to read single values. Values whose status is not good leave a gap
-in the line. In opcua-server, turn on `historizing` for that.
+in the line. **Save as CSV** writes the table to a file. In opcua-server, turn on `historizing` for that.
 
 ### Monitored, Events and Server
 
@@ -207,6 +213,22 @@ in the line. In opcua-server, turn on `historizing` for that.
 - **Server**: product name and version, state, start time, current time and the namespace table.
 
 ![Events](media/studio-events.png)
+
+### Scripts
+
+![A script with its result and log](media/studio-scripts.png)
+
+**Scripts** runs JavaScript on the server, with the method `ExecuteScript` that opcua-server has by default
+([Scripts](scripting.md)). Sign in as a user for it: anonymous sessions may not run scripts unless the config allows it.
+
+- Write the script, or start from one of the examples. <kbd>Ctrl</kbd>+<kbd>Enter</kbd> or **Run** runs it.
+- **Arguments** is JSON; the script sees it as `args`.
+- Below are the result, the log and the time the call took. When the script fails, the line of the error is marked.
+- Give it a name and **Save** it to use it again. Scripts are saved in your browser, not on the server; do not
+  write passwords into them.
+- **What a script can use** lists the functions.
+
+<kbd>Tab</kbd> leaves the editor, as in any form. <kbd>Enter</kbd> keeps the indentation of the line.
 
 ## The hub
 
@@ -225,7 +247,11 @@ What you may do depends on the token's role, which the hub enforces
 | `operator` | as viewer, plus write tags and connector addresses, call methods, start and stop connectors |
 | `admin` | as operator, plus create, edit and delete tags, connectors, routes, bridges, nodesets and method bindings |
 
-Tags, connectors, bridges and nodesets start as a list over the full width. Select an entry and its details open
+The sections are grouped by what you do: look (*Hub*), *Set up* and *Operate*. They **follow the hub by
+themselves**, every one to four seconds depending on the section. **Live** in the bar holds them still, for example to read a long list.
+When the hub stops answering, the bar says since when, and the last values stay on the page.
+
+Tags, connectors, bridges, nodesets and edges start as a list over the full width. Select an entry and its details open
 beside it, with what you can do with it. **All tags**, **All connectors** and so on close them again.
 
 ### Creating and editing
@@ -255,6 +281,17 @@ Further down: every connector with state and counters, and **Installed connector
 capabilities and address syntax. **API docs** (the page icon in the bar) opens the server's interactive
 OpenAPI documentation (`/api/v1/docs`).
 
+### Dashboard
+
+![Dashboard with pinned tags](media/studio-dashboard.png)
+
+Pin the tags that matter here: type the name under **Add a tag**, or use **Pin** on a tag. A number shows its trend, or
+where it is in its range when the tag has an `eu_range`; outside of it the bar turns amber and says so. A Boolean shows
+*On* or *Off* and, when it can be written, a button to switch it. A tile with a red border has a bad value. Click
+the name to open the tag. **Arrange** shows the buttons to move and remove tiles.
+
+The pins (up to 48) are kept in your browser for each hub. All of them are read with one request.
+
 ### Tags
 
 ![Tags](media/studio-hub-tags.png)
@@ -267,6 +304,7 @@ bridges feed.
 - **Write** a value: JSON (`12.5`, `true`, `"text"`) or plain text. *Quality and time* adds a quality
   (`good`, `uncertain`, `bad`) and a source time (RFC 3339 or `now`).
 - **History** between two times, as a table and in the chart; relative times such as `-15m` or `-2h` work.
+  **Save as CSV** writes it to a file.
 - **Edit** the definition (`PUT`): datatype, access, unit, description, display path, EU range.
 - **Batch read / write** below the list: read several tags and write several values in one request
   (`POST /tags/values`), with one result per item.
@@ -355,7 +393,31 @@ After that, every OPC UA client can call the method, Studio's *Address space* in
 
 ![Calling a bound method](media/studio-call-bound.png)
 
-### Live
+### Device writes
+
+![Device writes](media/studio-writes.png)
+
+What is written to machines, and by whom ([Writing to PLCs](plc-writes.md)):
+
+- **Freeze all writes** stops every write to a device until you allow it again. It needs a reason, which
+  everybody sees on every section of the hub. Reading goes on. A restart of the server ends the freeze.
+- **Waiting for a second person** lists the writes to addresses with `four_eyes`, until they expire. **Confirm** or **Reject**
+  them; your own write needs somebody with another token. The navigation shows how many wait.
+- **Who wrote what** is the audit of device writes with the value before, the value written, the origin and the result.
+  Filter it by connector, origin and result, and save it as CSV. It needs an `admin` token.
+- Connectors that can be written without a `write_policy` are named.
+
+### Edge fleet
+
+![Edge fleet](media/studio-fleet.png)
+
+The edges of a central server ([Edge fleet](edge-fleet.md)): how many there are, how many are online and how many run the version
+they should, and the state of the broker. Select an edge to see its place, its machine, the values it reads and the
+**signed configuration** it gets. **New edge** and **Edit** open a form with the settings of the chosen PLC
+protocol. When the server is set up to deploy to Kubernetes, **Start in cluster** and **Stop in cluster** run the edge there. *Key for new edges* has the public
+key that an edge needs. A server without a fleet says how to turn it on.
+
+### Live stream
 
 ![Live values](media/studio-hub-live.png)
 
@@ -378,6 +440,7 @@ The web front end is built to WCAG 2.2, level AA:
 - **Keyboard**: everything works without a mouse. *Skip to content* is the first stop. The tree is one
   tab stop: <kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>→</kbd> <kbd>←</kbd> open and close, <kbd>Home</kbd>
   <kbd>End</kbd> jump, a letter goes to the next node that starts with it, <kbd>Enter</kbd> selects.
+  In the quick jump the arrow keys move through the list while the focus stays in the field. <kbd>Tab</kbd> always leaves the script editor.
   Tabs switch with <kbd>←</kbd> <kbd>→</kbd>, <kbd>Esc</kbd> closes the menu of a phone. In a chart <kbd>←</kbd> <kbd>→</kbd> move value by value
   and <kbd>Page Up</kbd> <kbd>Page Down</kbd> by ten.
 - **Screen readers**: landmarks, one main heading per page, named tables with header cells, a visible label
@@ -388,7 +451,7 @@ The web front end is built to WCAG 2.2, level AA:
   themes. States are written out, never colour alone. The layout works at 320 px width (400 % zoom), with
   a 200 % browser font, wide text spacing and Windows high contrast.
 - **Dialogs**: a form takes the focus and gives it back when it closes; <kbd>Esc</kbd> closes it.
-- **Time and motion**: errors stay until you dismiss them, a delete button waits for its second press
+- **Time and motion**: **Live** stops the lists that refresh by themselves. Errors stay until you dismiss them, a delete button waits for its second press
   without a time limit, and animations are reduced when the system asks for it.
 
 The rules are checked with [axe-core](https://github.com/dequelabs/axe-core) on every view in both
@@ -409,8 +472,12 @@ next to the method, point it at the connector and remote method that does the wo
 Check in the *Address space*: select the method, **Call**.
 
 **Find out why a bridge does not forward.** *Overview* lists under **Needs attention** what does not run, with
-the last error. *Bridges* shows the bridge's warnings and the mapping of the item. *Live* with
+the last error. *Bridges* shows the bridge's warnings and the mapping of the item. *Live stream* with
 connector/bridge events on shows what happens when you write the source.
+
+**Work on a machine safely.** In *Device writes*, give a reason and click **Freeze writes**. Nobody and nothing
+writes to a machine through this server until you click **Allow writes again**. The audit shows who tried.
+This is no safety function: lock out the machine as usual.
 
 ## Configuration
 

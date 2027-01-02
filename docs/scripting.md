@@ -66,7 +66,7 @@ async def main():
 asyncio.run(main())
 ```
 
-Every other OPC UA client works too, for example OPC UA Studio: open the method below `Scripting` and call it.
+Every other OPC UA client works too, and [OPC UA Studio](studio.md#scripts) has an editor for scripts.
 
 ## Who may run scripts
 
